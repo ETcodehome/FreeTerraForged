@@ -22,6 +22,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.imageio.ImageIO;
@@ -40,6 +41,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@Tag("extended")
 public class TriSubdivisionTest {
 
     private static Path resolveOutputDir() {
@@ -177,8 +179,12 @@ public class TriSubdivisionTest {
 
                     // Verify that rivers on bridged segments never reach the actual border
                     if (g.isBridged) {
-                        assertTrue(conn.from.row < g.rows.size() - 2, "Bridged river origin must stay safely inside territory");
-                        assertTrue(conn.to.row < g.rows.size() - 1, "Bridged river destination must never reach the actual border");
+                        if (conn.isLateral) {
+                            assertTrue(conn.from.row < g.rows.size() - 1, "Bridged lateral lake connection must stay inside territory");
+                        } else {
+                            assertTrue(conn.from.row < g.rows.size() - 2, "Bridged river origin must stay safely inside territory");
+                            assertTrue(conn.to.row < g.rows.size() - 1, "Bridged river destination must never reach the actual border");
+                        }
                     }
 
                 }
@@ -426,7 +432,7 @@ public class TriSubdivisionTest {
                 g2.draw(new Line2D.Double(ax, az, bx, bz));
             }
 
-            // Draw radial face boundary rays from peak to ALL Voronoi vertices
+            // Draw radial face boundary rays from peak to ALL Voronoi vertices, plus bisector rays for tectonic active edges
             g2.setStroke(new BasicStroke(1.2F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10.0F, new float[]{4.0F, 6.0F}, 0.0F));
             g2.setColor(new Color(255, 255, 255, 65));
             for (int i = 0; i < voronoi.edgeCount; i++) {
@@ -435,6 +441,21 @@ public class TriSubdivisionTest {
                 double v1x = mapX.apply(vAx);
                 double v1z = mapZ.apply(vAz);
                 g2.draw(new Line2D.Double(peakPx, peakPz, v1x, v1z));
+
+                if (voronoi.isTectonicActive[i]) {
+                    // Draw bisector ray from peak to midBase in dashed red-orange
+                    float vBx = (voronoi.mx[i] + voronoi.hi[i] * voronoi.tx[i]) / frequency;
+                    float vBz = (voronoi.my[i] + voronoi.hi[i] * voronoi.ty[i]) / frequency;
+                    float bisectMidX = (vAx + vBx) * 0.5F;
+                    float bisectMidZ = (vAz + vBz) * 0.5F;
+                    double midPx = mapX.apply(bisectMidX);
+                    double midPz = mapZ.apply(bisectMidZ);
+                    g2.setStroke(new BasicStroke(1.6F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10.0F, new float[]{4.0F, 5.0F}, 0.0F));
+                    g2.setColor(new Color(248, 113, 113, 180));
+                    g2.draw(new Line2D.Double(peakPx, peakPz, midPx, midPz));
+                    g2.setStroke(new BasicStroke(1.2F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10.0F, new float[]{4.0F, 6.0F}, 0.0F));
+                    g2.setColor(new Color(255, 255, 255, 65));
+                }
             }
 
             // 3. Draw row terrace contours (the plateaus of ContinentalHydrology)
@@ -813,7 +834,7 @@ public class TriSubdivisionTest {
             g2.setColor(new Color(239, 68, 68));
             g2.drawLine(legBoxX + 20, legendY - 2, legBoxX + 35, legendY - 2);
             g2.setColor(Color.WHITE);
-            g2.drawString("Tectonic Active Border (Peak connection saddle - 0 rivers)", legBoxX + 43, legendY + 2);
+            g2.drawString("Tectonic Active Border (Peak saddle - A1 & A2 lake drainage)", legBoxX + 43, legendY + 2);
 
             // Bridged Tectonic Border
             legendY += 22;
@@ -835,11 +856,10 @@ public class TriSubdivisionTest {
             legendY += 22;
             g2.setFont(new Font("SansSerif", Font.BOLD, 12));
             g2.setColor(new Color(248, 113, 113));
-            g2.drawString("Sectors: A (Tectonic Active) | B, C, G (Bridged) | D, E, F (Ocean)", legBoxX + 20, legendY + 2);
+            g2.drawString("Sectors: A1, A2 (Tectonic Active Halves) | B, C, G (Bridged) | D, E, F (Ocean)", legBoxX + 20, legendY + 2);
 
-            // 9. Draw Sector Labels (A, B, C, D, E, F, G) matching user diagram
+            // 9. Draw Sector Labels (A1, A2, B, C, D, E, F, G) matching user diagram
             java.util.Map<Integer, String> sectorLabels = new java.util.HashMap<>();
-            sectorLabels.put(3, "A");
             sectorLabels.put(5, "B");
             sectorLabels.put(6, "C");
             sectorLabels.put(4, "D");
@@ -851,13 +871,60 @@ public class TriSubdivisionTest {
             FontMetrics fm = g2.getFontMetrics();
 
             for (int i = 0; i < voronoi.edgeCount; i++) {
-                String label = sectorLabels.get(i);
-                if (label == null) continue;
-
                 float vAx = (voronoi.mx[i] + voronoi.lo[i] * voronoi.tx[i]) / frequency;
                 float vAz = (voronoi.my[i] + voronoi.lo[i] * voronoi.ty[i]) / frequency;
                 float vBx = (voronoi.mx[i] + voronoi.hi[i] * voronoi.tx[i]) / frequency;
                 float vBz = (voronoi.my[i] + voronoi.hi[i] * voronoi.ty[i]) / frequency;
+
+                if (voronoi.isTectonicActive[i]) {
+                    // Draw A1 and A2 labels for the two halves
+                    float dxA = vAx - centerX;
+                    float dzA = vAz - centerZ;
+                    float dxB = vBx - centerX;
+                    float dzB = vBz - centerZ;
+                    float cross = dxA * dzB - dzA * dxB;
+                    float v1X = (cross > 0.0F) ? vAx : vBx;
+                    float v1Z = (cross > 0.0F) ? vAz : vBz;
+                    float v2X = (cross > 0.0F) ? vBx : vAx;
+                    float v2Z = (cross > 0.0F) ? vBz : vAz;
+                    float midBaseX = (v1X + v2X) * 0.5F;
+                    float midBaseZ = (v1Z + v2Z) * 0.5F;
+
+                    // A1 label (midpoint of V1 to midBase)
+                    float mA1x = (v1X + midBaseX) * 0.5F;
+                    float mA1z = (v1Z + midBaseZ) * 0.5F;
+                    float d1x = mA1x - centerX;
+                    float d1z = mA1z - centerZ;
+                    float dist1 = NoiseUtil.sqrt(d1x * d1x + d1z * d1z);
+                    double lx1 = mapX.apply(mA1x + (d1x / dist1) * 450.0F);
+                    double lz1 = mapZ.apply(mA1z + (d1z / dist1) * 450.0F);
+                    float drawX1 = (float) (lx1 - fm.stringWidth("A1") * 0.5);
+                    float drawY1 = (float) (lz1 + fm.getAscent() * 0.38);
+                    g2.setColor(new Color(0, 0, 0, 240));
+                    g2.drawString("A1", drawX1 + 3, drawY1 + 3);
+                    g2.setColor(new Color(239, 68, 68));
+                    g2.drawString("A1", drawX1, drawY1);
+
+                    // A2 label (midpoint of midBase to V2)
+                    float mA2x = (midBaseX + v2X) * 0.5F;
+                    float mA2z = (midBaseZ + v2Z) * 0.5F;
+                    float d2x = mA2x - centerX;
+                    float d2z = mA2z - centerZ;
+                    float dist2 = NoiseUtil.sqrt(d2x * d2x + d2z * d2z);
+                    double lx2 = mapX.apply(mA2x + (d2x / dist2) * 450.0F);
+                    double lz2 = mapZ.apply(mA2z + (d2z / dist2) * 450.0F);
+                    float drawX2 = (float) (lx2 - fm.stringWidth("A2") * 0.5);
+                    float drawY2 = (float) (lz2 + fm.getAscent() * 0.38);
+                    g2.setColor(new Color(0, 0, 0, 240));
+                    g2.drawString("A2", drawX2 + 3, drawY2 + 3);
+                    g2.setColor(new Color(239, 68, 68));
+                    g2.drawString("A2", drawX2, drawY2);
+                    continue;
+                }
+
+                String label = sectorLabels.get(i);
+                if (label == null) continue;
+
                 float mX = (vAx + vBx) * 0.5F;
                 float mZ = (vAz + vBz) * 0.5F;
 
@@ -879,7 +946,6 @@ public class TriSubdivisionTest {
 
                 float drawX = (float) (lx - textW * 0.5);
                 float drawY = (float) (lz + textH * 0.38);
-
 
                 // Drop shadow
                 g2.setColor(new Color(0, 0, 0, 240));
@@ -977,14 +1043,14 @@ public class TriSubdivisionTest {
     }
 
     @Test
-    @DisplayName("Verify Tectonic Active Border (Peak to Peak Saddle) Sectors Never Generate Candidate Nodes")
-    void testTectonicActiveBordersNeverHaveNodes() {
+    @DisplayName("Verify Tectonic Active Border Split into Halves A1 and A2 with First 5 Rows Ignored")
+    void testTectonicActiveBordersSubdividedHalves() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeFTFDefault();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         long[] testSeeds = {42L, 100L, 2024L, 99999L};
-        int validatedTectonicCount = 0;
+        int validatedTectonicFaces = 0;
         for (long worldSeed : testSeeds) {
             try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, worldSeed)) {
                 UpliftContinentGenerator uplift = (UpliftContinentGenerator) ctx.heightmap.continent();
@@ -1006,31 +1072,67 @@ public class TriSubdivisionTest {
                 for (int i = 0; i < voronoi.edgeCount; i++) {
                     if (voronoi.isTectonicActive[i]) {
                         tectonicActiveEdgeIndices.add(i);
-                        validatedTectonicCount++;
                     }
                 }
 
-                // If this seed has tectonic active borders, verify zero graphs and zero candidate nodes are ever generated for them
                 if (!tectonicActiveEdgeIndices.isEmpty()) {
-                    for (TriSubdivisionRiverGenerator.FaceDrainageGraph g : graphs) {
-                        assertFalse(tectonicActiveEdgeIndices.contains(g.faceIndex),
-                                String.format("Seed %d: Tectonic active border (edge %d) must never have a drainage graph or candidate nodes",
-                                        worldSeed, g.faceIndex));
-                    }
-                }
+                    for (int edgeIdx : tectonicActiveEdgeIndices) {
+                        int a1Id = 1000 + edgeIdx * 2 + 1;
+                        int a2Id = 1000 + edgeIdx * 2 + 2;
+                        TriSubdivisionRiverGenerator.FaceDrainageGraph gA1 = null;
+                        TriSubdivisionRiverGenerator.FaceDrainageGraph gA2 = null;
+                        for (TriSubdivisionRiverGenerator.FaceDrainageGraph g : graphs) {
+                            if (g.faceIndex == a1Id) gA1 = g;
+                            if (g.faceIndex == a2Id) gA2 = g;
+                        }
 
-                // Also test with maximum riverCount (30) to ensure high density cannot force candidate node generation on tectonic active borders
-                List<TriSubdivisionRiverGenerator.FaceDrainageGraph> graphsMax = gen.buildDrainageGraphs(voronoi, frequency, random, 30);
-                if (!tectonicActiveEdgeIndices.isEmpty()) {
-                    for (TriSubdivisionRiverGenerator.FaceDrainageGraph g : graphsMax) {
-                        assertFalse(tectonicActiveEdgeIndices.contains(g.faceIndex),
-                                String.format("Seed %d (riverCount=30): Tectonic active border (edge %d) must never have a drainage graph or candidate nodes",
-                                        worldSeed, g.faceIndex));
+                        assertNotNull(gA1, String.format("Seed %d: Sub-face A1 (index %d) must exist for tectonic edge %d", worldSeed, a1Id, edgeIdx));
+                        assertNotNull(gA2, String.format("Seed %d: Sub-face A2 (index %d) must exist for tectonic edge %d", worldSeed, a2Id, edgeIdx));
+
+                        for (TriSubdivisionRiverGenerator.FaceDrainageGraph halfGraph : new TriSubdivisionRiverGenerator.FaceDrainageGraph[]{gA1, gA2}) {
+                            assertTrue(halfGraph.isBridged, "Tectonic active halves must have isBridged=true");
+                            assertTrue(halfGraph.rows.size() > 15, "Tectonic active halves must have lowland rows (total rows > 15)");
+
+                            // The first 5 rows (rows 0, 1, 2, 3, 4) must be ignored (empty)
+                            for (int r = 0; r < 5; r++) {
+                                assertTrue(halfGraph.rows.get(r).isEmpty(),
+                                        String.format("Seed %d, face %d: Row %d must be ignored (empty) on tectonic active half",
+                                                worldSeed, halfGraph.faceIndex, r));
+                            }
+
+                            // Rows 5 to rows.size()-1 (both uplift terraces and lowlands) should generate candidate nodes
+                            int populatedCount = 0;
+                            for (int r = 5; r < halfGraph.rows.size(); r++) {
+                                List<TriSubdivisionRiverGenerator.DrainageNode> row = halfGraph.rows.get(r);
+                                assertFalse(row.isEmpty(),
+                                        String.format("Seed %d, face %d: Row %d must have candidate nodes",
+                                                worldSeed, halfGraph.faceIndex, r));
+                                for (TriSubdivisionRiverGenerator.DrainageNode n : row) {
+                                    if (n.isPopulated) populatedCount++;
+                                }
+                                // Verify consistent node spacing across the heavily warped row
+                                for (int c = 0; c < row.size() - 1; c++) {
+                                    float dx = row.get(c + 1).x - row.get(c).x;
+                                    float dz = row.get(c + 1).z - row.get(c).z;
+                                    float dist = NoiseUtil.sqrt(dx * dx + dz * dz);
+                                    assertTrue(dist > 20.0F && dist < 550.0F,
+                                            String.format("Node spacing on face %d, row %d (col %d-%d) must be consistent, got %.1fm",
+                                                    halfGraph.faceIndex, r, c, c + 1, dist));
+                                }
+                            }
+                            assertTrue(populatedCount > 0, "Tectonic active half must have populated nodes");
+
+                            // In bridged/tectonic faces, all rivers terminate in lakes; none reach ocean
+                            for (TriSubdivisionRiverGenerator.RiverConnection conn : halfGraph.connections) {
+                                assertFalse(conn.isCoastal, "Tectonic active rivers must never reach coastal ocean mouths");
+                            }
+                            validatedTectonicFaces++;
+                        }
                     }
                 }
             }
         }
-        assertTrue(validatedTectonicCount > 0, "Test suite must have validated at least one tectonic active border across test seeds");
+        assertTrue(validatedTectonicFaces > 0, "Test suite must have validated at least one tectonic active sub-face pair across test seeds");
     }
 
     @Test
@@ -1051,8 +1153,6 @@ public class TriSubdivisionTest {
             PlateUpliftBridge bridge = uplift.getPlateUpliftBridge();
             float frequency = uplift.getFrequency();
             PlateUpliftBridge.CellVoronoi voronoi = TriSubdivisionRiverGenerator.findVoronoiCell(bridge, frequency, centerX, centerZ);
-            Random random = new Random(PosUtil.pack(centerX, centerZ) + gen.seed);
-            List<TriSubdivisionRiverGenerator.FaceDrainageGraph> graphs = gen.buildDrainageGraphs(voronoi, frequency, random);
 
             for (int i = 0; i < voronoi.edgeCount; i++) {
                 float vAx = (voronoi.mx[i] + voronoi.lo[i] * voronoi.tx[i]) / frequency;
@@ -1460,6 +1560,7 @@ public class TriSubdivisionTest {
             assertTrue(validatedRowPairs > 500, "Must validate a substantial number of adjacent node pairs");
         }
     }
+
 
 
     private static void collectBuilders(Network.Builder builder, List<Network.Builder> out) {

@@ -819,15 +819,8 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 continue;
             }
 
-            // Tectonic active borders connect to an adjacent peak via a high mountain saddle (~0.75 uplift);
-            // tectonic active sectors (peak to peak saddle) should never have nodes or rivers.
-            if (voronoi.isTectonicActive[i]) {
-                continue;
-            }
-
-            // Bridged borders connect towards adjacent landmasses; rivers on these sectors flow
-            // downhill from the centroid peak and terminate in lakes before the border.
-            boolean isBridged = voronoi.isBridged[i];
+            boolean isTectonic = voronoi.isTectonicActive[i];
+            boolean isBridged = voronoi.isBridged[i] || isTectonic;
 
             float vAx = (voronoi.mx[i] + voronoi.lo[i] * voronoi.tx[i]) / frequency;
             float vAz = (voronoi.my[i] + voronoi.lo[i] * voronoi.ty[i]) / frequency;
@@ -859,9 +852,48 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
             long faceSeed = random.nextLong() ^ ((long) i * 3141592653589793L);
             Random faceRandom = new Random(faceSeed);
 
-            FaceDrainageGraph graph = buildFaceGraph(i, apexX, apexZ, v1X, v1Z, v2X, v2Z, faceAltitude, baseWidth, allPlateaus, faceRandom, faceSeed, riverCount, isBridged);
-            if (!graph.connections.isEmpty() || !graph.rows.isEmpty()) {
-                graphs.add(graph);
+            if (isTectonic) {
+                // Split Tectonic Active Border into two halves bisecting through the center of the outside edge (midBase)
+                // Half A1: Apex, V1 (AG), MidBase
+                // Half A2: Apex, MidBase, V2 (AB)
+                float midBase1X = (v1X + midBaseX) * 0.5F;
+                float midBase1Z = (v1Z + midBaseZ) * 0.5F;
+                float alt1 = NoiseUtil.sqrt((midBase1X - apexX) * (midBase1X - apexX) + (midBase1Z - apexZ) * (midBase1Z - apexZ));
+                float w1 = NoiseUtil.sqrt((midBaseX - v1X) * (midBaseX - v1X) + (midBaseZ - v1Z) * (midBaseZ - v1Z));
+
+                float midBase2X = (midBaseX + v2X) * 0.5F;
+                float midBase2Z = (midBaseZ + v2Z) * 0.5F;
+                float alt2 = NoiseUtil.sqrt((midBase2X - apexX) * (midBase2X - apexX) + (midBase2Z - apexZ) * (midBase2Z - apexZ));
+                float w2 = NoiseUtil.sqrt((v2X - midBaseX) * (v2X - midBaseX) + (v2Z - midBaseZ) * (v2Z - midBaseZ));
+
+                // A1 faceIndex = 1000 + i * 2 + 1 (heading towards AG)
+                FaceDrainageGraph graphA1 = buildFaceGraph(
+                        1000 + i * 2 + 1, apexX, apexZ, v1X, v1Z, midBaseX, midBaseZ,
+                        alt1, w1, allPlateaus, new Random(faceSeed ^ 1001L), faceSeed ^ 1001L, riverCount, true,
+                        5, 1
+                );
+                if (!graphA1.connections.isEmpty() || !graphA1.rows.isEmpty()) {
+                    graphs.add(graphA1);
+                }
+
+                // A2 faceIndex = 1000 + i * 2 + 2 (heading towards AB)
+                FaceDrainageGraph graphA2 = buildFaceGraph(
+                        1000 + i * 2 + 2, apexX, apexZ, midBaseX, midBaseZ, v2X, v2Z,
+                        alt2, w2, allPlateaus, new Random(faceSeed ^ 2002L), faceSeed ^ 2002L, riverCount, true,
+                        5, 2
+                );
+                if (!graphA2.connections.isEmpty() || !graphA2.rows.isEmpty()) {
+                    graphs.add(graphA2);
+                }
+            } else {
+                FaceDrainageGraph graph = buildFaceGraph(
+                        i, apexX, apexZ, v1X, v1Z, v2X, v2Z,
+                        faceAltitude, baseWidth, allPlateaus, faceRandom, faceSeed, riverCount, isBridged,
+                        0, 0
+                );
+                if (!graph.connections.isEmpty() || !graph.rows.isEmpty()) {
+                    graphs.add(graph);
+                }
             }
         }
 
@@ -945,7 +977,7 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
      * If targetU is below the lowest uplift value along this ray (e.g. high tectonic saddle or bridged border),
      * smoothly scales between the lowest valid plateau position and the Voronoi boundary (1.0F).
      */
-    private float findPlateauT(float apexX, float apexZ, float rayBaseX, float rayBaseZ, float targetU, Cell scratch) {
+    public float findPlateauT(float apexX, float apexZ, float rayBaseX, float rayBaseZ, float targetU, Cell scratch) {
         // Measure waterTable at apex (t = 0.0) and at rayBase (t = 1.0)
         this.continent.apply(scratch.reset(), apexX, apexZ);
         float uApex = scratch.waterTable;
@@ -1005,6 +1037,178 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
         return tUpliftBase + frac * (1.0F - tUpliftBase);
     }
 
+    /**
+     * Measures the peak elevation (first local maximum inward from outer land/coast)
+     * of the tectonic border mountain ridge along a ray from apex to rayBase.
+     */
+    public float getRidgePeak(float apexX, float apexZ, float rayBaseX, float rayBaseZ, Cell scratch) {
+        float step = 0.005F;
+        float maxU = 0.0F;
+        for (float t = 1.0F; t >= 0.40F; t -= step) {
+            float px = (1.0F - t) * apexX + t * rayBaseX;
+            float pz = (1.0F - t) * apexZ + t * rayBaseZ;
+            this.continent.apply(scratch.reset(), px, pz);
+            float u = scratch.waterTable;
+            if (u > maxU) {
+                maxU = u;
+            } else if (maxU >= 0.05F && (u < maxU - 0.04F || u <= 0.01F)) {
+                break;
+            }
+        }
+        return maxU;
+    }
+
+    /**
+     * Finds the distance fraction t along a ray from apex to rayBase on the outer downhill slope
+     * of the tectonic border mountain ridge where cell.waterTable matches targetU.
+     * Walks inward from outer land/border to find the first contour crossing,
+     * bisecting tightly to guarantee monotonic, continuous contour tracking.
+     */
+    public float findMountainSlopeT(float apexX, float apexZ, float rayBaseX, float rayBaseZ, float targetU, Cell scratch) {
+        this.continent.apply(scratch.reset(), rayBaseX, rayBaseZ);
+
+        float step = 0.005F;
+        float maxU = scratch.waterTable;
+        float tPeak = 1.0F;
+
+        for (float t = 1.0F - step; t >= 0.40F; t -= step) {
+            float px = (1.0F - t) * apexX + t * rayBaseX;
+            float pz = (1.0F - t) * apexZ + t * rayBaseZ;
+            this.continent.apply(scratch.reset(), px, pz);
+            float u = scratch.waterTable;
+
+            if (u >= targetU) {
+                float low = t + step;
+                float high = t;
+                for (int iter = 0; iter < 14; iter++) {
+                    float mid = (low + high) * 0.5F;
+                    float mx = (1.0F - mid) * apexX + mid * rayBaseX;
+                    float mz = (1.0F - mid) * apexZ + mid * rayBaseZ;
+                    this.continent.apply(scratch.reset(), mx, mz);
+                    if (scratch.waterTable < targetU) {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                return (low + high) * 0.5F;
+            }
+
+            if (u > maxU) {
+                maxU = u;
+                tPeak = t;
+            } else if (maxU >= 0.05F && (u < maxU - 0.04F || u <= 0.01F)) {
+                return tPeak;
+            }
+        }
+
+        return tPeak;
+    }
+
+    float findRidgeContourStartA1(float apexX, float apexZ, float v1X, float v1Z, float v2X, float v2Z, float sBorder, float targetU, Cell scratch) {
+        float step = 0.003F;
+        float s = sBorder;
+        while (s - step >= 0.0F) {
+            float nextS = s - step;
+            float rx = (1.0F - nextS) * v1X + nextS * v2X;
+            float rz = (1.0F - nextS) * v1Z + nextS * v2Z;
+            float p = this.getRidgePeak(apexX, apexZ, rx, rz, scratch);
+            if (p < targetU) {
+                float low = nextS;
+                float high = s;
+                for (int iter = 0; iter < 10; iter++) {
+                    float mid = (low + high) * 0.5F;
+                    float mx = (1.0F - mid) * v1X + mid * v2X;
+                    float mz = (1.0F - mid) * v1Z + mid * v2Z;
+                    if (this.getRidgePeak(apexX, apexZ, mx, mz, scratch) < targetU) {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                return high;
+            }
+            s = nextS;
+        }
+        return 0.0F;
+    }
+
+    float findRidgeContourEndA2(float apexX, float apexZ, float v1X, float v1Z, float v2X, float v2Z, float sBorder, float targetU, Cell scratch) {
+        float step = 0.003F;
+        float s = sBorder;
+        while (s + step <= 1.0F) {
+            float nextS = s + step;
+            float rx = (1.0F - nextS) * v1X + nextS * v2X;
+            float rz = (1.0F - nextS) * v1Z + nextS * v2Z;
+            float p = this.getRidgePeak(apexX, apexZ, rx, rz, scratch);
+            if (p < targetU) {
+                float low = s;
+                float high = nextS;
+                for (int iter = 0; iter < 10; iter++) {
+                    float mid = (low + high) * 0.5F;
+                    float mx = (1.0F - mid) * v1X + mid * v2X;
+                    float mz = (1.0F - mid) * v1Z + mid * v2Z;
+                    if (this.getRidgePeak(apexX, apexZ, mx, mz, scratch) >= targetU) {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                return low;
+            }
+            s = nextS;
+        }
+        return 1.0F;
+    }
+
+    /**
+     * Finds the parameter s in [0.0, 1.0] along the border segment from v1 to v2
+     * where the border elevation equals targetU.
+     * If the border segment does not reach targetU, clamps to 0.0 or 1.0.
+     */
+    public float findBorderS(float v1X, float v1Z, float v2X, float v2Z, float targetU, Cell scratch) {
+        this.continent.apply(scratch.reset(), v1X, v1Z);
+        float u1 = scratch.waterTable;
+        this.continent.apply(scratch.reset(), v2X, v2Z);
+        float u2 = scratch.waterTable;
+
+        if (u1 <= u2) {
+            if (targetU <= u1) return 0.0F;
+            if (targetU >= u2) return 1.0F;
+            float low = 0.0F;
+            float high = 1.0F;
+            for (int iter = 0; iter < 14; iter++) {
+                float mid = (low + high) * 0.5F;
+                float bx = (1.0F - mid) * v1X + mid * v2X;
+                float bz = (1.0F - mid) * v1Z + mid * v2Z;
+                this.continent.apply(scratch.reset(), bx, bz);
+                if (scratch.waterTable < targetU) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            return (low + high) * 0.5F;
+        } else {
+            if (targetU >= u1) return 0.0F;
+            if (targetU <= u2) return 1.0F;
+            float low = 0.0F;
+            float high = 1.0F;
+            for (int iter = 0; iter < 14; iter++) {
+                float mid = (low + high) * 0.5F;
+                float bx = (1.0F - mid) * v1X + mid * v2X;
+                float bz = (1.0F - mid) * v1Z + mid * v2Z;
+                this.continent.apply(scratch.reset(), bx, bz);
+                if (scratch.waterTable > targetU) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            return (low + high) * 0.5F;
+        }
+    }
+
 
     /**
      * Subdivides a single face triangle into rows of plateau nodes and connects them into a non-crossing drainage tree.
@@ -1015,7 +1219,7 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
     private FaceDrainageGraph buildFaceGraph(
             int faceIndex, float apexX, float apexZ, float v1X, float v1Z, float v2X, float v2Z,
             float faceAltitude, float baseWidth, float[] allPlateaus, Random faceRandom, long faceSeed, int riverCount,
-            boolean isBridged
+            boolean isBridged, int startRow, int tectonicHalfType
     ) {
         FaceDrainageGraph graph = new FaceDrainageGraph(faceIndex, apexX, apexZ, v1X, v1Z, v2X, v2Z, isBridged);
 
@@ -1025,34 +1229,47 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
         Cell scratch = this.scratchCell.get();
 
         // Calculate lowland span outside the uplift to achieve uniform ~225m row spacing in lowlands
-        float midBaseX = (v1X + v2X) * 0.5F;
-        float midBaseZ = (v1Z + v2Z) * 0.5F;
-        float tCenterUplift = this.findPlateauT(apexX, apexZ, midBaseX, midBaseZ, allPlateaus[0], scratch);
-        float lowlandDist = Math.max(0.0F, faceAltitude * (1.0F - tCenterUplift));
-        int lowlandRowCount = (lowlandDist > targetSpacing * 0.5F) ? Math.round(lowlandDist / targetSpacing) : 0;
+        int lowlandRowCount = 0;
+        if (tectonicHalfType == 1) {
+            // A1: v1 is AG (low), v2 is midBase (high).
+            float sEnd14 = this.findBorderS(v1X, v1Z, v2X, v2Z, allPlateaus[0], scratch);
+            float sMid = sEnd14 * 0.5F;
+            float rMidX = (1.0F - sMid) * v1X + sMid * v2X;
+            float rMidZ = (1.0F - sMid) * v1Z + sMid * v2Z;
+            float dMid = NoiseUtil.sqrt((rMidX - apexX) * (rMidX - apexX) + (rMidZ - apexZ) * (rMidZ - apexZ));
+            float tLowlandStart = this.findMountainSlopeT(apexX, apexZ, rMidX, rMidZ, allPlateaus[0], scratch);
+            float lowlandDist = Math.max(0.0F, dMid * (1.0F - tLowlandStart));
+            lowlandRowCount = Math.max(1, Math.round(lowlandDist / targetSpacing));
+        } else if (tectonicHalfType == 2) {
+            // A2: v1 is midBase (high), v2 is AB (low).
+            float sStart14 = this.findBorderS(v1X, v1Z, v2X, v2Z, allPlateaus[0], scratch);
+            float sMid = (sStart14 + 1.0F) * 0.5F;
+            float rMidX = (1.0F - sMid) * v1X + sMid * v2X;
+            float rMidZ = (1.0F - sMid) * v1Z + sMid * v2Z;
+            float dMid = NoiseUtil.sqrt((rMidX - apexX) * (rMidX - apexX) + (rMidZ - apexZ) * (rMidZ - apexZ));
+            float tLowlandStart = this.findMountainSlopeT(apexX, apexZ, rMidX, rMidZ, allPlateaus[0], scratch);
+            float lowlandDist = Math.max(0.0F, dMid * (1.0F - tLowlandStart));
+            lowlandRowCount = Math.max(1, Math.round(lowlandDist / targetSpacing));
+        } else {
+            float midBaseX = (v1X + v2X) * 0.5F;
+            float midBaseZ = (v1Z + v2Z) * 0.5F;
+            float tCenterUplift = this.findPlateauT(apexX, apexZ, midBaseX, midBaseZ, allPlateaus[0], scratch);
+            float lowlandDist = Math.max(0.0F, faceAltitude * (1.0F - tCenterUplift));
+            lowlandRowCount = (lowlandDist > targetSpacing * 0.5F) ? Math.round(lowlandDist / targetSpacing) : 0;
+        }
         int totalRowCount = upliftRowCount + lowlandRowCount;
 
         // 1. Generate candidate rows and nodes for all 15 ContinentalHydrology terraces (rows 0 to 14)
         for (int r = 0; r < upliftRowCount; r++) {
+            if (r < startRow) {
+                // Ignore the first 5 rows (rows 0, 1, 2, 3, 4) in tectonic active sectors
+                graph.rows.add(new ArrayList<>(0));
+                continue;
+            }
+
             // Map row 0 to top plateau (index 14, ~0.942) down to row 14 at coastal base (index 0, ~0.030)
             int plateauIndex = (allPlateaus.length - 2) - r;
             float u = allPlateaus[plateauIndex];
-
-            // Determine physical row endpoints along sector boundaries at target elevation u
-            float tLeft = this.findPlateauT(apexX, apexZ, v1X, v1Z, u, scratch);
-            float leftX = (1.0F - tLeft) * apexX + tLeft * v1X;
-            float leftZ = (1.0F - tLeft) * apexZ + tLeft * v1Z;
-
-            float tRight = this.findPlateauT(apexX, apexZ, v2X, v2Z, u, scratch);
-            float rightX = (1.0F - tRight) * apexX + tRight * v2X;
-            float rightZ = (1.0F - tRight) * apexZ + tRight * v2Z;
-
-            float rowWidth = NoiseUtil.sqrt((rightX - leftX) * (rightX - leftX) + (rightZ - leftZ) * (rightZ - leftZ));
-            int nodeCount = Math.max(1, Math.round(rowWidth / targetSpacing));
-            if (r > 0) {
-                nodeCount = Math.max(graph.rows.get(r - 1).size(), nodeCount);
-            }
-            nodeCount = Math.min(128, nodeCount);
 
             // Determine plateau band boundaries for row r
             int stepId = plateauIndex - 1;
@@ -1064,6 +1281,82 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
             // Using 0.40 * radius gives linearDist >= 0.60, flatnessFactor >= 0.648 > 0.5
             float maxUOffset = (float) (0.40 * radius);
 
+            float sStart = 0.0F;
+            float sEnd = 1.0F;
+
+            if (tectonicHalfType == 1) {
+                float sBorder = this.findBorderS(v1X, v1Z, v2X, v2Z, u, scratch);
+                sStart = this.findRidgeContourStartA1(apexX, apexZ, v1X, v1Z, v2X, v2Z, sBorder, u, scratch);
+                sEnd = sBorder;
+            } else if (tectonicHalfType == 2) {
+                float sBorder = this.findBorderS(v1X, v1Z, v2X, v2Z, u, scratch);
+                sStart = sBorder;
+                sEnd = this.findRidgeContourEndA2(apexX, apexZ, v1X, v1Z, v2X, v2Z, sBorder, u, scratch);
+            }
+
+            float sSpan = Math.max(0.005F, sEnd - sStart);
+            if (sEnd <= sStart) {
+                sEnd = sStart + sSpan;
+            }
+
+            int nodeCount;
+            if (tectonicHalfType == 0) {
+                float rayLeftX = (1.0F - sStart) * v1X + sStart * v2X;
+                float rayLeftZ = (1.0F - sStart) * v1Z + sStart * v2Z;
+                float tLeft = this.findPlateauT(apexX, apexZ, rayLeftX, rayLeftZ, u, scratch);
+                float leftX = (1.0F - tLeft) * apexX + tLeft * rayLeftX;
+                float leftZ = (1.0F - tLeft) * apexZ + tLeft * rayLeftZ;
+
+                float rayRightX = (1.0F - sEnd) * v1X + sEnd * v2X;
+                float rayRightZ = (1.0F - sEnd) * v1Z + sEnd * v2Z;
+                float tRight = this.findPlateauT(apexX, apexZ, rayRightX, rayRightZ, u, scratch);
+                float rightX = (1.0F - tRight) * apexX + tRight * rayRightX;
+                float rightZ = (1.0F - tRight) * apexZ + tRight * rayRightZ;
+
+                float rowWidth = NoiseUtil.sqrt((rightX - leftX) * (rightX - leftX) + (rightZ - leftZ) * (rightZ - leftZ));
+                nodeCount = Math.max(1, Math.round(rowWidth / targetSpacing));
+                if (r > startRow && !graph.rows.get(r - 1).isEmpty()) {
+                    nodeCount = Math.max(graph.rows.get(r - 1).size(), nodeCount);
+                }
+                nodeCount = Math.min(128, nodeCount);
+            } else {
+                nodeCount = 1;
+            }
+
+            // In heavily warped tectonic sub-sectors, compute total arc length along the contour to guarantee uniform ~225m spacing
+            int M = 60;
+            float[] sampleX = null;
+            float[] sampleZ = null;
+            float[] sampleS = null;
+            float[] cumDist = null;
+            float totalArcLength = 0.0F;
+
+            if (tectonicHalfType != 0) {
+                sampleX = new float[M + 1];
+                sampleZ = new float[M + 1];
+                sampleS = new float[M + 1];
+                cumDist = new float[M + 1];
+                cumDist[0] = 0.0F;
+
+                for (int k = 0; k <= M; k++) {
+                    float sk = sStart + (float) k / (float) M * (sEnd - sStart);
+                    sampleS[k] = sk;
+                    float rx = (1.0F - sk) * v1X + sk * v2X;
+                    float rz = (1.0F - sk) * v1Z + sk * v2Z;
+                    float tk = this.findMountainSlopeT(apexX, apexZ, rx, rz, u, scratch);
+                    sampleX[k] = (1.0F - tk) * apexX + tk * rx;
+                    sampleZ[k] = (1.0F - tk) * apexZ + tk * rz;
+                    if (k > 0) {
+                        float d = NoiseUtil.sqrt((sampleX[k] - sampleX[k - 1]) * (sampleX[k] - sampleX[k - 1]) +
+                                                 (sampleZ[k] - sampleZ[k - 1]) * (sampleZ[k] - sampleZ[k - 1]));
+                        cumDist[k] = cumDist[k - 1] + d;
+                    }
+                }
+                totalArcLength = cumDist[M];
+                nodeCount = Math.max(1, Math.round(totalArcLength / targetSpacing));
+                nodeCount = Math.min(128, nodeCount);
+            }
+
             List<DrainageNode> rowNodes = new ArrayList<>(nodeCount);
             for (int col = 0; col < nodeCount; col++) {
                 // Independent deterministic seed per node
@@ -1074,54 +1367,113 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 Random nodeRand = new Random(nodeSeed);
 
                 // Non-overlapping lateral jitter within column slot [col / nodeCount, (col + 1) / nodeCount]
-                // Bounded with 0.12 padding so adjacent nodes col and col+1 have delta S >= 0.24 / nodeCount
-                float minS = Math.max(0.02F, (col + 0.12F) / (float) nodeCount);
-                float maxS = Math.min(0.98F, (col + 0.88F) / (float) nodeCount);
-                float sBase = (2.0F * col + 1.0F) / (2.0F * (float) nodeCount);
-                float sJitter = (nodeRand.nextFloat() - 0.5F) * (0.76F / (float) nodeCount);
-                float clampedS = NoiseUtil.clamp(sBase + sJitter, minS, maxS);
+                // In tectonic active sectors, interpolate directly along the warped contour polyline to guarantee consistent ~225m spacing
+                float nodeX;
+                float nodeZ;
+                if (tectonicHalfType != 0) {
+                    float distBase = (2.0F * col + 1.0F) / (2.0F * (float) nodeCount) * totalArcLength;
+                    float minDist = (col + 0.20F) / (float) nodeCount * totalArcLength;
+                    float maxDist = (col + 0.80F) / (float) nodeCount * totalArcLength;
+                    float distJitter = (nodeRand.nextFloat() - 0.5F) * (0.60F / (float) nodeCount) * totalArcLength;
+                    float targetDist = NoiseUtil.clamp(distBase + distJitter, minDist, maxDist);
 
-                float rayBaseX = (1.0F - clampedS) * v1X + clampedS * v2X;
-                float rayBaseZ = (1.0F - clampedS) * v1Z + clampedS * v2Z;
+                    int seg = 0;
+                    while (seg < M - 1 && cumDist[seg + 1] < targetDist) {
+                        seg++;
+                    }
+                    float segLen = Math.max(1.0e-3F, cumDist[seg + 1] - cumDist[seg]);
+                    float frac = (targetDist - cumDist[seg]) / segLen;
+                    nodeX = (1.0F - frac) * sampleX[seg] + frac * sampleX[seg + 1];
+                    nodeZ = (1.0F - frac) * sampleZ[seg] + frac * sampleZ[seg + 1];
 
-                // Independent elevation jitter strictly inside the plateau flatness band (flatness > 0.5)
-                float uJitter = (nodeRand.nextFloat() - 0.5F) * (2.0F * maxUOffset);
-                float targetU = (float) (mid + uJitter);
+                    // Verify and guarantee flatness > 0.5 in non-lowlands
+                    this.continent.apply(scratch.reset(), nodeX, nodeZ);
+                    float flatness = ContinentalHydrology.getFlatnessFactor(scratch.waterTable);
+                    if (flatness <= 0.505F) {
+                        float rdx = nodeX - apexX;
+                        float rdz = nodeZ - apexZ;
+                        float rlen = (float) Math.sqrt(rdx * rdx + rdz * rdz);
+                        if (rlen > 1.0F) {
+                            float urx = rdx / rlen;
+                            float urz = rdz / rlen;
+                            float bestDist = 0.0F;
+                            float bestDiff = Math.abs(scratch.waterTable - (float) mid);
+                            for (float stepOffset = -40.0F; stepOffset <= 40.0F; stepOffset += 4.0F) {
+                                float tx = nodeX + urx * stepOffset;
+                                float tz = nodeZ + urz * stepOffset;
+                                this.continent.apply(scratch.reset(), tx, tz);
+                                float diff = Math.abs(scratch.waterTable - (float) mid);
+                                if (diff < bestDiff) {
+                                    bestDiff = diff;
+                                    bestDist = stepOffset;
+                                    if (diff < 0.005F) break;
+                                }
+                            }
+                            nodeX += urx * bestDist;
+                            nodeZ += urz * bestDist;
+                        }
+                    }
 
-                float tNode = this.findPlateauT(apexX, apexZ, rayBaseX, rayBaseZ, targetU, scratch);
-                float nodeX = (1.0F - tNode) * apexX + tNode * rayBaseX;
-                float nodeZ = (1.0F - tNode) * apexZ + tNode * rayBaseZ;
+                    if (col > 0) {
+                        DrainageNode prevNode = rowNodes.get(col - 1);
+                        float pdx = nodeX - prevNode.x;
+                        float pdz = nodeZ - prevNode.z;
+                        float pDist = NoiseUtil.sqrt(pdx * pdx + pdz * pdz);
+                        if (pDist < 25.0F && pDist > 1.0e-3F) {
+                            float push = 25.0F - pDist;
+                            nodeX += (pdx / pDist) * push;
+                            nodeZ += (pdz / pDist) * push;
+                        }
+                    }
+                } else {
+                    float minS = sStart + Math.max(0.01F * sSpan, (col + 0.12F) / (float) nodeCount * sSpan);
+                    float maxS = sStart + Math.min(0.99F * sSpan, (col + 0.88F) / (float) nodeCount * sSpan);
+                    float sBase = sStart + ((2.0F * col + 1.0F) / (2.0F * (float) nodeCount)) * sSpan;
+                    float sJitter = (nodeRand.nextFloat() - 0.5F) * (0.76F / (float) nodeCount) * sSpan;
+                    float clampedS = NoiseUtil.clamp(sBase + sJitter, minS, maxS);
 
-                // Verify and guarantee flatness > 0.5 in non-lowlands
-                this.continent.apply(scratch.reset(), nodeX, nodeZ);
-                float flatness = ContinentalHydrology.getFlatnessFactor(scratch.waterTable);
-                if (flatness <= 0.505F) {
-                    // Fall back toward plateau center mid
-                    tNode = this.findPlateauT(apexX, apexZ, rayBaseX, rayBaseZ, (float) mid, scratch);
+                    float rayBaseX = (1.0F - clampedS) * v1X + clampedS * v2X;
+                    float rayBaseZ = (1.0F - clampedS) * v1Z + clampedS * v2Z;
+
+                    // Independent elevation jitter strictly inside the plateau flatness band (flatness > 0.5)
+                    float uJitter = (nodeRand.nextFloat() - 0.5F) * (2.0F * maxUOffset);
+                    float targetU = (float) (mid + uJitter);
+
+                    float tNode = this.findPlateauT(apexX, apexZ, rayBaseX, rayBaseZ, targetU, scratch);
                     nodeX = (1.0F - tNode) * apexX + tNode * rayBaseX;
                     nodeZ = (1.0F - tNode) * apexZ + tNode * rayBaseZ;
+
+                    // Verify and guarantee flatness > 0.5 in non-lowlands
                     this.continent.apply(scratch.reset(), nodeX, nodeZ);
-                    flatness = ContinentalHydrology.getFlatnessFactor(scratch.waterTable);
+                    float flatness = ContinentalHydrology.getFlatnessFactor(scratch.waterTable);
                     if (flatness <= 0.505F) {
-                        // Fine-tune search along ray for peak flatness
-                        float bestT = tNode;
-                        float bestF = flatness;
-                        for (int step = -10; step <= 10; step++) {
-                            float testT = NoiseUtil.clamp(tNode + step * 0.005F, 0.0F, 1.0F);
-                            float tx = (1.0F - testT) * apexX + testT * rayBaseX;
-                            float tz = (1.0F - testT) * apexZ + testT * rayBaseZ;
-                            this.continent.apply(scratch.reset(), tx, tz);
-                            float f = ContinentalHydrology.getFlatnessFactor(scratch.waterTable);
-                            if (f > bestF) {
-                                bestF = f;
-                                bestT = testT;
-                                if (f > 0.505F) break;
+                        // Fall back toward plateau center mid
+                        tNode = this.findPlateauT(apexX, apexZ, rayBaseX, rayBaseZ, (float) mid, scratch);
+                        nodeX = (1.0F - tNode) * apexX + tNode * rayBaseX;
+                        nodeZ = (1.0F - tNode) * apexZ + tNode * rayBaseZ;
+                        this.continent.apply(scratch.reset(), nodeX, nodeZ);
+                        flatness = ContinentalHydrology.getFlatnessFactor(scratch.waterTable);
+                        if (flatness <= 0.505F) {
+                            // Fine-tune search along ray for peak flatness
+                            float bestT = tNode;
+                            float bestF = flatness;
+                            for (int step = -10; step <= 10; step++) {
+                                float testT = NoiseUtil.clamp(tNode + step * 0.005F, 0.0F, 1.0F);
+                                float tx = (1.0F - testT) * apexX + testT * rayBaseX;
+                                float tz = (1.0F - testT) * apexZ + testT * rayBaseZ;
+                                this.continent.apply(scratch.reset(), tx, tz);
+                                float f = ContinentalHydrology.getFlatnessFactor(scratch.waterTable);
+                                if (f > bestF) {
+                                    bestF = f;
+                                    bestT = testT;
+                                    if (f > 0.505F) break;
+                                }
                             }
-                        }
-                        if (bestF > flatness) {
-                            tNode = bestT;
-                            nodeX = (1.0F - tNode) * apexX + tNode * rayBaseX;
-                            nodeZ = (1.0F - tNode) * apexZ + tNode * rayBaseZ;
+                            if (bestF > flatness) {
+                                tNode = bestT;
+                                nodeX = (1.0F - tNode) * apexX + tNode * rayBaseX;
+                                nodeZ = (1.0F - tNode) * apexZ + tNode * rayBaseZ;
+                            }
                         }
                     }
                 }
@@ -1135,59 +1487,139 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
 
         // 1b. Generate lowland candidate rows and nodes outside the uplift bands (uniform ~225m spacing)
         if (lowlandRowCount > 0) {
-            float tLeft14 = this.findPlateauT(apexX, apexZ, v1X, v1Z, allPlateaus[0], scratch);
-            float tRight14 = this.findPlateauT(apexX, apexZ, v2X, v2Z, allPlateaus[0], scratch);
-
-            for (int r = upliftRowCount; r < totalRowCount; r++) {
-                int stepIndex = (r - upliftRowCount) + 1;
-                float fracLowland = (float) stepIndex / (float) (lowlandRowCount + 1);
-
-                float tLeft = (1.0F - fracLowland) * tLeft14 + fracLowland * 1.0F;
-                float leftX = (1.0F - tLeft) * apexX + tLeft * v1X;
-                float leftZ = (1.0F - tLeft) * apexZ + tLeft * v1Z;
-
-                float tRight = (1.0F - fracLowland) * tRight14 + fracLowland * 1.0F;
-                float rightX = (1.0F - tRight) * apexX + tRight * v2X;
-                float rightZ = (1.0F - tRight) * apexZ + tRight * v2Z;
-
-                float rowWidth = NoiseUtil.sqrt((rightX - leftX) * (rightX - leftX) + (rightZ - leftZ) * (rightZ - leftZ));
-                int nodeCount = Math.max(1, Math.round(rowWidth / targetSpacing));
-                nodeCount = Math.max(graph.rows.get(r - 1).size(), nodeCount);
-                nodeCount = Math.min(128, nodeCount);
-
-                List<DrainageNode> rowNodes = new ArrayList<>(nodeCount);
-                for (int col = 0; col < nodeCount; col++) {
-                    // Independent deterministic seed per node
-                    long nodeSeed = ((long) Float.floatToIntBits(apexX) * 7192831L)
-                                  ^ ((long) Float.floatToIntBits(v1X) * 4827103L)
-                                  ^ ((long) Float.floatToIntBits(v2X) * 2938471L)
-                                  ^ (faceSeed + (long) r * 3737L + (long) col * 101L);
-                    Random nodeRand = new Random(nodeSeed);
-
-                    // Non-overlapping lateral jitter within column slot [col / nodeCount, (col + 1) / nodeCount]
-                    float minS = Math.max(0.02F, (col + 0.12F) / (float) nodeCount);
-                    float maxS = Math.min(0.98F, (col + 0.88F) / (float) nodeCount);
-                    float sBase = (2.0F * col + 1.0F) / (2.0F * (float) nodeCount);
-                    float sJitter = (nodeRand.nextFloat() - 0.5F) * (0.76F / (float) nodeCount);
-                    float clampedS = NoiseUtil.clamp(sBase + sJitter, minS, maxS);
-
-                    float rayBaseX = (1.0F - clampedS) * v1X + clampedS * v2X;
-                    float rayBaseZ = (1.0F - clampedS) * v1Z + clampedS * v2Z;
-
-                    // Independent radial along-ray jitter across lowlands
-                    float fracJitter = (nodeRand.nextFloat() - 0.5F) * (0.60F / (float) (lowlandRowCount + 1));
-                    float nodeFrac = NoiseUtil.clamp(fracLowland + fracJitter, 0.02F, 0.98F);
-
-                    float tRay14 = this.findPlateauT(apexX, apexZ, rayBaseX, rayBaseZ, allPlateaus[0], scratch);
-                    float nodeT = (1.0F - nodeFrac) * tRay14 + nodeFrac * 1.0F;
-                    float nodeX = (1.0F - nodeT) * apexX + nodeT * rayBaseX;
-                    float nodeZ = (1.0F - nodeT) * apexZ + nodeT * rayBaseZ;
-
-                    DrainageNode node = new DrainageNode(nodeX, nodeZ, 0.0F, r, col);
-                    node.isMountain = this.isMountainTerrain(nodeX, nodeZ);
-                    rowNodes.add(node);
+            if (tectonicHalfType != 0) {
+                // Lowland candidate generation for A1 and A2 with arc-length parameterization
+                float sStartLow = 0.0F;
+                float sEndLow = 1.0F;
+                if (tectonicHalfType == 1) {
+                    sStartLow = 0.0F;
+                    sEndLow = this.findBorderS(v1X, v1Z, v2X, v2Z, allPlateaus[0], scratch);
+                } else if (tectonicHalfType == 2) {
+                    sStartLow = this.findBorderS(v1X, v1Z, v2X, v2Z, allPlateaus[0], scratch);
+                    sEndLow = 1.0F;
                 }
-                graph.rows.add(rowNodes);
+
+                for (int r = upliftRowCount; r < totalRowCount; r++) {
+                    int stepIndex = (r - upliftRowCount) + 1;
+                    float fracLowland = (float) stepIndex / (float) (lowlandRowCount + 1);
+
+                    int M = 40;
+                    float[] sampleX = new float[M + 1];
+                    float[] sampleZ = new float[M + 1];
+                    float[] cumDist = new float[M + 1];
+                    cumDist[0] = 0.0F;
+
+                    for (int k = 0; k <= M; k++) {
+                        float sk = sStartLow + (float) k / (float) M * (sEndLow - sStartLow);
+                        float rx = (1.0F - sk) * v1X + sk * v2X;
+                        float rz = (1.0F - sk) * v1Z + sk * v2Z;
+                        float tRay14 = this.findMountainSlopeT(apexX, apexZ, rx, rz, allPlateaus[0], scratch);
+                        float tk = (1.0F - fracLowland) * tRay14 + fracLowland * 1.0F;
+                        sampleX[k] = (1.0F - tk) * apexX + tk * rx;
+                        sampleZ[k] = (1.0F - tk) * apexZ + tk * rz;
+                        if (k > 0) {
+                            float d = NoiseUtil.sqrt((sampleX[k] - sampleX[k - 1]) * (sampleX[k] - sampleX[k - 1]) +
+                                                     (sampleZ[k] - sampleZ[k - 1]) * (sampleZ[k] - sampleZ[k - 1]));
+                            cumDist[k] = cumDist[k - 1] + d;
+                        }
+                    }
+
+                    float totalArcLength = cumDist[M];
+                    int nodeCount = Math.max(1, Math.round(totalArcLength / targetSpacing));
+                    nodeCount = Math.min(128, nodeCount);
+
+                    List<DrainageNode> rowNodes = new ArrayList<>(nodeCount);
+                    for (int col = 0; col < nodeCount; col++) {
+                        long nodeSeed = ((long) Float.floatToIntBits(apexX) * 7192831L)
+                                      ^ ((long) Float.floatToIntBits(v1X) * 4827103L)
+                                      ^ ((long) Float.floatToIntBits(v2X) * 2938471L)
+                                      ^ (faceSeed + (long) r * 3737L + (long) col * 101L);
+                        Random nodeRand = new Random(nodeSeed);
+
+                        float distBase = (2.0F * col + 1.0F) / (2.0F * (float) nodeCount) * totalArcLength;
+                        float minDist = (col + 0.20F) / (float) nodeCount * totalArcLength;
+                        float maxDist = (col + 0.80F) / (float) nodeCount * totalArcLength;
+                        float distJitter = (nodeRand.nextFloat() - 0.5F) * (0.60F / (float) nodeCount) * totalArcLength;
+                        float targetDist = NoiseUtil.clamp(distBase + distJitter, minDist, maxDist);
+
+                        int seg = 0;
+                        while (seg < M - 1 && cumDist[seg + 1] < targetDist) {
+                            seg++;
+                        }
+                        float segLen = Math.max(1.0e-3F, cumDist[seg + 1] - cumDist[seg]);
+                        float frac = (targetDist - cumDist[seg]) / segLen;
+                        float nodeX = (1.0F - frac) * sampleX[seg] + frac * sampleX[seg + 1];
+                        float nodeZ = (1.0F - frac) * sampleZ[seg] + frac * sampleZ[seg + 1];
+
+                        // Radial along-ray jitter across lowlands
+                        float fracJitter = (nodeRand.nextFloat() - 0.5F) * (0.50F * targetSpacing);
+                        float rayDx = nodeX - apexX;
+                        float rayDz = nodeZ - apexZ;
+                        float rayLen = Math.max(1.0F, NoiseUtil.sqrt(rayDx * rayDx + rayDz * rayDz));
+                        nodeX += (rayDx / rayLen) * fracJitter;
+                        nodeZ += (rayDz / rayLen) * fracJitter;
+
+                        DrainageNode node = new DrainageNode(nodeX, nodeZ, 0.0F, r, col);
+                        node.isMountain = this.isMountainTerrain(nodeX, nodeZ);
+                        rowNodes.add(node);
+                    }
+                    graph.rows.add(rowNodes);
+                }
+            } else {
+                float tLeft14 = this.findPlateauT(apexX, apexZ, v1X, v1Z, allPlateaus[0], scratch);
+                float tRight14 = this.findPlateauT(apexX, apexZ, v2X, v2Z, allPlateaus[0], scratch);
+
+                for (int r = upliftRowCount; r < totalRowCount; r++) {
+                    int stepIndex = (r - upliftRowCount) + 1;
+                    float fracLowland = (float) stepIndex / (float) (lowlandRowCount + 1);
+
+                    float tLeft = (1.0F - fracLowland) * tLeft14 + fracLowland * 1.0F;
+                    float leftX = (1.0F - tLeft) * apexX + tLeft * v1X;
+                    float leftZ = (1.0F - tLeft) * apexZ + tLeft * v1Z;
+
+                    float tRight = (1.0F - fracLowland) * tRight14 + fracLowland * 1.0F;
+                    float rightX = (1.0F - tRight) * apexX + tRight * v2X;
+                    float rightZ = (1.0F - tRight) * apexZ + tRight * v2Z;
+
+                    float rowWidth = NoiseUtil.sqrt((rightX - leftX) * (rightX - leftX) + (rightZ - leftZ) * (rightZ - leftZ));
+                    int nodeCount = Math.max(1, Math.round(rowWidth / targetSpacing));
+                    nodeCount = Math.max(graph.rows.get(r - 1).size(), nodeCount);
+                    nodeCount = Math.min(128, nodeCount);
+
+                    List<DrainageNode> rowNodes = new ArrayList<>(nodeCount);
+                    for (int col = 0; col < nodeCount; col++) {
+                        // Independent deterministic seed per node
+                        long nodeSeed = ((long) Float.floatToIntBits(apexX) * 7192831L)
+                                      ^ ((long) Float.floatToIntBits(v1X) * 4827103L)
+                                      ^ ((long) Float.floatToIntBits(v2X) * 2938471L)
+                                      ^ (faceSeed + (long) r * 3737L + (long) col * 101L);
+                        Random nodeRand = new Random(nodeSeed);
+
+                        // Non-overlapping lateral jitter within column slot [col / nodeCount, (col + 1) / nodeCount]
+                        float minS = Math.max(0.02F, (col + 0.12F) / (float) nodeCount);
+                        float maxS = Math.min(0.98F, (col + 0.88F) / (float) nodeCount);
+                        float sBase = (2.0F * col + 1.0F) / (2.0F * (float) nodeCount);
+                        float sJitter = (nodeRand.nextFloat() - 0.5F) * (0.76F / (float) nodeCount);
+                        float clampedS = NoiseUtil.clamp(sBase + sJitter, minS, maxS);
+
+                        float rayBaseX = (1.0F - clampedS) * v1X + clampedS * v2X;
+                        float rayBaseZ = (1.0F - clampedS) * v1Z + clampedS * v2Z;
+
+                        // Independent radial along-ray jitter across lowlands
+                        float fracJitter = (nodeRand.nextFloat() - 0.5F) * (0.60F / (float) (lowlandRowCount + 1));
+                        float nodeFrac = NoiseUtil.clamp(fracLowland + fracJitter, 0.02F, 0.98F);
+
+                        float tRay14 = this.findPlateauT(apexX, apexZ, rayBaseX, rayBaseZ, allPlateaus[0], scratch);
+                        float nodeT = (1.0F - nodeFrac) * tRay14 + nodeFrac * 1.0F;
+                        float nodeX = (1.0F - nodeT) * apexX + nodeT * rayBaseX;
+                        float nodeZ = (1.0F - nodeT) * apexZ + nodeT * rayBaseZ;
+
+                        DrainageNode node = new DrainageNode(nodeX, nodeZ, 0.0F, r, col);
+                        node.isMountain = this.isMountainTerrain(nodeX, nodeZ);
+                        rowNodes.add(node);
+                    }
+                    graph.rows.add(rowNodes);
+                }
             }
         }
 
@@ -1234,6 +1666,15 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 float positionBasedRoll = posRandom.nextFloat();
 
                 if (node.feederCount == 0) {
+                    if (isBridged && r >= rowCount - 2) {
+                        // On bridged faces, never spawn new headwaters at the terminal border rows
+                        if (riverCount >= 30) {
+                            node.isPopulated = true;
+                            node.isLake = true;
+                        }
+                        continue;
+                    }
+
                     if (r == 0 && riverCount < 30 && !activeNodes.isEmpty()) {
                         // Don't place headwaters at every position in topmost row
                         continue;
@@ -1288,19 +1729,31 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 continue;
             }
 
+            // On bridged faces, rivers terminate before reaching the border row (rowCount - 1)
+            if (isBridged && r >= rowCount - 2) {
+                for (DrainageNode edgeNode : activeNodes) {
+                    edgeNode.isLake = true;
+                }
+                continue;
+            }
+
             // If at the bottom terrace (ocean baseline) OR nextRow is null:
             if (r == rowCount - 1 || nextRow == null || nextRow.isEmpty()) {
                 for (DrainageNode edgeNode : activeNodes) {
                     if (isBridged) {
-                        DrainageNode waterMouth = findWaterMouthNode(edgeNode, apexX, apexZ, v1X, v1Z, v2X, v2Z, isBridged, rowCount);
-                        if (waterMouth != null) {
-                            // Encountered water (ocean/bay) before border buffer: connect cleanly to coastline mouth
-                            boolean isHeadwater = (edgeNode.feederCount == 0);
-                            boolean isMain = (edgeNode.feederCount >= 2);
-                            graph.addConnection(new RiverConnection(edgeNode, waterMouth, isHeadwater, isMain));
-                        } else {
-                            // Bridged border segment: always ends in a lake if it doesn't encounter water; never reaches actual border
+                        if (tectonicHalfType != 0) {
                             edgeNode.isLake = true;
+                        } else {
+                            DrainageNode waterMouth = findWaterMouthNode(edgeNode, apexX, apexZ, v1X, v1Z, v2X, v2Z, isBridged, rowCount);
+                            if (waterMouth != null) {
+                                // Encountered water (ocean/bay) before border buffer: connect cleanly to coastline mouth
+                                boolean isHeadwater = (edgeNode.feederCount == 0);
+                                boolean isMain = (edgeNode.feederCount >= 2);
+                                graph.addConnection(new RiverConnection(edgeNode, waterMouth, isHeadwater, isMain));
+                            } else {
+                                // Bridged border segment: always ends in a lake if it doesn't encounter water; never reaches actual border
+                                edgeNode.isLake = true;
+                            }
                         }
                     } else {
                         // Open ocean face: trace continuous meandering path across lowlands to the ocean
@@ -1359,12 +1812,16 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 // Both candidates culled (in ocean)
                 if (cand1.isCulled && cand2.isCulled) {
                     if (isBridged) {
-                        DrainageNode waterMouth = findWaterMouthNode(node, apexX, apexZ, v1X, v1Z, v2X, v2Z, isBridged, rowCount);
-                        if (waterMouth != null) {
-                            boolean isMain = (node.feederCount >= 2);
-                            graph.addConnection(new RiverConnection(node, waterMouth, isHeadwater, isMain));
-                        } else {
+                        if (tectonicHalfType != 0) {
                             node.isLake = true;
+                        } else {
+                            DrainageNode waterMouth = findWaterMouthNode(node, apexX, apexZ, v1X, v1Z, v2X, v2Z, isBridged, rowCount);
+                            if (waterMouth != null) {
+                                boolean isMain = (node.feederCount >= 2);
+                                graph.addConnection(new RiverConnection(node, waterMouth, isHeadwater, isMain));
+                            } else {
+                                node.isLake = true;
+                            }
                         }
                     } else {
                         connectToOcean(graph, node, apexX, apexZ, faceSeed, rowCount);

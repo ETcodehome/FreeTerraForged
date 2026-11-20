@@ -91,8 +91,8 @@ tasks.register("archiveUnitTestReport") {
     doLast {
         def reportDir = file("build/reports/preset-test-heightmaps")
         reportDir.mkdirs()
-        def testResultsDir = file("common/build/test-results/test")
-        if (testResultsDir.exists() && testResultsDir.isDirectory()) {
+        def testResultsBase = file("common/build/test-results")
+        if (testResultsBase.exists() && testResultsBase.isDirectory()) {
             def unitTestReportFile = new File(reportDir, "unit_tests_report.txt")
             def sb = new StringBuilder()
             sb.append("FreeTerraForged Automated Unit Test Suite Results\n")
@@ -101,29 +101,33 @@ tasks.register("archiveUnitTestReport") {
             int totalFailures = 0
             int totalErrors = 0
             int totalSkipped = 0
-            testResultsDir.eachFileMatch(~/TEST-.*\.xml/) { xmlFile ->
+            def processedSuites = new HashSet<String>()
+            fileTree(dir: testResultsBase, include: "**/TEST-*.xml").each { xmlFile ->
                 String content = xmlFile.text
                 def suiteMatcher = (content =~ /<testsuite[^>]*name="([^"]+)"[^>]*tests="(\d+)"[^>]*skipped="(\d+)"[^>]*failures="(\d+)"[^>]*errors="(\d+)"/)
                 if (suiteMatcher.find()) {
                     String sName = suiteMatcher.group(1)
-                    int sTests = suiteMatcher.group(2) as int
-                    int sSkipped = suiteMatcher.group(3) as int
-                    int sFailures = suiteMatcher.group(4) as int
-                    int sErrors = suiteMatcher.group(5) as int
-                    totalTests += sTests
-                    totalSkipped += sSkipped
-                    totalFailures += sFailures
-                    totalErrors += sErrors
-                    sb.append(String.format("Suite: %s | Tests: %d, Failures: %d, Errors: %d, Skipped: %d\n",
-                        sName, sTests, sFailures, sErrors, sSkipped))
-                }
-                def caseMatcher = (content =~ /<testcase[^>]*name="([^"]+)"[^>]*classname="([^"]+)"(?:(?!\/>|>).)*?(?:\/>|>([\s\S]*?)<\/testcase>)/)
-                caseMatcher.each { match ->
-                    String cName = match[1]
-                    String cClass = match[2]
-                    String body = match.size() > 3 ? (match[3] ?: "") : ""
-                    String status = (body.contains("<failure") || body.contains("<error")) ? "FAILED" : "PASSED"
-                    sb.append(String.format("  - [%s] %s (%s)\n", status, cName, cClass))
+                    if (processedSuites.add(sName)) {
+                        int sTests = suiteMatcher.group(2) as int
+                        int sSkipped = suiteMatcher.group(3) as int
+                        int sFailures = suiteMatcher.group(4) as int
+                        int sErrors = suiteMatcher.group(5) as int
+                        totalTests += sTests
+                        totalSkipped += sSkipped
+                        totalFailures += sFailures
+                        totalErrors += sErrors
+                        sb.append(String.format("Suite: %s | Tests: %d, Failures: %d, Errors: %d, Skipped: %d\n",
+                            sName, sTests, sFailures, sErrors, sSkipped))
+
+                        def caseMatcher = (content =~ /<testcase[^>]*name="([^"]+)"[^>]*classname="([^"]+)"(?:(?!\/>|>).)*?(?:\/>|>([\s\S]*?)<\/testcase>)/)
+                        caseMatcher.each { match ->
+                            String cName = match[1]
+                            String cClass = match[2]
+                            String body = match.size() > 3 ? (match[3] ?: "") : ""
+                            String status = (body.contains("<failure") || body.contains("<error")) ? "FAILED" : "PASSED"
+                            sb.append(String.format("  - [%s] %s (%s)\n", status, cName, cClass))
+                        }
+                    }
                 }
             }
             sb.append("================================================\n")
@@ -152,6 +156,26 @@ evaluationDependsOn(":common")
 project(":common").tasks.named("test").configure {
     dependsOn(rootProject.tasks.named("checkPathPurity"))
     finalizedBy(rootProject.tasks.named("archiveUnitTestReport"))
+}
+project(":common").tasks.named("testExtended").configure {
+    dependsOn(rootProject.tasks.named("checkPathPurity"))
+    finalizedBy(rootProject.tasks.named("archiveUnitTestReport"))
+}
+project(":common").tasks.named("testAll").configure {
+    dependsOn(rootProject.tasks.named("checkPathPurity"))
+    finalizedBy(rootProject.tasks.named("archiveUnitTestReport"))
+}
+
+tasks.register("testExtended") {
+    group = "verification"
+    description = "Runs extended, benchmark, and long-running integration tests"
+    dependsOn(":common:testExtended")
+}
+
+tasks.register("testAll") {
+    group = "verification"
+    description = "Runs all unit and extended tests across the project"
+    dependsOn(":common:testAll")
 }
 
 tasks.register("generatePresetTestReport") {

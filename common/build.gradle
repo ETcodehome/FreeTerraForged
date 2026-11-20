@@ -49,6 +49,52 @@ processResources {
     }
 }
 
+def extendedTestPatterns = [
+    "**/RiverPerformanceBenchmarkTest.*",
+    "**/TriSubdivisionTest.*",
+    "**/LakeElevationTest.*"
+]
+
 test {
+    useJUnitPlatform()
+    doFirst {
+        if (filter.commandLineIncludePatterns.isEmpty()) {
+            logger.lifecycle("[FTF-Test] Running standard unit tests (extended/benchmark tests shifted to :common:testExtended)")
+        } else {
+            logger.lifecycle("[FTF-Test] Running explicit tests: ${filter.commandLineIncludePatterns}")
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def commonTestTask = tasks.findByName("test")
+    if (commonTestTask != null && graph.hasTask(commonTestTask)) {
+        if (commonTestTask.filter.commandLineIncludePatterns.isEmpty()) {
+            extendedTestPatterns.each { pattern ->
+                commonTestTask.exclude pattern
+            }
+            commonTestTask.useJUnitPlatform {
+                excludeTags "extended", "benchmark"
+            }
+        }
+    }
+}
+
+tasks.register("testExtended", Test) {
+    group = "verification"
+    description = "Runs extended, benchmark, and long-running integration tests"
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    extendedTestPatterns.each { pattern ->
+        include pattern
+    }
+}
+
+tasks.register("testAll", Test) {
+    group = "verification"
+    description = "Runs all unit and extended tests in common"
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
 }
