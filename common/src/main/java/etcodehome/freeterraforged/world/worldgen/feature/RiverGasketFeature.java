@@ -144,7 +144,9 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
             // Reuse any already evaluated cell directly from the cache
             Cell cell = chunkCells[index];
 
-            float targetWaterLevel = (ContinentalHydrology.getComplexWaterHeight(
+            float targetWaterLevel = cell.riverWaterLevel > 0.0F
+                    ? cell.riverWaterLevel
+                    : (ContinentalHydrology.getComplexWaterHeight(
                     cell.waterTable,
                     cell.globalContinentScale,
                     cell.continentSizeModifier)

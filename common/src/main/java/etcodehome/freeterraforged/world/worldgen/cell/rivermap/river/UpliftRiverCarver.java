@@ -121,8 +121,9 @@ public class UpliftRiverCarver implements FTFRiverCarver {
         }
 
         float currentLinearDist = (float) Math.sqrt(distSqToCurr);
-        float flatnessInput = NoiseUtil.clamp(effectiveT, 0.0F, 1.0F);
-        float flatnessFactor = NoiseUtil.clamp(ContinentalHydrology.getFlatnessFactor(flatnessInput), 0.0F, 1.0F);
+        float flatnessFactor = this.isUpliftContinent
+                ? (cell.flatnessFactor > 0.0F ? cell.flatnessFactor : NoiseUtil.clamp(ContinentalHydrology.getFlatnessFactor(cell.waterTable), 0.0F, 1.0F))
+                : 1.0F;
         float scaleFactor = 1.0F;
 
         // Step 1: Sample ONLY layout-critical noise arrays to determine structural boundaries
@@ -212,10 +213,11 @@ public class UpliftRiverCarver implements FTFRiverCarver {
         // Small detail streams (< 3 blocks wide) feeding into the main river channel
         // Never travel uphill (hydrologically monotonic descent into main riverbed)
         // Incidence rate linked to climate moisture
+        float preFeederHeight = finalHeight;
         boolean isFeederCell = false;
         if (currentLinearDist >= (zone1Radius - 3.0F) && currentLinearDist < fadeRadius) {
             float feederHeight = carveFeederStream(cell, currX, currZ, effectiveT, currentLinearDist, zone1Radius, fadeRadius, targetWaterLevel, actualValleyFloorHeight, finalHeight);
-            if (feederHeight < finalHeight) {
+            if (feederHeight < finalHeight - 0.0001F) {
                 finalHeight = feederHeight;
                 isFeederCell = true;
             }
@@ -227,13 +229,13 @@ public class UpliftRiverCarver implements FTFRiverCarver {
             if (isFeederCell) {
                 cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
                 cell.moisture = 1.0F;
-                if (finalHeight < targetWaterLevel) {
-                    if (!cell.terrain.isLake()) {
-                        cell.terrain = TerrainType.RIVER;
-                    }
-                    cell.riverWaterLevel = Math.max(cell.riverWaterLevel, targetWaterLevel);
-                    cell.erosionMask = true;
+                if (!cell.terrain.isLake()) {
+                    cell.terrain = TerrainType.RIVER;
                 }
+                float streamWaterLevel = Math.min(preFeederHeight, finalHeight + 1.0F * this.levels.unit);
+                float feederWaterLevel = Math.max(targetWaterLevel, streamWaterLevel);
+                cell.riverWaterLevel = Math.max(cell.riverWaterLevel, feederWaterLevel);
+                cell.erosionMask = true;
             } else {
                 cell.riverZone = getRiverZoneTag(cell, currentLinearDist, zone1Radius, zone2Radius, leadoutRadius, fadeRadius, finalHeight, targetWaterLevel);
             }
@@ -468,6 +470,16 @@ public class UpliftRiverCarver implements FTFRiverCarver {
             float currentLinearDist, float zone1Radius, float fadeRadius,
             float targetWaterLevel, float actualValleyFloorHeight, float baseHeight
     ) {
+        if (this.isUpliftContinent) {
+            if (cell.flatnessFactor <= 0.05F) {
+                return baseHeight;
+            }
+            int cellStepId = ContinentalHydrology.getStepId(cell.waterTable);
+            if (cellStepId == -2) {
+                return baseHeight;
+            }
+        }
+
         float dx = this.river.dx;
         float dz = this.river.dz;
         float segLen = this.river.length;
@@ -542,20 +554,24 @@ public class UpliftRiverCarver implements FTFRiverCarver {
                 continue;
             }
 
-            // Stream trajectory s_stream(deltaDist):
-            // 1. Acute downstream entrance angle (~63°): drift upstream as distance increases
-            float angleDrift = -effectiveDist * 0.50F;
+            // Stream trajectory s_stream(effectiveDist):
+            // 1. Acute downstream entrance angle: near river mouth (< 16m), tributary curves downstream
+            float mouthTurn = 1.0F - NoiseUtil.clamp(effectiveDist / 16.0F, 0.0F, 1.0F);
+            float downstreamTurn = mouthTurn * mouthTurn * 4.0F;
 
-            // 2. Organic meander noise (amplitude ~4.5m, envelope 0 at mouth)
-            float meanderNoiseSample = this.rivuletNoise.compute(sMouth + effectiveDist * 0.35F, (float) slot * 45.0F + effectiveDist * 0.25F, 5432);
-            float meanderEnvelope = Math.min(1.0F, effectiveDist / 8.0F);
-            float meander = meanderNoiseSample * 4.5F * meanderEnvelope;
+            // 2. Organic meander noise down the valley flank (amplitude ~3.5m, zero at mouth)
+            float meanderNoiseSample = this.rivuletNoise.compute(sMouth * 0.35F + effectiveDist * 0.25F, (float) slot * 45.0F + effectiveDist * 0.20F, 5432);
+            float meanderEnvelope = Math.min(1.0F, effectiveDist / 6.0F);
+            float meander = meanderNoiseSample * 3.5F * meanderEnvelope;
 
-            float sCenter = sMouth + angleDrift + meander;
+            float sCenter = sMouth + downstreamTurn + meander;
+            if (sCenter < 6.0F || sCenter > segLen - 6.0F) {
+                continue;
+            }
 
             // 3. Distance from cell to stream centerline
             float deltaS = Math.abs(s - sCenter);
-            float distToCenterline = deltaS * 0.894F; // Projected perpendicular to channel (sin 63.4° = 0.894)
+            float distToCenterline = deltaS * 0.97F;
 
             // Strict width bounds:
             // Bed half-width = 0.65 blocks (1.30 blocks bed)
@@ -567,20 +583,30 @@ public class UpliftRiverCarver implements FTFRiverCarver {
                 continue;
             }
 
-            // 4. Hydrologically Monotonic Bed Height (zero uphill rise)
-            // p in [0.0, 1.0]: 0.0 at mouth (confluence), 1.0 at headwater source
+            // 4. Hydrologically Monotonic Bed Height (zero uphill rise, following terrain surface)
             float p = NoiseUtil.clamp(effectiveDist / dReach, 0.0F, 1.0F);
 
-            // Mouth bed is submerged ~0.75m below target water level
-            float mouthBed = targetWaterLevel - 0.75F * this.levels.unit;
+            // Mouth bed is submerged ~0.65m below target water level
+            float mouthBed = targetWaterLevel - 0.65F * this.levels.unit;
 
-            // Minimum required elevation gain from mouth to source (at least 2% continuous slope)
-            float minGain = Math.max(1.5F * this.levels.unit, dReach * 0.02F * this.levels.unit);
-            float sourceBed = Math.max(mouthBed + minGain, actualValleyFloorHeight);
+            // Standard channel notch depth carved into the valley terrain (1.10 blocks deep)
+            float notchDepth = 1.10F * this.levels.unit;
 
-            // Strictly monotonic linear interpolation: dp/ddeltaDist > 0, so hBed strictly rises with deltaDist
-            // Downstream flow into the river is strictly descending
-            float hBed = NoiseUtil.lerp(mouthBed, sourceBed, p);
+            // Headwater taper: notch depth smoothly tapers out over the upper 15% of the reach
+            float headwaterTaper = NoiseUtil.clamp((1.0F - p) / 0.15F, 0.0F, 1.0F);
+            headwaterTaper = headwaterTaper * headwaterTaper * (3.0F - 2.0F * headwaterTaper);
+
+            // Continuous downhill gradient floor: guarantees at least 1.2% slope towards river mouth
+            float minDownhillBed = mouthBed + (effectiveDist * 0.012F * this.levels.unit);
+
+            // Bed follows the carved valley terrain surface
+            float terrainBed = baseHeight - (notchDepth * headwaterTaper);
+            float targetBed = Math.max(terrainBed, minDownhillBed);
+
+            // Smooth transition from river mouth bed into terrain bed over the first 6 meters
+            float mouthBlend = NoiseUtil.clamp(effectiveDist / 6.0F, 0.0F, 1.0F);
+            mouthBlend = mouthBlend * mouthBlend * (3.0F - 2.0F * mouthBlend);
+            float hBed = NoiseUtil.lerp(mouthBed, targetBed, mouthBlend);
 
             // 5. Cross-section channel carving
             float hCarve;
@@ -589,8 +615,7 @@ public class UpliftRiverCarver implements FTFRiverCarver {
             } else {
                 float q = (distToCenterline - bedRadius) / (bankRadius - bedRadius);
                 float qSmooth = q * q * (3.0F - 2.0F * q);
-                float bankLip = baseHeight;
-                hCarve = NoiseUtil.lerp(hBed, bankLip, qSmooth);
+                hCarve = NoiseUtil.lerp(hBed, baseHeight, qSmooth);
             }
 
             if (hCarve < bestCarvedHeight) {

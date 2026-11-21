@@ -550,20 +550,41 @@ public class TriSubdivisionTest {
                             float reachHash = UpliftRiverCarver.hash01(slotSeed + 16807L);
                             float dReach = 45.0F + reachHash * 45.0F * Math.min(1.7F, moistureMult);
 
+                            // Check if stream originates or mouth is on an uplift step
+                            double[] mouthSplinePt = TriSubdivisionRiverGenerator.sampleRoundedSpline(conn, fg.outgoing, fg.incoming, NoiseUtil.clamp(sMouth / segLen, 0.0F, 1.0F), faceWarpSeed);
+                            float mouthEdgeVal = uplift.getEdgeValue((float) mouthSplinePt[0], (float) mouthSplinePt[1]);
+                            float mouthFlatness = ContinentalHydrology.getFlatnessFactor(mouthEdgeVal);
+                            if (mouthFlatness <= 0.05F || ContinentalHydrology.getStepId(mouthEdgeVal) == -2) {
+                                continue;
+                            }
+
                             Path2D.Double feederPath = new Path2D.Double();
                             int feederSamples = 16;
+                            boolean abortedByStep = false;
                             for (int i = 0; i <= feederSamples; i++) {
                                 float d = (i / (float) feederSamples) * dReach;
-                                float angleDrift = -d * 0.50F;
-                                float meanderNoiseSample = rivuletNoise.compute(sMouth + d * 0.35F, (float) slot * 45.0F + d * 0.25F, 5432);
-                                float meanderEnvelope = Math.min(1.0F, d / 8.0F);
-                                float meander = meanderNoiseSample * 4.5F * meanderEnvelope;
-                                float sCenter = sMouth + angleDrift + meander;
+                                float mouthTurn = 1.0F - NoiseUtil.clamp(d / 16.0F, 0.0F, 1.0F);
+                                float downstreamTurn = mouthTurn * mouthTurn * 4.0F;
+                                float meanderNoiseSample = rivuletNoise.compute(sMouth * 0.35F + d * 0.25F, (float) slot * 45.0F + d * 0.20F, 5432);
+                                float meanderEnvelope = Math.min(1.0F, d / 6.0F);
+                                float meander = meanderNoiseSample * 3.5F * meanderEnvelope;
+                                float sCenter = sMouth + downstreamTurn + meander;
+                                if (sCenter < 6.0F || sCenter > segLen - 6.0F) {
+                                    abortedByStep = true;
+                                    break;
+                                }
                                 float tSpline = NoiseUtil.clamp(sCenter / segLen, 0.0F, 1.0F);
 
                                 double[] splinePt = TriSubdivisionRiverGenerator.sampleRoundedSpline(conn, fg.outgoing, fg.incoming, tSpline, faceWarpSeed);
                                 double fWx = splinePt[0] + d * side * nx;
                                 double fWz = splinePt[1] + d * side * nz;
+
+                                float ptEdgeVal = uplift.getEdgeValue((float) fWx, (float) fWz);
+                                float ptFlatness = ContinentalHydrology.getFlatnessFactor(ptEdgeVal);
+                                if (ptFlatness <= 0.05F || ContinentalHydrology.getStepId(ptEdgeVal) == -2) {
+                                    abortedByStep = true;
+                                    break;
+                                }
 
                                 double fPx = mapX.apply((float) fWx);
                                 double fPz = mapZ.apply((float) fWz);
@@ -574,6 +595,7 @@ public class TriSubdivisionTest {
                                     feederPath.lineTo(fPx, fPz);
                                 }
                             }
+                            if (abortedByStep) continue;
 
                             g2.setStroke(new BasicStroke(1.4F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                             g2.setColor(new Color(52, 211, 153, 215)); // Mint green (#34d399)

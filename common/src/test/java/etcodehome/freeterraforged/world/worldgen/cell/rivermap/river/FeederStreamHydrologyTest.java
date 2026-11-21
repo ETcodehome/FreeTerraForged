@@ -30,6 +30,15 @@ public class FeederStreamHydrologyTest {
         return new Levels(Presets.makeFTFDefault().world().properties);
     }
 
+    private static Cell createTestCell(float height) {
+        Cell cell = new Cell();
+        cell.reset();
+        cell.waterTable = 0.02F;
+        cell.flatnessFactor = 1.0F;
+        cell.height = height;
+        return cell;
+    }
+
     private static UpliftRiverCarver createTestCarver(float segmentMoisture) {
         Levels levels = getTestLevels();
         RiverConfig mainConfig = RiverConfig.builder(levels)
@@ -67,9 +76,7 @@ public class FeederStreamHydrologyTest {
         float testValleyZ = 22.0F;
 
         for (float x = 120.0F; x <= 500.0F; x += 0.25F) {
-            Cell cell = new Cell();
-            cell.reset();
-            cell.height = valleyFloor;
+            Cell cell = createTestCell(valleyFloor);
             float t = x / 1000.0F;
 
             carver.carve(cell, x, testValleyZ, t, x, testValleyZ, t);
@@ -87,9 +94,7 @@ public class FeederStreamHydrologyTest {
         float minCarvedX = Float.MAX_VALUE;
         float maxCarvedX = -Float.MAX_VALUE;
         for (float testX = feederWorldX - 4.0F; testX <= feederWorldX + 4.0F; testX += 0.05F) {
-            Cell testCell = new Cell();
-            testCell.reset();
-            testCell.height = valleyFloor;
+            Cell testCell = createTestCell(valleyFloor);
             float t = testX / 1000.0F;
 
             carver.carve(testCell, testX, testValleyZ, t, testX, testValleyZ, t);
@@ -107,15 +112,13 @@ public class FeederStreamHydrologyTest {
         // 2. Verify width at confluence where it cuts through the riverbank:
         // Main riverbed edge is at Z ~ 12-14m. Confluence notch is at Z = 14.5m
         float confluenceZ = 14.5F;
-        float approxMouthX = feederWorldX + (testValleyZ - confluenceZ) * 0.50F;
+        float approxMouthX = feederWorldX;
         float minMouthX = Float.MAX_VALUE;
         float maxMouthX = -Float.MAX_VALUE;
         float minMouthHeight = Float.MAX_VALUE;
 
         for (float testX = approxMouthX - 6.0F; testX <= approxMouthX + 6.0F; testX += 0.05F) {
-            Cell testCell = new Cell();
-            testCell.reset();
-            testCell.height = valleyFloor;
+            Cell testCell = createTestCell(valleyFloor);
             float t = testX / 1000.0F;
 
             carver.carve(testCell, testX, confluenceZ, t, testX, confluenceZ, t);
@@ -148,9 +151,7 @@ public class FeederStreamHydrologyTest {
         float feederWorldX = -1.0F;
         float valleyZ = 22.0F;
         for (float x = 120.0F; x <= 400.0F; x += 0.5F) {
-            Cell cell = new Cell();
-            cell.reset();
-            cell.height = valleyFloor;
+            Cell cell = createTestCell(valleyFloor);
             float t = x / 1000.0F;
 
             carver.carve(cell, x, valleyZ, t, x, valleyZ, t);
@@ -167,16 +168,13 @@ public class FeederStreamHydrologyTest {
 
         // Traverse downstream: from Z = 35m towards Z = 11m
         for (float z = 35.0F; z >= 11.0F; z -= 1.0F) {
-            // Channel drifts downstream (+X) as Z decreases: approx (22 - z) * 0.50F
-            float expectedX = feederWorldX + (22.0F - z) * 0.50F;
+            float expectedX = feederWorldX + (z < 16.0F ? (1.0F - z / 16.0F) * 4.0F : 0.0F);
 
             // Search window (+- 6.0m) to find deepest point of channel floor including meanders
             float channelFloor = Float.MAX_VALUE;
             for (float ox = -6.0F; ox <= 6.0F; ox += 0.1F) {
                 float testX = expectedX + ox;
-                Cell c = new Cell();
-                c.reset();
-                c.height = valleyFloor;
+                Cell c = createTestCell(valleyFloor);
                 float t = testX / 1000.0F;
 
                 carver.carve(c, testX, z, t, testX, z, t);
@@ -238,9 +236,7 @@ public class FeederStreamHydrologyTest {
             float t = x / 1000.0F;
 
             // Wet carver sample
-            Cell wetCell = new Cell();
-            wetCell.reset();
-            wetCell.height = valleyFloor;
+            Cell wetCell = createTestCell(valleyFloor);
             wetCarver.carve(wetCell, x, testZ, t, x, testZ, t);
 
             if (wetCell.height < valleyFloor - 0.002F) {
@@ -253,9 +249,7 @@ public class FeederStreamHydrologyTest {
             }
 
             // Dry carver sample
-            Cell dryCell = new Cell();
-            dryCell.reset();
-            dryCell.height = valleyFloor;
+            Cell dryCell = createTestCell(valleyFloor);
             dryCarver.carve(dryCell, x, testZ, t, x, testZ, t);
 
             if (dryCell.height < valleyFloor - 0.002F) {
@@ -288,9 +282,7 @@ public class FeederStreamHydrologyTest {
         // Locate active feeder stream on valley floor past fadeIn zone (x >= 120)
         float feederWorldX = -1.0F;
         for (float x = 120.0F; x <= 400.0F; x += 0.5F) {
-            Cell cell = new Cell();
-            cell.reset();
-            cell.height = valleyFloor;
+            Cell cell = createTestCell(valleyFloor);
             float t = x / 1000.0F;
 
             carver.carve(cell, x, valleyZ, t, x, valleyZ, t);
@@ -306,9 +298,7 @@ public class FeederStreamHydrologyTest {
         float channelX = feederWorldX;
         for (float ox = -2.0F; ox <= 2.0F; ox += 0.1F) {
             float testX = feederWorldX + ox;
-            Cell c = new Cell();
-            c.reset();
-            c.height = valleyFloor;
+            Cell c = createTestCell(valleyFloor);
             float t = testX / 1000.0F;
             carver.carve(c, testX, valleyZ, t, testX, valleyZ, t);
             if (c.height < minH) {
@@ -317,9 +307,7 @@ public class FeederStreamHydrologyTest {
             }
         }
 
-        Cell streamCell = new Cell();
-        streamCell.reset();
-        streamCell.height = valleyFloor;
+        Cell streamCell = createTestCell(valleyFloor);
         float t = channelX / 1000.0F;
 
         carver.carve(streamCell, channelX, valleyZ, t, channelX, valleyZ, t);
@@ -337,5 +325,144 @@ public class FeederStreamHydrologyTest {
 
         assertTrue(flowX > 0.0F, "Flow must have positive downstream component along river spine");
         assertTrue(flowZ < 0.0F, "Flow must point inward towards river spine (negative Z from positive bank)");
+    }
+
+    @Test
+    @DisplayName("Verify feeder streams follow terrain surface on high slopes rather than gouging to river water level")
+    void testFeederStreamTerrainFollowingOnHighSlopes() {
+        UpliftRiverCarver carver = createTestCarver(1.0F);
+        Levels levels = getTestLevels();
+        float targetWaterLevel = levels.water;
+        float valleyFloor = targetWaterLevel + (carver.getConfig().maxBankHeight - carver.getConfig().minBankHeight);
+
+        // Mountain slope outside the flat valley floor (leadoutRadius ~ 35m) at Z = 60m
+        float highMountainElevation = valleyFloor + 40.0F * levels.unit;
+        float slopeZ = 60.0F;
+
+        // Search for active feeder stream position on the mountain slope
+        float feederWorldX = -1.0F;
+        for (float x = 120.0F; x <= 400.0F; x += 0.5F) {
+            Cell cell = createTestCell(highMountainElevation);
+            float t = x / 1000.0F;
+            carver.carve(cell, x, slopeZ, t, x, slopeZ, t);
+            if (cell.riverZone == RiverCarverSettings.RiverZone.Riverbed && cell.height < highMountainElevation - 0.001F) {
+                feederWorldX = x;
+                break;
+            }
+        }
+        assertTrue(feederWorldX > 0.0F, "Must locate active feeder stream on mountain slope");
+
+        // Find background valley flank elevation at the uncarved bank lip (just outside bank radius 1.20m)
+        Cell uncarvedFlank = createTestCell(highMountainElevation);
+        float bankLipX = feederWorldX + 1.5F;
+        float offsetT = bankLipX / 1000.0F;
+        carver.carve(uncarvedFlank, bankLipX, slopeZ, offsetT, bankLipX, slopeZ, offsetT);
+        float flankElevation = uncarvedFlank.height;
+
+        // Find channel center height on the high mountain slope
+        float minHeight = Float.MAX_VALUE;
+        for (float ox = -2.0F; ox <= 2.0F; ox += 0.05F) {
+            float testX = feederWorldX + ox;
+            Cell testCell = createTestCell(highMountainElevation);
+            float t = testX / 1000.0F;
+            carver.carve(testCell, testX, slopeZ, t, testX, slopeZ, t);
+            if (testCell.height < minHeight) {
+                minHeight = testCell.height;
+            }
+        }
+
+        // Feeder stream must carve a shallow notch ~1.1 blocks deep into the local flank terrain
+        // Must NOT gouge down to targetWaterLevel / valleyFloor (which would be 20-40 blocks below!)
+        float notchDepthBlocks = (flankElevation - minHeight) / levels.unit;
+        System.out.printf("[HIGH SLOPE NOTCH] flank=%.2f bed=%.2f notch=%.2f blocks valleyFloor=%.2f%n",
+                flankElevation / levels.unit, minHeight / levels.unit, notchDepthBlocks, valleyFloor / levels.unit);
+
+        assertTrue(notchDepthBlocks >= 0.5F && notchDepthBlocks <= 1.8F,
+                String.format("Feeder stream on high slope must carve shallow notch ~1m (was %.2f blocks)", notchDepthBlocks));
+        assertTrue(minHeight > valleyFloor + 8.0F * levels.unit,
+                "Feeder stream must remain high on mountain slope, not gouged down to river water level");
+    }
+
+    @Test
+    @DisplayName("Verify feeder streams are strictly culled across uplift transition steps (flatnessFactor <= 0.05)")
+    void testFeederStreamCulledOnUpliftSteps() {
+        UpliftRiverCarver carver = createTestCarver(1.0F);
+        Levels levels = getTestLevels();
+        float valleyFloor = levels.water + (carver.getConfig().maxBankHeight - carver.getConfig().minBankHeight);
+        float valleyZ = 22.0F;
+
+        // Locate an active feeder stream with normal flatness
+        float feederWorldX = -1.0F;
+        for (float x = 120.0F; x <= 400.0F; x += 0.5F) {
+            Cell cell = createTestCell(valleyFloor);
+            float t = x / 1000.0F;
+            carver.carve(cell, x, valleyZ, t, x, valleyZ, t);
+            if (cell.riverZone == RiverCarverSettings.RiverZone.Riverbed && cell.height < valleyFloor - 0.001F) {
+                feederWorldX = x;
+                break;
+            }
+        }
+        assertTrue(feederWorldX > 0.0F, "Must locate active feeder stream");
+
+        // Now test the exact same position with flatnessFactor = 0.0F (on an uplift transition scarp)
+        Cell stepCell = new Cell();
+        stepCell.reset();
+        stepCell.height = valleyFloor;
+        stepCell.waterTable = 0.06F; // On an uplift transition ramp
+        stepCell.flatnessFactor = 0.0F; // Uplift step
+        float t = feederWorldX / 1000.0F;
+
+        carver.carve(stepCell, feederWorldX, valleyZ, t, feederWorldX, valleyZ, t);
+
+        assertEquals(valleyFloor, stepCell.height, 1.0e-5F,
+                "Feeder stream MUST be strictly culled on uplift steps where flatnessFactor <= 0.05");
+        assertFalse(stepCell.riverZone == RiverCarverSettings.RiverZone.Riverbed,
+                "Must not mark cell as riverbed when on an uplift step");
+    }
+
+    @Test
+    @DisplayName("Verify feeder stream cells set RIVER terrain and consistent riverWaterLevel for water filling")
+    void testFeederStreamWaterLevelAndTerrainTagging() {
+        UpliftRiverCarver carver = createTestCarver(1.0F);
+        Levels levels = getTestLevels();
+        float valleyFloor = levels.water + (carver.getConfig().maxBankHeight - carver.getConfig().minBankHeight);
+        float elevatedElevation = valleyFloor + 15.0F * levels.unit;
+        float valleyZ = 22.0F;
+
+        // Locate active feeder stream on elevated valley flank
+        float feederWorldX = -1.0F;
+        for (float x = 120.0F; x <= 400.0F; x += 0.5F) {
+            Cell cell = createTestCell(elevatedElevation);
+            float t = x / 1000.0F;
+            carver.carve(cell, x, valleyZ, t, x, valleyZ, t);
+            if (cell.riverZone == RiverCarverSettings.RiverZone.Riverbed && cell.height < elevatedElevation - 0.001F) {
+                feederWorldX = x;
+                break;
+            }
+        }
+        assertTrue(feederWorldX > 0.0F, "Must locate active feeder stream");
+
+        // Find exact channel center cell
+        Cell centerCell = createTestCell(elevatedElevation);
+        float minH = Float.MAX_VALUE;
+        for (float ox = -2.0F; ox <= 2.0F; ox += 0.05F) {
+            float testX = feederWorldX + ox;
+            Cell c = createTestCell(elevatedElevation);
+            float t = testX / 1000.0F;
+            carver.carve(c, testX, valleyZ, t, testX, valleyZ, t);
+            if (c.height < minH) {
+                minH = c.height;
+                centerCell = c;
+            }
+        }
+
+        assertEquals(TerrainType.RIVER, centerCell.terrain, "Feeder stream cell must have terrain set to RIVER");
+        assertTrue(centerCell.riverWaterLevel > centerCell.height,
+                "Feeder stream water level must be higher than the carved bed");
+
+        int bedBlockY = levels.scale(centerCell.height);
+        int waterBlockY = levels.scale(centerCell.riverWaterLevel);
+        assertEquals(bedBlockY + 1, waterBlockY,
+                "Feeder stream must place water exactly 1 block deep above the carved channel bed");
     }
 }

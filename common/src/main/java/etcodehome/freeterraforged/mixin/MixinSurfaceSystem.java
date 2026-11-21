@@ -183,13 +183,15 @@ class MixinSurfaceSystem {
 				int scaledY = levels.scale(cell.height);
 
 				if (isWaterCell) {
-					int waterY = levels.scale(
-							(ContinentalHydrology.getComplexWaterHeight(
-									cell.waterTable,
-									cell.globalContinentScale,
-									cell.continentSizeModifier)
-							) + oceanLevel
-					);
+					int waterY = cell.riverWaterLevel > 0.0F
+							? levels.scale(cell.riverWaterLevel)
+							: levels.scale(
+									(ContinentalHydrology.getComplexWaterHeight(
+											cell.waterTable,
+											cell.globalContinentScale,
+											cell.continentSizeModifier)
+									) + oceanLevel
+							);
 
 					if (waterY < oceanY) waterY = oceanY;
 
@@ -209,13 +211,15 @@ class MixinSurfaceSystem {
 							boolean nIsWaterCell = neighborCell.terrain.isWetland()
 									|| ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake()) && neighborCell.riverWaterLevel > 0);
 							if (nIsWaterCell) {
-								int nWaterY = levels.scale(
-										(ContinentalHydrology.getComplexWaterHeight(
-												neighborCell.waterTable,
-												neighborCell.globalContinentScale,
-												neighborCell.continentSizeModifier)
-										) + levels.water
-								);
+								int nWaterY = neighborCell.riverWaterLevel > 0.0F
+										? levels.scale(neighborCell.riverWaterLevel)
+										: levels.scale(
+												(ContinentalHydrology.getComplexWaterHeight(
+														neighborCell.waterTable,
+														neighborCell.globalContinentScale,
+														neighborCell.continentSizeModifier)
+												) + levels.water
+										);
 
 								if (nWaterY < oceanY) nWaterY = oceanY;
 
@@ -284,13 +288,15 @@ class MixinSurfaceSystem {
 							var neighborCell = cellGetter.apply(nx, nz);
 
 							if ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake())) {
-								int nWaterY = levels.scale(
-									(ContinentalHydrology.getComplexWaterHeight(
-											neighborCell.waterTable,
-											neighborCell.globalContinentScale,
-											neighborCell.continentSizeModifier)
-									) + oceanLevel
-								);
+								int nWaterY = neighborCell.riverWaterLevel > 0.0F
+									? levels.scale(neighborCell.riverWaterLevel)
+									: levels.scale(
+										(ContinentalHydrology.getComplexWaterHeight(
+												neighborCell.waterTable,
+												neighborCell.globalContinentScale,
+												neighborCell.continentSizeModifier)
+										) + oceanLevel
+									);
 
 								if (nWaterY > maxNeighborWaterY) {
 									maxNeighborWaterY = nWaterY;
