@@ -743,6 +743,7 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
             java.util.Map<RiverConnection, Network.Builder> builderMap = new java.util.IdentityHashMap<>();
 
             for (RiverConnection conn : graph.connections) {
+                float segMoisture = (getMoisture(conn.from.x, conn.from.z) + getMoisture(conn.to.x, conn.to.z)) * 0.5F;
                 RiverConfig config = conn.isMain ? this.main : this.fork;
                 float boundingRadius = config.calculateBoundingRadius(this.levels);
                 River river = new River(conn.from.x, conn.from.z, conn.to.x, conn.to.z, boundingRadius);
@@ -753,7 +754,7 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 settings.valleySize = 275.0F * (conn.isMain ? River.MAIN_VALLEY.next(random) : River.FORK_VALLEY.next(random));
 
                 RiverWarp riverWarp = new SplineRiverWarp(conn, graph.outgoing, graph.incoming, faceWarpSeed);
-                FTFRiverCarver carver = new UpliftRiverCarver(river, riverWarp, config, settings, this.levels, this.lake, true);
+                FTFRiverCarver carver = new UpliftRiverCarver(river, riverWarp, config, settings, this.levels, this.lake, true, segMoisture);
 
                 builderMap.put(conn, Network.builder(carver));
             }

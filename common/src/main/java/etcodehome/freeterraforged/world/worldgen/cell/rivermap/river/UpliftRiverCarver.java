@@ -41,6 +41,7 @@ public class UpliftRiverCarver implements FTFRiverCarver {
     private Noise rivuletNoise;
     public LakeConfig lakeConfig;
     private boolean isUpliftContinent;
+    public final float segmentMoisture;
 
     // Precomputed immutable constants to alleviate CPU overhead per cell
     private final float bankHeightOffset;
@@ -50,6 +51,11 @@ public class UpliftRiverCarver implements FTFRiverCarver {
     private final float maxZone4RadiusSq;
 
     public UpliftRiverCarver(River river, RiverWarp warp, RiverConfig config, RiverCarverSettings settings, Levels levels, LakeConfig lakeConfig, boolean isUpliftContinent) {
+        this(river, warp, config, settings, levels, lakeConfig, isUpliftContinent, 0.5F);
+    }
+
+    public UpliftRiverCarver(River river, RiverWarp warp, RiverConfig config, RiverCarverSettings settings, Levels levels, LakeConfig lakeConfig, boolean isUpliftContinent, float segmentMoisture) {
+        this.segmentMoisture = NoiseUtil.clamp(segmentMoisture, 0.0F, 1.0F);
         this.fade = settings.fadeIn;
         this.fadeInv = 1.0F / settings.fadeIn;
 
@@ -202,16 +208,40 @@ public class UpliftRiverCarver implements FTFRiverCarver {
             finalHeight = carveValleySlopeFadeout(cell.height, currentLinearDist, leadoutRadius, fadeRadius, actualValleyFloorHeight, targetWaterLevel, currX, currZ, effectiveT);
         }
 
+        // Step 4: Feeder Streams & Valley Flank Tributaries Detail Pass
+        // Small detail streams (< 3 blocks wide) feeding into the main river channel
+        // Never travel uphill (hydrologically monotonic descent into main riverbed)
+        // Incidence rate linked to climate moisture
+        boolean isFeederCell = false;
+        if (currentLinearDist >= (zone1Radius - 3.0F) && currentLinearDist < fadeRadius) {
+            float feederHeight = carveFeederStream(cell, currX, currZ, effectiveT, currentLinearDist, zone1Radius, fadeRadius, targetWaterLevel, actualValleyFloorHeight, finalHeight);
+            if (feederHeight < finalHeight) {
+                finalHeight = feederHeight;
+                isFeederCell = true;
+            }
+        }
+
         boolean carvedThisPass = finalHeight < cell.height;
         if (carvedThisPass) {
             cell.height = finalHeight;
-            cell.riverZone = getRiverZoneTag(cell, currentLinearDist, zone1Radius, zone2Radius, leadoutRadius, fadeRadius, finalHeight, targetWaterLevel);
+            if (isFeederCell) {
+                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                cell.moisture = 1.0F;
+                if (finalHeight < targetWaterLevel) {
+                    if (!cell.terrain.isLake()) {
+                        cell.terrain = TerrainType.RIVER;
+                    }
+                    cell.riverWaterLevel = Math.max(cell.riverWaterLevel, targetWaterLevel);
+                    cell.erosionMask = true;
+                }
+            } else {
+                cell.riverZone = getRiverZoneTag(cell, currentLinearDist, zone1Radius, zone2Radius, leadoutRadius, fadeRadius, finalHeight, targetWaterLevel);
+            }
         }
 
-        // Only this river's own zone1 (riverbed), carved on this exact pass, may claim flow.
-        boolean isSubMerged = currentLinearDist < zone1Radius
-                && carvedThisPass
-                && finalHeight < targetWaterLevel;
+        // Zone 1 riverbed OR feeder stream / submerged tributary mouth carved on this pass claims flow
+        boolean isSubMerged = (currentLinearDist < zone1Radius || finalHeight < (targetWaterLevel - 0.01F) || isFeederCell)
+                && carvedThisPass;
 
         if (isSubMerged && !cell.terrain.isLake()) {
             storeFlowDirection(cell, currX, currZ, currT, zone1Radius, currentLinearDist);
@@ -254,15 +284,27 @@ public class UpliftRiverCarver implements FTFRiverCarver {
         // 4. Normalized distance across channel (0.0 at center, 1.0 at bank)
         float normalizedDist = zone1Radius > 0.0F ? NoiseUtil.clamp(currentLinearDist / zone1Radius, 0.0F, 1.0F) : 0.0F;
 
-        // 5. Inward turn weight: modest at banks, zero at center
-        float turnWeight = normalizedDist * 0.35F;
+        // 5. Inward turn weight: modest at banks, zero at center, strong in tributary mouths
+        float turnWeight;
+        if (currentLinearDist > zone1Radius) {
+            float distPastZone1 = (currentLinearDist - zone1Radius) / 25.0F;
+            turnWeight = NoiseUtil.clamp(0.35F + distPastZone1 * 0.45F, 0.35F, 0.80F);
+        } else {
+            turnWeight = normalizedDist * 0.35F;
+        }
 
-        // 6. Blend downstream vector with capped unit inward vector
-        float flowX = dsX + (inwardX * turnWeight);
-        float flowZ = dsZ + (inwardZ * turnWeight);
+        // 6. Blend downstream vector with inward tributary vector
+        float flowX = (currentLinearDist > zone1Radius)
+                ? (dsX * 0.40F + inwardX * turnWeight)
+                : (dsX + (inwardX * turnWeight));
+        float flowZ = (currentLinearDist > zone1Radius)
+                ? (dsZ * 0.40F + inwardZ * turnWeight)
+                : (dsZ + (inwardZ * turnWeight));
 
         // 7. Velocity magnitude
-        float velocityMagnitude = 1.0F - (normalizedDist * normalizedDist * 0.50F);
+        float velocityMagnitude = (currentLinearDist > zone1Radius)
+                ? 0.75F
+                : 1.0F - (normalizedDist * normalizedDist * 0.50F);
 
         double radians = Math.atan2(flowZ, flowX);
 
@@ -274,7 +316,7 @@ public class UpliftRiverCarver implements FTFRiverCarver {
         RiverCarverSettings.RiverZone prospectiveZone = cell.riverZone;
         boolean isSubmerged = finalHeight < (targetWaterLevel - 0.01F);
 
-        if (currentLinearDist < zone1Radius && isSubmerged) {
+        if (isSubmerged) {
             prospectiveZone = RiverCarverSettings.RiverZone.Riverbed;
         } else if (currentLinearDist < zone2Radius) {
             if (prospectiveZone != RiverCarverSettings.RiverZone.Riverbed) {
@@ -406,7 +448,166 @@ public class UpliftRiverCarver implements FTFRiverCarver {
         float finalCarveAmount = NoiseUtil.clamp(baseCarveAmount - organicDisplacement, 0.0F, maxCarveDepth);
 
         float finalHeight = originalTerrainHeight - finalCarveAmount;
-        return Math.max(actualValleyFloorHeight, finalHeight);
+        float valleyBaseHeight = Math.max(actualValleyFloorHeight, finalHeight);
+
+        return valleyBaseHeight;
+    }
+
+    /**
+     * Procedural flat detail pass carving small feeder streams feeding into the main river channel.
+     * <p>
+     * Characteristics:
+     * 1. Small width: strictly < 3.0 blocks wide (bed ~1.5m, bank notch ~2.6m) along entire length and at mouth.
+     * 2. Hydrologically monotonic: bed floor strictly descends towards the main river channel (zero uphill flow).
+     * 3. Climate linked: incidence rate scales from 0.25x in arid regions to 3.0x in rainforests.
+     * 4. Downstream confluence angle: tributaries enter the main river at an acute downstream angle (~63°).
+     */
+    private float carveFeederStream(
+            Cell cell,
+            float currX, float currZ, float effectiveT,
+            float currentLinearDist, float zone1Radius, float fadeRadius,
+            float targetWaterLevel, float actualValleyFloorHeight, float baseHeight
+    ) {
+        float dx = this.river.dx;
+        float dz = this.river.dz;
+        float segLen = this.river.length;
+        if (segLen < 25.0F) {
+            return baseHeight;
+        }
+
+        float clampedT = NoiseUtil.clamp(effectiveT, 0.0F, 1.0F);
+        float s = clampedT * segLen;
+        float deltaDist = currentLinearDist - zone1Radius;
+        if (deltaDist < -3.0F) {
+            return baseHeight;
+        }
+
+        // Maximum reach distance for feeder streams away from the river spine
+        // Reaches up to 130m out into the valley/flanks, capped by fadeRadius
+        float maxReachCap = Math.min(fadeRadius - 1.0F, 130.0F);
+        float effectiveDist = Math.max(0.0F, deltaDist);
+        if (effectiveDist > maxReachCap) {
+            return baseHeight;
+        }
+
+        // Determine which bank side the cell is on:
+        // River tangent: (dx/segLen, dz/segLen), Normal: (-dz/segLen, dx/segLen)
+        // Vector from spine segment at clampedT to cell:
+        float projX = this.river.x1 + clampedT * dx;
+        float projZ = this.river.z1 + clampedT * dz;
+        float perpDot = (currX - projX) * (-dz) + (currZ - projZ) * dx;
+        int bankSide = (perpDot >= 0.0F) ? 1 : -1;
+
+        // Climate moisture multiplier: 0.25x (arid) -> 1.0x (temperate) -> 3.0x (rainforest)
+        float moistureMult = TriSubdivisionRiverGenerator.getMoistureSpawnMultiplier(this.segmentMoisture);
+
+        // Candidate stream spacing along the river (~72 blocks)
+        float streamInterval = 72.0F;
+        int centerSlot = (int) Math.floor(s / streamInterval);
+
+        // Spawn probability gated by moisture:
+        // Arid: 0.30 * 0.25 = 0.075 (7.5% spawn chance)
+        // Temperate: 0.30 * 1.0 = 0.30 (30% spawn chance)
+        // Rainforest: min(0.92, 0.30 * 3.0) = 0.90 (90% spawn chance)
+        float spawnChance = Math.min(0.92F, 0.30F * moistureMult);
+
+        float bestCarvedHeight = baseHeight;
+
+        // Check the 3 closest candidate stream slots (slot - 1, slot, slot + 1)
+        for (int slot = centerSlot - 1; slot <= centerSlot + 1; slot++) {
+            // Deterministic hash per slot and bank side via 64-bit mixer (SplitMix64)
+            long slotSeed = ((long) Float.floatToIntBits(this.river.x1) * 312349L)
+                          ^ ((long) Float.floatToIntBits(this.river.z1) * 73856093L)
+                          ^ ((long) slot * 83492791L)
+                          ^ ((long) (bankSide > 0 ? 1 : 2) * 50331653L);
+            float spawnHash = hash01(slotSeed);
+
+            if (spawnHash > spawnChance) {
+                continue;
+            }
+
+            // Stream mouth position along river spine with organic jitter
+            float jitterHash = hash01(slotSeed + 48271L);
+            float sMouth = (slot + 0.5F + (jitterHash - 0.5F) * 0.40F) * streamInterval;
+
+            // Keep mouth away from segment endpoints to avoid boundary artifacts
+            if (sMouth < 6.0F || sMouth > segLen - 6.0F) {
+                continue;
+            }
+
+            // Reach distance of this individual feeder stream (between 50m and 125m)
+            float reachHash = hash01(slotSeed + 16807L);
+            float dReach = Math.min(maxReachCap, 50.0F + reachHash * 45.0F * Math.min(1.7F, moistureMult));
+            if (effectiveDist > dReach || dReach <= 5.0F) {
+                continue;
+            }
+
+            // Stream trajectory s_stream(deltaDist):
+            // 1. Acute downstream entrance angle (~63°): drift upstream as distance increases
+            float angleDrift = -effectiveDist * 0.50F;
+
+            // 2. Organic meander noise (amplitude ~4.5m, envelope 0 at mouth)
+            float meanderNoiseSample = this.rivuletNoise.compute(sMouth + effectiveDist * 0.35F, (float) slot * 45.0F + effectiveDist * 0.25F, 5432);
+            float meanderEnvelope = Math.min(1.0F, effectiveDist / 8.0F);
+            float meander = meanderNoiseSample * 4.5F * meanderEnvelope;
+
+            float sCenter = sMouth + angleDrift + meander;
+
+            // 3. Distance from cell to stream centerline
+            float deltaS = Math.abs(s - sCenter);
+            float distToCenterline = deltaS * 0.894F; // Projected perpendicular to channel (sin 63.4° = 0.894)
+
+            // Strict width bounds:
+            // Bed half-width = 0.65 blocks (1.30 blocks bed)
+            // Bank notch half-width = 1.20 blocks (2.40 blocks total width < 3 blocks!)
+            float bedRadius = 0.65F;
+            float bankRadius = 1.20F;
+
+            if (distToCenterline >= bankRadius) {
+                continue;
+            }
+
+            // 4. Hydrologically Monotonic Bed Height (zero uphill rise)
+            // p in [0.0, 1.0]: 0.0 at mouth (confluence), 1.0 at headwater source
+            float p = NoiseUtil.clamp(effectiveDist / dReach, 0.0F, 1.0F);
+
+            // Mouth bed is submerged ~0.75m below target water level
+            float mouthBed = targetWaterLevel - 0.75F * this.levels.unit;
+
+            // Minimum required elevation gain from mouth to source (at least 2% continuous slope)
+            float minGain = Math.max(1.5F * this.levels.unit, dReach * 0.02F * this.levels.unit);
+            float sourceBed = Math.max(mouthBed + minGain, actualValleyFloorHeight);
+
+            // Strictly monotonic linear interpolation: dp/ddeltaDist > 0, so hBed strictly rises with deltaDist
+            // Downstream flow into the river is strictly descending
+            float hBed = NoiseUtil.lerp(mouthBed, sourceBed, p);
+
+            // 5. Cross-section channel carving
+            float hCarve;
+            if (distToCenterline < bedRadius) {
+                hCarve = hBed;
+            } else {
+                float q = (distToCenterline - bedRadius) / (bankRadius - bedRadius);
+                float qSmooth = q * q * (3.0F - 2.0F * q);
+                float bankLip = baseHeight;
+                hCarve = NoiseUtil.lerp(hBed, bankLip, qSmooth);
+            }
+
+            if (hCarve < bestCarvedHeight) {
+                bestCarvedHeight = hCarve;
+            }
+        }
+
+        return bestCarvedHeight;
+    }
+
+    public static float hash01(long state) {
+        state ^= state >>> 30;
+        state *= 0xbf58476d1ce4e5b9L;
+        state ^= state >>> 27;
+        state *= 0x94d049bb133111ebL;
+        state ^= state >>> 31;
+        return (float) ((state & 0xFFFFFF) / (double) 0x1000000);
     }
 
     private void updateValleyMask(float currT, float distSqToCurr, float sqScaleFactor, Cell cell) {
