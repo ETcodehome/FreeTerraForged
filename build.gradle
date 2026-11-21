@@ -204,3 +204,24 @@ tasks.register("runPresetTest") {
     dependsOn(":common:test", ":fabric:runPresetTest", ":neoforge:runPresetTest")
     finalizedBy("generatePresetTestReport")
 }
+
+tasks.register("testEverything") {
+    group = "verification"
+    description = "Runs the complete test suite: checkPathPurity, all unit and extended tests, and Fabric and NeoForge headless server system tests"
+    dependsOn("testAll", ":fabric:runPresetTestServer", ":neoforge:runPresetTestServer")
+    finalizedBy("generatePresetTestReport")
+}
+
+gradle.projectsEvaluated {
+    def fabricServer = project(":fabric").tasks.findByName("runPresetTestServer")
+    def neoforgeServer = project(":neoforge").tasks.findByName("runPresetTestServer")
+    if (fabricServer != null) {
+        fabricServer.mustRunAfter(":common:testAll")
+    }
+    if (neoforgeServer != null) {
+        neoforgeServer.mustRunAfter(":common:testAll")
+        if (fabricServer != null) {
+            neoforgeServer.mustRunAfter(fabricServer)
+        }
+    }
+}
