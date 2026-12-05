@@ -14,6 +14,95 @@ import org.junit.jupiter.api.Test;
 
 class LayeredGeologyTest {
     @Test
+    void regionalSequencesHaveRecognizableHosts() {
+        var clean = Layers.DEFAULT.withContrastFrequency(0).withGravelThickness(0).withLensThickness(0);
+        var basement = new LayeredGeology(42, 512, 64, 0, 0, clean, 0, LayeredGeology.Stratigraphy.BASEMENT);
+        Map<RegionalSequence, Set<RockType>> markers = Map.of(
+            RegionalSequence.CARBONATE_SHELF, Set.of(RockType.PALE_SANDSTONE, RockType.MARL, RockType.CHALK),
+            RegionalSequence.BLACK_SHALE_BASIN, Set.of(RockType.BLACK_SHALE, RockType.DARK_SHALE, RockType.CARBONACEOUS_MUDSTONE),
+            RegionalSequence.RED_BEDS, Set.of(RockType.RED_SANDSTONE, RockType.PACKED_MUD, RockType.RED_SILTSTONE),
+            RegionalSequence.DELTA_PLAIN, Set.of(RockType.SILTSTONE, RockType.SANDSTONE, RockType.PACKED_MUD),
+            RegionalSequence.BANDED_GNEISS, Set.of(RockType.GRAY_GNEISS, RockType.GNEISS, RockType.FELDSPAR_GNEISS),
+            RegionalSequence.MIGMATITE, Set.of(RockType.MIGMATITIC_GNEISS, RockType.MICACEOUS_GNEISS, RockType.FELSIC_GNEISS),
+            RegionalSequence.BASALT_FLOWS, Set.of(RockType.BASALT, RockType.DENSE_BASALT, RockType.DEEPSLATE),
+            RegionalSequence.VOLCANIC_ARC, Set.of(RockType.ANDESITE, RockType.TUFF, RockType.GRAY_TUFF),
+            RegionalSequence.BASALT_AND_ASH, Set.of(RockType.TUFF, RockType.BASALT, RockType.ALTERED_TUFF));
+        Set<RegionalSequence> found = EnumSet.noneOf(RegionalSequence.class);
+        for (int z = -4096; z <= 4096; z += 256) {
+            for (int x = -4096; x <= 4096; x += 256) {
+                long province = basement.regionAt(x, z);
+                if (basement.regionAt(x + 80, z) != province || basement.regionAt(x - 80, z) != province
+                    || basement.regionAt(x, z + 80) != province || basement.regionAt(x, z - 80) != province) continue;
+                Set<RockType> column = EnumSet.noneOf(RockType.class);
+                for (int y = 0; y < 640; y++) column.add(basement.sample(x, y, z).type());
+                markers.forEach((sequence, types) -> {
+                    if (column.equals(types)) found.add(sequence);
+                });
+            }
+        }
+        assertEquals(EnumSet.allOf(RegionalSequence.class), found);
+    }
+
+    @Test
+    void regionalThicknessReturnsToTheLegacyScaleWithUnevenBeds() {
+        var geology = new LayeredGeology(42, 889, 64, 0, 0,
+            Layers.DEFAULT, 0, LayeredGeology.Stratigraphy.BASEMENT);
+        double thinnest = Double.POSITIVE_INFINITY;
+        double thickest = 0;
+        for (int x = -3000; x <= 3000; x += 256) {
+            var bottom = geology.bedding(x, 64, 400);
+            var top = geology.bedding(x, Math.nextDown(96.0), 400);
+            assertEquals(32, top.upperY() - bottom.lowerY());
+            for (int bed = 0; bed < LayeredGeology.BED_COUNT; bed++) {
+                var interval = geology.matchingBedding(x, 400, new GeologySampler.Bedding(0, bed, 0, 0, 0));
+                double thickness = interval.upperY() - interval.lowerY();
+                assertTrue(thickness > 1 && thickness < 9);
+                thinnest = Math.min(thinnest, thickness);
+                thickest = Math.max(thickest, thickness);
+            }
+        }
+        assertTrue(thickest >= 2 * thinnest);
+    }
+
+    @Test
+    void regionalProvinceContactsInterleaveIndividualBeds() {
+        var layers = Layers.DEFAULT.withContrastFrequency(0).withGravelThickness(0).withLensThickness(0);
+        var geology = new LayeredGeology(42, 889, 64, 0, 0, layers, 0, LayeredGeology.Stratigraphy.BASEMENT);
+        int border = -3762;
+        int z = 400;
+        assertNotEquals(geology.regionAt(border - 1, z), geology.regionAt(border + 1, z));
+
+        int interleavedBands = 0;
+        for (int band = -5; band <= 6; band++) {
+            boolean interleaved = false;
+            for (int x = border - 12; x <= border + 12 && !interleaved; x += 2) {
+                int left = 0, right = 0;
+                for (int bed = 0; bed < LayeredGeology.BED_COUNT; bed++) {
+                    var anchor = new GeologySampler.Bedding(band, bed, 0, 0, 0);
+                    var west = bedRock(geology, border - 140, z, anchor);
+                    var east = bedRock(geology, border + 140, z, anchor);
+                    if (west == east) continue;
+                    var rock = bedRock(geology, x, z, anchor);
+                    if (rock == west) left++;
+                    if (rock == east) right++;
+
+                    var contact = geology.matchingBedding(x, z, anchor);
+                    var next = geology.matchingBedding(x + 1, z, anchor);
+                    assertTrue(Math.abs(contact.lowerY() - next.lowerY()) < 1);
+                }
+                interleaved = left >= 2 && right >= 2;
+            }
+            if (interleaved) interleavedBands++;
+        }
+        assertTrue(interleavedBands >= 6, "Multiple beds must extend independently into the neighboring province");
+    }
+
+    private static RockType bedRock(LayeredGeology geology, int x, int z, GeologySampler.Bedding anchor) {
+        var bed = geology.matchingBedding(x, z, anchor);
+        return geology.sample(x, (bed.lowerY() + bed.upperY()) * 0.5, z).type();
+    }
+
+    @Test
     void bedScaleResizesTheSameSequenceAtFractionalElevations() {
         int seaLevel = 64;
         var layers = new Layers(1, 0, 0, 0, 0);
@@ -55,7 +144,7 @@ class LayeredGeologyTest {
             assertTrue(rock.lowerBoundaryY() <= y);
             assertTrue(y - rock.lowerBoundaryY() < 6 + 1e-8);
         }
-        assertEquals(EnumSet.allOf(RockType.class), types);
+        assertEquals(EnumSet.range(RockType.STONE, RockType.BASALT), types);
     }
 
     @Test
@@ -200,7 +289,7 @@ class LayeredGeologyTest {
             }
         }
         assertEquals(4, families.size());
-        assertEquals(EnumSet.allOf(RockType.class), all);
+        assertEquals(EnumSet.range(RockType.STONE, RockType.BASALT), all);
     }
 
 

@@ -78,10 +78,12 @@ public record Heightmap(
 	
 	public void applyTerrain(Cell cell, float x, float z) {
         cell.terrain = TerrainType.FLATS;
+        cell.volcanicVent = null;
         cell.beachNoise = this.beachNoise.compute(x, z, 0);
         this.continent.apply(cell, x, z);
         this.region.apply(cell, x, z);
         this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
+        if (!cell.terrain.isVolcano()) cell.volcanicVent = null;
         if (this.terrainCeiling != null) {
             cell.height = this.terrainCeiling.apply(cell.height);
         }
@@ -187,7 +189,10 @@ public record Heightmap(
 
         Noise ground = PresetNoiseData.getNoise(noiseLookup, PresetTerrainTypeNoise.GROUND);
         
-        CellPopulator terrainRegions = new RegionSelector(TerrainProvider.generateTerrain(ctx.seed, terrainSettings, regionConfig, levels, noiseLookup));
+        var strata = preset.miscellaneous();
+        boolean connectedVolcanoes = strata.strataDecorator && strata.structuredStrata && strata.geology.igneous().volcanicSystems();
+        CellPopulator terrainRegions = new RegionSelector(TerrainProvider.generateTerrain(ctx.seed, terrainSettings,
+            regionConfig, levels, noiseLookup, connectedVolcanoes));
         CellPopulator terrainRegionBorders = Populators.makeBorder(ctx.seed, ground, terrainSettings.plains, terrainSettings.steppe, globalVerticalScale);
         CellPopulator terrainBlend = new RegionLerper(terrainRegionBorders, terrainRegions);
         CellPopulator mountains;

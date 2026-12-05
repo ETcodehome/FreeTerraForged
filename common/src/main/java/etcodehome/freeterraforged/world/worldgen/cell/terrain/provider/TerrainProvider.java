@@ -25,7 +25,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 public class TerrainProvider {
 
-    public static List<CellPopulator> generateTerrain(Seed seed, TerrainSettings settings, RegionConfig config, Levels levels, HolderGetter<Noise> noiseLookup) {
+    public static List<CellPopulator> generateTerrain(Seed seed, TerrainSettings settings, RegionConfig config, Levels levels, HolderGetter<Noise> noiseLookup, boolean connectedVolcanoes) {
     	TerrainSettings.General general = settings.general;
     	float verticalScale = general.globalVerticalScale;
     	boolean fancyMountains = general.fancyMountains;
@@ -60,7 +60,8 @@ public class TerrainProvider {
         }
 
         TerrainPopulator surroundingFlats = Populators.makePlains(terrainSeed.split(), ground, settings.plains, verticalScale);
-        unmixable.add(new VolcanoPopulator(terrainSeed, config, levels, surroundingFlats.erosion(), surroundingFlats.weirdness(), settings.volcano.weight));
+        unmixable.add(new VolcanoPopulator(terrainSeed, config, levels, surroundingFlats.erosion(), surroundingFlats.weirdness(), settings.volcano.weight,
+            1.0F / general.globalHorizontalScale, connectedVolcanoes));
 
         List<TerrainPopulator> mixed = combine(mixable, (t1, t2) -> {
         	return combine(t1, t2, terrainSeed, levels, config.scale() / 2);

@@ -16,12 +16,16 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.client.data.DefaultPresetArchive;
 import etcodehome.freeterraforged.client.gui.Toasts;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetListPage.PresetEntry;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
+import etcodehome.freeterraforged.registries.FTFRegistries;
+import net.minecraft.core.Holder;
 
 public class PresetConfigScreen extends LinkedPageScreen {
 	private CreateWorldScreen parent;
@@ -35,6 +39,28 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	public PresetConfigScreen(CreateWorldScreen parent) {
 		this.parent = parent;
 		this.currentPage = new PresetListPage(this);
+	}
+
+	private PresetConfigScreen(CreateWorldScreen parent, Preset draft) {
+		this.parent = parent;
+		this.currentPage = new StrataSettingsPage(this, draft);
+	}
+
+	public static PresetConfigScreen forStrata(CreateWorldScreen parent) {
+		WorldCreationContext settings = parent.getUiState().getSettings();
+		Preset active = null;
+		if (FTFWorldPresetDataPacks.requiresFullDataPackReload(settings.dataConfiguration())) {
+			active = settings.worldgenLoadContext().lookup(FTFRegistries.PRESET)
+				.flatMap(registry -> registry.get(Preset.KEY)).map(Holder::value).orElse(null);
+		}
+		if (active == null) {
+			active = DefaultPresetArchive.getActiveDefaultPreset();
+		}
+		Preset draft = active.copy();
+		if (draft.presentation().presetName.isBlank()) {
+			draft.presentation().setPresetName(DefaultPresetArchive.getActiveDefaultPresetName());
+		}
+		return new PresetConfigScreen(parent, draft);
 	}
 
 	@Override
@@ -103,12 +129,16 @@ public class PresetConfigScreen extends LinkedPageScreen {
 
 	public SaveResult applyPreset(PresetEntry preset) throws IOException {
 		PresetManager.PM.ingestFromPreset(preset);
+		return this.applyPreset(preset.getPreset(), preset.getName().getString());
+	}
+
+	SaveResult applyPreset(Preset preset, String name) throws IOException {
 		Pair<Path, PackRepository> path = this.parent.getDataPackSelectionSettings(this.parent.getUiState().getSettings().dataConfiguration());
 		if(path == null) {
 			throw new IOException("Unable to create the temporary datapack repository");
 		}
 		Path exportPath = path.getFirst().resolve(FTFWorldPresets.GENERATED_PRESET_PACK_FILE_NAME);
-		this.exportAsDatapack(exportPath, preset);
+		this.exportAsDatapack(exportPath, preset, name);
 		PackRepository repository = path.getSecond();
 		repository.reload();
 		String generatedPackId = FTFWorldPresets.GENERATED_PRESET_PACK_ID;
@@ -136,12 +166,11 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	}
 
 	public void exportAsDatapack(Path outputPath, PresetListPage.PresetEntry presetEntry) throws IOException {
-		FTFWorldPresetDataPacks.exportPresetAsDatapack(
-			outputPath,
-			presetEntry.getPreset(),
-			presetEntry.getName().getString(),
-			this.getSettings().worldgenLoadContext()
-		);
+		this.exportAsDatapack(outputPath, presetEntry.getPreset(), presetEntry.getName().getString());
+	}
+
+	private void exportAsDatapack(Path outputPath, Preset preset, String name) throws IOException {
+		FTFWorldPresetDataPacks.exportPresetAsDatapack(outputPath, preset, name, this.getSettings().worldgenLoadContext());
 	}
 
 	private void releaseResources() {

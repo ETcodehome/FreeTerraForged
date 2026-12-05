@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.mojang.serialization.MapCodec;
+import etcodehome.freeterraforged.tags.FTFBlockTags;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
@@ -54,17 +55,23 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 	public SurfaceRules.SurfaceRule apply(Context ctx) {
 		if(ctx.system instanceof FTFSurfaceSystem ftfSurfaceSystem && (Object) ctx.randomState instanceof FTFRandomState ftfRandomState) {
 			if (this.geology) {
-				var generator = ftfRandomState.generatorContext();
-				if (generator == null) {
-					throw new IllegalStateException("Geological strata require a generator context");
-				}
-				var geological = GeologicalSurfaceRules.geology(ctx, generator);
-				return this.surface.map(base -> GeologicalSurfaceRules.compose(base.apply(ctx), geological)).orElse(geological);
+				return this.applyGeology(ctx, this.surface.map(base -> base.apply(ctx)).orElse(null));
 			}
 			return new Source(ctx, ftfRandomState.seed(this.selector.value()), ftfSurfaceSystem.getOrCreateStrata(this.name, this::generateStrata));
 		} else {
 			throw new IllegalStateException();
 		}
+	}
+
+	SurfaceRules.SurfaceRule applyGeology(Context ctx, @Nullable SurfaceRules.SurfaceRule base) {
+		if (!(ctx.system instanceof FTFSurfaceSystem) ||
+			!((Object) ctx.randomState instanceof FTFRandomState randomState) || randomState.generatorContext() == null) {
+			throw new IllegalStateException("Geological strata require a generator context");
+		}
+		var generator = randomState.generatorContext();
+		var geological = GeologicalSurfaceRules.geology(ctx, generator);
+		return base == null ? geological : GeologicalSurfaceRules.compose(base, geological,
+			generator.preset.miscellaneous().oreCompatibleStoneOnly);
 	}
 
 	@Override
@@ -111,6 +118,13 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 				if (index != lastIndex) {
 					lastIndex = index;
 					BlockState material = materials.get(index).value().defaultBlockState();
+					if (this.materials.equals(FTFBlockTags.SEDIMENT)) {
+						if (material.is(Blocks.SAND)) {
+							material = Blocks.DIORITE.defaultBlockState();
+						} else if (material.is(Blocks.RED_SAND)) {
+							material = Blocks.GRANITE.defaultBlockState();
+						}
+					}
 					float depth = this.minDepth + random.nextFloat() * (this.maxDepth - this.minDepth);
 					result.add(new Layer(material, Noises.shiftSeed(Noises.mul(this.noise.value(), depth), random.nextInt()), seed));
 				}

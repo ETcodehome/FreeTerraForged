@@ -1,6 +1,6 @@
 package etcodehome.freeterraforged.world.worldgen.geology;
 
-/** Block identity only: each geological bed supplies its own physical properties. */
+/** Materials available to decorative strata. */
 public enum RockType {
     STONE,
     GRANITE,
@@ -13,5 +13,44 @@ public enum RockType {
     PACKED_MUD,
     BLACKSTONE,
     DEEPSLATE,
-    BASALT
+    BASALT,
+    SANDSTONE,
+    MUDSTONE,
+    LIMESTONE,
+    GNEISS,
+    HORNFELS,
+    MARBLE,
+    QUARTZITE,
+    PALE_SANDSTONE,
+    RED_SANDSTONE,
+    SHALE,
+    BLACK_SHALE,
+    CHALK,
+    GYPSUM,
+    AMPHIBOLITE,
+    FELSIC_GNEISS,
+    RED_SCORIA,
+    PALE_TUFF,
+    COASTAL_SANDSTONE,
+    MARL,
+    DARK_SHALE,
+    CARBONACEOUS_MUDSTONE,
+    RED_SILTSTONE,
+    SILTSTONE,
+    GRAY_GNEISS,
+    FELDSPAR_GNEISS,
+    MIGMATITIC_GNEISS,
+    MICACEOUS_GNEISS,
+    DENSE_BASALT,
+    GRAY_TUFF,
+    ALTERED_TUFF;
+
+    RockType baked() {
+        return switch (this) {
+            case LIMESTONE, CALCITE, DRIPSTONE, MARBLE, CHALK, MARL -> MARBLE;
+            case SANDSTONE, PALE_SANDSTONE, RED_SANDSTONE, QUARTZITE -> QUARTZITE;
+            case GYPSUM -> GYPSUM;
+            default -> HORNFELS;
+        };
+    }
 }

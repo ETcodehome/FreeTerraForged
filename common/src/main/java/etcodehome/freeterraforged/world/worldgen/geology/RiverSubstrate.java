@@ -12,7 +12,7 @@ public record RiverSubstrate(GeologySampler bedrock, long seed) implements Geolo
 
     @Override
     public RockSample sample(int x, double y, int z, Cell cell, int terrainScale) {
-        RockSample rock = this.bedrock.sample(x, y, z);
+        RockSample rock = this.bedrock.sample(x, y, z, cell, terrainScale);
         if (terrainScale <= 0 || !Float.isFinite(cell.height)) return rock;
         boolean channel = isChannel(cell);
         RiverZone zone = cell.riverZone;
@@ -24,7 +24,7 @@ public record RiverSubstrate(GeologySampler bedrock, long seed) implements Geolo
         if (depth < 0.05) return rock;
         double bottom = top - depth;
         if (y >= top) {
-            return new RockSample(rock.type(), Math.max(top, rock.lowerBoundaryY()));
+            return rock.withLowerBoundary(Math.max(top, rock.lowerBoundaryY()));
         }
         if (y >= bottom) {
             return new RockSample(material, bottom);

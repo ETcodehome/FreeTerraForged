@@ -250,10 +250,10 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		@Override
 		public SurfaceRules.SurfaceRule apply(SurfaceRules.Context context) {
 			SurfaceRules.SurfaceRule baseRule = this.base.apply(context);
-			SurfaceRules.SurfaceRule strataRule = this.strata != null ? this.strata.apply(context) : null;
 			if (this.strata != null && this.strata.geology()) {
-				return GeologicalSurfaceRules.compose(baseRule, strataRule);
+				return this.strata.applyGeology(context, baseRule);
 			}
+			SurfaceRules.SurfaceRule strataRule = this.strata != null ? this.strata.apply(context) : null;
 			return new FastStrataSequenceRule(context, baseRule, strataRule);
 		}
 

@@ -37,6 +37,42 @@ class MiscellaneousSettingsTest {
     }
 
     @Test
+    void igneousControlsSurvivePresetCopyAndBothSerializers() {
+        var preset = Presets.makeFTFDefault();
+        var igneous = new GeologySettings.Igneous(true, false, true, true, true, true);
+        preset.miscellaneous().geology = preset.miscellaneous().geology.withIgneous(igneous).withFaultThrow(12);
+        var copy = preset.miscellaneous().copy();
+        assertEquals(igneous, copy.geology.igneous());
+
+        var json = MiscellaneousSettings.CODEC.encodeStart(JsonOps.INSTANCE, copy).getOrThrow().getAsJsonObject();
+        assertEquals(igneous, MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.igneous());
+        json.getAsJsonObject("geology").remove("igneous");
+        assertEquals(GeologySettings.Igneous.DEFAULT,
+            MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.igneous());
+
+        var snapshot = EffectivePresetSnapshot.create(preset);
+        assertEquals(igneous, Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, snapshot).getOrThrow().miscellaneous().geology.igneous());
+    }
+
+    @Test
+    void decorationControlsSurviveCopyAndSerializationAndDefaultToZero() {
+        var settings = MiscellaneousSettings.makeDefault();
+        var decoration = GeologySettings.Decoration.DEFAULT.withCliffAccents(0.75F).withRegionalBeds(1)
+            .withTerrainPalettes(0.4F).withOutcrops(new GeologySettings.Outcrops(0.75F, 0.5F, 1)).withMesaDepth(24);
+        settings.geology = settings.geology.withDecoration(decoration).withFaultThrow(12);
+        var json = MiscellaneousSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings.copy()).getOrThrow().getAsJsonObject();
+        assertEquals(decoration, MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.decoration());
+        json.getAsJsonObject("geology").getAsJsonObject("decoration").remove("outcrops");
+        assertEquals(GeologySettings.Outcrops.DEFAULT,
+            MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.decoration().outcrops());
+        json.getAsJsonObject("geology").remove("decoration");
+        assertEquals(GeologySettings.Decoration.DEFAULT,
+            MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.decoration());
+        assertThrows(IllegalArgumentException.class, () -> decoration.withCliffAccents(Float.NaN));
+        assertThrows(IllegalArgumentException.class, () -> decoration.withMesaDepth(65));
+    }
+
+    @Test
     void oreRestrictionAndBedDeformationSurviveCopyAndSerialization() {
         var settings = MiscellaneousSettings.makeDefault();
         settings.oreCompatibleStoneOnly = false;

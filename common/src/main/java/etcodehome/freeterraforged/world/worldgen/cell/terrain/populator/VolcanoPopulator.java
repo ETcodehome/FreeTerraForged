@@ -4,6 +4,8 @@ import etcodehome.freeterraforged.world.worldgen.biome.Erosion;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RegionConfig;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
+import etcodehome.freeterraforged.world.worldgen.noise.domain.Domain;
+import etcodehome.freeterraforged.world.worldgen.noise.domain.Domains;
 import etcodehome.freeterraforged.world.worldgen.noise.function.CellFunction;
 import etcodehome.freeterraforged.world.worldgen.noise.function.DistanceFunction;
 import etcodehome.freeterraforged.world.worldgen.noise.function.EdgeFunction;
@@ -29,10 +31,21 @@ public class VolcanoPopulator implements CellPopulator, WeightedPopulator {
     private float weight;
     private final Noise baseErosion;
     private final Noise baseWeirdness;
+    private final RegionConfig region;
+    private final float terrainFrequency;
+    private final Domain regionWarp;
+    private final ThreadLocal<Vent[]> vents = ThreadLocal.withInitial(() -> new Vent[16]);
+
+    public record Vent(float regionX, float regionZ, int x, int z, double radius, double relief) {}
     
-    public VolcanoPopulator(Seed seed, RegionConfig region, Levels levels, Noise baseErosion, Noise baseWeirdness, float weight) {
+    public VolcanoPopulator(Seed seed, RegionConfig region, Levels levels, Noise baseErosion, Noise baseWeirdness, float weight,
+                            float terrainFrequency, boolean connected) {
         this.baseErosion = baseErosion;
         this.baseWeirdness = baseWeirdness;
+        this.region = region;
+        this.terrainFrequency = terrainFrequency;
+        this.regionWarp = connected && weight > 0
+            ? Domains.domain(region.warpX(), region.warpZ(), Noises.constant(region.warpStrength())) : null;
         float midpoint = 0.3F;
         float range = 0.3F;
         Noise heightLookup = Noises.perlin(seed.next(), 2, 1);
@@ -104,6 +117,43 @@ public class VolcanoPopulator implements CellPopulator, WeightedPopulator {
             cell.terrain = this.outer;
         }
         cell.height = this.bias + value;
+        if (this.regionWarp != null) this.applyConnectedCone(cell, x / this.terrainFrequency, z / this.terrainFrequency);
+    }
+
+    private void applyConnectedCone(Cell cell, float x, float z) {
+        float centerX = cell.terrainRegionCenterX, centerZ = cell.terrainRegionCenterZ;
+        int regionX = Math.round(centerX), regionZ = Math.round(centerZ);
+        float selection = NoiseUtil.valCoord2D(this.region.seed() + 391, regionX, regionZ);
+        if (selection < 0 || Math.abs(x - centerX) > 320 || Math.abs(z - centerZ) > 320) return;
+        Vent[] cache = this.vents.get();
+        int slot = (regionX * 31 + regionZ) & (cache.length - 1);
+        Vent vent = cache[slot];
+        if (vent == null || vent.regionX() != centerX || vent.regionZ() != centerZ) {
+            vent = this.findVent(centerX, centerZ, selection);
+            cache[slot] = vent;
+        }
+        double radial = Math.hypot(x - vent.x(), z - vent.z()) / vent.radius();
+        if (radial >= 1) return;
+        double coneProfile = (1 - radial) * (1 - radial);
+        double crater = 0.23 * Math.max(0, 1 - radial / 0.10);
+        double coneHeight = this.bias + vent.relief() * (coneProfile - crater);
+        float blend = (float) Math.clamp(4 * (1 - radial), 0, 1);
+        cell.height = NoiseUtil.lerp(cell.height, (float) coneHeight, blend);
+        cell.terrain = radial < 0.07 ? this.inner : this.outer;
+        cell.volcanicVent = vent;
+    }
+
+    private Vent findVent(float centerX, float centerZ, float selection) {
+        // Invert the region warp so terrain and underground bodies share a world position.
+        float x = centerX, z = centerZ;
+        for (int i = 0; i < 12; i++) {
+            float dx = centerX - x - this.regionWarp.getOffsetX(x, z, 0);
+            float dz = centerZ - z - this.regionWarp.getOffsetZ(x, z, 0);
+            x += 0.65F * dx;
+            z += 0.65F * dz;
+        }
+        double radius = Math.clamp(this.region.scale() * (0.15 + 0.06 * selection), 24, 192);
+        return new Vent(centerX, centerZ, Math.round(x), Math.round(z), radius, 0.36 + 0.15 * selection);
     }
     
     public static void modifyVolcanoType(Cell cell, Levels levels) {

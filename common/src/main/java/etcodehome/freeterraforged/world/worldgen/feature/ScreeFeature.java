@@ -7,7 +7,6 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
@@ -29,11 +28,13 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.feature.ScreeFeature.Config;
 import etcodehome.freeterraforged.world.worldgen.geology.GeologySampler;
+import etcodehome.freeterraforged.world.worldgen.geology.OutcropDecoration;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.surface.rule.GeologicalSurfaceRules;
@@ -49,6 +50,8 @@ public class ScreeFeature extends Feature<Config> {
     private static final float SEDIMENT_NOISE = 3F / 255F;
     private static final float SCREE_VALUE = 0.55F;
     private static final int MAX_ROCK_EROSION_DEPTH = 32;
+    // A slope along one axis contributes 16 samples of rise times 10 in the legacy gradient, at a scale of 256.
+    private static final float SCREE_SLOPE_SCALE = 160.0F / 256.0F;
 
     // Noise sampling parameters
     private static final float CLUSTER_SCALE = 0.05F;
@@ -117,11 +120,11 @@ public class ScreeFeature extends Feature<Config> {
                         continue;
                     }
 
-                    if(surfaceY <= scaledY && surfaceY >= generator.getSeaLevel() - 1 && !biome.is(Biomes.WOODED_BADLANDS) && !biome.is(Biomes.BADLANDS)) {
+                    if(surfaceY <= scaledY && surfaceY >= generator.getSeaLevel() - 1 && !GeologicalSurfaceRules.isBadlands(biome)) {
                         if (chunkCells == null && cell.gradient == 0.0F) {
                             generatorContext.lookup.computeSteepness(cell, worldX, worldZ);
                         }
-                        erodeColumn(config, levels, rand, clusterNoise, warpX, warpZ, generator, generatorContext, chunk, cell, pos, surfaceY);
+                        erodeColumn(config, levels, rand, clusterNoise, warpX, warpZ, generator, generatorContext, chunk, cell, pos, surfaceY, chunkCells);
                         // remove any foliage that may have generated above
                         pos.setY(surfaceY);
                         while(!level.getBlockState(pos.setY(pos.getY() + 1)).canSurvive(level, pos)) {
@@ -178,7 +181,7 @@ public class ScreeFeature extends Feature<Config> {
 
     private static void erodeColumn(Config config, Levels levels, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ,
                                     ChunkGenerator generator, GeneratorContext context, ChunkAccess chunk, Cell cell,
-                                    BlockPos.MutableBlockPos pos, int surfaceY) {
+                                    BlockPos.MutableBlockPos pos, int surfaceY, @Nullable Cell[] chunkCells) {
         if (cell.terrain.isRiver() || cell.terrain.isWetland()) {
             return;
         }
@@ -188,15 +191,21 @@ public class ScreeFeature extends Feature<Config> {
         }
 
         BlockState top = chunk.getBlockState(pos);
-        if(top.is(FTFBlockTags.ERODIBLE)) {
-            BlockState material = getMaterial(config, levels, rand, clusterNoise, warpX, warpZ, generator, cell, pos, surfaceY, top, generator instanceof NoiseBasedChunkGenerator noiseChunkGenerator ? noiseChunkGenerator.generatorSettings().value().defaultBlock() : Blocks.STONE.defaultBlockState());
+        if (top.is(FTFBlockTags.ERODIBLE)) {
+            float steepness = isSoilCover(top) ? sampleSoilSteepness(context, chunkCells, pos) : cell.gradient;
+            BlockState material = getMaterial(config, levels, rand, clusterNoise, warpX, warpZ, cell, pos, top,
+                generator instanceof NoiseBasedChunkGenerator noiseChunkGenerator
+                    ? noiseChunkGenerator.generatorSettings().value().defaultBlock() : Blocks.STONE.defaultBlockState(),
+                steepness);
             if (material != top) {
                 // Treat TUFF as a decorative band (like Mossy Cobble) rather than running erodeRock on it
                 if (material.is(FTFBlockTags.ROCK) && !material.is(Blocks.TUFF)) {
                     var settings = context.preset.miscellaneous();
                     if (settings.strataDecorator && settings.structuredStrata) {
+                        var outcrop = context.outcropDecoration == null ? null : context.outcropDecoration.column(
+                            pos.getX(), pos.getZ(), surfaceY, chunkCells, levels.terrainScaleFactor);
                         erodeGeologicalCover(chunk, pos, surfaceY, context.surfaceGeology, cell,
-                            levels.terrainScaleFactor, settings.oreCompatibleStoneOnly);
+                            levels.terrainScaleFactor, settings.oreCompatibleStoneOnly, outcrop);
                     } else {
                         erodeRock(chunk, pos, surfaceY);
                     }
@@ -205,12 +214,40 @@ public class ScreeFeature extends Feature<Config> {
                     ColumnDecorator.fillDownSolid(chunk, pos, surfaceY, surfaceY - 4, material);
                 }
             }
-            placeScree(config, rand, clusterNoise, warpX, warpZ, chunk, cell, pos, surfaceY);
+            placeScree(config, rand, clusterNoise, warpX, warpZ, chunk, cell, pos, surfaceY, steepness);
         }
     }
 
+    private static boolean isSoilCover(BlockState state) {
+        return state.is(Blocks.GRASS_BLOCK) || state.is(BlockTags.DIRT);
+    }
+
+    private static float sampleSoilSteepness(GeneratorContext context, @Nullable Cell[] cells, BlockPos pos) {
+        int x = pos.getX(), z = pos.getZ();
+        if (cells != null && cells.length >= ChunkFilterGrid.HOLDER_ARRAY_LENGTH) {
+            int localX = x & 15, localZ = z & 15;
+            return soilSteepness(ChunkFilterGrid.getPaddedCell(cells, localX - 1, localZ).height,
+                ChunkFilterGrid.getPaddedCell(cells, localX + 1, localZ).height,
+                ChunkFilterGrid.getPaddedCell(cells, localX, localZ - 1).height,
+                ChunkFilterGrid.getPaddedCell(cells, localX, localZ + 1).height, context.levels.terrainScaleFactor);
+        }
+        var scratch = new Cell();
+        context.lookup.applyCell(scratch, x - 1, z, false, false);
+        float west = scratch.height;
+        context.lookup.applyCell(scratch.reset(), x + 1, z, false, false);
+        float east = scratch.height;
+        context.lookup.applyCell(scratch.reset(), x, z - 1, false, false);
+        float north = scratch.height;
+        context.lookup.applyCell(scratch.reset(), x, z + 1, false, false);
+        return soilSteepness(west, east, north, scratch.height, context.levels.terrainScaleFactor);
+    }
+
+    static float soilSteepness(float west, float east, float north, float south, int terrainScale) {
+        return (float) Math.hypot(east - west, south - north) * (0.5F * terrainScale * SCREE_SLOPE_SCALE);
+    }
+
     static void erodeGeologicalCover(ChunkAccess chunk, MutableBlockPos pos, int surfaceY, GeologySampler geology,
-                                     Cell cell, int terrainScale, boolean oreCompatibleOnly) {
+                                     Cell cell, int terrainScale, boolean oreCompatibleOnly, @Nullable OutcropDecoration.Column outcrop) {
         int x = pos.getX();
         int z = pos.getZ();
         int bottomY = Math.max(chunk.getMinBuildHeight(), surfaceY - MAX_ROCK_EROSION_DEPTH + 1);
@@ -221,12 +258,11 @@ public class ScreeFeature extends Feature<Config> {
             }
 
             BlockState material = GeologicalSurfaceRules.materialFor(
-                geology.sample(x, y, z, cell, terrainScale).type(), oreCompatibleOnly);
+                geology.sample(x, y, z, cell, terrainScale), oreCompatibleOnly);
             if (material.is(Blocks.GRAVEL)) {
-                BlockPos support = pos.below();
-                if (y != surfaceY || !chunk.getBlockState(support).isFaceSturdy(chunk, support, Direction.UP)) {
-                    material = Blocks.TUFF.defaultBlockState();
-                }
+                material = GeologicalSurfaceRules.supportedGravel(chunk, pos.below());
+            } else if (outcrop != null) {
+                material = outcrop.decorate(y, material, oreCompatibleOnly);
             }
             if (material != cover) {
                 chunk.setBlockState(pos, material, false);
@@ -252,11 +288,12 @@ public class ScreeFeature extends Feature<Config> {
         }
     }
 
-    private static void placeScree(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, ChunkAccess chunk, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY) {
+    private static void placeScree(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ,
+                                  ChunkAccess chunk, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY, float slope) {
         int x = pos.getX();
         int z = pos.getZ();
-        float steepness = cell.gradient + rand.compute(x, z, 1) * config.slopeModifier();
-        if (steepness < config.screeSteepness()) {
+        float steepness = Math.min(slope, cell.gradient) + rand.compute(x, z, 1) * config.slopeModifier();
+        if (!(steepness >= config.screeSteepness())) {
             return;
         }
 
@@ -268,11 +305,12 @@ public class ScreeFeature extends Feature<Config> {
         }
     }
 
-    private static BlockState getMaterial(Config config, Levels levels, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, ChunkGenerator generator, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY, BlockState top, BlockState middle) {
+    static BlockState getMaterial(Config config, Levels levels, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ,
+                                  Cell cell, MutableBlockPos pos, BlockState top, BlockState middle, float slope) {
         int x = pos.getX();
         int z = pos.getZ();
         float height = cell.height + rand.compute(x, z, 0) * config.heightModifier();
-        float steepness = cell.gradient + rand.compute(x, z, 1) * config.slopeModifier();
+        float steepness = Math.min(slope, cell.gradient) + rand.compute(x, z, 1) * config.slopeModifier();
 
         // Continental uplift offset in normalized (0.0 - 1.0) float space
         float upliftNormalized = ContinentalHydrology.getComplexWaterHeight(
@@ -295,12 +333,14 @@ public class ScreeFeature extends Feature<Config> {
         float rockThreshold = ColumnDecorator.sampleNoise(x, z, rockVarFloat, effectiveRockBias);
         float dirtThreshold = ColumnDecorator.sampleNoise(x, z, dirtVarFloat, effectiveDirtBias);
 
-        // Compare normalized 'height' (0.0 - 1.0) against normalized thresholds
-        if (steepness > config.rockSteepness() || height > rockThreshold) {
+        // The configured rock slope is the minimum for stripping soil to bare bedrock.
+        boolean exposeRock = isSoilCover(top) ? slope > config.rockSteepness() && steepness > config.rockSteepness()
+            : steepness > config.rockSteepness() || height > rockThreshold;
+        if (exposeRock) {
             return rock(middle);
         }
 
-        if (steepness > config.screeSteepness() || height > rockThreshold) {
+        if (steepness > config.screeSteepness()) {
             return Blocks.TUFF.defaultBlockState();
         }
 

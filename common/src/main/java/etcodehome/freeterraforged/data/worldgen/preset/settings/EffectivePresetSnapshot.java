@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.data.worldgen.preset.settings;
 
 import com.google.gson.JsonObject;
+import com.mojang.serialization.JsonOps;
 
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeNoise;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeShape;
@@ -310,6 +311,15 @@ public final class EffectivePresetSnapshot {
 		geology.addProperty("faultThrow", settings.geology.faultThrow());
 		geology.addProperty("intrusions", settings.geology.intrusions());
 		geology.addProperty("unconformities", settings.geology.unconformities());
+		var igneousSettings = settings.geology.igneous();
+		JsonObject igneous = new JsonObject();
+		igneous.addProperty("plutons", igneousSettings.plutons());
+		igneous.addProperty("diapirs", igneousSettings.diapirs());
+		igneous.addProperty("sills", igneousSettings.sills());
+		igneous.addProperty("xenoliths", igneousSettings.xenoliths());
+		igneous.addProperty("regionalHistory", igneousSettings.regionalHistory());
+		igneous.addProperty("volcanicSystems", igneousSettings.volcanicSystems());
+		geology.add("igneous", igneous);
 		var layerSettings = settings.geology.layers();
 		JsonObject layers = new JsonObject();
 		layers.addProperty("bedThicknessScale", layerSettings.bedThicknessScale());
@@ -318,6 +328,21 @@ public final class EffectivePresetSnapshot {
 		layers.addProperty("gravelThickness", layerSettings.gravelThickness());
 		layers.addProperty("lensThickness", layerSettings.lensThickness());
 		geology.add("layers", layers);
+		var decorationSettings = settings.geology.decoration();
+		JsonObject decoration = new JsonObject();
+		decoration.addProperty("cliffAccents", decorationSettings.cliffAccents());
+		decoration.addProperty("regionalBeds", decorationSettings.regionalBeds());
+		decoration.addProperty("terrainPalettes", decorationSettings.terrainPalettes());
+		decoration.addProperty("mesaDepth", decorationSettings.mesaDepth());
+		var outcropSettings = decorationSettings.outcrops();
+		JsonObject outcrops = new JsonObject();
+		outcrops.addProperty("weathering", outcropSettings.weathering());
+		outcrops.addProperty("partings", outcropSettings.partings());
+		outcrops.addProperty("crossBedding", outcropSettings.crossBedding());
+		decoration.add("outcrops", outcrops);
+		geology.add("decoration", decoration);
+		geology.add("regionalPalettes", GeologySettings.REGIONAL_PALETTES_CODEC
+			.encodeStart(JsonOps.INSTANCE, settings.geology.regionalPalettes()).getOrThrow());
 		result.add("geology", geology);
 		return result;
 	}

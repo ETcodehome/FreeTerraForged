@@ -3,16 +3,22 @@ package etcodehome.freeterraforged.world.worldgen.surface.rule;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
+import java.util.HashMap;
 import java.util.Optional;
 
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.MiscellaneousSettings;
+import etcodehome.freeterraforged.tags.FTFBlockTags;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.TagKey;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.SurfaceRules;
 import etcodehome.freeterraforged.world.worldgen.geology.RockType;
@@ -34,6 +40,39 @@ class GeologicalSurfaceRulesTest {
         assertEquals(Blocks.BLACKSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.BLACKSTONE, false));
         assertEquals(Blocks.DEEPSLATE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.DEEPSLATE, false));
         assertEquals(Blocks.BASALT.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.BASALT, false));
+        assertEquals(Blocks.BLACKSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.BLACK_SHALE, false));
+        assertEquals(Blocks.POLISHED_BLACKSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.AMPHIBOLITE, false));
+        assertEquals(Blocks.CALCITE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.CHALK, false));
+        assertEquals(Blocks.SMOOTH_QUARTZ.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.GYPSUM, false));
+    }
+
+    @Test
+    void regionalBedsUseStoneTexturesAndSurfacePalettesKeepSandstone() {
+        assertEquals(Blocks.DRIPSTONE_BLOCK.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.SANDSTONE, false));
+        assertEquals(Blocks.DIORITE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.PALE_SANDSTONE, false));
+        assertEquals(Blocks.GRANITE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.RED_SANDSTONE, false));
+        assertEquals(Blocks.CALCITE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.QUARTZITE, false));
+        assertEquals(Blocks.SANDSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.COASTAL_SANDSTONE, false));
+        assertEquals(Blocks.RED_SANDSTONE.defaultBlockState(), GeologicalSurfaceRules.mesaMaterial(RockType.RED_SANDSTONE));
+    }
+
+    @Test
+    void legacySedimentLayersUseDioriteForSavedSandEntries() {
+        var registry = BuiltInRegistries.BLOCK;
+        var tags = new HashMap<TagKey<Block>, List<Holder<Block>>>();
+        registry.getTags().forEach(tag -> tags.put(tag.getFirst(), tag.getSecond().stream().toList()));
+        tags.putIfAbsent(FTFBlockTags.SEDIMENT, List.of());
+        var legacyTags = new HashMap<>(tags);
+        legacyTags.put(FTFBlockTags.SEDIMENT, List.of(registry.wrapAsHolder(Blocks.SAND)));
+        registry.bindTags(legacyTags);
+        try {
+            var stratum = new StrataRule.Strata(FTFBlockTags.SEDIMENT, Holder.direct(Noises.constant(1)), 3, 1, 1, 1, 1);
+            var layers = stratum.generateLayers(RandomSource.create(42));
+            assertEquals(1, layers.size());
+            assertSame(Blocks.DIORITE.defaultBlockState(), layers.getFirst().material());
+        } finally {
+            registry.bindTags(tags);
+        }
     }
 
     @Test
@@ -57,12 +96,43 @@ class GeologicalSurfaceRulesTest {
     }
 
     @Test
-    void supportedGravelCanAppearThroughOrdinarySoilCover() {
-        var rule = GeologicalSurfaceRules.compose((x, y, z) -> Blocks.GRASS_BLOCK.defaultBlockState(),
-            (x, y, z) -> Blocks.GRAVEL.defaultBlockState());
-        assertEquals(Blocks.GRAVEL.defaultBlockState(), rule.tryApply(0, 180, 0));
-        assertEquals(Blocks.GRASS_BLOCK.defaultBlockState(), GeologicalSurfaceRules.select(
-            Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.TUFF.defaultBlockState()));
+    void gravelBedsPreserveSoilAndAppearThroughExposedStone() {
+        var gravel = Blocks.GRAVEL.defaultBlockState();
+        for (var soil : List.of(Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.PODZOL, Blocks.COARSE_DIRT)) {
+            var rule = GeologicalSurfaceRules.compose((x, y, z) -> soil.defaultBlockState(), (x, y, z) -> gravel, false);
+            assertSame(soil.defaultBlockState(), rule.tryApply(0, 180, 0));
+        }
+        var exposed = GeologicalSurfaceRules.compose((x, y, z) -> Blocks.STONE.defaultBlockState(), (x, y, z) -> gravel, false);
+        assertSame(gravel, exposed.tryApply(0, 180, 0));
+    }
+
+    @Test
+    void fullPaletteReplacesDeepStoneWhileOreModePreservesIt() {
+        var deep = Blocks.DEEPSLATE.defaultBlockState();
+        var dike = Blocks.ANDESITE.defaultBlockState();
+        var vanilla = (SurfaceRules.SurfaceRule) (x, y, z) -> deep;
+        assertSame(dike, GeologicalSurfaceRules.compose(vanilla, (x, y, z) -> dike, false).tryApply(0, -30, 0));
+        assertSame(deep, GeologicalSurfaceRules.compose(vanilla, (x, y, z) -> dike, true).tryApply(0, -30, 0));
+        assertSame(deep, GeologicalSurfaceRules.compose(vanilla, (x, y, z) -> null, false).tryApply(0, -30, 0));
+    }
+
+    @Test
+    void mesaPaletteDecoratesStoneAndPreservesVanillaTerracottaAndSoil() {
+        assertEquals(Blocks.WHITE_TERRACOTTA.defaultBlockState(), GeologicalSurfaceRules.mesaMaterial(RockType.CALCITE));
+        assertEquals(Blocks.ORANGE_TERRACOTTA.defaultBlockState(), GeologicalSurfaceRules.mesaMaterial(RockType.GRANITE));
+        var mesa = GeologicalSurfaceRules.mesaMaterial(RockType.STONE);
+        assertEquals(Blocks.RED_SANDSTONE.defaultBlockState(), mesa);
+        var stone = Blocks.STONE.defaultBlockState();
+        assertSame(mesa, GeologicalSurfaceRules.compose((x, y, z) -> stone, (x, y, z) -> mesa).tryApply(0, 100, 0));
+        assertSame(mesa, GeologicalSurfaceRules.compose((x, y, z) -> null, (x, y, z) -> mesa).tryApply(0, 100, 0));
+        for (var block : List.of(Blocks.WHITE_TERRACOTTA, Blocks.RED_TERRACOTTA, Blocks.TERRACOTTA,
+            Blocks.RED_SAND, Blocks.COARSE_DIRT, Blocks.BEDROCK)) {
+            var original = block.defaultBlockState();
+            var composed = GeologicalSurfaceRules.compose((x, y, z) -> original, (x, y, z) -> mesa);
+            assertSame(original, composed.tryApply(0, 100, 0));
+        }
+        assertSame(stone, GeologicalSurfaceRules.compose((x, y, z) -> stone, (x, y, z) -> null).tryApply(0, 100, 0));
+        assertNull(GeologicalSurfaceRules.compose((x, y, z) -> null, (x, y, z) -> null).tryApply(0, 100, 0));
     }
 
     @Test
