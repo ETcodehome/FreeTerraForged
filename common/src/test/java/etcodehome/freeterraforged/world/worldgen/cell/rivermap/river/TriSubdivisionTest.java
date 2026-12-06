@@ -530,9 +530,9 @@ public class TriSubdivisionTest {
 
                     float segMoisture = (gen.getMoisture(conn.from.x, conn.from.z) + gen.getMoisture(conn.to.x, conn.to.z)) * 0.5F;
                     float moistureMult = TriSubdivisionRiverGenerator.getMoistureSpawnMultiplier(segMoisture);
-                    float streamInterval = 72.0F;
+                    float streamInterval = 24.0F;
                     int totalSlots = (int) Math.floor(segLen / streamInterval);
-                    float spawnChance = Math.min(0.92F, 0.30F * moistureMult);
+                    float spawnChance = Math.min(0.92F, 0.35F * moistureMult);
 
                     for (int side : new int[]{1, -1}) {
                         for (int slot = 0; slot <= totalSlots; slot++) {
@@ -548,7 +548,7 @@ public class TriSubdivisionTest {
                             if (sMouth < 6.0F || sMouth > segLen - 6.0F) continue;
 
                             float reachHash = UpliftRiverCarver.hash01(slotSeed + 16807L);
-                            float dReach = 45.0F + reachHash * 45.0F * Math.min(1.7F, moistureMult);
+                            float dReach = 80.0F + reachHash * 140.0F * Math.min(1.7F, moistureMult);
 
                             // Check if stream originates or mouth is on an uplift step
                             double[] mouthSplinePt = TriSubdivisionRiverGenerator.sampleRoundedSpline(conn, fg.outgoing, fg.incoming, NoiseUtil.clamp(sMouth / segLen, 0.0F, 1.0F), faceWarpSeed);
@@ -559,14 +559,14 @@ public class TriSubdivisionTest {
                             }
 
                             Path2D.Double feederPath = new Path2D.Double();
-                            int feederSamples = 16;
+                            int feederSamples = 24;
                             boolean abortedByStep = false;
                             for (int i = 0; i <= feederSamples; i++) {
                                 float d = (i / (float) feederSamples) * dReach;
                                 float mouthTurn = 1.0F - NoiseUtil.clamp(d / 16.0F, 0.0F, 1.0F);
                                 float downstreamTurn = mouthTurn * mouthTurn * 4.0F;
-                                float meanderNoiseSample = rivuletNoise.compute(sMouth * 0.35F + d * 0.25F, (float) slot * 45.0F + d * 0.20F, 5432);
-                                float meanderEnvelope = Math.min(1.0F, d / 6.0F);
+                                float meanderNoiseSample = rivuletNoise.compute(sMouth * 0.035F + d * 0.040F, (float) slot * 45.0F + d * 0.035F, 5432);
+                                float meanderEnvelope = Math.min(1.0F, d / 8.0F);
                                 float meander = meanderNoiseSample * 3.5F * meanderEnvelope;
                                 float sCenter = sMouth + downstreamTurn + meander;
                                 if (sCenter < 6.0F || sCenter > segLen - 6.0F) {

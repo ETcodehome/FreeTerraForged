@@ -646,6 +646,22 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
             float dz = lz - PosUtil.unpackRightf(splinePt);
             return PosUtil.packf(dx, dz);
         }
+
+        public RiverConnection getConnection() {
+            return this.conn;
+        }
+
+        public Map<DrainageNode, RiverConnection> getOutgoingMap() {
+            return this.outgoingMap;
+        }
+
+        public Map<DrainageNode, List<RiverConnection>> getIncomingMap() {
+            return this.incomingMap;
+        }
+
+        public long getSeed() {
+            return this.seed;
+        }
     }
 
     /**
@@ -741,6 +757,7 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
         for (FaceDrainageGraph graph : graphs) {
             long faceWarpSeed = ((long) graph.faceIndex * 123456789L) ^ worldSeed;
             java.util.Map<RiverConnection, Network.Builder> builderMap = new java.util.IdentityHashMap<>();
+            java.util.Map<RiverConnection, UpliftRiverCarver> carverMap = new java.util.IdentityHashMap<>();
 
             for (RiverConnection conn : graph.connections) {
                 float segMoisture = (getMoisture(conn.from.x, conn.from.z) + getMoisture(conn.to.x, conn.to.z)) * 0.5F;
@@ -754,22 +771,43 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 settings.valleySize = 275.0F * (conn.isMain ? River.MAIN_VALLEY.next(random) : River.FORK_VALLEY.next(random));
 
                 RiverWarp riverWarp = new SplineRiverWarp(conn, graph.outgoing, graph.incoming, faceWarpSeed);
-                FTFRiverCarver carver = new UpliftRiverCarver(river, riverWarp, config, settings, this.levels, this.lake, true, segMoisture);
+                UpliftRiverCarver carver = new UpliftRiverCarver(river, riverWarp, config, settings, this.levels, this.lake, true, segMoisture);
 
+                carverMap.put(conn, carver);
                 builderMap.put(conn, Network.builder(carver));
             }
 
             // Wire upstream tributary feeders as children of their downstream parent builder
+            // and link carvers for multi-section network valley influence profiling
             for (RiverConnection conn : graph.connections) {
                 Network.Builder curBuilder = builderMap.get(conn);
                 RiverConnection downstream = graph.outgoing.get(conn.to);
+                UpliftRiverCarver carver = carverMap.get(conn);
 
                 if (downstream != null) {
                     Network.Builder downBuilder = builderMap.get(downstream);
                     downBuilder.children.add(curBuilder);
+
+                    if (carver != null) {
+                        carver.setDownstreamCarver(carverMap.get(downstream));
+                    }
                 } else {
                     // River mouth segment emptying into the ocean: top-level root
                     networks.add(curBuilder);
+                }
+
+                if (carver != null) {
+                    List<RiverConnection> upConns = graph.incoming.get(conn.from);
+                    if (upConns != null && !upConns.isEmpty()) {
+                        List<UpliftRiverCarver> upList = new ArrayList<>(upConns.size());
+                        for (RiverConnection up : upConns) {
+                            UpliftRiverCarver upCarver = carverMap.get(up);
+                            if (upCarver != null) {
+                                upList.add(upCarver);
+                            }
+                        }
+                        carver.setUpstreamCarvers(upList);
+                    }
                 }
             }
 
