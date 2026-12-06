@@ -39,6 +39,7 @@ public class GeneratorContext implements AutoCloseable {
         this.filteredChunkCache = new FilteredChunkCache(this);
         this.screeNoises = new ScreeNoises(this.heightmap.climate().randomSeed(), this.levels);
         this.filters = new TerrainFilters(this);
+        this.filters.bindBaselineSampler(this.heightmap.unErodedBaseline());
         this.lookup = new WorldLookup(this);
     }
 

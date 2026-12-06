@@ -270,20 +270,16 @@ public final class EffectivePresetSnapshot {
 
 	private static JsonObject erosionFilters(ErosionFilterSettings settings) {
 		JsonObject result = new JsonObject();
-		result.addProperty("scale", settings.scale);
-		result.addProperty("strengthMultiplier", settings.strengthMultiplier);
-		result.addProperty("gullySharpness", settings.gullySharpness);
-		result.addProperty("flowOctaves", settings.flowOctaves);
-		result.addProperty("lacunarity", settings.lacunarity);
-		result.addProperty("gain", settings.gain);
-		result.addProperty("phacelleScale", settings.phacelleScale);
-		result.addProperty("phacelleOffset", settings.phacelleOffset);
-		result.addProperty("phacelleNormalization", settings.phacelleNormalization);
-		result.addProperty("slopeOnsetBase", settings.slopeOnsetBase);
-		result.addProperty("slopeOnsetRidge", settings.slopeOnsetRidge);
-		result.addProperty("slopeOnsetOctave", settings.slopeOnsetOctave);
-		result.addProperty("roundingMin", settings.roundingMin);
-		result.addProperty("roundingMax", settings.roundingMax);
+		result.addProperty("macroStreamPower", settings.macroStreamPower);
+		result.addProperty("macroDrainageExponent", settings.macroDrainageExponent);
+		result.addProperty("macroSlopeExponent", settings.macroSlopeExponent);
+		result.addProperty("pipeIterations", settings.pipeIterations);
+		result.addProperty("rainfallRate", settings.rainfallRate);
+		result.addProperty("sedimentCapacity", settings.sedimentCapacity);
+		result.addProperty("erosionRate", settings.erosionRate);
+		result.addProperty("depositionRate", settings.depositionRate);
+		result.addProperty("thermalTalusSlope", settings.thermalTalusSlope);
+		result.addProperty("evaporationRate", settings.evaporationRate);
 		return result;
 	}
 

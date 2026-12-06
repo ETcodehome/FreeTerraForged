@@ -5,220 +5,162 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 public class ErosionFilterSettings {
 
-    public float scale;
-    public static final GenericFloatSetting scaleSetting = new GenericFloatSetting(
-            "erosionFilter.scale",
-            "gui.slider.erosionFilterScale",
-            0.01F,
-            4.0F,
-            0.233F
+    public float macroStreamPower;
+    public static final GenericFloatSetting macroStreamPowerSetting = new GenericFloatSetting(
+        "erosionFilter.macroStreamPower",
+        "gui.slider.erosionFilterMacroStreamPower",
+        0.0F,
+        3.0F,
+        1.15F
     );
 
-    public float strengthMultiplier;
-    public static final GenericFloatSetting strengthMultiplierSetting = new GenericFloatSetting(
-            "erosionFilter.strengthMultiplier",
-            "gui.slider.erosionFilterStrengthMultiplier",
-            0.001F,
-            200.0F,
-            81.0F
+    public float macroDrainageExponent;
+    public static final GenericFloatSetting macroDrainageExponentSetting = new GenericFloatSetting(
+        "erosionFilter.macroDrainageExponent",
+        "gui.slider.erosionFilterMacroDrainageExponent",
+        0.2F,
+        1.0F,
+        0.55F
     );
 
-    public float gullySharpness;
-    public static final GenericFloatSetting gullySharpnessSetting = new GenericFloatSetting(
-            "erosionFilter.gullySharpness",
-            "gui.slider.erosionFilterGullySharpness",
-            0.001F,
-            1.0F,
-            0.2F
+    public float macroSlopeExponent;
+    public static final GenericFloatSetting macroSlopeExponentSetting = new GenericFloatSetting(
+        "erosionFilter.macroSlopeExponent",
+        "gui.slider.erosionFilterMacroSlopeExponent",
+        0.5F,
+        2.0F,
+        1.10F
     );
 
-    public int flowOctaves;
-    public static final GenericIntSetting flowOctavesSetting = new GenericIntSetting(
-            "erosionFilter.gullyFlowOctaves",
-            "gui.slider.erosionFilterFlowOctaves",
-            1,
-            8,
-            8
+    public int pipeIterations;
+    public static final GenericIntSetting pipeIterationsSetting = new GenericIntSetting(
+        "erosionFilter.pipeIterations",
+        "gui.slider.erosionFilterPipeIterations",
+        0,
+        32,
+        14
     );
 
-    public float lacunarity;
-    public static final GenericFloatSetting lacunaritySetting = new GenericFloatSetting(
-            "erosionFilter.lacunarity",
-            "gui.slider.erosionFilterLacunarity",
-            0.01F,
-            5.0F,
-            0.636F
+    public float rainfallRate;
+    public static final GenericFloatSetting rainfallRateSetting = new GenericFloatSetting(
+        "erosionFilter.rainfallRate",
+        "gui.slider.erosionFilterRainfallRate",
+        0.001F,
+        0.10F,
+        0.018F
     );
 
-    public float gain;
-    public static final GenericFloatSetting gainSetting = new GenericFloatSetting(
-            "erosionFilter.gain",
-            "gui.slider.erosionFilterGain",
-            0.01F,
-            1.0F,
-            0.254F
+    public float sedimentCapacity;
+    public static final GenericFloatSetting sedimentCapacitySetting = new GenericFloatSetting(
+        "erosionFilter.sedimentCapacity",
+        "gui.slider.erosionFilterSedimentCapacity",
+        0.1F,
+        8.0F,
+        2.4F
     );
 
-    public float phacelleScale;
-    public static final GenericFloatSetting phacelleScaleSetting = new GenericFloatSetting(
-            "erosionFilter.phacelleScale",
-            "gui.slider.erosionFilterPhacelleScale",
-            0.01F,
-            5.0F,
-            1.918F
+    public float erosionRate;
+    public static final GenericFloatSetting erosionRateSetting = new GenericFloatSetting(
+        "erosionFilter.erosionRate",
+        "gui.slider.erosionFilterErosionRate",
+        0.01F,
+        1.0F,
+        0.28F
     );
 
-    public float phacelleOffset;
-    public static final GenericFloatSetting phacelleOffsetSetting = new GenericFloatSetting(
-            "erosionFilter.phacelleOffset",
-            "gui.slider.erosionFilterPhacelleOffset",
-            0.0F,
-            1.0F,
-            0.50F
+    public float depositionRate;
+    public static final GenericFloatSetting depositionRateSetting = new GenericFloatSetting(
+        "erosionFilter.depositionRate",
+        "gui.slider.erosionFilterDepositionRate",
+        0.01F,
+        1.0F,
+        0.35F
     );
 
-    public float phacelleNormalization;
-    public static final GenericFloatSetting phacelleNormalizationSetting = new GenericFloatSetting(
-            "erosionFilter.phacelleNormalization",
-            "gui.slider.erosionFilterPhacelleNormalization",
-            0.0F,
-            1.0F,
-            0.0F
+    public float thermalTalusSlope;
+    public static final GenericFloatSetting thermalTalusSlopeSetting = new GenericFloatSetting(
+        "erosionFilter.thermalTalusSlope",
+        "gui.slider.erosionFilterThermalTalusSlope",
+        0.2F,
+        3.0F,
+        1.05F
     );
 
-    public float slopeOnsetBase;
-    public static final GenericFloatSetting slopeOnsetBaseSetting = new GenericFloatSetting(
-            "erosionFilter.slopeOnsetBase",
-            "gui.slider.erosionFilterSlopeOnsetBase",
-            0.1F,
-            5.0F,
-            0.529F
+    public float evaporationRate;
+    public static final GenericFloatSetting evaporationRateSetting = new GenericFloatSetting(
+        "erosionFilter.evaporationRate",
+        "gui.slider.erosionFilterEvaporationRate",
+        0.005F,
+        0.25F,
+        0.035F
     );
 
-    public float slopeOnsetRidge;
-    public static final GenericFloatSetting slopeOnsetRidgeSetting = new GenericFloatSetting(
-            "erosionFilter.slopeOnsetRidge",
-            "gui.slider.erosionFilterSlopeOnsetRidge",
-            0.0F,
-            5.0F,
-            1.559F
-    );
-
-    public float slopeOnsetOctave;
-    public static final GenericFloatSetting slopeOnsetOctaveSetting = new GenericFloatSetting(
-            "erosionFilter.slopeOnsetOctave",
-            "gui.slider.erosionFilterSlopeOnsetOctave",
-            0.01F,
-            5.0F,
-            0.760F
-    );
-
-    public float roundingMin;
-    public static final GenericFloatSetting roundingMinSetting = new GenericFloatSetting(
-            "erosionFilter.roundingMin",
-            "gui.slider.erosionFilterRoundingMin",
-            0.01F,
-            200.0F,
-            100.0F
-    );
-
-    public float roundingMax;
-    public static final GenericFloatSetting roundingMaxSetting = new GenericFloatSetting(
-            "erosionFilter.roundingMax",
-            "gui.slider.erosionFilterRoundingMax",
-            0.01F,
-            200.0F,
-            50.0F
-    );
-
-    // Single source of truth for default values
     public static ErosionFilterSettings makeDefault() {
         return new ErosionFilterSettings(
-                scaleSetting.defaultValue,
-                strengthMultiplierSetting.defaultValue,
-                gullySharpnessSetting.defaultValue,
-                flowOctavesSetting.defaultValue,
-                lacunaritySetting.defaultValue,
-                gainSetting.defaultValue,
-                phacelleScaleSetting.defaultValue,
-                phacelleOffsetSetting.defaultValue,
-                phacelleNormalizationSetting.defaultValue,
-                slopeOnsetBaseSetting.defaultValue,
-                slopeOnsetRidgeSetting.defaultValue,
-                slopeOnsetOctaveSetting.defaultValue,
-                roundingMinSetting.defaultValue,
-                roundingMaxSetting.defaultValue
+            macroStreamPowerSetting.defaultValue,
+            macroDrainageExponentSetting.defaultValue,
+            macroSlopeExponentSetting.defaultValue,
+            pipeIterationsSetting.defaultValue,
+            rainfallRateSetting.defaultValue,
+            sedimentCapacitySetting.defaultValue,
+            erosionRateSetting.defaultValue,
+            depositionRateSetting.defaultValue,
+            thermalTalusSlopeSetting.defaultValue,
+            evaporationRateSetting.defaultValue
         );
     }
 
     public ErosionFilterSettings(
-            float scale,
-            float strengthMultiplier,
-            float gullySharpness,
-            int flowOctaves,
-            float lacunarity,
-            float gain,
-            float phacelleScale,
-            float phacelleOffset,
-            float phacelleNormalization,
-            float slopeOnsetBase,
-            float slopeOnsetRidge,
-            float slopeOnsetOctave,
-            float roundingMin,
-            float roundingMax)
-    {
-            this.scale = scale;
-            this.strengthMultiplier = strengthMultiplier;
-            this.gullySharpness = gullySharpness;
-            this.flowOctaves = flowOctaves;
-            this.lacunarity = lacunarity;
-            this.gain = gain;
-            this.phacelleScale = phacelleScale;
-            this.phacelleOffset = phacelleOffset;
-            this.phacelleNormalization = phacelleNormalization;
-            this.slopeOnsetBase = slopeOnsetBase;
-            this.slopeOnsetRidge = slopeOnsetRidge;
-            this.slopeOnsetOctave = slopeOnsetOctave;
-            this.roundingMin = roundingMin;
-            this.roundingMax = roundingMax;
+        float macroStreamPower,
+        float macroDrainageExponent,
+        float macroSlopeExponent,
+        int pipeIterations,
+        float rainfallRate,
+        float sedimentCapacity,
+        float erosionRate,
+        float depositionRate,
+        float thermalTalusSlope,
+        float evaporationRate
+    ) {
+        this.macroStreamPower = macroStreamPower;
+        this.macroDrainageExponent = macroDrainageExponent;
+        this.macroSlopeExponent = macroSlopeExponent;
+        this.pipeIterations = pipeIterations;
+        this.rainfallRate = rainfallRate;
+        this.sedimentCapacity = sedimentCapacity;
+        this.erosionRate = erosionRate;
+        this.depositionRate = depositionRate;
+        this.thermalTalusSlope = thermalTalusSlope;
+        this.evaporationRate = evaporationRate;
     }
 
     public static final ErosionFilterSettings DEFAULT = makeDefault();
 
     public static final Codec<ErosionFilterSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.FLOAT.optionalFieldOf("scale", DEFAULT.scale).forGetter(o -> o.scale),
-            Codec.FLOAT.optionalFieldOf("strengthMultiplier", DEFAULT.strengthMultiplier).forGetter(o -> o.strengthMultiplier),
-            Codec.FLOAT.optionalFieldOf("gullySharpness", DEFAULT.gullySharpness).forGetter(o -> o.gullySharpness),
-            Codec.INT.optionalFieldOf("flowOctaves", DEFAULT.flowOctaves).forGetter(o -> o.flowOctaves),
-            Codec.FLOAT.optionalFieldOf("lacunarity", DEFAULT.lacunarity).forGetter(o -> o.lacunarity),
-            Codec.FLOAT.optionalFieldOf("gain", DEFAULT.gain).forGetter(o -> o.gain),
-            Codec.FLOAT.optionalFieldOf("phacelleScale", DEFAULT.phacelleScale).forGetter(o -> o.phacelleScale),
-            Codec.FLOAT.optionalFieldOf("phacelleOffset", DEFAULT.phacelleOffset).forGetter(o -> o.phacelleOffset),
-            Codec.FLOAT.optionalFieldOf("phacelleNormalization", DEFAULT.phacelleNormalization).forGetter(o -> o.phacelleNormalization),
-            Codec.FLOAT.optionalFieldOf("slopeOnsetBase", DEFAULT.slopeOnsetBase).forGetter(o -> o.slopeOnsetBase),
-            Codec.FLOAT.optionalFieldOf("slopeOnsetRidge", DEFAULT.slopeOnsetRidge).forGetter(o -> o.slopeOnsetRidge),
-            Codec.FLOAT.optionalFieldOf("slopeOnsetOctave", DEFAULT.slopeOnsetOctave).forGetter(o -> o.slopeOnsetOctave),
-            Codec.FLOAT.optionalFieldOf("roundingMin", DEFAULT.roundingMin).forGetter(o -> o.roundingMin),
-            Codec.FLOAT.optionalFieldOf("roundingMax", DEFAULT.roundingMax).forGetter(o -> o.roundingMax)
+        Codec.FLOAT.optionalFieldOf("macroStreamPower", DEFAULT.macroStreamPower).forGetter(o -> o.macroStreamPower),
+        Codec.FLOAT.optionalFieldOf("macroDrainageExponent", DEFAULT.macroDrainageExponent).forGetter(o -> o.macroDrainageExponent),
+        Codec.FLOAT.optionalFieldOf("macroSlopeExponent", DEFAULT.macroSlopeExponent).forGetter(o -> o.macroSlopeExponent),
+        Codec.INT.optionalFieldOf("pipeIterations", DEFAULT.pipeIterations).forGetter(o -> o.pipeIterations),
+        Codec.FLOAT.optionalFieldOf("rainfallRate", DEFAULT.rainfallRate).forGetter(o -> o.rainfallRate),
+        Codec.FLOAT.optionalFieldOf("sedimentCapacity", DEFAULT.sedimentCapacity).forGetter(o -> o.sedimentCapacity),
+        Codec.FLOAT.optionalFieldOf("erosionRate", DEFAULT.erosionRate).forGetter(o -> o.erosionRate),
+        Codec.FLOAT.optionalFieldOf("depositionRate", DEFAULT.depositionRate).forGetter(o -> o.depositionRate),
+        Codec.FLOAT.optionalFieldOf("thermalTalusSlope", DEFAULT.thermalTalusSlope).forGetter(o -> o.thermalTalusSlope),
+        Codec.FLOAT.optionalFieldOf("evaporationRate", DEFAULT.evaporationRate).forGetter(o -> o.evaporationRate)
     ).apply(instance, ErosionFilterSettings::new));
 
     public ErosionFilterSettings copy() {
         return new ErosionFilterSettings(
-                this.scale,
-                this.strengthMultiplier,
-                this.gullySharpness,
-                this.flowOctaves,
-                this.lacunarity,
-                this.gain,
-                this.phacelleScale,
-                this.phacelleOffset,
-                this.phacelleNormalization,
-                this.slopeOnsetBase,
-                this.slopeOnsetRidge,
-                this.slopeOnsetOctave,
-                this.roundingMin,
-                this.roundingMax
+            this.macroStreamPower,
+            this.macroDrainageExponent,
+            this.macroSlopeExponent,
+            this.pipeIterations,
+            this.rainfallRate,
+            this.sedimentCapacity,
+            this.erosionRate,
+            this.depositionRate,
+            this.thermalTalusSlope,
+            this.evaporationRate
         );
     }
-
 }

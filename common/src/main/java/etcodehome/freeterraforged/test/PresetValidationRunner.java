@@ -1198,7 +1198,7 @@ public final class PresetValidationRunner {
 				// mutates userSpawnPreset directly rather than the detached clone:
 				userSpawnPreset.island().spawnIslands = true;
 				userSpawnPreset.island().mountainChance = 0.77F;
-				userSpawnPreset.erosionFilters().strengthMultiplier = 1.65F;
+				userSpawnPreset.erosionFilters().macroStreamPower = 1.65F;
 			}
 
 			// Generate 2D Preview (PreviewGrid) for the customized preset at (customSpawnX, customSpawnZ), matching Preview2D:
@@ -1231,7 +1231,7 @@ public final class PresetValidationRunner {
 			if (!diskUserSpawnPreset.island().spawnIslands || Math.abs(diskUserSpawnPreset.island().mountainChance - 0.77F) > 1e-5F) {
 				throw new AssertionError("Disk preset failed to persist IslandSettings edits!");
 			}
-			if (Math.abs(diskUserSpawnPreset.erosionFilters().strengthMultiplier - 1.65F) > 1e-5F) {
+			if (Math.abs(diskUserSpawnPreset.erosionFilters().macroStreamPower - 1.65F) > 1e-5F) {
 				throw new AssertionError("Disk preset failed to persist ErosionFilterSettings edits!");
 			}
 

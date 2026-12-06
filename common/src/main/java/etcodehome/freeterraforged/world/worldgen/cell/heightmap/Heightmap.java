@@ -151,6 +151,14 @@ public record Heightmap(
 			this.climate.applyEdgeRegion(cell, x, z);
 		}
 	}
+
+	public CellPopulator unErodedBaseline() {
+		return (cell, x, z) -> {
+			this.climate.applyInitialRegion(cell, x, z);
+			this.applyTerrain(cell, x, z);
+			this.applyRivers(cell, x, z, this.continent.getRivermap(cell));
+		};
+	}
 	
 	public static Heightmap make(GeneratorContext ctx) {
     	HolderGetter<Noise> noiseLookup = ctx.noiseLookup;

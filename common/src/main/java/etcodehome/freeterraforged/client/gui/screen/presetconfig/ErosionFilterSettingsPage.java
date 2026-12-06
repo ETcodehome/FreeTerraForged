@@ -9,47 +9,42 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.ErosionFilterSet
 
 class ErosionFilterSettingsPage extends PresetEditorPage {
 
-	public ErosionFilterSettingsPage(PresetConfigScreen screen) {
-		super(screen);
-	}
+    public ErosionFilterSettingsPage(PresetConfigScreen screen) {
+        super(screen);
+    }
 
-	@Override
-	public void init() {
-		super.init();
+    @Override
+    public void init() {
+        super.init();
 
-		ErosionFilterSettings s = this.preset.getPreset().erosionFilters();
-		PresetManager.PM.erosionFilterSettings = s;
+        ErosionFilterSettings s = this.preset.getPreset().erosionFilters();
+        PresetManager.PM.erosionFilterSettings = s;
 
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.scale, ErosionFilterSettings.scaleSetting, val -> s.scale = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.strengthMultiplier, ErosionFilterSettings.strengthMultiplierSetting, val -> s.strengthMultiplier = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.gullySharpness, ErosionFilterSettings.gullySharpnessSetting, val -> s.gullySharpness = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createIntSlider(s.flowOctaves, ErosionFilterSettings.flowOctavesSetting, val -> s.flowOctaves = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.lacunarity, ErosionFilterSettings.lacunaritySetting, val -> s.lacunarity = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.gain, ErosionFilterSettings.gainSetting, val -> s.gain = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.phacelleScale, ErosionFilterSettings.phacelleScaleSetting, val -> s.phacelleScale = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.phacelleOffset, ErosionFilterSettings.phacelleOffsetSetting, val -> s.phacelleOffset = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.phacelleNormalization, ErosionFilterSettings.phacelleNormalizationSetting, val -> s.phacelleNormalization = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.slopeOnsetBase, ErosionFilterSettings.slopeOnsetBaseSetting, val -> s.slopeOnsetBase = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.slopeOnsetRidge, ErosionFilterSettings.slopeOnsetRidgeSetting, val -> s.slopeOnsetRidge = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.slopeOnsetOctave, ErosionFilterSettings.slopeOnsetOctaveSetting, val -> s.slopeOnsetOctave = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.roundingMin, ErosionFilterSettings.roundingMinSetting, val -> s.roundingMin = val, this::regenerate));
-		this.left.addWidget(PresetWidgets.createFloatSlider(s.roundingMax, ErosionFilterSettings.roundingMaxSetting, val -> s.roundingMax = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_HYDRAULIC_EROSION));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.macroStreamPower, ErosionFilterSettings.macroStreamPowerSetting, val -> s.macroStreamPower = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.macroDrainageExponent, ErosionFilterSettings.macroDrainageExponentSetting, val -> s.macroDrainageExponent = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.macroSlopeExponent, ErosionFilterSettings.macroSlopeExponentSetting, val -> s.macroSlopeExponent = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createIntSlider(s.pipeIterations, ErosionFilterSettings.pipeIterationsSetting, val -> s.pipeIterations = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.rainfallRate, ErosionFilterSettings.rainfallRateSetting, val -> s.rainfallRate = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.sedimentCapacity, ErosionFilterSettings.sedimentCapacitySetting, val -> s.sedimentCapacity = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.erosionRate, ErosionFilterSettings.erosionRateSetting, val -> s.erosionRate = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.depositionRate, ErosionFilterSettings.depositionRateSetting, val -> s.depositionRate = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.thermalTalusSlope, ErosionFilterSettings.thermalTalusSlopeSetting, val -> s.thermalTalusSlope = val, this::regenerate));
+        this.left.addWidget(PresetWidgets.createFloatSlider(s.evaporationRate, ErosionFilterSettings.evaporationRateSetting, val -> s.evaporationRate = val, this::regenerate));
+    }
 
-	}
-		
-	@Override
-	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_FILTER_SETTINGS_TITLE);
-	}
+    @Override
+    public Component title() {
+        return Component.translatable(FTFTranslationKeys.GUI_FILTER_SETTINGS_TITLE);
+    }
 
-	@Override
-	public Optional<Page> previous() {
-		return Optional.of(new IslandSettingsPage(this.screen));
-	}
+    @Override
+    public Optional<Page> previous() {
+        return Optional.of(new IslandSettingsPage(this.screen));
+    }
 
-	@Override
-	public Optional<Page> next() {
-		return Optional.of(new MiscellaneousPage(this.screen));
-	}
-
+    @Override
+    public Optional<Page> next() {
+        return Optional.of(new MiscellaneousPage(this.screen));
+    }
 }

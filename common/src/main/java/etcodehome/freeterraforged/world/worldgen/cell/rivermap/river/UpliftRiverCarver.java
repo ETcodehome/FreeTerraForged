@@ -157,8 +157,8 @@ public class UpliftRiverCarver implements FTFRiverCarver {
         float heightDiff = Math.max(0.0F, cell.height - targetWaterLevel);
         float heightDiffBlocks = heightDiff / this.levels.unit;
 
-        // Natural incline slope ratio: ~2.2 horizontal blocks per 1 vertical block rise
-        float slopeRatio = 2.2F;
+        // Tighter slope ratio (~1.35 instead of 2.2) so analytical carving stays focused on the immediate channel corridor
+        float slopeRatio = 1.35F;
         float heightBasedRun = heightDiffBlocks * slopeRatio;
 
         // Variable flat leadout area near the water's edge:
@@ -442,8 +442,9 @@ public class UpliftRiverCarver implements FTFRiverCarver {
         float fBase = NoiseUtil.lerp(uSmooth, uGusset, 0.45F);
 
         // 5. Blended organic relief displacement (70% isotropic / 30% perpendicular):
+        // Reduce procedural gully displacement so physics-based hydraulic gullies own the mountain flanks
         float combinedOrganicSignal = (isotropicSignal * 0.70F) + (perpendicularGullySignal * 0.30F);
-        float maxRelief = Math.min(18.0F * this.levels.unit, maxCarveDepth * 0.20F);
+        float maxRelief = Math.min(6.0F * this.levels.unit, maxCarveDepth * 0.08F);
         float organicDisplacement = combinedOrganicSignal * slopeEnvelope * maxRelief;
 
         // 6. Subtractive carve: subtract carve depth from the original mountain terrain
@@ -575,8 +576,8 @@ public class UpliftRiverCarver implements FTFRiverCarver {
 
         // Mountain vertical elevation fade extension:
         // heightDiffBlocks <= levels.worldHeight
-        // heightBasedRun = heightDiffBlocks * slopeRatio (2.2F)
-        float maxHeightFade = levels.worldHeight * 2.2F;
+        // heightBasedRun = heightDiffBlocks * slopeRatio (1.35F)
+        float maxHeightFade = levels.worldHeight * 1.35F;
 
         float maxFadeWidth = maxLeadout + Math.max(maxBaseBankRun, maxHeightFade);
         float maxCarveRadius = maxZone1 + maxZone2 + maxFadeWidth;

@@ -5,6 +5,7 @@ import java.util.Set;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.CellPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainCeiling;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
@@ -39,6 +40,10 @@ public class TerrainFilters {
         }
     }
 
+    public void bindBaselineSampler(CellPopulator baselineSampler) {
+        this.erosion.bindBaselineSampler(baselineSampler);
+    }
+
     public void apply(FilterGrid grid) {
         int seedX = grid.getBlockX();
         int seedZ = grid.getBlockZ();
@@ -47,7 +52,7 @@ public class TerrainFilters {
             // 1. Pre-erosion cliff relaxation: smooths spikes/pits and records preErosionHeight
             this.cliffRelaxation1.apply(grid, seedX, seedZ, 1);
 
-            // 2. Procedural Phacelle erosion: computes sediment, heightErosion, and eroded height
+            // 2. Two-stage hydraulic & thermal erosion: computes sediment, heightErosion, and eroded height
             this.erosion.apply(grid, seedX, seedZ, 1);
 
             // 3. Post-erosion cliff relaxation: softens sharp erosion gullies
