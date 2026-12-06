@@ -23,6 +23,7 @@ import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.dimension.LevelStem;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.platform.ModLoaderUtil;
+import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterIndex;
 import etcodehome.freeterraforged.world.worldgen.runtime.CapabilityFailure;
 import etcodehome.freeterraforged.world.worldgen.runtime.CapabilityState;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeCandidateRoot;
@@ -396,7 +397,7 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 		List<CompiledDispatch> compiledDispatches = dispatches.stream()
 			.map(injector -> new CompiledDispatch(
 				injector,
-				new Climate.ParameterList<>(injector.points())
+				DeterministicParameterIndex.from(injector.points())
 			))
 			.toList();
 		Map<Holder<Biome>, CellRendezvous.Selector<ResourceLocation>> regionSelectors =
@@ -467,7 +468,7 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 
 	private record CompiledDispatch(
 		LithostitchedInjectionBridge.CapturedInjector injector,
-		Climate.ParameterList<Holder<Biome>> candidates
+		DeterministicParameterIndex<Holder<Biome>> candidates
 	) {
 	}
 

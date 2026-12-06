@@ -37,6 +37,7 @@ import net.minecraft.tags.StructureTags;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.biome.ClimateQueryPolicy;
+import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterIndex;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
 
 public final class WorldgenPlans {
@@ -154,6 +155,8 @@ public final class WorldgenPlans {
 		private final Map<ResourceLocation, ProviderDomain> providersById;
 		private final Map<ResourceLocation, OceanClimateProjection> oceanProjections;
 		private final OceanClimateProjection fallbackOceanProjection;
+		private final Map<ResourceLocation, DeterministicParameterIndex<Holder<Biome>>> candidateIndices;
+		private final DeterministicParameterIndex<Holder<Biome>> fallbackIndex;
 		private final WeightedRendezvous.Selector selector;
 
 		public ProviderSelection(
@@ -233,6 +236,19 @@ public final class WorldgenPlans {
 				.anyMatch(entry -> deferred.equals(entry.getSecond()))) {
 				throw new IllegalArgumentException("The provider fallback table cannot contain its deferred placeholder");
 			}
+			IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> indexCache =
+				new IdentityHashMap<>();
+			LinkedHashMap<ResourceLocation, DeterministicParameterIndex<Holder<Biome>>> indices = new LinkedHashMap<>();
+			for (ProviderDomain provider : this.providers) {
+				DeterministicParameterIndex<Holder<Biome>> index = indexCache.computeIfAbsent(
+					provider.candidates(), DeterministicParameterIndex::from
+				);
+				indices.put(provider.id(), index);
+			}
+			this.candidateIndices = Collections.unmodifiableMap(indices);
+			this.fallbackIndex = this.fallback
+				.map(list -> indexCache.computeIfAbsent(list, DeterministicParameterIndex::from))
+				.orElse(null);
 			this.selector = this.providers.isEmpty() ? null : new WeightedRendezvous.Selector(salt, this.providers);
 		}
 
@@ -313,13 +329,13 @@ public final class WorldgenPlans {
 		private ProviderResult resolveProvider(ProviderDomain provider, Climate.TargetPoint target) {
 			Climate.ParameterList<Holder<Biome>> candidates = provider.candidates();
 			Climate.TargetPoint selectionTarget = this.oceanProjections.get(provider.id()).apply(target);
-			Holder<Biome> selected = candidates.findValue(selectionTarget);
+			Holder<Biome> selected = this.candidateIndices.get(provider.id()).findValue(selectionTarget);
 			boolean deferred = this.deferredPlaceholder.isPresent()
 				&& this.deferredPlaceholder.get().equals(selected);
 			if (deferred) {
 				candidates = this.fallback.orElseThrow();
 				selectionTarget = this.fallbackOceanProjection.apply(target);
-				selected = candidates.findValue(selectionTarget);
+				selected = this.fallbackIndex.findValue(selectionTarget);
 			}
 			return new ProviderResult(provider.id(), selected, selected, deferred, candidates, selectionTarget);
 		}
