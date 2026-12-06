@@ -90,6 +90,9 @@ public record Line(float x1, float z1, float x2, float z2, Noise radiusSq, Noise
 	}
 	
 	private float getDistanceSq(float x, float y) {
+        if (this.lengthSq <= 0.0F) {
+            return distSq(x, y, this.x1, this.z1);
+        }
         float t = (x - this.x1) * this.dx + (y - this.z1) * this.dz;
         float s = NoiseUtil.clamp(t / this.lengthSq, 0.0f, 1.0f);
         float ix = this.x1 + s * this.dx;
@@ -100,8 +103,12 @@ public record Line(float x1, float z1, float x2, float z2, Noise radiusSq, Noise
 	public static float distanceOnLine(float x, float y, float ax, float ay, float bx, float by) {
         float dx = bx - ax;
         float dy = by - ay;
+        float lenSq = dx * dx + dy * dy;
+        if (lenSq <= 0.0F) {
+            return 0.0F;
+        }
         float v = (x - ax) * dx + (y - ay) * dy;
-        return v / (dx * dx + dy * dy);
+        return v / lenSq;
     }
 	
 	public static float distSq(float x1, float y1, float x2, float y2) {

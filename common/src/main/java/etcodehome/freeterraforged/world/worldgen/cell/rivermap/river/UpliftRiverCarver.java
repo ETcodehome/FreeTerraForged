@@ -64,7 +64,7 @@ public class UpliftRiverCarver implements FTFRiverCarver {
     public UpliftRiverCarver(River river, RiverWarp warp, RiverConfig config, RiverCarverSettings settings, Levels levels, LakeConfig lakeConfig, boolean isUpliftContinent, float segmentMoisture) {
         this.segmentMoisture = NoiseUtil.clamp(segmentMoisture, 0.0F, 1.0F);
         this.fade = settings.fadeIn;
-        this.fadeInv = 1.0F / settings.fadeIn;
+        this.fadeInv = settings.fadeIn > 0.0F ? 1.0F / settings.fadeIn : 0.0F;
 
         this.bedWidth = new Range(0.25F, (float)(config.bedWidth * config.bedWidth));
 
@@ -123,7 +123,7 @@ public class UpliftRiverCarver implements FTFRiverCarver {
 
         // Pre-bail if beyond the optimal calculated maximum zone 4 radius for this river/preset.
         // Avoids Math.sqrt, 3 layout noise samples, and valley mask math for outer bounding box corners.
-        if (distSqToCurr > this.maxZone4RadiusSq) {
+        if (!(distSqToCurr <= this.maxZone4RadiusSq)) {
             return;
         }
 

@@ -116,7 +116,7 @@ public record Heightmap(
     private static final float MAX_RIPARIAN_EROSION_BOOST = 0.20F;
 
     private void applyRiparianErosion(Cell cell) {
-        if (cell.riverMask >= 1.0F || cell.height < this.levels.water) {
+        if (!Float.isFinite(cell.riverMask) || cell.riverMask >= 1.0F || cell.height < this.levels.water) {
             return;
         }
 

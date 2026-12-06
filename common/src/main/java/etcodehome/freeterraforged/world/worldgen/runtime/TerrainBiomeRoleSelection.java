@@ -13,6 +13,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
 import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterIndex;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
 import etcodehome.freeterraforged.world.worldgen.biome.WetlandBiomeTags;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
@@ -20,16 +21,16 @@ import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 
 final class TerrainBiomeRoleSelection {
-	private final Map<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> rivers;
-	private final Map<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> wetlands;
-	private final Map<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> nonRivers;
+	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> rivers;
+	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands;
+	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonRivers;
 
 	TerrainBiomeRoleSelection(WorldgenPlans.ProviderSelection providers) {
-		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> rivers =
+		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> rivers =
 			new IdentityHashMap<>();
-		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> wetlands =
+		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands =
 			new IdentityHashMap<>();
-		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> nonRivers =
+		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonRivers =
 			new IdentityHashMap<>();
 		for (WorldgenPlans.ProviderDomain provider : providers.providers()) {
 			addCandidates(rivers, wetlands, nonRivers, provider.candidates());
@@ -50,7 +51,7 @@ final class TerrainBiomeRoleSelection {
 		Climate.Sampler sampler,
 		GeneratorContext context
 	) {
-		Climate.ParameterList<Holder<Biome>> riverCandidates = this.rivers.get(result.candidates());
+		DeterministicParameterIndex<Holder<Biome>> riverCandidates = this.rivers.get(result.candidates());
 		if (riverCandidates == null || !result.biome().equals(result.baseBiome())
 			|| UndergroundBiomeSurfaceProtection.coverageFactor(
 				sampler, target, quartX, quartY, quartZ
@@ -81,7 +82,7 @@ final class TerrainBiomeRoleSelection {
 						return selected;
 					}
 					// 3. If classified as a dry land biome (e.g. plains), prefer regional wetland candidates, else river
-					Climate.ParameterList<Holder<Biome>> wetlandCandidates = this.wetlands.get(result.candidates());
+					DeterministicParameterIndex<Holder<Biome>> wetlandCandidates = this.wetlands.get(result.candidates());
 					if (wetlandCandidates != null) {
 						Holder<Biome> wetland = wetlandCandidates.findValue(result.target());
 						if (wetland != null) {
@@ -96,7 +97,7 @@ final class TerrainBiomeRoleSelection {
 			} else if (selected.is(BiomeTags.IS_RIVER)) {
 				// Dry land (river banks, lake shores, wetland hummocks):
 				// Strict channel restriction: dry land must not receive river biomes
-				Climate.ParameterList<Holder<Biome>> nonRiverCandidates = this.nonRivers.get(result.candidates());
+				DeterministicParameterIndex<Holder<Biome>> nonRiverCandidates = this.nonRivers.get(result.candidates());
 				return nonRiverCandidates != null ? nonRiverCandidates.findValue(result.target()) : selected;
 			}
 			return selected;
@@ -124,28 +125,31 @@ final class TerrainBiomeRoleSelection {
 	}
 
 	private static void addCandidates(
-		Map<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> rivers,
-		Map<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> wetlands,
-		Map<Climate.ParameterList<Holder<Biome>>, Climate.ParameterList<Holder<Biome>>> nonRivers,
+		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> rivers,
+		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands,
+		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonRivers,
 		Climate.ParameterList<Holder<Biome>> source
 	) {
+		if (rivers.containsKey(source) || wetlands.containsKey(source) || nonRivers.containsKey(source)) {
+			return;
+		}
 		Climate.ParameterList<Holder<Biome>> riverList = taggedSurfaceCandidates(
 			source, holder -> holder.is(BiomeTags.IS_RIVER)
 		);
 		if (riverList != null) {
-			rivers.put(source, riverList);
+			rivers.put(source, DeterministicParameterIndex.from(riverList));
 		}
 		Climate.ParameterList<Holder<Biome>> wetlandList = taggedSurfaceCandidates(
 			source, WetlandBiomeTags::isWetland
 		);
 		if (wetlandList != null) {
-			wetlands.put(source, wetlandList);
+			wetlands.put(source, DeterministicParameterIndex.from(wetlandList));
 		}
 		Climate.ParameterList<Holder<Biome>> nonRiverList = taggedSurfaceCandidates(
 			source, holder -> !holder.is(BiomeTags.IS_RIVER)
 		);
 		if (nonRiverList != null) {
-			nonRivers.put(source, nonRiverList);
+			nonRivers.put(source, DeterministicParameterIndex.from(nonRiverList));
 		}
 	}
 

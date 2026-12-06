@@ -448,6 +448,8 @@ public final class UndergroundBiomeBanding {
 	public static final class Layout<T> {
 		private final Climate.ParameterList<T> original;
 		private final Climate.ParameterList<T> background;
+		private final DeterministicParameterIndex<T> originalIndex;
+		private final DeterministicParameterIndex<T> backgroundIndex;
 		private final StageCandidate<T>[] shallowCandidates;
 		private final StageCandidate<T>[] deepCandidates;
 		private final long selectionStart;
@@ -492,6 +494,10 @@ public final class UndergroundBiomeBanding {
 		) {
 			this.original = original;
 			this.background = background;
+			this.originalIndex = DeterministicParameterIndex.from(original);
+			this.backgroundIndex = background == original
+				? this.originalIndex
+				: DeterministicParameterIndex.from(background);
 			this.shallowCandidates = shallowCandidates;
 			this.deepCandidates = deepCandidates;
 			this.selectionStart = selectionStart;
@@ -592,7 +598,7 @@ public final class UndergroundBiomeBanding {
 		}
 
 		public T backgroundValue(Climate.TargetPoint target) {
-			return this.background.findValue(target);
+			return this.backgroundIndex.findValue(target);
 		}
 
 		public T findValue(Climate.TargetPoint target, int quartX, int quartY, int quartZ) {
@@ -621,7 +627,7 @@ public final class UndergroundBiomeBanding {
 			TargetSampler targetSampler
 		) {
 			if (!this.appliesAt(target)) {
-				return this.original.findValue(target);
+				return this.originalIndex.findValue(target);
 			}
 
 			StageCandidate<T>[] candidates = (target.depth() < this.deepStart && this.shallowCandidates != null && this.shallowCandidates.length > 0)
@@ -631,7 +637,7 @@ public final class UndergroundBiomeBanding {
 				candidates = this.shallowCandidates;
 			}
 			if (candidates == null || candidates.length == 0) {
-				return this.original.findValue(target);
+				return this.originalIndex.findValue(target);
 			}
 
 			// 1. Surface clearance protection: cave biomes must never project through the surface
@@ -641,7 +647,7 @@ public final class UndergroundBiomeBanding {
 			);
 			float effectiveCoverage = this.density * surfaceFactor;
 			if (effectiveCoverage <= 0.0F) {
-				return this.background.findValue(target);
+				return this.backgroundIndex.findValue(target);
 			}
 
 			int candidateCount = candidates.length;
@@ -662,7 +668,7 @@ public final class UndergroundBiomeBanding {
 				long covHash = hash2D(this.seed ^ OCCUPANCY_CELL_SALT, cellX, cellZ);
 				float regionRoll = (float) ((covHash >>> 11) * 0x1.0p-53);
 				if (regionRoll >= effectiveCoverage) {
-					return this.background.findValue(target);
+					return this.backgroundIndex.findValue(target);
 				}
 			}
 
