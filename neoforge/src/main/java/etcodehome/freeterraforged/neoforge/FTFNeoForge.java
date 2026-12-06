@@ -37,6 +37,8 @@ public class FTFNeoForge {
 			modEventBus.addListener(FTFNeoForgeClient::registerPresetEditors);
 			modEventBus.addListener(FTFNeoForgePresetKeyMapping::register);
 			NeoForge.EVENT_BUS.addListener(FTFNeoForgePresetKeyMapping::onClientTick);
+			modEventBus.addListener(FTFNeoForgePreviewKeyMapping::register);
+			NeoForge.EVENT_BUS.addListener(FTFNeoForgePreviewKeyMapping::onClientTick);
 		}
 
 		modEventBus.addListener(FTFNeoForge::gatherData);

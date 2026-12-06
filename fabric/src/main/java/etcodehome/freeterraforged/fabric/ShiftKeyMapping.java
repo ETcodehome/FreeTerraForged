@@ -4,14 +4,24 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.network.chat.Component;
 
-/** A fixed Shift modifier for Fabric's vanilla key-mapping implementation. */
+/**
+ * Applies a default Shift modifier to Fabric's vanilla key-mapping implementation while allowing
+ * players to rebind to any standalone key or unbind the shortcut cleanly.
+ */
 final class ShiftKeyMapping extends KeyMapping {
 	ShiftKeyMapping(String name, InputConstants.Type type, int keyCode, String category) {
 		super(name, type, keyCode, category);
 	}
 
+	boolean requiresShift() {
+		return this.isDefault();
+	}
+
 	@Override
 	public Component getTranslatedKeyMessage() {
-		return Component.translatable("key.freeterraforged.shift", super.getTranslatedKeyMessage());
+		Component base = super.getTranslatedKeyMessage();
+		return this.requiresShift()
+			? Component.translatable("key.freeterraforged.shift", base)
+			: base;
 	}
 }

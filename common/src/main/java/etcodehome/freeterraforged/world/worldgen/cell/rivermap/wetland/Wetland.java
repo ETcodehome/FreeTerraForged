@@ -65,6 +65,8 @@ public class Wetland {
         // early exit guard to prevent filling already carved surfaces
         if (cell.height < bed) return;
 
+        if (this.radius2 <= 0.0F) return;
+
         // calculate warp meandering
         float warpStrength = 8.0F;
         float wx = rx + this.warpNoise.compute(x, z, 0) * warpStrength;
@@ -72,8 +74,8 @@ public class Wetland {
         float t = Line.distanceOnLine(wx, wz, this.a.x(), this.a.y(), this.b.x(), this.b.y());
         float d2 = getDistance2(wx, wz, this.a.x(), this.a.y(), this.b.x(), this.b.y(), t);
 
-        // exit if we're outside the influence of the swamp
-        if (d2 > this.radius2) return;
+        // exit if we're outside the influence of the swamp (also guards NaN)
+        if (!(d2 <= this.radius2)) return;
 
         // We use a fixed range for thresholds, only varying the intensity by noise
         float dist = 1.0F - d2 / this.radius2;
@@ -137,7 +139,9 @@ public class Wetland {
             }
         }
 
-        cell.riverMask = Math.min(cell.riverMask, 1.0F - totalAlpha);
+        if (Float.isFinite(totalAlpha)) {
+            cell.riverMask = Math.min(cell.riverMask, 1.0F - totalAlpha);
+        }
     }
 
     public void recordBounds(Boundsf.Builder builder) {

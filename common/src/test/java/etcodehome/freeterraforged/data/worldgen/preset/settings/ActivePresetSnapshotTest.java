@@ -162,4 +162,157 @@ public class ActivePresetSnapshotTest {
 			ActivePresetSnapshotHandlers.handle(new ActivePresetSnapshotPayload(unknownPurpose, snapshot))
 		);
 	}
+
+	@Test
+	public void testPayloadCodecRoundTripWithLargeModdedBiomeParameterTable() {
+		java.util.ArrayList<ActivePresetSnapshot.BiomeParameterEntry> entries = new java.util.ArrayList<>(10_000);
+		for (int i = 0; i < 10_000; i++) {
+			String biomeId = "still_life:biome_" + (i % 120);
+			long base = -10_000L + (i % 200) * 100L;
+			entries.add(new ActivePresetSnapshot.BiomeParameterEntry(
+				biomeId,
+				base, base + 500L,
+				-8000L + (i % 50) * 300L, -7500L + (i % 50) * 300L,
+				-11000L, 10000L,
+				-10000L, 10000L,
+				0L, 0L,
+				-10000L, 10000L,
+				(i % 7) * 50L
+			));
+		}
+		ActivePresetSnapshot snapshot = new ActivePresetSnapshot(
+			"{\"preset\": true}",
+			"minecraft:overworld",
+			424242L,
+			100,
+			-200,
+			0,
+			0,
+			"format_version=1\n",
+			entries
+		);
+		ResourceLocation purpose = ResourceLocation.fromNamespaceAndPath("freeterraforged", "test_biomes");
+		ActivePresetSnapshotPayload payload = new ActivePresetSnapshotPayload(purpose, snapshot);
+
+		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+		ActivePresetSnapshotPayload.CODEC.encode(buf, payload);
+		int encodedBytes = buf.readableBytes();
+		assertTrue(encodedBytes < 256_000, "10k biome parameter entries should compress compactly, got " + encodedBytes);
+
+		ActivePresetSnapshotPayload decoded = ActivePresetSnapshotPayload.CODEC.decode(buf);
+		assertEquals(entries, decoded.snapshot().biomeParameters());
+		assertEquals(ActivePresetSnapshot.LithostitchedPreviewData.EMPTY, decoded.snapshot().lithostitched());
+	}
+
+	@Test
+	public void testPayloadCodecRoundTripWithLithostitchedPreviewData() {
+		ActivePresetSnapshot.BiomeParameterEntry dispatchEntry = new ActivePresetSnapshot.BiomeParameterEntry(
+			"regions_unexplored:bayou",
+			-1000L, 2000L,
+			-10000L, 10000L,
+			-1100L, 10000L,
+			-10000L, 10000L,
+			0L, 0L,
+			-10000L, 10000L,
+			0L
+		);
+		ActivePresetSnapshot.LithostitchedPreviewData lithostitched = new ActivePresetSnapshot.LithostitchedPreviewData(
+			true,
+			List.of(
+				new ActivePresetSnapshot.LithostitchedInjectorRule(
+					"regions_unexplored:clover_plains",
+					0,
+					1000,
+					ActivePresetSnapshot.LithostitchedInjectorKind.REPLACE_PARTIALLY,
+					List.of("minecraft:plains"),
+					java.util.Optional.of("regions_unexplored:clover_plains"),
+					List.of(),
+					List.of(
+						new ActivePresetSnapshot.LithostitchedClimateCriterion(
+							ActivePresetSnapshot.LithostitchedClimateAxis.TEMPERATURE, -0.1D, 0.2D
+						)
+					),
+					java.util.Optional.of("regions_unexplored:plains")
+				),
+				new ActivePresetSnapshot.LithostitchedInjectorRule(
+					"regions_unexplored:chalk_cliffs",
+					1,
+					500,
+					ActivePresetSnapshot.LithostitchedInjectorKind.FORCE,
+					List.of(),
+					java.util.Optional.of("regions_unexplored:chalk_cliffs"),
+					List.of(),
+					List.of(
+						new ActivePresetSnapshot.LithostitchedClimateCriterion(
+							ActivePresetSnapshot.LithostitchedClimateAxis.CONTINENTALNESS, -0.19D, -0.11D
+						),
+						new ActivePresetSnapshot.LithostitchedClimateCriterion(
+							ActivePresetSnapshot.LithostitchedClimateAxis.EROSION, -Double.MAX_VALUE, -0.6D
+						)
+					),
+					java.util.Optional.empty()
+				),
+				new ActivePresetSnapshot.LithostitchedInjectorRule(
+					"example:dispatch_rule",
+					2,
+					750,
+					ActivePresetSnapshot.LithostitchedInjectorKind.DISPATCH,
+					List.of(),
+					java.util.Optional.empty(),
+					List.of(dispatchEntry),
+					List.of(
+						new ActivePresetSnapshot.LithostitchedClimateCriterion(
+							ActivePresetSnapshot.LithostitchedClimateAxis.HUMIDITY, 0.3D, 1.0D
+						)
+					),
+					java.util.Optional.empty()
+				),
+				new ActivePresetSnapshot.LithostitchedInjectorRule(
+					"example:replace_all",
+					3,
+					2000,
+					ActivePresetSnapshot.LithostitchedInjectorKind.REPLACE_FULLY,
+					List.of("minecraft:desert"),
+					java.util.Optional.of("regions_unexplored:joshua_desert"),
+					List.of(),
+					List.of(),
+					java.util.Optional.empty()
+				)
+			),
+			List.of(
+				new ActivePresetSnapshot.LithostitchedRegionRule(
+					"regions_unexplored:plains",
+					100,
+					List.of("minecraft:plains")
+				),
+				new ActivePresetSnapshot.LithostitchedRegionRule(
+					"lithostitched:overworld",
+					100,
+					List.of("minecraft:plains", "minecraft:forest")
+				)
+			)
+		);
+		ActivePresetSnapshot snapshot = new ActivePresetSnapshot(
+			"{\"preset\": true}",
+			"minecraft:overworld",
+			99887766L,
+			0,
+			0,
+			0,
+			0,
+			"format_version=1\n",
+			List.of(dispatchEntry),
+			lithostitched
+		);
+		ResourceLocation purpose = ResourceLocation.fromNamespaceAndPath("freeterraforged", "test_litho");
+		ActivePresetSnapshotPayload payload = new ActivePresetSnapshotPayload(purpose, snapshot);
+
+		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+		ActivePresetSnapshotPayload.CODEC.encode(buf, payload);
+
+		ActivePresetSnapshotPayload decoded = ActivePresetSnapshotPayload.CODEC.decode(buf);
+		assertEquals(purpose, decoded.purpose());
+		assertEquals(lithostitched, decoded.snapshot().lithostitched());
+		assertEquals(List.of(dispatchEntry), decoded.snapshot().biomeParameters());
+	}
 }

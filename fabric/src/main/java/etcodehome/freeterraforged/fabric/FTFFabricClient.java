@@ -12,6 +12,7 @@ public class FTFFabricClient implements ClientModInitializer {
     public void onInitializeClient() {
         FTFFabricClientNetworking.init();
         FTFFabricPresetKeyMapping.register();
+        FTFFabricPreviewKeyMapping.register();
 
         Minecraft mc = Minecraft.getInstance();
         WorldRenderEvents.AFTER_TRANSLUCENT.register(context -> {
