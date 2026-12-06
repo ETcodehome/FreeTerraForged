@@ -4,8 +4,11 @@ import etcodehome.freeterraforged.network.FlowFieldSyncPayload;
 import etcodehome.freeterraforged.network.ActivePresetSnapshotPayload;
 import etcodehome.freeterraforged.world.worldgen.IFlowFieldHolder;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetPreviewScreen;
-import etcodehome.freeterraforged.network.PreviewSnapshotPurpose;
+import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetViewScreen;
+import etcodehome.freeterraforged.network.PresetSnapshotPurpose;
 import etcodehome.freeterraforged.network.PreviewLocationPayload;
+import etcodehome.freeterraforged.network.PreviewSnapshotPurpose;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -17,9 +20,15 @@ import etcodehome.freeterraforged.world.worldgen.IFlowFieldHolder;
 
 public class FTFClientPayloadHandler {
 	static {
+		ActivePresetSnapshotHandlers.register(PresetSnapshotPurpose.COPY, snapshot ->
+			Minecraft.getInstance().keyboardHandler.setClipboard(snapshot.presetJson())
+		);
+		ActivePresetSnapshotHandlers.register(PresetSnapshotPurpose.VIEW, snapshot ->
+			Minecraft.getInstance().setScreen(new PresetViewScreen(snapshot.presetJson(), snapshot.dimension()))
+		);
 		ActivePresetSnapshotHandlers.register(
 			PreviewSnapshotPurpose.OPEN,
-			snapshot -> net.minecraft.client.Minecraft.getInstance().setScreen(PresetPreviewScreen.create(snapshot))
+			snapshot -> Minecraft.getInstance().setScreen(PresetPreviewScreen.create(snapshot))
 		);
 	}
 

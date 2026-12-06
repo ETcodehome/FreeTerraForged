@@ -49,10 +49,13 @@
     "compat.MixinBiolithDimensionBiomePlacement",
     "MixinContext",
     "compat.MixinLithostitchedBiomeInjectorManager",
-    "compat.MixinLithostitchedEvent"
+    "compat.MixinLithostitchedEvent",
+    "compat.MixinTerraBlenderLevelUtils"
   ],
   "client": [
     "CreateWorldScreenAccessor",
+    "MixinGuiGraphicsCopyFeedback",
+    "MixinScreenCopyFeedback",
     "MixinCreateWorldScreen",
     "MixinCreateWorldScreenWorldTab",
     "MixinWorldCreationUiState",

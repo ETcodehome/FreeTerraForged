@@ -11,6 +11,7 @@ public class FTFFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         FTFFabricClientNetworking.init();
+        FTFFabricPresetKeyMapping.register();
         FTFFabricPreviewKeyMapping.register();
 
         Minecraft mc = Minecraft.getInstance();
