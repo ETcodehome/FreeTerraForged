@@ -25,6 +25,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import etcodehome.freeterraforged.test.HeightmapValidator;
+import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterIndex;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -200,6 +201,110 @@ class BiomeResolutionBenchmarkTest {
 		System.out.print(log);
 
 		writeReportFile("provider_selection_resolve_benchmark_report.txt", log);
+	}
+
+	@Test
+	@DisplayName("Benchmark DeterministicParameterIndex vs vanilla R-Tree (grid and spatially coherent)")
+	void testDeterministicParameterIndexPerformanceBenchmark() throws Exception {
+		List<Pair<Climate.ParameterPoint, Holder<Biome>>> candidatePairs = createOverworldCandidates();
+		Climate.ParameterList<Holder<Biome>> parameterList = new Climate.ParameterList<>(candidatePairs);
+		DeterministicParameterIndex<Holder<Biome>> detIndex = DeterministicParameterIndex.from(parameterList);
+
+		// 1. Non-coherent grid targets (same distribution as baseline benchmark)
+		List<Climate.TargetPoint> gridTargets = new ArrayList<>(BENCHMARK_SAMPLES);
+		for (int i = 0; i < BENCHMARK_SAMPLES; i++) {
+			float temp = -1.0F + 2.0F * ((i % 17) / 16.0F);
+			float humid = -1.0F + 2.0F * (((i / 17) % 19) / 18.0F);
+			float cont = -1.2F + 2.4F * (((i / 323) % 13) / 12.0F);
+			float eros = -1.0F + 2.0F * (((i / 4199) % 11) / 10.0F);
+			float depth = 0.0F;
+			float weird = -1.0F + 2.0F * ((i % 23) / 22.0F);
+			gridTargets.add(Climate.target(temp, humid, cont, eros, depth, weird));
+		}
+
+		// 2. Spatially coherent walk (models chunk-by-chunk worldgen where consecutive quarts stay in the same biome)
+		List<Climate.TargetPoint> coherentTargets = new ArrayList<>(BENCHMARK_SAMPLES);
+		for (int i = 0; i < BENCHMARK_SAMPLES; i++) {
+			int region = i / 64;
+			int local = i % 64;
+			float temp = -0.8F + 1.6F * ((region % 13) / 12.0F) + (local * 0.0005F);
+			float humid = -0.8F + 1.6F * (((region / 13) % 11) / 10.0F) + (local * 0.0005F);
+			float cont = -0.05F + 0.6F * (((region / 143) % 7) / 6.0F) + (local * 0.0005F);
+			float eros = -0.6F + 1.2F * (((region / 1001) % 5) / 4.0F);
+			float weird = -0.5F + 1.0F * ((region % 9) / 8.0F);
+			coherentTargets.add(Climate.target(temp, humid, cont, eros, 0.0F, weird));
+		}
+
+		// Warmup + exactness check against brute-force
+		for (int i = 0; i < WARMUP_ITERATIONS; i++) {
+			Climate.TargetPoint target = gridTargets.get(i);
+			Holder<Biome> det = detIndex.findValue(target);
+			Holder<Biome> brute = parameterList.findValueBruteForce(target);
+			assertEquals(brute, det, "DeterministicParameterIndex must match findValueBruteForce");
+			assertNotNull(parameterList.findValue(target));
+		}
+		for (int i = 0; i < WARMUP_ITERATIONS; i++) {
+			assertNotNull(detIndex.findValue(coherentTargets.get(i)));
+			assertNotNull(parameterList.findValue(coherentTargets.get(i)));
+		}
+
+		long vanillaGridStart = System.nanoTime();
+		for (int i = 0; i < BENCHMARK_SAMPLES; i++) {
+			assertNotNull(parameterList.findValue(gridTargets.get(i)));
+		}
+		long vanillaGridNanos = System.nanoTime() - vanillaGridStart;
+
+		long detGridStart = System.nanoTime();
+		for (int i = 0; i < BENCHMARK_SAMPLES; i++) {
+			assertNotNull(detIndex.findValue(gridTargets.get(i)));
+		}
+		long detGridNanos = System.nanoTime() - detGridStart;
+
+		long vanillaCoherentStart = System.nanoTime();
+		for (int i = 0; i < BENCHMARK_SAMPLES; i++) {
+			assertNotNull(parameterList.findValue(coherentTargets.get(i)));
+		}
+		long vanillaCoherentNanos = System.nanoTime() - vanillaCoherentStart;
+
+		long detCoherentStart = System.nanoTime();
+		for (int i = 0; i < BENCHMARK_SAMPLES; i++) {
+			assertNotNull(detIndex.findValue(coherentTargets.get(i)));
+		}
+		long detCoherentNanos = System.nanoTime() - detCoherentStart;
+
+		double vanillaGridMs = vanillaGridNanos / 1_000_000.0;
+		double detGridMs = detGridNanos / 1_000_000.0;
+		double vanillaCoherentMs = vanillaCoherentNanos / 1_000_000.0;
+		double detCoherentMs = detCoherentNanos / 1_000_000.0;
+		double gridRatio = vanillaGridMs / detGridMs;
+		double coherentRatio = vanillaCoherentMs / detCoherentMs;
+
+		String log = String.format(
+			Locale.ROOT,
+			"""
+			--------------------------------------------------------------------------------
+			[FTF Microbenchmark] DeterministicParameterIndex vs Vanilla Climate.RTree
+			Candidates: %d points | Samples: %d queries
+			  - Grid     | Vanilla R-Tree      : %8.2f ms | %8.1f ns/op
+			  - Grid     | Deterministic Index : %8.2f ms | %8.1f ns/op (%.2fx vs vanilla)
+			  - Coherent | Vanilla R-Tree      : %8.2f ms | %8.1f ns/op
+			  - Coherent | Deterministic Index : %8.2f ms | %8.1f ns/op (%.2fx vs vanilla)
+			--------------------------------------------------------------------------------
+			""",
+			candidatePairs.size(), BENCHMARK_SAMPLES,
+			vanillaGridMs, (double) vanillaGridNanos / BENCHMARK_SAMPLES,
+			detGridMs, (double) detGridNanos / BENCHMARK_SAMPLES, gridRatio,
+			vanillaCoherentMs, (double) vanillaCoherentNanos / BENCHMARK_SAMPLES,
+			detCoherentMs, (double) detCoherentNanos / BENCHMARK_SAMPLES, coherentRatio
+		);
+		System.out.print(log);
+		writeReportFile("deterministic_index_benchmark_report.txt", log);
+
+		assertTrue(
+			detGridNanos <= vanillaGridNanos * 2L,
+			"DeterministicParameterIndex grid throughput must stay competitive with vanilla R-Tree (det="
+				+ detGridMs + "ms, vanilla=" + vanillaGridMs + "ms)"
+		);
 	}
 
 	private static void writeReportFile(String fileName, String content) {
