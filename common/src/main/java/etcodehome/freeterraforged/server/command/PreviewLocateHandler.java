@@ -71,6 +71,14 @@ public final class PreviewLocateHandler {
 			);
 			return;
 		}
+		if (!player.isAlive() || player.isSleeping()) {
+			teleportFailure(
+				player,
+				"freeterraforged.gui.preset_preview.teleport.cannot_teleport",
+				"You cannot teleport right now."
+			);
+			return;
+		}
 		LocateTerrainCommand.TargetLevel target = LocateTerrainCommand.findTargetLevel(
 			player.createCommandSourceStack()
 		);

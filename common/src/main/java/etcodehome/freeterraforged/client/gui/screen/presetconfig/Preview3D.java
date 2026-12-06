@@ -345,8 +345,9 @@ public class Preview3D extends Button implements IPreviewHandler {
         renderCenterMarker(guiGraphics);
         updateLegend(mx, my);
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
+        int visibleWidth = Math.min(this.width, this.page.previewViewportWidth(this.width));
         renderLegend(guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,
-            expanded ? Minecraft.getInstance().getWindow().getGuiScaledWidth() - this.width - 4 : x,
+            expanded ? Minecraft.getInstance().getWindow().getGuiScaledWidth() - visibleWidth - 4 : x,
             expanded ? Minecraft.getInstance().getWindow().getGuiScaledHeight() - 15 : y + this.height + 30, 10, 0xFFFFFF);
     }
 

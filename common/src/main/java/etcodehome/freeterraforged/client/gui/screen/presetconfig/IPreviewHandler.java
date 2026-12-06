@@ -624,7 +624,8 @@ public interface IPreviewHandler {
         pose.scale(scale, scale, 1);
 
         Font renderer = Minecraft.getInstance().font;
-        float maxWidth = (widget().getWidth() - 4) / scale;
+        int visibleWidth = Math.min(widget().getWidth(), page().previewViewportWidth(widget().getWidth()));
+        float maxWidth = Math.max(1, visibleWidth - 4) / scale;
         int row = 0;
 
         for (int i = 0; i < labels.length && i < values.length; i++) {

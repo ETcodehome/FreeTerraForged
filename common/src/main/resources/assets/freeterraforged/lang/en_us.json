@@ -102,7 +102,7 @@
   "freeterraforged.gui.preset_preview.title": "FreeTerraForged Preview",
   "freeterraforged.gui.preset_preview.unavailable": "The preview could not be opened. Check the game log for details.",
   "freeterraforged.gui.preset_preview.invalid_snapshot": "The active preset data is invalid. Check the game log for details.",
-  "freeterraforged.gui.preset_preview.teleport": "Teleport",
+  "freeterraforged.gui.preset_preview.teleport.cannot_teleport": "You cannot teleport right now.",
   "freeterraforged.gui.preset_preview.teleport.failed": "The teleport could not be completed.",
   "freeterraforged.gui.preset_preview.teleport.no_permission": "You do not have permission to teleport from the FreeTerraForged preview.",
   "freeterraforged.gui.preset_preview.teleport.out_of_bounds": "That preview location is outside the playable world.",

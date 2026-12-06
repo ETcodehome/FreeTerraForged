@@ -555,9 +555,14 @@ public class Preview2D extends Button implements IPreviewHandler {
             float size = this.width;
 
             int currentZoom = this.getZoom();
-            int width = Math.max(1, this.state.grid.size() * currentZoom);
-            int height = Math.max(1, this.state.grid.size() * currentZoom);
-            this.state.legendValues[0] = width + "x" + height;
+            this.state.legendValues[0] = formatAreaLegend(
+                    this.state.grid.size(),
+                    currentZoom,
+                    this.width,
+                    this.height,
+                    this.page.previewViewportWidth(this.width),
+                    this.page.previewViewportHeight(this.height)
+            );
             if (mx >= left && mx <= left + size && my >= top && my <= top + size) {
                 float fx = (mx - left) / size;
                 float fz = (my - top) / size;
@@ -586,6 +591,24 @@ public class Preview2D extends Button implements IPreviewHandler {
             }
         }
         return false;
+    }
+
+    static String formatAreaLegend(
+            int gridSize,
+            int zoom,
+            int widgetWidth,
+            int widgetHeight,
+            int viewportWidth,
+            int viewportHeight
+    ) {
+        long fullBlocks = Math.max(1L, (long) gridSize * zoom);
+        long visibleWidth = widgetWidth > 0 && viewportWidth > 0 && viewportWidth < widgetWidth
+                ? Math.max(1L, Math.round((double) fullBlocks * viewportWidth / widgetWidth))
+                : fullBlocks;
+        long visibleHeight = widgetHeight > 0 && viewportHeight > 0 && viewportHeight < widgetHeight
+                ? Math.max(1L, Math.round((double) fullBlocks * viewportHeight / widgetHeight))
+                : fullBlocks;
+        return visibleWidth + "x" + visibleHeight;
     }
 
     public static void resetToBlack() {

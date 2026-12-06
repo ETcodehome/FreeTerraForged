@@ -1,24 +1,41 @@
 package etcodehome.freeterraforged.server.preset;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.jetbrains.annotations.Nullable;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.mojang.datafixers.util.Pair;
 
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ActivePresetSnapshot;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.ActivePresetSnapshot.BiomeParameterEntry;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.ActivePresetSnapshot.LithostitchedPreviewData;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.EffectivePresetSnapshot;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
+import etcodehome.freeterraforged.platform.ModLoaderUtil;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
+import etcodehome.freeterraforged.world.worldgen.lithostitched.LithostitchedPreviewSnapshotCodec;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementConfigSnapshot;
+import etcodehome.freeterraforged.world.worldgen.runtime.MinecraftBiomeSourceGraphs;
+import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.dimension.LevelStem;
 
 /** Resolves and snapshots the preset that actually owns a loaded FTF worldgen runtime. */
 public final class ActivePresetSnapshotService {
@@ -83,6 +100,8 @@ public final class ActivePresetSnapshotService {
 			? player.blockPosition()
 			: spawn;
 		String replacements = active.replacements() == null ? "" : active.replacements().content();
+		List<BiomeParameterEntry> biomeParameters = extractBiomeParameters(active);
+		LithostitchedPreviewData lithostitched = extractLithostitched(active);
 		return new ActivePresetSnapshot(
 			encode(active.preset()),
 			active.level().dimension().location().toString(),
@@ -91,8 +110,73 @@ public final class ActivePresetSnapshotService {
 			origin.getZ(),
 			spawn.getX(),
 			spawn.getZ(),
-			replacements
+			replacements,
+			biomeParameters,
+			lithostitched
 		);
+	}
+
+	private static LithostitchedPreviewData extractLithostitched(ActivePreset active) {
+		if (!ModLoaderUtil.isLoaded("lithostitched")) {
+			return LithostitchedPreviewData.EMPTY;
+		}
+		try {
+			ResourceKey<LevelStem> stemKey = ResourceKey.create(
+				Registries.LEVEL_STEM, active.level().dimension().location()
+			);
+			return LithostitchedPreviewSnapshotCodec.extractFromLevel(
+				active.level().getChunkSource().getGenerator(),
+				active.level().registryAccess(),
+				stemKey,
+				active.state().seed()
+			);
+		} catch (RuntimeException | LinkageError failure) {
+			FTFCommon.LOGGER.warn(
+				"Could not extract server Lithostitched biome injectors for active preset preview in {}",
+				active.level().dimension().location(),
+				failure
+			);
+			return LithostitchedPreviewData.EMPTY;
+		}
+	}
+
+	private static List<BiomeParameterEntry> extractBiomeParameters(ActivePreset active) {
+		try {
+			ChunkGenerator generator = active.level().getChunkSource().getGenerator();
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> entries = List.of();
+			if (generator instanceof TerraForgedChunkGenerator terraForged) {
+				var plan = terraForged.plan();
+				if (plan.isPresent() && !plan.orElseThrow().biomeComposition().entries().isEmpty()) {
+					entries = plan.orElseThrow().biomeComposition().entries();
+				}
+			}
+			if (entries.isEmpty()) {
+				BiomeSource source = MinecraftBiomeSourceGraphs.acquisitionSource(generator);
+				if (source instanceof MultiNoiseBiomeSource) {
+					entries = MinecraftBiomeSourceGraphs.multiNoiseEntries(
+						source, active.level().registryAccess()
+					);
+				}
+			}
+			if (entries.isEmpty()) {
+				return List.of();
+			}
+			List<BiomeParameterEntry> serialized = new ArrayList<>(entries.size());
+			for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : entries) {
+				var key = entry.getSecond().unwrapKey();
+				if (key.isPresent()) {
+					serialized.add(BiomeParameterEntry.of(entry.getFirst(), key.orElseThrow().location()));
+				}
+			}
+			return List.copyOf(serialized);
+		} catch (RuntimeException failure) {
+			FTFCommon.LOGGER.warn(
+				"Could not extract server biome parameters for active preset preview in {}; client will fall back to Overworld defaults",
+				active.level().dimension().location(),
+				failure
+			);
+			return List.of();
+		}
 	}
 
 	public static String encode(Preset preset) {

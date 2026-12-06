@@ -3,11 +3,14 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 
 import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonParser;
+import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.JsonOps;
 
 import etcodehome.freeterraforged.FTFCommon;
@@ -18,6 +21,8 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.ActivePresetSnap
 import etcodehome.freeterraforged.network.PreviewLocateRequestPayload;
 import etcodehome.freeterraforged.network.PreviewLocationPayload;
 import etcodehome.freeterraforged.network.PreviewTeleportRequestPayload;
+import etcodehome.freeterraforged.platform.ModLoaderUtil;
+import etcodehome.freeterraforged.world.worldgen.lithostitched.LithostitchedPreviewSnapshotCodec;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementConfig;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementConfigSnapshot;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
@@ -29,12 +34,18 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.block.Blocks;
@@ -47,6 +58,7 @@ import net.minecraft.world.level.levelgen.NoiseSettings;
 /** Standalone, read-only version of FTF's native terrain preview. */
 public final class PresetPreviewScreen extends Screen implements PreviewController {
 	private static final String KEY = "freeterraforged.gui.preset_preview.";
+	static final SessionState SESSION = new SessionState();
 
 	private final ActivePresetSnapshot snapshot;
 	private final Preset preset;
@@ -55,6 +67,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	private final PreviewRequestPool requests = new PreviewRequestPool();
 	private final PreviewComputationCache cache = new PreviewComputationCache();
 	private final BiomeReplacementConfigSnapshot replacements;
+	private final List<BiomeSource> boundLithostitchedSources = new ArrayList<>();
 
 	private RegistryAccess.Frozen registries;
 	private LevelStem selectedStem;
@@ -90,6 +103,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.navigationX = snapshot.playerX();
 		this.navigationZ = snapshot.playerZ();
 		this.navigated = true;
+		this.expandedPreview = SESSION.expandedPreview();
 		String content = snapshot.biomeReplacements().isBlank()
 			? "format_version=1\n"
 			: snapshot.biomeReplacements();
@@ -151,11 +165,13 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			throw new IllegalStateException("No active server connection");
 		}
 		this.registries = minecraft.getConnection().registryAccess();
-		Holder<DimensionType> dimensionType = this.registries.lookupOrThrow(Registries.DIMENSION_TYPE)
-			.getOrThrow(BuiltinDimensionTypes.OVERWORLD);
+		Holder<DimensionType> dimensionType = minecraft.level != null
+			&& minecraft.level.dimension().location().toString().equals(this.snapshot.dimension())
+			? minecraft.level.dimensionTypeRegistration()
+			: this.registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD);
 		// Dynamic worldgen registries are not synchronized to a connected client. Recreate the
-		// generator inputs consumed by the preview from the authoritative preset and the synchronized
-		// biome registry instead of assuming the client owns a world-creation registry context.
+		// generator inputs consumed by the preview from the authoritative preset, the server's
+		// synced multi-noise parameter list, and the synchronized biome registry.
 		NoiseGeneratorSettings defaults = NoiseGeneratorSettings.dummy();
 		var properties = this.preset.world().properties;
 		Holder<NoiseGeneratorSettings> settings = Holder.direct(new NoiseGeneratorSettings(
@@ -176,51 +192,110 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			this.preset.caves().largeOreVeins,
 			false
 		));
-		MultiNoiseBiomeSourceParameterList parameters = new MultiNoiseBiomeSourceParameterList(
-			MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD,
-			this.registries.lookupOrThrow(Registries.BIOME)
+		HolderLookup.RegistryLookup<Biome> biomeLookup = this.registries.lookupOrThrow(Registries.BIOME);
+		Climate.ParameterList<Holder<Biome>> parameters = resolveBiomeParameters(
+			this.snapshot,
+			biomeLookup
 		);
+		BiomeSource biomeSource = MultiNoiseBiomeSource.createFromList(parameters);
+		if (!this.snapshot.lithostitched().isEmpty() && ModLoaderUtil.isLoaded("lithostitched")) {
+			try {
+				if (LithostitchedPreviewSnapshotCodec.bindToPreviewSource(
+					biomeSource,
+					this.snapshot.lithostitched(),
+					this.snapshot.seed(),
+					parameters,
+					biomeLookup
+				)) {
+					this.boundLithostitchedSources.add(biomeSource);
+				}
+			} catch (RuntimeException | LinkageError failure) {
+				FTFCommon.LOGGER.warn(
+					"Could not bind synced Lithostitched biome injectors for preview in {}",
+					this.snapshot.dimension(),
+					failure
+				);
+			}
+		}
 		this.selectedStem = new LevelStem(
 			dimensionType,
-			new TerraForgedChunkGenerator(MultiNoiseBiomeSource.createFromList(parameters.parameters()), settings)
+			new TerraForgedChunkGenerator(biomeSource, settings)
 		);
 		this.dataConfiguration = WorldDataConfiguration.DEFAULT.expandFeatures(
 			minecraft.getConnection().enabledFeatures()
 		);
 	}
 
+	static Climate.ParameterList<Holder<Biome>> resolveBiomeParameters(
+		ActivePresetSnapshot snapshot,
+		HolderLookup.RegistryLookup<Biome> biomeLookup
+	) {
+		List<ActivePresetSnapshot.BiomeParameterEntry> synced = snapshot.biomeParameters();
+		if (!synced.isEmpty()) {
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> resolved = new ArrayList<>(synced.size());
+			int missing = 0;
+			for (ActivePresetSnapshot.BiomeParameterEntry entry : synced) {
+				ResourceLocation id = ResourceLocation.tryParse(entry.biomeId());
+				if (id == null) {
+					missing++;
+					continue;
+				}
+				var holder = biomeLookup.get(ResourceKey.create(Registries.BIOME, id));
+				if (holder.isPresent()) {
+					resolved.add(Pair.of(entry.parameterPoint(), holder.orElseThrow()));
+				} else {
+					missing++;
+				}
+			}
+			if (missing > 0) {
+				FTFCommon.LOGGER.debug(
+					"Skipped {} biome parameter entries missing from client biome registry while opening preview for {}",
+					missing, snapshot.dimension()
+				);
+			}
+			if (!resolved.isEmpty()) {
+				return new Climate.ParameterList<>(resolved);
+			}
+		}
+		MultiNoiseBiomeSourceParameterList fallback = new MultiNoiseBiomeSourceParameterList(
+			MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD,
+			biomeLookup
+		);
+		return fallback.parameters();
+	}
+
 	private void createControls() {
 		this.zoom2D = PresetWidgets.createIntSlider(
-			(int) Math.round(PresetEditorPage.staticZoom2D), PresetEditorPage.minZoom, PresetEditorPage.maxZoom,
+			(int) Math.round(SESSION.zoom2D()), PresetEditorPage.minZoom, PresetEditorPage.maxZoom,
 			FTFTranslationKeys.GUI_SLIDER_ZOOM, (slider, value) -> {
-				PresetEditorPage.staticZoom2D = ((Slider) slider).getLerpedValue();
+				SESSION.setZoom2D(((Slider) slider).getLerpedValue());
 				if (this.preview2D != null) this.preview2D.regenerate();
 				return value;
 			}
 		);
-		this.zoom2D.setValue((PresetEditorPage.staticZoom2D - 1.0D) / 99.0D);
+		this.zoom2D.setValue((SESSION.zoom2D() - 1.0D) / 99.0D);
 		this.zoom3D = PresetWidgets.createIntSlider(
-			(int) Math.round(PresetEditorPage.staticZoom3D), PresetEditorPage.minZoom, PresetEditorPage.maxZoom,
+			(int) Math.round(SESSION.zoom3D()), PresetEditorPage.minZoom, PresetEditorPage.maxZoom,
 			FTFTranslationKeys.GUI_SLIDER_ZOOM, (slider, value) -> {
-				PresetEditorPage.staticZoom3D = ((Slider) slider).getLerpedValue();
+				SESSION.setZoom3D(((Slider) slider).getLerpedValue());
 				if (this.preview3D != null) this.preview3D.regenerate();
 				return value;
 			}
 		);
-		this.zoom3D.setValue((PresetEditorPage.staticZoom3D - 1.0D) / 99.0D);
+		this.zoom3D.setValue((SESSION.zoom3D() - 1.0D) / 99.0D);
 		this.renderMode2D = PresetWidgets.createCycle(
-			ImmutableList.copyOf(RenderMode.values()), PresetEditorPage.staticMode2D,
+			ImmutableList.copyOf(RenderMode.values()), SESSION.renderMode2D(),
 			FTFTranslationKeys.GUI_BUTTON_RENDER_MODE,
 			(button, value) -> {
-				PresetEditorPage.staticMode2D = value;
+				SESSION.setRenderMode2D(value);
 				if (this.preview2D != null) this.preview2D.refreshRenderMode(value);
 			}, RenderMode::displayName
 		);
 		this.renderMode3D = PresetWidgets.createCycle(
-			ImmutableList.copyOf(RenderMode.values()), PresetEditorPage.staticMode3D,
+			ImmutableList.copyOf(RenderMode.values()), SESSION.renderMode3D(),
 			FTFTranslationKeys.GUI_BUTTON_RENDER_MODE,
 			(button, value) -> {
-				PresetEditorPage.staticMode3D = value;
+				SESSION.setRenderMode3D(value);
 				if (this.preview3D != null) this.preview3D.refreshRenderMode(value);
 			}, RenderMode::displayName
 		);
@@ -402,6 +477,14 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		return expandedGridSize(Math.max(this.width, this.height), this.regularPreviewSize());
 	}
 
+	@Override public int previewViewportWidth(int widgetWidth) {
+		return this.isExpanded() ? Math.min(this.width, widgetWidth) : widgetWidth;
+	}
+
+	@Override public int previewViewportHeight(int widgetHeight) {
+		return this.isExpanded() ? Math.min(this.height, widgetHeight) : widgetHeight;
+	}
+
 	static int expandedGridSize(int fullscreenSize, int regularSize) {
 		int size = (int) Math.ceil((double) IPreviewHandler.SIZE * fullscreenSize / regularSize);
 		return (size + 1) & ~1;
@@ -410,6 +493,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	private void toggleExpanded(int pane) {
 		String query = this.navigation.input().getValue();
 		this.expandedPreview = this.expandedPreview == pane ? 0 : pane;
+		SESSION.setExpandedPreview(this.expandedPreview);
 		this.preview2D.close();
 		this.preview3D.close();
 		this.clearWidgets();
@@ -586,6 +670,15 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.requests.close();
 		this.cache.close();
 		this.requestKeys.close();
+		if (!this.boundLithostitchedSources.isEmpty() && ModLoaderUtil.isLoaded("lithostitched")) {
+			for (BiomeSource source : this.boundLithostitchedSources) {
+				try {
+					LithostitchedPreviewSnapshotCodec.releaseFromSource(source);
+				} catch (RuntimeException | LinkageError ignored) {
+				}
+			}
+		}
+		this.boundLithostitchedSources.clear();
 	}
 
 	private void cancelLocate() {
@@ -656,6 +749,39 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			return value.substring(0, value.length() - " preset".length()).stripTrailing() + " Preset";
 		}
 		return value + " Preset";
+	}
+
+	static final class SessionState {
+		private double zoom2D = 68.0D;
+		private double zoom3D = 95.0D;
+		private RenderMode renderMode2D = RenderMode.BIOME;
+		private RenderMode renderMode3D = RenderMode.HYPSOMETRIC;
+		private int expandedPreview = 0;
+
+		double zoom2D() { return this.zoom2D; }
+		void setZoom2D(double value) { this.zoom2D = value; }
+
+		double zoom3D() { return this.zoom3D; }
+		void setZoom3D(double value) { this.zoom3D = value; }
+
+		RenderMode renderMode2D() { return this.renderMode2D; }
+		void setRenderMode2D(RenderMode mode) { this.renderMode2D = mode; }
+
+		RenderMode renderMode3D() { return this.renderMode3D; }
+		void setRenderMode3D(RenderMode mode) { this.renderMode3D = mode; }
+
+		int expandedPreview() { return this.expandedPreview; }
+		void setExpandedPreview(int pane) {
+			this.expandedPreview = pane == 1 || pane == 2 ? pane : 0;
+		}
+
+		void reset() {
+			this.zoom2D = 68.0D;
+			this.zoom3D = 95.0D;
+			this.renderMode2D = RenderMode.BIOME;
+			this.renderMode3D = RenderMode.HYPSOMETRIC;
+			this.expandedPreview = 0;
+		}
 	}
 
 	private static final class PreviewUnavailableScreen extends Screen {

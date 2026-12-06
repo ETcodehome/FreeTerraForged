@@ -12,6 +12,10 @@ interface PreviewController {
 
 	default int previewGridSize() { return IPreviewHandler.SIZE; }
 
+	default int previewViewportWidth(int widgetWidth) { return widgetWidth; }
+
+	default int previewViewportHeight(int widgetHeight) { return widgetHeight; }
+
 	PreviewRequestKeyFactory previewRequestKeys();
 
 	PreviewRequestPool previewRequests();

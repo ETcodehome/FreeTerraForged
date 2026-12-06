@@ -103,7 +103,7 @@ public final class FTFLanguageProvider {
 			this.add("freeterraforged.gui.preset_preview.title", "FreeTerraForged Preview");
 			this.add("freeterraforged.gui.preset_preview.unavailable", "The preview could not be opened. Check the game log for details.");
 			this.add("freeterraforged.gui.preset_preview.invalid_snapshot", "The active preset data is invalid. Check the game log for details.");
-			this.add("freeterraforged.gui.preset_preview.teleport", "Teleport");
+			this.add("freeterraforged.gui.preset_preview.teleport.cannot_teleport", "You cannot teleport right now.");
 			this.add("freeterraforged.gui.preset_preview.teleport.failed", "The teleport could not be completed.");
 			this.add("freeterraforged.gui.preset_preview.teleport.no_permission", "You do not have permission to teleport from the FreeTerraForged preview.");
 			this.add("freeterraforged.gui.preset_preview.teleport.out_of_bounds", "That preview location is outside the playable world.");
