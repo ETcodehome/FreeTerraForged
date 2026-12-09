@@ -13,7 +13,6 @@ import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.gen.GenWarp;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
-import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Line;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.SharedConstants;
@@ -514,96 +513,24 @@ public class TriSubdivisionTest {
                 }
             }
 
-            // 4.5 Draw Procedural Feeder Streams (flat detail pass branching into valley flanks)
-            Noise rivuletNoise = Noises.simplex(5432, 20, 2);
-            int totalFeederStreams = 0;
-            for (TriSubdivisionRiverGenerator.FaceDrainageGraph fg : graphs) {
-                long faceWarpSeed = ((long) fg.faceIndex * 123456789L) ^ worldSeed;
-
-                for (TriSubdivisionRiverGenerator.RiverConnection conn : fg.connections) {
-                    float dx = conn.to.x - conn.from.x;
-                    float dz = conn.to.z - conn.from.z;
-                    float segLen = (float) Math.sqrt(dx * dx + dz * dz);
-                    if (segLen < 25.0F) continue;
-                    float nx = -dz / segLen;
-                    float nz = dx / segLen;
-
-                    float segMoisture = (gen.getMoisture(conn.from.x, conn.from.z) + gen.getMoisture(conn.to.x, conn.to.z)) * 0.5F;
-                    float moistureMult = TriSubdivisionRiverGenerator.getMoistureSpawnMultiplier(segMoisture);
-                    float streamInterval = 24.0F;
-                    int totalSlots = (int) Math.floor(segLen / streamInterval);
-                    float spawnChance = Math.min(0.92F, 0.35F * moistureMult);
-
-                    for (int side : new int[]{1, -1}) {
-                        for (int slot = 0; slot <= totalSlots; slot++) {
-                            long slotSeed = ((long) Float.floatToIntBits(conn.from.x) * 312349L)
-                                          ^ ((long) Float.floatToIntBits(conn.from.z) * 73856093L)
-                                          ^ ((long) slot * 83492791L)
-                                          ^ ((long) (side > 0 ? 1 : 2) * 50331653L);
-                            float spawnHash = UpliftRiverCarver.hash01(slotSeed);
-                            if (spawnHash > spawnChance) continue;
-
-                            float jitterHash = UpliftRiverCarver.hash01(slotSeed + 48271L);
-                            float sMouth = (slot + 0.5F + (jitterHash - 0.5F) * 0.40F) * streamInterval;
-                            if (sMouth < 6.0F || sMouth > segLen - 6.0F) continue;
-
-                            float reachHash = UpliftRiverCarver.hash01(slotSeed + 16807L);
-                            float dReach = 80.0F + reachHash * 140.0F * Math.min(1.7F, moistureMult);
-
-                            // Check if stream originates or mouth is on an uplift step
-                            double[] mouthSplinePt = TriSubdivisionRiverGenerator.sampleRoundedSpline(conn, fg.outgoing, fg.incoming, NoiseUtil.clamp(sMouth / segLen, 0.0F, 1.0F), faceWarpSeed);
-                            float mouthEdgeVal = uplift.getEdgeValue((float) mouthSplinePt[0], (float) mouthSplinePt[1]);
-                            float mouthFlatness = ContinentalHydrology.getFlatnessFactor(mouthEdgeVal);
-                            if (mouthFlatness <= 0.05F || ContinentalHydrology.getStepId(mouthEdgeVal) == -2) {
-                                continue;
-                            }
-
-                            Path2D.Double feederPath = new Path2D.Double();
-                            int feederSamples = 24;
-                            boolean abortedByStep = false;
-                            for (int i = 0; i <= feederSamples; i++) {
-                                float d = (i / (float) feederSamples) * dReach;
-                                float mouthTurn = 1.0F - NoiseUtil.clamp(d / 16.0F, 0.0F, 1.0F);
-                                float downstreamTurn = mouthTurn * mouthTurn * 4.0F;
-                                float meanderNoiseSample = rivuletNoise.compute(sMouth * 0.035F + d * 0.040F, (float) slot * 45.0F + d * 0.035F, 5432);
-                                float meanderEnvelope = Math.min(1.0F, d / 8.0F);
-                                float meander = meanderNoiseSample * 3.5F * meanderEnvelope;
-                                float sCenter = sMouth + downstreamTurn + meander;
-                                if (sCenter < 6.0F || sCenter > segLen - 6.0F) {
-                                    abortedByStep = true;
-                                    break;
-                                }
-                                float tSpline = NoiseUtil.clamp(sCenter / segLen, 0.0F, 1.0F);
-
-                                double[] splinePt = TriSubdivisionRiverGenerator.sampleRoundedSpline(conn, fg.outgoing, fg.incoming, tSpline, faceWarpSeed);
-                                double fWx = splinePt[0] + d * side * nx;
-                                double fWz = splinePt[1] + d * side * nz;
-
-                                float ptEdgeVal = uplift.getEdgeValue((float) fWx, (float) fWz);
-                                float ptFlatness = ContinentalHydrology.getFlatnessFactor(ptEdgeVal);
-                                if (ptFlatness <= 0.05F || ContinentalHydrology.getStepId(ptEdgeVal) == -2) {
-                                    abortedByStep = true;
-                                    break;
-                                }
-
-                                double fPx = mapX.apply((float) fWx);
-                                double fPz = mapZ.apply((float) fWz);
-
-                                if (i == 0) {
-                                    feederPath.moveTo(fPx, fPz);
-                                } else {
-                                    feederPath.lineTo(fPx, fPz);
-                                }
-                            }
-                            if (abortedByStep) continue;
-
-                            g2.setStroke(new BasicStroke(1.4F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                            g2.setColor(new Color(52, 211, 153, 215)); // Mint green (#34d399)
-                            g2.draw(feederPath);
-                            totalFeederStreams++;
-                        }
+            // 4.5 Draw Terrain-Traced Feeder Streams (steepest-descent downhill polylines)
+            Rivermap continentRivermap = gen.generateRivers(centerX, centerZ, PosUtil.pack(centerX, centerZ));
+            FeederStreamNetwork tracedFeeders = continentRivermap.getFeederStreams();
+            int totalFeederStreams = tracedFeeders.size();
+            g2.setStroke(new BasicStroke(1.5F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g2.setColor(new Color(52, 211, 153, 225)); // Mint green (#34d399)
+            for (FeederStream fs : tracedFeeders.getStreams()) {
+                Path2D.Double feederPath = new Path2D.Double();
+                for (int i = 0; i < fs.xs.length; i++) {
+                    double fPx = mapX.apply(fs.xs[i]);
+                    double fPz = mapZ.apply(fs.zs[i]);
+                    if (i == 0) {
+                        feederPath.moveTo(fPx, fPz);
+                    } else {
+                        feederPath.lineTo(fPx, fPz);
                     }
                 }
+                g2.draw(feederPath);
             }
 
             // 5. Draw Straight Drainage Graph Skeleton (semi-transparent overlay)
@@ -822,7 +749,7 @@ public class TriSubdivisionTest {
             g2.drawString(String.format("River Segments: %d (Lateral Lake: %d) | Confluences: %d | Headwaters: %d (Boosted: %d, Culled: %d)", totalConnections, lateralConnections, confluences, headwaters, moistureBoostedHeadwaters, moistureCulledHeadwaters), legBoxX + 20, legBoxY + 109);
             g2.drawString(String.format("Mountain Nodes (Red): %d (Populated: %d) | Valley/Lowland: %d", mountainNodes, populatedMountainNodes, (totalCandidateNodes - totalCulledNodes) - mountainNodes), legBoxX + 20, legBoxY + 127);
             g2.drawString(String.format("Lake Spawns (Purple): %d (Mountain Terminal: %d, Valley: %d) | Lake Chance: %.0f%% (Halved Default)", totalLakes, terminalMountainLakes, valleyLakes, gen.getLakeChance() * 100.0F), legBoxX + 20, legBoxY + 145);
-            g2.drawString(String.format("Feeder Streams (Mint): %d (Procedural Detail Pass, Width < 3m, 0.25x-3.0x Moisture Scaling)", totalFeederStreams), legBoxX + 20, legBoxY + 163);
+            g2.drawString(String.format("Feeder Streams (Mint): %d (Terrain-Traced Steepest Descent, Width < 3m, Mid-Slope Starts)", totalFeederStreams), legBoxX + 20, legBoxY + 163);
 
             // Legend swatches
             int legendY = legBoxY + 185;
@@ -847,7 +774,7 @@ public class TriSubdivisionTest {
             g2.setColor(new Color(52, 211, 153));
             g2.drawLine(legBoxX + 20, legendY - 2, legBoxX + 35, legendY - 2);
             g2.setColor(Color.WHITE);
-            g2.drawString("Feeder Streams (Mint line - procedural detail pass, <3m wide, acute confluence)", legBoxX + 43, legendY + 2);
+            g2.drawString("Feeder Streams (Mint - terrain-traced downhill, <3m wide, mid-slope start)", legBoxX + 43, legendY + 2);
 
             // Headwater / Branch
             legendY += 22;

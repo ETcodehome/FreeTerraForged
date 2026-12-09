@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import etcodehome.freeterraforged.concurrent.cache.Cache;
-import etcodehome.freeterraforged.concurrent.cache.map.StampedLongMap;
+import etcodehome.freeterraforged.concurrent.cache.map.StampedBoundLongMap;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 public class RiverCache implements AutoCloseable {
@@ -24,7 +24,7 @@ public class RiverCache implements AutoCloseable {
     private final ConcurrentHashMap<Long, CompletableFuture<Rivermap>> inFlight = new ConcurrentHashMap<>();
     
     public RiverCache(RiverGenerator generator) {
-        this.cache = new Cache<>(32, 5L, 1L, TimeUnit.MINUTES, StampedLongMap::new);
+        this.cache = new Cache<>(128, 5L, 1L, TimeUnit.MINUTES, StampedBoundLongMap::new);
         this.generator = generator;
     }
     

@@ -646,22 +646,6 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
             float dz = lz - PosUtil.unpackRightf(splinePt);
             return PosUtil.packf(dx, dz);
         }
-
-        public RiverConnection getConnection() {
-            return this.conn;
-        }
-
-        public Map<DrainageNode, RiverConnection> getOutgoingMap() {
-            return this.outgoingMap;
-        }
-
-        public Map<DrainageNode, List<RiverConnection>> getIncomingMap() {
-            return this.incomingMap;
-        }
-
-        public long getSeed() {
-            return this.seed;
-        }
     }
 
     /**
@@ -713,14 +697,33 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
         }
 
         Random random = new Random(id + this.seed);
-        List<Network.Builder> rivers = this.generateTriSubdivisionRivers(x, z, random, warp);
+        List<FaceDrainageGraph> builtGraphs = new ArrayList<>();
+        List<Network.Builder> rivers = this.generateTriSubdivisionRivers(x, z, random, warp, builtGraphs);
 
         for (Network.Builder river : rivers) {
             this.generateWetlands(river, random);
         }
 
         Network[] networks = rivers.stream().map(Network.Builder::build).toArray(Network[]::new);
-        return new Rivermap(x, z, networks, warp);
+
+        // Trace terrain-accurate downhill feeder streams AFTER all main rivers, lakes, and wetlands are built
+        FeederStreamNetwork feederNetwork = FeederStreamNetwork.EMPTY;
+        if (!builtGraphs.isEmpty() && this.context != null && this.context.heightmap != null) {
+            Rivermap baseMap = new Rivermap(x, z, networks, warp);
+            long worldSeed = (this.context.seed != null) ? this.context.seed.root() : this.seed;
+            feederNetwork = FeederStreamTracer.traceContinent(
+                    builtGraphs,
+                    (out, wx, wz) -> {
+                        this.context.heightmap.applyTerrain(out.reset(), wx, wz);
+                        baseMap.applyNetworks(out, wx, wz);
+                    },
+                    this::getMoisture,
+                    this.levels,
+                    worldSeed
+            );
+        }
+
+        return new Rivermap(x, z, networks, warp, feederNetwork, this.levels);
     }
 
     /**
@@ -728,6 +731,10 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
      * the resulting river networks.
      */
     public List<Network.Builder> generateTriSubdivisionRivers(int x, int z, Random random, GenWarp warp) {
+        return this.generateTriSubdivisionRivers(x, z, random, warp, null);
+    }
+
+    private List<Network.Builder> generateTriSubdivisionRivers(int x, int z, Random random, GenWarp warp, List<FaceDrainageGraph> outGraphs) {
         if (this.count <= 0) {
             return new ArrayList<>();
         }
@@ -751,16 +758,17 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
         }
 
         List<FaceDrainageGraph> graphs = buildDrainageGraphs(voronoi, frequency, random);
+        if (outGraphs != null) {
+            outGraphs.addAll(graphs);
+        }
         List<Network.Builder> networks = new ArrayList<>();
         long worldSeed = (this.context != null && this.context.seed != null) ? this.context.seed.root() : this.seed;
 
         for (FaceDrainageGraph graph : graphs) {
             long faceWarpSeed = ((long) graph.faceIndex * 123456789L) ^ worldSeed;
             java.util.Map<RiverConnection, Network.Builder> builderMap = new java.util.IdentityHashMap<>();
-            java.util.Map<RiverConnection, UpliftRiverCarver> carverMap = new java.util.IdentityHashMap<>();
 
             for (RiverConnection conn : graph.connections) {
-                float segMoisture = (getMoisture(conn.from.x, conn.from.z) + getMoisture(conn.to.x, conn.to.z)) * 0.5F;
                 RiverConfig config = conn.isMain ? this.main : this.fork;
                 float boundingRadius = config.calculateBoundingRadius(this.levels);
                 River river = new River(conn.from.x, conn.from.z, conn.to.x, conn.to.z, boundingRadius);
@@ -771,43 +779,22 @@ public class TriSubdivisionRiverGenerator extends BaseRiverGenerator<SimpleConti
                 settings.valleySize = 275.0F * (conn.isMain ? River.MAIN_VALLEY.next(random) : River.FORK_VALLEY.next(random));
 
                 RiverWarp riverWarp = new SplineRiverWarp(conn, graph.outgoing, graph.incoming, faceWarpSeed);
-                UpliftRiverCarver carver = new UpliftRiverCarver(river, riverWarp, config, settings, this.levels, this.lake, true, segMoisture);
+                FTFRiverCarver carver = new UpliftRiverCarver(river, riverWarp, config, settings, this.levels, this.lake, true);
 
-                carverMap.put(conn, carver);
                 builderMap.put(conn, Network.builder(carver));
             }
 
             // Wire upstream tributary feeders as children of their downstream parent builder
-            // and link carvers for multi-section network valley influence profiling
             for (RiverConnection conn : graph.connections) {
                 Network.Builder curBuilder = builderMap.get(conn);
                 RiverConnection downstream = graph.outgoing.get(conn.to);
-                UpliftRiverCarver carver = carverMap.get(conn);
 
                 if (downstream != null) {
                     Network.Builder downBuilder = builderMap.get(downstream);
                     downBuilder.children.add(curBuilder);
-
-                    if (carver != null) {
-                        carver.setDownstreamCarver(carverMap.get(downstream));
-                    }
                 } else {
                     // River mouth segment emptying into the ocean: top-level root
                     networks.add(curBuilder);
-                }
-
-                if (carver != null) {
-                    List<RiverConnection> upConns = graph.incoming.get(conn.from);
-                    if (upConns != null && !upConns.isEmpty()) {
-                        List<UpliftRiverCarver> upList = new ArrayList<>(upConns.size());
-                        for (RiverConnection up : upConns) {
-                            UpliftRiverCarver upCarver = carverMap.get(up);
-                            if (upCarver != null) {
-                                upList.add(upCarver);
-                            }
-                        }
-                        carver.setUpstreamCarvers(upList);
-                    }
                 }
             }
 

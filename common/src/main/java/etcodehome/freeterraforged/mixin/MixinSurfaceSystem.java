@@ -183,24 +183,33 @@ class MixinSurfaceSystem {
 				int scaledY = levels.scale(cell.height);
 
 				if (isWaterCell) {
-					int waterY = cell.riverWaterLevel > 0.0F
-							? levels.scale(cell.riverWaterLevel)
-							: levels.scale(
-									(ContinentalHydrology.getComplexWaterHeight(
-											cell.waterTable,
-											cell.globalContinentScale,
-											cell.continentSizeModifier)
-									) + oceanLevel
-							);
+					int waterTableY = levels.scale(
+							(ContinentalHydrology.getComplexWaterHeight(
+									cell.waterTable,
+									cell.globalContinentScale,
+									cell.continentSizeModifier)
+							) + oceanLevel
+					);
+					if (waterTableY < oceanY) waterTableY = oceanY;
 
-					if (waterY < oceanY) waterY = oceanY;
+					// Wetlands always sit at the continental water table (never inherit elevated feeder water levels)
+					int waterY = cell.terrain.isWetland()
+							? waterTableY
+							: (cell.riverWaterLevel > 0.0F ? Math.max(levels.scale(cell.riverWaterLevel), oceanY) : waterTableY);
+
+					boolean isElevatedStream = !cell.terrain.isWetland() && !cell.terrain.isLake() && waterY > waterTableY;
+					if (isElevatedStream) {
+						// Elevated hillside feeder streams are strictly shallow (<= 1 block deep) and never float as water walls
+						waterY = Math.min(waterY, scaledY + 1);
+					}
 
 					if (waterY > scaledY) {
 						boolean isTransitionColumn = false;
 						boolean multiBlockDrop = false;
 						int lowestNeighborWaterY = waterY;
+						int minDryNeighborY = Integer.MAX_VALUE;
 
-						// Check neighbors to determine if we are an edge/waterfall
+						// Check neighbors to determine if we are an edge/waterfall and verify bank support
 						for (int i = 0; i < 4; i++) {
 							int nx = globalX + NEIGHBOR_X[i];
 							int nz = globalZ + NEIGHBOR_Z[i];
@@ -211,17 +220,21 @@ class MixinSurfaceSystem {
 							boolean nIsWaterCell = neighborCell.terrain.isWetland()
 									|| ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake()) && neighborCell.riverWaterLevel > 0);
 							if (nIsWaterCell) {
-								int nWaterY = neighborCell.riverWaterLevel > 0.0F
-										? levels.scale(neighborCell.riverWaterLevel)
-										: levels.scale(
-												(ContinentalHydrology.getComplexWaterHeight(
-														neighborCell.waterTable,
-														neighborCell.globalContinentScale,
-														neighborCell.continentSizeModifier)
-												) + levels.water
-										);
+								int nWaterTableY = levels.scale(
+										(ContinentalHydrology.getComplexWaterHeight(
+												neighborCell.waterTable,
+												neighborCell.globalContinentScale,
+												neighborCell.continentSizeModifier)
+										) + levels.water
+								);
+								if (nWaterTableY < oceanY) nWaterTableY = oceanY;
 
-								if (nWaterY < oceanY) nWaterY = oceanY;
+								int nWaterY = neighborCell.terrain.isWetland()
+										? nWaterTableY
+										: (neighborCell.riverWaterLevel > 0.0F ? Math.max(levels.scale(neighborCell.riverWaterLevel), oceanY) : nWaterTableY);
+								if (!neighborCell.terrain.isWetland() && !neighborCell.terrain.isLake() && nWaterY > nWaterTableY) {
+									nWaterY = Math.min(nWaterY, levels.scale(neighborCell.height) + 1);
+								}
 
 								if (nWaterY < waterY) {
 									isTransitionColumn = true;
@@ -230,44 +243,56 @@ class MixinSurfaceSystem {
 										multiBlockDrop = true;
 									}
 								}
+							} else if (isElevatedStream) {
+								int nScaledY = levels.scale(neighborCell.height);
+								if (nScaledY < minDryNeighborY) {
+									minDryNeighborY = nScaledY;
+								}
 							}
 						}
 
-						// adjust this column to be averaged so it makes the waterfalls more natural like.
-						if (isTransitionColumn && multiBlockDrop) {
-							scaledY = (scaledY + lowestNeighborWaterY) / 2;
+						// Hard anti-floating guard: elevated feeder water must be supported by adjacent dry banks
+						if (isElevatedStream && waterY > minDryNeighborY) {
+							waterY = minDryNeighborY;
 						}
 
-						// Build the water column in our OWN chunk down to the needed depth
-						for (int wy = scaledY + 1; wy <= waterY; wy++) {
-							boolean isTopBlock = wy == waterY;
-							pos.set(globalX, wy, globalZ);
+						if (waterY > scaledY) {
+							// adjust this column to be averaged so it makes the waterfalls more natural like.
+							if (isTransitionColumn && multiBlockDrop) {
+								scaledY = (scaledY + lowestNeighborWaterY) / 2;
+							}
 
-							if (isTopBlock && isTransitionColumn && multiBlockDrop) {
-								chunk.setBlockState(pos, water, false);
-								chunk.markPosForPostprocessing(pos);
-							}
-							else if (isTopBlock && isTransitionColumn && !multiBlockDrop) {
-								if (biomeManager.getBiome(pos).value().coldEnoughToSnow(pos)) {
-									// Place Ice instead of liquid water to keep frozen rivers continuous
-									chunk.setBlockState(pos, Blocks.ICE.defaultBlockState(), false);
-								} else {
-									chunk.setBlockState(pos, flowingWater, false);
-								}
-							}
-							else if (!isTopBlock && multiBlockDrop) {
-								// If we are dropping multiple blocks, fill the gap down to the lowest neighbor with water instead of stone
-								if (wy > lowestNeighborWaterY) {
-									chunk.setBlockState(pos, flowingWater, false);
+							// Build the water column in our OWN chunk down to the needed depth
+							for (int wy = scaledY + 1; wy <= waterY; wy++) {
+								boolean isTopBlock = wy == waterY;
+								pos.set(globalX, wy, globalZ);
+
+								if (isTopBlock && isTransitionColumn && multiBlockDrop) {
+									chunk.setBlockState(pos, water, false);
 									chunk.markPosForPostprocessing(pos);
-								} else {
-									chunk.setBlockState(pos, stone, false);
 								}
-							}
-							else {
-								chunk.setBlockState(pos, water, false);
-								if (isTopBlock) {
-									chunk.markPosForPostprocessing(pos);
+								else if (isTopBlock && isTransitionColumn && !multiBlockDrop) {
+									if (biomeManager.getBiome(pos).value().coldEnoughToSnow(pos)) {
+										// Place Ice instead of liquid water to keep frozen rivers continuous
+										chunk.setBlockState(pos, Blocks.ICE.defaultBlockState(), false);
+									} else {
+										chunk.setBlockState(pos, flowingWater, false);
+									}
+								}
+								else if (!isTopBlock && multiBlockDrop) {
+									// If we are dropping multiple blocks, fill the gap down to the lowest neighbor with water instead of stone
+									if (wy > lowestNeighborWaterY) {
+										chunk.setBlockState(pos, flowingWater, false);
+										chunk.markPosForPostprocessing(pos);
+									} else {
+										chunk.setBlockState(pos, stone, false);
+									}
+								}
+								else {
+									chunk.setBlockState(pos, water, false);
+									if (isTopBlock) {
+										chunk.markPosForPostprocessing(pos);
+									}
 								}
 							}
 						}
@@ -288,15 +313,16 @@ class MixinSurfaceSystem {
 							var neighborCell = cellGetter.apply(nx, nz);
 
 							if ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake())) {
+								int nWaterTableY = levels.scale(
+									(ContinentalHydrology.getComplexWaterHeight(
+											neighborCell.waterTable,
+											neighborCell.globalContinentScale,
+											neighborCell.continentSizeModifier)
+									) + oceanLevel
+								);
 								int nWaterY = neighborCell.riverWaterLevel > 0.0F
-									? levels.scale(neighborCell.riverWaterLevel)
-									: levels.scale(
-										(ContinentalHydrology.getComplexWaterHeight(
-												neighborCell.waterTable,
-												neighborCell.globalContinentScale,
-												neighborCell.continentSizeModifier)
-										) + oceanLevel
-									);
+									? Math.min(levels.scale(neighborCell.riverWaterLevel), Math.max(nWaterTableY, levels.scale(neighborCell.height) + 1))
+									: nWaterTableY;
 
 								if (nWaterY > maxNeighborWaterY) {
 									maxNeighborWaterY = nWaterY;

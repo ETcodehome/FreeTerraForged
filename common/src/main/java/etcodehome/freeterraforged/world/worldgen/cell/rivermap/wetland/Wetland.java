@@ -102,16 +102,25 @@ public class Wetland {
 
         // InternalAlpha to scale the carving so it tapers off
         // entirely at the edge of the influence radius.
+        boolean carvedByWetland = false;
         float targetHeight = NoiseUtil.lerp(banks, bed, internalAlpha);
         if (cell.height > targetHeight) {
             cell.height = NoiseUtil.lerp(banks, targetHeight, internalAlpha);
+            carvedByWetland = true;
         }
 
         // Restrict Biome and Water Level to the basin.
-        // Never lower an existing level: river carvers store an absolute water height here, and
-        // overwriting it with the uplift offset (0 on the lowest water table step) dries the channel.
+        // Clamp any stale higher river/feeder water level down to localWaterSurface when the wetland
+        // carves the terrain so rivers never end up floating above a carved wetland basin or rim.
         if (internalAlpha > 0.0F) {
-            cell.riverWaterLevel = Math.max(cell.riverWaterLevel, localWaterSurface);
+            if (carvedByWetland && cell.riverWaterLevel > localWaterSurface) {
+                cell.riverWaterLevel = localWaterSurface;
+            } else if (cell.riverWaterLevel < localWaterSurface) {
+                cell.riverWaterLevel = localWaterSurface;
+            }
+            if (carvedByWetland && cell.height > localWaterSurface && cell.terrain == TerrainType.RIVER) {
+                cell.terrain = TerrainType.FLATS;
+            }
         }
 
         // Strictly restrict the Wetland biome to the flat bottom of the bowl.
@@ -120,6 +129,7 @@ public class Wetland {
         if (dist >= tEnd && cell.height <= localWaterSurface) {
             cell.terrain = TerrainType.WETLAND;
             cell.erosionMask = true;
+            cell.riverWaterLevel = localWaterSurface;
         }
 
         // Dynamic island ranges relative to water level
@@ -136,6 +146,9 @@ public class Wetland {
             cell.height = NoiseUtil.lerp(cell.height, mounds, shapeAlpha * 0.8F);
             if (cell.height > localWaterSurface) {
                 cell.erosionMask = false;
+                if (cell.terrain == TerrainType.RIVER) {
+                    cell.terrain = TerrainType.FLATS;
+                }
             }
         }
 
