@@ -11,6 +11,7 @@ public class RawChunkCache {
     public static final int MAX_ENTRIES = 2048;
 
     private static final class ThreadMru {
+        Object owner;
         long chunkKey = Long.MIN_VALUE;
         Cell[] chunkCells;
     }
@@ -22,6 +23,7 @@ public class RawChunkCache {
         mru.chunkCells = null;
     }
 
+    private final Object identity = new Object();
     private final ConcurrentHashMap<Long, Cell[]> cache = new ConcurrentHashMap<>(MAX_ENTRIES);
     private final ConcurrentLinkedQueue<Long> evictionQueue = new ConcurrentLinkedQueue<>();
     private final GeneratorContext context;
@@ -33,6 +35,11 @@ public class RawChunkCache {
     public Cell[] getRawChunk(int chunkX, int chunkZ) {
         long key = PosUtil.pack(chunkX, chunkZ);
         ThreadMru mru = THREAD_MRU.get();
+        if (mru.owner != this.identity) {
+            mru.owner = this.identity;
+            mru.chunkKey = Long.MIN_VALUE;
+            mru.chunkCells = null;
+        }
         if (mru.chunkKey == key && mru.chunkCells != null) {
             if (WorldgenPerfTracker.ACTIVE) {
                 WorldgenPerfTracker.stats().rawChunkCacheHits++;

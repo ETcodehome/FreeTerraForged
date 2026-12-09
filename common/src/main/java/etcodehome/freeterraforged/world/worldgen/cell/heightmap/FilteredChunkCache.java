@@ -27,6 +27,7 @@ public class FilteredChunkCache {
     public static final int MAX_ENTRIES = 2048;
 
     private static final class ThreadMru {
+        Object owner;
         long chunkKey = Long.MIN_VALUE;
         Cell[] chunkCells;
     }
@@ -38,6 +39,7 @@ public class FilteredChunkCache {
         mru.chunkCells = null;
     }
 
+    private final Object identity = new Object();
     private final ConcurrentHashMap<Long, Cell[]> cache = new ConcurrentHashMap<>(MAX_ENTRIES);
     private final ConcurrentLinkedQueue<Long> evictionQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<Long, CompletableFuture<Void>> inFlightRegions = new ConcurrentHashMap<>();
@@ -47,9 +49,19 @@ public class FilteredChunkCache {
         this.context = context;
     }
 
+    private ThreadMru threadMru() {
+        ThreadMru mru = THREAD_MRU.get();
+        if (mru.owner != this.identity) {
+            mru.owner = this.identity;
+            mru.chunkKey = Long.MIN_VALUE;
+            mru.chunkCells = null;
+        }
+        return mru;
+    }
+
     public Cell[] getFilteredChunk(int chunkX, int chunkZ) {
         long chunkKey = PosUtil.pack(chunkX, chunkZ);
-        ThreadMru mru = THREAD_MRU.get();
+        ThreadMru mru = this.threadMru();
         if (mru.chunkKey == chunkKey && mru.chunkCells != null) {
             if (WorldgenPerfTracker.ACTIVE) {
                 WorldgenPerfTracker.stats().filteredChunkCacheHits++;
@@ -174,7 +186,7 @@ public class FilteredChunkCache {
 
     public Cell[] getIfPresent(int chunkX, int chunkZ) {
         long chunkKey = PosUtil.pack(chunkX, chunkZ);
-        ThreadMru mru = THREAD_MRU.get();
+        ThreadMru mru = this.threadMru();
         if (mru.chunkKey == chunkKey && mru.chunkCells != null) {
             return mru.chunkCells;
         }
@@ -190,7 +202,7 @@ public class FilteredChunkCache {
         int chunkX = blockX >> 4;
         int chunkZ = blockZ >> 4;
         long chunkKey = PosUtil.pack(chunkX, chunkZ);
-        ThreadMru mru = THREAD_MRU.get();
+        ThreadMru mru = this.threadMru();
         Cell[] chunkCells;
         if (mru.chunkKey == chunkKey) {
             chunkCells = mru.chunkCells;
