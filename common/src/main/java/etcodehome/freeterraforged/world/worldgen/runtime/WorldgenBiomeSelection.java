@@ -230,7 +230,7 @@ public final class WorldgenBiomeSelection {
 			if (spatial == null) {
 				etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache colCache =
 					etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache.get();
-				if (colCache.quartX == quartX && colCache.quartZ == quartZ) {
+				if (colCache.matches(generatorContext.cacheGenerationId(), quartX, quartZ)) {
 					spatial = this.requireSpatialResolver().resolve(
 						colCache.regionX, colCache.regionZ
 					);

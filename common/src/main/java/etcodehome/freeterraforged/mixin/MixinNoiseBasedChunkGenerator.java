@@ -228,27 +228,13 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 					regionZ = internalRegionZ[idx];
 				} else {
 					BiomeColumnCache colCache = BiomeColumnCache.get();
-					if (colCache.quartX == quartX && colCache.quartZ == quartZ) {
-						regionX = colCache.regionX;
-						regionZ = colCache.regionZ;
-					} else {
-						int blockX = QuartPos.toBlock(quartX);
-						int blockZ = QuartPos.toBlock(quartZ);
-						generatorContext.lookup.applyBiomeRegion(colCache.scratch.reset(), blockX, blockZ);
-						colCache.quartX = quartX;
-						colCache.quartZ = quartZ;
-						colCache.regionX = colCache.scratch.biomeRegionX;
-						colCache.regionZ = colCache.scratch.biomeRegionZ;
-						regionX = colCache.regionX;
-						regionZ = colCache.regionZ;
-					}
+					colCache.resolveRegion(generatorContext, quartX, quartZ);
+					regionX = colCache.regionX;
+					regionZ = colCache.regionZ;
 				}
 				if (!generator.isUnifiedBiomeSource(source)) {
 					BiomeColumnCache colCache = BiomeColumnCache.get();
-					colCache.quartX = quartX;
-					colCache.quartZ = quartZ;
-					colCache.regionX = regionX;
-					colCache.regionZ = regionZ;
+					colCache.store(generatorContext.cacheGenerationId(), quartX, quartZ, regionX, regionZ);
 					return source.getNoiseBiome(quartX, quartY, quartZ, sampler);
 				}
 				return generator.resolveBiomeInCell(
