@@ -6,7 +6,6 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainCeiling;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
@@ -18,7 +17,6 @@ public class TerrainFilters {
     private final CliffRelaxation cliffRelaxation2;
     private final BeachDetect beachDetect;
     private final Steepness steepness;
-    private final TerrainCeiling terrainCeiling;
     private final float ground;
     private final Levels levels;
     private final WorldSettings.ControlPoints controlPoints;
@@ -32,11 +30,6 @@ public class TerrainFilters {
         this.ground = context.levels.ground;
         this.levels = context.levels;
         this.controlPoints = this.beachDetect.transition();
-        if (context.preset != null && TerrainCeiling.isEnabled(context.preset)) {
-            this.terrainCeiling = TerrainCeiling.make(context.preset.world().properties);
-        } else {
-            this.terrainCeiling = null;
-        }
     }
 
     public void apply(FilterGrid grid) {
@@ -59,14 +52,7 @@ public class TerrainFilters {
             // 5. Steepness: computes cell.gradient
             this.steepness.apply(grid, seedX, seedZ, 1);
 
-            // 6. Terrain ceiling compression (if enabled)
-            if (this.terrainCeiling != null) {
-                for (Cell cell : grid.getBacking()) {
-                    cell.height = this.terrainCeiling.apply(cell.height);
-                }
-            }
-
-            // 7. Recompute continentalness after filters mutate height and beach terrain
+            // 6. Recompute continentalness after filters mutate height and beach terrain
             for (Cell cell : grid.getBacking()) {
                 cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
             }
@@ -95,14 +81,7 @@ public class TerrainFilters {
         long t5 = System.nanoTime();
         ts.filterSteepnessNanos += (t5 - t4);
 
-        if (this.terrainCeiling != null) {
-            for (Cell cell : grid.getBacking()) {
-                cell.height = this.terrainCeiling.apply(cell.height);
-            }
-            ts.filterCeilingNanos += (System.nanoTime() - t5);
-        }
-
-        // 7. Recompute continentalness after filters mutate height and beach terrain
+            // 6. Recompute continentalness after filters mutate height and beach terrain
         for (Cell cell : grid.getBacking()) {
             cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
         }
@@ -129,10 +108,6 @@ public class TerrainFilters {
 	 */
 	public boolean preservesRawBiomeLocateInputs(Cell cell, Set<CellSampler.Field> sampledFields) {
 		if (cell.height > this.ground && !cell.erosionMask) {
-			return false;
-		}
-		if (this.terrainCeiling != null
-			&& Float.floatToIntBits(this.terrainCeiling.apply(cell.height)) != Float.floatToIntBits(cell.height)) {
 			return false;
 		}
 		for (CellSampler.Field field : sampledFields) {
