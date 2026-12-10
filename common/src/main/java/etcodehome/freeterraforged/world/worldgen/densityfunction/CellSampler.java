@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.world.worldgen.densityfunction;
 
-import java.lang.ref.WeakReference;
 import java.util.function.Supplier;
 
 import com.mojang.serialization.MapCodec;
@@ -19,6 +18,7 @@ import net.minecraft.world.level.biome.Climate;
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.util.StringRepresentable;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.biome.Continentalness;
 import etcodehome.freeterraforged.world.worldgen.biome.ReferenceWeirdness;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
@@ -41,15 +41,14 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	public CellSampler(Supplier<WorldLookup> deferredLookup, Field field) {
 		this(deferredLookup, field, DensityFunctions.zero());
 	}
-	private static final ThreadLocal<Cache2d> CELL = ThreadLocal.withInitial(Cache2d::new);
 	private static final ThreadLocal<LookupFrame> LOOKUP_OVERRIDE = new ThreadLocal<>();
 
 	public static Cache2d threadCache2d() {
-		return CELL.get();
+		return WorldgenThreadCaches.current().cellSampler2d;
 	}
 
 	public static Cell getCachedOrLookup(WorldLookup lookup, int blockX, int blockZ, boolean sampleClimate) {
-		return CELL.get().getAndUpdate(lookup, blockX, blockZ, sampleClimate);
+		return WorldgenThreadCaches.current().cellSampler2d.getAndUpdate(lookup, blockX, blockZ, sampleClimate);
 	}
 
 	/**
@@ -119,7 +118,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		int chunkSize,
 		Cell[] grid
 	) {
-		Cache2d cache = CELL.get();
+		Cache2d cache = WorldgenThreadCaches.current().cellSampler2d;
 		cache.ensureOwner(lookup);
 		int minBorder = border - 1;
 		int maxBorder = border + chunkSize;
@@ -151,7 +150,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		if (worldLookup == null) {
 			return this.fallback.compute(ctx);
 		}
-		Cell cell = CELL.get().getAndUpdate(worldLookup, ctx.blockX(), ctx.blockZ(), true);
+		Cell cell = WorldgenThreadCaches.current().cellSampler2d.getAndUpdate(worldLookup, ctx.blockX(), ctx.blockZ(), true);
 		if (WorldgenPerfTracker.ACTIVE) {
 			WorldgenPerfTracker.stats().fieldReadCounts[this.field.ordinal()]++;
 		}
@@ -174,7 +173,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		private static final int TABLE_MASK = TABLE_SIZE - 1;
 
 		private long lastPos = Long.MAX_VALUE;
-		private WeakReference<WorldLookup> lastLookup = new WeakReference<>(null);
+		private long lastLookupId = WorldgenThreadCaches.INVALID_GENERATION;
 		private boolean lastSampleClimate;
 		private boolean valid;
 		private Cell mruCell = new Cell();
@@ -184,9 +183,17 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		private final boolean[] tableHasClimate = new boolean[TABLE_SIZE];
 		private final Cell[] tableCells = new Cell[TABLE_SIZE];
 
+		public void clear() {
+			this.lastPos = Long.MAX_VALUE;
+			this.lastLookupId = WorldgenThreadCaches.INVALID_GENERATION;
+			this.valid = false;
+			java.util.Arrays.fill(this.tableValid, false);
+		}
+
 		void ensureOwner(WorldLookup lookup) {
-			if (this.lastLookup.get() != lookup) {
-				this.lastLookup = new WeakReference<>(lookup);
+			long lookupId = lookup.cacheGenerationId();
+			if (this.lastLookupId != lookupId) {
+				this.lastLookupId = lookupId;
 				this.valid = false;
 				java.util.Arrays.fill(this.tableValid, false);
 			}
@@ -216,9 +223,9 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				}
 			}
 			long packedPos = PosUtil.pack(blockX, blockZ);
-			boolean sameOwner = this.lastLookup.get() == lookup;
-			if (!sameOwner) {
-				this.lastLookup = new WeakReference<>(lookup);
+			long lookupId = lookup.cacheGenerationId();
+			if (this.lastLookupId != lookupId) {
+				this.lastLookupId = lookupId;
 				this.valid = false;
 				java.util.Arrays.fill(this.tableValid, false);
 			}
@@ -336,7 +343,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 					this.perfStats.fieldReadCounts[CellSampler.this.field.ordinal()]++;
 				}
 			} else {
-				cell = CELL.get().getAndUpdate(worldLookup, bx, bz, false);
+				cell = WorldgenThreadCaches.current().cellSampler2d.getAndUpdate(worldLookup, bx, bz, false);
 				if (this.perfStats != null) {
 					this.perfStats.fieldReadCounts[CellSampler.this.field.ordinal()]++;
 				}

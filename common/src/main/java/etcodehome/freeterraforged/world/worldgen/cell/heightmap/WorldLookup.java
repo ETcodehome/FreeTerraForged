@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
 
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellLookup;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
@@ -10,6 +11,7 @@ import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 public class WorldLookup implements CellLookup {
 	private static final ThreadLocal<Cell> SCRATCH_NEIGHBOR = ThreadLocal.withInitial(Cell::new);
 
+	private final WorldgenThreadCaches.Generation cacheGeneration = WorldgenThreadCaches.newGeneration();
 	private final GeneratorContext context;
 	private final float waterLevel;
 	private final float beachLevel;
@@ -38,6 +40,14 @@ public class WorldLookup implements CellLookup {
 	
 	public Heightmap getHeightmap() {
 		return this.heightmap;
+	}
+
+	public long cacheGenerationId() {
+		return this.cacheGeneration.id();
+	}
+
+	public void invalidateCaches() {
+		this.cacheGeneration.invalidate();
 	}
 
 	@Override

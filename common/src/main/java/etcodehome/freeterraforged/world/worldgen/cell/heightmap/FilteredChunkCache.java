@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.RegionFilterGrid;
@@ -26,18 +27,11 @@ public class FilteredChunkCache {
     public static final int REGION_MASK = REGION_CHUNKS - 1; // 3
     public static final int MAX_ENTRIES = 2048;
 
-    private static final class ThreadMru {
-        long chunkKey = Long.MIN_VALUE;
-        Cell[] chunkCells;
-    }
-    private static final ThreadLocal<ThreadMru> THREAD_MRU = ThreadLocal.withInitial(ThreadMru::new);
-
     public static void clearThreadCaches() {
-        ThreadMru mru = THREAD_MRU.get();
-        mru.chunkKey = Long.MIN_VALUE;
-        mru.chunkCells = null;
+        WorldgenThreadCaches.current().filteredChunkMru.clear();
     }
 
+    private final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
     private final ConcurrentHashMap<Long, Cell[]> cache = new ConcurrentHashMap<>(MAX_ENTRIES);
     private final ConcurrentLinkedQueue<Long> evictionQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentHashMap<Long, CompletableFuture<Void>> inFlightRegions = new ConcurrentHashMap<>();
@@ -49,8 +43,9 @@ public class FilteredChunkCache {
 
     public Cell[] getFilteredChunk(int chunkX, int chunkZ) {
         long chunkKey = PosUtil.pack(chunkX, chunkZ);
-        ThreadMru mru = THREAD_MRU.get();
-        if (mru.chunkKey == chunkKey && mru.chunkCells != null) {
+        long gen = this.generation.id();
+        WorldgenThreadCaches.ChunkMru mru = WorldgenThreadCaches.current().filteredChunkMru;
+        if (mru.matchesPresent(gen, chunkKey)) {
             if (WorldgenPerfTracker.ACTIVE) {
                 WorldgenPerfTracker.stats().filteredChunkCacheHits++;
             }
@@ -59,8 +54,7 @@ public class FilteredChunkCache {
 
         Cell[] existing = this.cache.get(chunkKey);
         if (existing != null) {
-            mru.chunkKey = chunkKey;
-            mru.chunkCells = existing;
+            mru.set(gen, chunkKey, existing);
             if (WorldgenPerfTracker.ACTIVE) {
                 WorldgenPerfTracker.stats().filteredChunkCacheHits++;
             }
@@ -74,8 +68,7 @@ public class FilteredChunkCache {
         while (true) {
             existing = this.cache.get(chunkKey);
             if (existing != null) {
-                mru.chunkKey = chunkKey;
-                mru.chunkCells = existing;
+                mru.set(gen, chunkKey, existing);
                 if (WorldgenPerfTracker.ACTIVE) {
                     WorldgenPerfTracker.stats().filteredChunkCacheHits++;
                 }
@@ -98,8 +91,7 @@ public class FilteredChunkCache {
                     WorldgenPerfTracker.stats().filteredChunkCacheMisses++;
                 }
                 Cell[] generated = this.cache.get(chunkKey);
-                mru.chunkKey = chunkKey;
-                mru.chunkCells = generated;
+                mru.set(gen, chunkKey, generated);
                 return generated;
             } else {
                 try {
@@ -174,14 +166,14 @@ public class FilteredChunkCache {
 
     public Cell[] getIfPresent(int chunkX, int chunkZ) {
         long chunkKey = PosUtil.pack(chunkX, chunkZ);
-        ThreadMru mru = THREAD_MRU.get();
-        if (mru.chunkKey == chunkKey && mru.chunkCells != null) {
+        long gen = this.generation.id();
+        WorldgenThreadCaches.ChunkMru mru = WorldgenThreadCaches.current().filteredChunkMru;
+        if (mru.matchesPresent(gen, chunkKey)) {
             return mru.chunkCells;
         }
         Cell[] cells = this.cache.get(chunkKey);
         if (cells != null) {
-            mru.chunkKey = chunkKey;
-            mru.chunkCells = cells;
+            mru.set(gen, chunkKey, cells);
         }
         return cells;
     }
@@ -190,14 +182,16 @@ public class FilteredChunkCache {
         int chunkX = blockX >> 4;
         int chunkZ = blockZ >> 4;
         long chunkKey = PosUtil.pack(chunkX, chunkZ);
-        ThreadMru mru = THREAD_MRU.get();
+        long gen = this.generation.id();
+        WorldgenThreadCaches.ChunkMru mru = WorldgenThreadCaches.current().filteredChunkMru;
         Cell[] chunkCells;
-        if (mru.chunkKey == chunkKey) {
+        if (mru.matches(gen, chunkKey)) {
             chunkCells = mru.chunkCells;
+        } else if (this.cache.isEmpty()) {
+            return null;
         } else {
             chunkCells = this.cache.get(chunkKey);
-            mru.chunkKey = chunkKey;
-            mru.chunkCells = chunkCells;
+            mru.set(gen, chunkKey, chunkCells);
         }
         if (chunkCells != null) {
             int relX = blockX & 15;
@@ -238,6 +232,10 @@ public class FilteredChunkCache {
         this.cache.clear();
         this.evictionQueue.clear();
         this.inFlightRegions.clear();
+        this.generation.invalidate();
+        if (this.context != null && this.context.lookup != null) {
+            this.context.lookup.invalidateCaches();
+        }
         clearThreadCaches();
     }
 }

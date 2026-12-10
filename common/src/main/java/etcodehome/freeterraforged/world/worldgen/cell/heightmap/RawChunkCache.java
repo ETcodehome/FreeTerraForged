@@ -3,6 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
@@ -10,18 +11,11 @@ import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 public class RawChunkCache {
     public static final int MAX_ENTRIES = 2048;
 
-    private static final class ThreadMru {
-        long chunkKey = Long.MIN_VALUE;
-        Cell[] chunkCells;
-    }
-    private static final ThreadLocal<ThreadMru> THREAD_MRU = ThreadLocal.withInitial(ThreadMru::new);
-
     public static void clearThreadCaches() {
-        ThreadMru mru = THREAD_MRU.get();
-        mru.chunkKey = Long.MIN_VALUE;
-        mru.chunkCells = null;
+        WorldgenThreadCaches.current().rawChunkMru.clear();
     }
 
+    private final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
     private final ConcurrentHashMap<Long, Cell[]> cache = new ConcurrentHashMap<>(MAX_ENTRIES);
     private final ConcurrentLinkedQueue<Long> evictionQueue = new ConcurrentLinkedQueue<>();
     private final GeneratorContext context;
@@ -32,8 +26,9 @@ public class RawChunkCache {
 
     public Cell[] getRawChunk(int chunkX, int chunkZ) {
         long key = PosUtil.pack(chunkX, chunkZ);
-        ThreadMru mru = THREAD_MRU.get();
-        if (mru.chunkKey == key && mru.chunkCells != null) {
+        long gen = this.generation.id();
+        WorldgenThreadCaches.ChunkMru mru = WorldgenThreadCaches.current().rawChunkMru;
+        if (mru.matchesPresent(gen, key)) {
             if (WorldgenPerfTracker.ACTIVE) {
                 WorldgenPerfTracker.stats().rawChunkCacheHits++;
             }
@@ -42,8 +37,7 @@ public class RawChunkCache {
 
         Cell[] existing = this.cache.get(key);
         if (existing != null) {
-            mru.chunkKey = key;
-            mru.chunkCells = existing;
+            mru.set(gen, key, existing);
             if (WorldgenPerfTracker.ACTIVE) {
                 WorldgenPerfTracker.stats().rawChunkCacheHits++;
             }
@@ -68,16 +62,14 @@ public class RawChunkCache {
 
         Cell[] raced = this.cache.putIfAbsent(key, cells);
         if (raced != null) {
-            mru.chunkKey = key;
-            mru.chunkCells = raced;
+            mru.set(gen, key, raced);
             if (WorldgenPerfTracker.ACTIVE) {
                 WorldgenPerfTracker.stats().rawChunkCacheHits++;
             }
             return raced;
         }
 
-        mru.chunkKey = key;
-        mru.chunkCells = cells;
+        mru.set(gen, key, cells);
 
         if (WorldgenPerfTracker.ACTIVE) {
             WorldgenPerfTracker.stats().rawChunkCacheMisses++;
@@ -101,6 +93,10 @@ public class RawChunkCache {
     public void clear() {
         this.cache.clear();
         this.evictionQueue.clear();
+        this.generation.invalidate();
+        if (this.context != null && this.context.lookup != null) {
+            this.context.lookup.invalidateCaches();
+        }
         clearThreadCaches();
     }
 }

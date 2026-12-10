@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.world.worldgen.cell.rivermap;
 
-import java.lang.ref.WeakReference;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -8,17 +7,11 @@ import java.util.concurrent.TimeUnit;
 
 import etcodehome.freeterraforged.concurrent.cache.Cache;
 import etcodehome.freeterraforged.concurrent.cache.map.StampedLongMap;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 public class RiverCache implements AutoCloseable {
-    private static final class ThreadLocalCache {
-        WeakReference<RiverCache> owner = new WeakReference<>(null);
-        long lastKey = Long.MIN_VALUE;
-        Rivermap lastRivermap;
-    }
-
-    private static final ThreadLocal<ThreadLocalCache> THREAD_CACHE = ThreadLocal.withInitial(ThreadLocalCache::new);
-
+    protected final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
     protected RiverGenerator generator;
     protected Cache<Rivermap> cache;
     private final ConcurrentHashMap<Long, CompletableFuture<Rivermap>> inFlight = new ConcurrentHashMap<>();
@@ -29,22 +22,21 @@ public class RiverCache implements AutoCloseable {
     }
     
     public Rivermap getRivers(int x, int z) {
-        long key = PosUtil.pack(x, z);
-        ThreadLocalCache tc = THREAD_CACHE.get();
-        if (tc.owner.get() == this && tc.lastRivermap != null && tc.lastKey == key) {
+        long gen = this.generation.id();
+        WorldgenThreadCaches.RiverMru tc = WorldgenThreadCaches.current().riverMru;
+        if (tc.matches(gen, x, z)) {
             tc.lastRivermap.touch();
             return tc.lastRivermap;
         }
 
+        long key = PosUtil.pack(x, z);
         Rivermap rivermap = this.cache.getIfOpen(key);
         if (rivermap == null) {
             rivermap = this.computeRivers(x, z, key);
         }
 
         rivermap.touch();
-        tc.owner = new WeakReference<>(this);
-        tc.lastKey = key;
-        tc.lastRivermap = rivermap;
+        tc.set(gen, x, z, rivermap);
         return rivermap;
     }
 
@@ -90,5 +82,6 @@ public class RiverCache implements AutoCloseable {
 	public void close() {
         this.inFlight.clear();
 		this.cache.close();
+        this.generation.invalidate();
 	}
 }
