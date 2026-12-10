@@ -126,7 +126,7 @@ public class Preview2D extends Button implements IPreviewHandler {
 
     @Override
     public void setZoomValue(double value) {
-        this.page.zoom2D().setValue(value);
+        this.page.zoom2D().setNormalizedValue(value);
     }
 
     @Override

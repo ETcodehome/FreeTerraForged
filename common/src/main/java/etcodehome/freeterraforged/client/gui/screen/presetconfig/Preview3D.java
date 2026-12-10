@@ -97,7 +97,7 @@ public class Preview3D extends Button implements IPreviewHandler {
 
     @Override
     public void setZoomValue(double value) {
-        this.page.zoom3D().setValue(value);
+        this.page.zoom3D().setNormalizedValue(value);
     }
 
     @Override

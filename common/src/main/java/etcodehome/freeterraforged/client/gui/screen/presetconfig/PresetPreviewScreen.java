@@ -273,7 +273,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 				return value;
 			}
 		);
-		this.zoom2D.setValue((SESSION.zoom2D() - 1.0D) / 99.0D);
+		this.zoom2D.setNormalizedValue((SESSION.zoom2D() - 1.0D) / 99.0D);
 		this.zoom3D = PresetWidgets.createIntSlider(
 			(int) Math.round(SESSION.zoom3D()), PresetEditorPage.minZoom, PresetEditorPage.maxZoom,
 			FTFTranslationKeys.GUI_SLIDER_ZOOM, (slider, value) -> {
@@ -282,7 +282,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 				return value;
 			}
 		);
-		this.zoom3D.setValue((SESSION.zoom3D() - 1.0D) / 99.0D);
+		this.zoom3D.setNormalizedValue((SESSION.zoom3D() - 1.0D) / 99.0D);
 		this.renderMode2D = PresetWidgets.createCycle(
 			ImmutableList.copyOf(RenderMode.values()), SESSION.renderMode2D(),
 			FTFTranslationKeys.GUI_BUTTON_RENDER_MODE,
