@@ -34,7 +34,7 @@ public final class BiomeColumnCache {
     }
 
     /**
-     * Resolves and caches the biome region coordinates for {@code (quartX, quartZ)} scoped to {@code context}.
+     * Looks up and caches the biome region coordinates for the given quart column under the active generator context.
      */
     public void resolveRegion(GeneratorContext context, int quartX, int quartZ) {
         long cacheId = context.cacheGenerationId();

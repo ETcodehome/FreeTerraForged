@@ -56,11 +56,11 @@ class WorldgenThreadLocalCacheIsolationTest {
 		try (GeneratorContext high = plateau(220, 42L); GeneratorContext low = plateau(100, 99L)) {
 			assertEquals(220, high.levels.scale(high.filteredChunkCache.getFilteredChunk(0, 0)[0].height));
 
-			// Switching contexts on the same thread must not return high's chunk from ThreadMru
+			// Switching worlds on the same thread must not return the high world chunk from the thread cache.
 			assertNull(low.filteredChunkCache.getIfPresent(0, 0));
 			assertEquals(100, low.levels.scale(low.filteredChunkCache.getFilteredChunk(0, 0)[0].height));
 
-			// Switching back must return high's chunk, not low's
+			// Switching back to the high world must return its own chunk rather than the low world chunk.
 			Cell[] highCached = high.filteredChunkCache.getIfPresent(0, 0);
 			assertNotNull(highCached);
 			assertEquals(220, high.levels.scale(highCached[0].height));
@@ -71,14 +71,14 @@ class WorldgenThreadLocalCacheIsolationTest {
 	@Test
 	void rawChunkCacheDoesNotBleedIntoAnotherContextOrSmearFilteredRegion() {
 		try (GeneratorContext high = plateau(220, 42L); GeneratorContext low = plateau(100, 99L)) {
-			// Direct raw chunk switch A -> B -> A
+			// Verify direct raw chunk lookups stay isolated when switching from high to low and back to high.
 			assertEquals(220, high.levels.scale(high.rawChunkCache.getRawChunk(1, 1)[0].height));
 			assertEquals(100, low.levels.scale(low.rawChunkCache.getRawChunk(1, 1)[0].height));
 			assertEquals(220, high.levels.scale(high.rawChunkCache.getRawChunk(1, 1)[0].height));
 
-			// Warm high's raw MRU on chunk (2, 2), then generate low's 4x4 filtered region (0..3, 0..3).
-			// RegionFilterGrid.init pulls chunk (2, 2) from low.rawChunkCache; a stale raw MRU hit
-			// injects high's plateau into (2, 2) and filters smear that distortion across neighbor chunks.
+			// Populate the high world raw cache on chunk (2, 2), then build the low world 4x4 filtered region.
+			// RegionFilterGrid reads chunk (2, 2) from the low world raw cache while building the region.
+			// A stale raw cache hit would inject high world terrain into chunk (2, 2) and smear it across nearby chunks during filtering.
 			assertEquals(220, high.levels.scale(high.rawChunkCache.getRawChunk(2, 2)[0].height));
 			low.filteredChunkCache.getFilteredChunk(0, 0);
 
@@ -101,7 +101,7 @@ class WorldgenThreadLocalCacheIsolationTest {
 		try (GeneratorContext high = plateau(220, 42L); GeneratorContext low = plateau(100, 99L)) {
 			assertEquals(220, high.levels.scale(high.filteredChunkCache.getFilteredChunk(0, 0)[0].height));
 
-			// Uncached context must not observe high's filtered cell via getExistingFilteredCell, WorldLookup, or CellSampler
+			// An empty context must not read high world cells through getExistingFilteredCell, WorldLookup, or CellSampler.
 			assertNull(low.filteredChunkCache.getExistingFilteredCell(0, 0));
 
 			Cell lookupCell = new Cell();
@@ -111,7 +111,7 @@ class WorldgenThreadLocalCacheIsolationTest {
 			Cell sampled = CellSampler.getCachedOrLookup(low.lookup, 0, 0, false);
 			assertEquals(100, low.levels.scale(sampled.height));
 
-			// Populate low's filtered chunk and verify round-trip isolation through getExistingFilteredCell
+			// Populate the low world filtered chunk and confirm both worlds stay isolated through getExistingFilteredCell.
 			assertEquals(100, low.levels.scale(low.filteredChunkCache.getFilteredChunk(0, 0)[0].height));
 			Cell lowCell = low.filteredChunkCache.getExistingFilteredCell(0, 0);
 			assertNotNull(lowCell);
@@ -127,20 +127,20 @@ class WorldgenThreadLocalCacheIsolationTest {
 	void clearInvalidatesOtherWorkerThreadsMru() throws Exception {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try (GeneratorContext ctx = plateau(220, 42L)) {
-			// Worker thread warms RawChunkCache, FilteredChunkCache, and BiomeSurfaceEnvelope MRUs
+			// Populate the raw chunk, filtered chunk, and surface envelope thread caches on a background worker thread.
 			worker.submit(() -> {
 				assertEquals(220, ctx.levels.scale(ctx.rawChunkCache.getRawChunk(0, 0)[0].height));
 				assertEquals(220, ctx.levels.scale(ctx.filteredChunkCache.getFilteredChunk(0, 0)[0].height));
 				assertEquals(220, ctx.biomeSurfaceEnvelope.minimumSurfaceY(ctx, 0, 0));
 			}).get(10, TimeUnit.SECONDS);
 
-			// Main/server thread updates terrain source and clears caches (same pattern as shutdown/reload)
+			// Update the terrain height and clear all caches from the main thread to simulate a world reload.
 			replaceHeight(ctx, 100);
 			ctx.rawChunkCache.clear();
 			ctx.filteredChunkCache.clear();
 			ctx.biomeSurfaceEnvelope.clear();
 
-			// Same worker thread must not observe any stale MRU data
+			// Confirm the worker thread sees no stale entries after the clear on the main thread.
 			worker.submit(() -> {
 				assertNull(ctx.filteredChunkCache.getIfPresent(0, 0), "Stale filtered MRU survived cross-thread clear()");
 				assertNull(ctx.filteredChunkCache.getExistingFilteredCell(0, 0), "Stale existing-cell MRU survived cross-thread clear()");
@@ -195,15 +195,15 @@ class WorldgenThreadLocalCacheIsolationTest {
 
 			DensityFunction.SinglePointContext probe = new DensityFunction.SinglePointContext(0, 160, 0);
 
-			// In high (surface Y=220), Y=160 is underground -> positive depth
+			// In the high world with surface height 220, height 160 is underground and must produce a positive depth.
 			double highDepth = depthHigh.compute(probe);
 			assertTrue(highDepth > 0.0D, "Expected positive underground depth for surface Y=220 at Y=160, got " + highDepth);
 
-			// In low (surface Y=100), Y=160 is 60 blocks above surface -> negative depth
+			// In the low world with surface height 100, height 160 is above ground and must produce a negative depth.
 			double lowDepth = depthLow.compute(probe);
 			assertTrue(lowDepth < 0.0D, "Expected negative sky depth for surface Y=100 at Y=160, got " + lowDepth);
 
-			// Switching back to high must return positive depth again
+			// Switching back to the high world must return the original positive depth again.
 			assertEquals(highDepth, depthHigh.compute(probe), 1e-9D);
 		}
 	}
@@ -233,12 +233,12 @@ class WorldgenThreadLocalCacheIsolationTest {
 			assertTrue(colCache.matches(ctxA.cacheGenerationId(), 5, 7));
 			assertFalse(colCache.matches(ctxB.cacheGenerationId(), 5, 7), "BiomeColumnCache must not match a different GeneratorContext");
 
-			// Resolving on ctxB must recompute for ctxB rather than reusing ctxA's region coords
+			// Resolving on ctxB must compute new region coordinates instead of reusing cached values from ctxA.
 			colCache.resolveRegion(ctxB, 5, 7);
 			assertTrue(colCache.matches(ctxB.cacheGenerationId(), 5, 7));
 			assertFalse(colCache.matches(ctxA.cacheGenerationId(), 5, 7));
 
-			// Cross-thread close() must invalidate BiomeColumnCache on worker threads
+			// Closing a generator context on the main thread must invalidate cached biome columns on worker threads.
 			GeneratorContext transientCtx = plateau(150, 1234L);
 			worker.submit(() -> {
 				BiomeColumnCache workerCache = BiomeColumnCache.get();
@@ -268,7 +268,7 @@ class WorldgenThreadLocalCacheIsolationTest {
 			assertNotNull(highChunk);
 			long highOwnerBefore = WorldgenThreadCaches.current().filteredChunkMru.ownerId;
 
-			// Speculative miss on another context must not wipe high's active MRU entry
+			// Probing an empty world with getIfPresent must not wipe out the active cache entry for the high world.
 			assertNull(low.filteredChunkCache.getIfPresent(0, 0));
 			assertEquals(highOwnerBefore, WorldgenThreadCaches.current().filteredChunkMru.ownerId);
 			assertEquals(highChunk, high.filteredChunkCache.getIfPresent(0, 0));
@@ -306,7 +306,7 @@ class WorldgenThreadLocalCacheIsolationTest {
 				f.get(10, TimeUnit.SECONDS);
 			}
 
-			// Close and drop strong references while worker threads remain alive and idle
+			// Close the context and drop strong references while worker threads stay alive and idle.
 			holder[0].close();
 			holder[0] = null;
 

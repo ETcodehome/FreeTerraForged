@@ -11,19 +11,13 @@ import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 
 /**
- * Centralized manager for per-worker-thread worldgen caches and their generation-based isolation tokens.
+ * Central manager for all per thread world generation caches and their numeric generation IDs.
  *
- * <p>Minecraft's {@code Util.backgroundExecutor()} and FTF's locate executors reuse persistent worker threads
- * across world reloads, preview renders, and multiple dimensions. Hosting per-thread MRU/table state in a single
- * {@link ThreadLocal} keyed by monotonic primitive {@code long} generation IDs guarantees:</p>
- * <ul>
- *   <li><b>Zero cross-context bleed:</b> entries from another {@link GeneratorContext} or cache instance never match.</li>
- *   <li><b>Instant cross-thread invalidation:</b> calling {@link Generation#invalidate()} on a server/close thread
- *       rotates a {@code volatile long} ID so every worker thread immediately drops stale entries on its next read.</li>
- *   <li><b>Type-enforced GC safety:</b> thread-local slots store only primitive {@code long} owner IDs (never
- *       references to {@link GeneratorContext}, {@code WorldLookup}, or cache containers), preventing memory leaks
- *       on idle worker threads without {@code WeakReference} allocation churn.</li>
- * </ul>
+ * Minecraft and FreeTerraForged reuse the same background worker threads across world reloads, map previews, and multiple dimensions.
+ * Storing all per thread cache slots in one shared ThreadLocal and tagging each entry with a simple numeric ID prevents three bugs.
+ * Entries from another world or cache instance never match the active ID, so terrain and biomes cannot bleed across worlds.
+ * Rotating the ID when a cache clears or closes causes every worker thread to drop stale entries on its next lookup automatically.
+ * Storing only plain numeric IDs instead of object references guarantees idle worker threads never retain old worlds in memory.
  */
 public final class WorldgenThreadCaches {
 
@@ -48,8 +42,8 @@ public final class WorldgenThreadCaches {
 	}
 
 	/**
-	 * Clears and detaches all worldgen thread-local caches for the calling thread.
-	 * Note that cross-thread invalidation is handled automatically via {@link Generation#invalidate()}.
+	 * Clears and removes all world generation thread caches on the calling thread.
+	 * Invalidating caches on other worker threads happens automatically through Generation.invalidate().
 	 */
 	public static void clearCurrentThread() {
 		STATE.remove();
@@ -58,7 +52,7 @@ public final class WorldgenThreadCaches {
 	}
 
 	/**
-	 * Monotonic, rotatable generation token owned by a cache or {@link GeneratorContext}.
+	 * Holds a unique numeric generation ID owned by a cache or GeneratorContext.
 	 */
 	public static final class Generation {
 		private volatile long id = nextGenerationId();
@@ -68,9 +62,8 @@ public final class WorldgenThreadCaches {
 		}
 
 		/**
-		 * Rotates the generation ID so all worker threads observe a cache miss on their next access.
-		 * Call this <em>after</em> clearing backing maps so concurrent readers that observe the new ID
-		 * are guaranteed by the Java Memory Model to observe the cleared backing state.
+		 * Assigns a fresh generation ID so every worker thread ignores older cached entries on its next lookup.
+		 * Always call this after clearing backing maps so threads that read the new ID are guaranteed to see the cleared data.
 		 */
 		public void invalidate() {
 			this.id = nextGenerationId();
