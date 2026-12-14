@@ -219,7 +219,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 			if (this.preview2D != null) this.preview2D.regenerate();
 			return value;
 		});
-		this.zoom2D.setValue((initZoom2D - 1.0D) / (100.0D - 1.0D));
+		this.zoom2D.setNormalizedValue((initZoom2D - 1.0D) / (100.0D - 1.0D));
 
 		// Zoom3D (High Precision)
 		double initZoom3D = Optional.ofNullable(this.zoom3D).map(Slider::getLerpedValue).orElse(staticZoom3D);
@@ -228,7 +228,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 			if (this.preview3D != null) this.preview3D.regenerate();
 			return value;
 		});
-		this.zoom3D.setValue((initZoom3D - 1.0D) / (100.0D - 1.0D));
+		this.zoom3D.setNormalizedValue((initZoom3D - 1.0D) / (100.0D - 1.0D));
 
 		this.renderMode2D = PresetWidgets.createCycle(ImmutableList.copyOf(RenderMode.values()), this.renderMode2D != null ? this.renderMode2D.getValue() : staticMode2D, FTFTranslationKeys.GUI_BUTTON_RENDER_MODE, (button, value) -> {
 			staticMode2D = value;
