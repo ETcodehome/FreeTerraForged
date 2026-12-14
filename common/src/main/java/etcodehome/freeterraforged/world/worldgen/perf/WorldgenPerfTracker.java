@@ -65,7 +65,6 @@ public final class WorldgenPerfTracker {
 		public long filterCliff2Nanos;
 		public long filterBeachNanos;
 		public long filterSteepnessNanos; // cell.gradient
-		public long filterCeilingNanos;
 
 		// Heightmap.apply internal breakdown
 		public boolean insideGridInit;
@@ -136,7 +135,6 @@ public final class WorldgenPerfTracker {
 			this.filterCliff2Nanos = 0L;
 			this.filterBeachNanos = 0L;
 			this.filterSteepnessNanos = 0L;
-			this.filterCeilingNanos = 0L;
 			this.insideGridInit = false;
 			this.currentCaller = ApplyCellCaller.OTHER;
 			this.heightmapApplyCount = 0L;
@@ -408,7 +406,7 @@ public final class WorldgenPerfTracker {
 		long[] totalStageCounts = new long[Stage.values().length];
 		long gridGenerateCount = 0, gridGenerateNanos = 0, gridInitNanos = 0;
 		long filterCliff1Nanos = 0, filterErosionNanos = 0, filterCliff2Nanos = 0;
-		long filterBeachNanos = 0, filterSteepnessNanos = 0, filterCeilingNanos = 0;
+		long filterBeachNanos = 0, filterSteepnessNanos = 0;
 		long heightmapApplyCount = 0, heightmapApplyNanos = 0;
 		long cellTerrainNanos = 0, cellRiverNanos = 0, cellClimateNanos = 0;
 		long rivermapGenCount = 0, rivermapGenNanos = 0;
@@ -446,7 +444,6 @@ public final class WorldgenPerfTracker {
 			filterCliff2Nanos += s.filterCliff2Nanos;
 			filterBeachNanos += s.filterBeachNanos;
 			filterSteepnessNanos += s.filterSteepnessNanos;
-			filterCeilingNanos += s.filterCeilingNanos;
 			heightmapApplyCount += s.heightmapApplyCount;
 			heightmapApplyNanos += s.heightmapApplyNanos;
 			cellTerrainNanos += s.cellTerrainNanos;
