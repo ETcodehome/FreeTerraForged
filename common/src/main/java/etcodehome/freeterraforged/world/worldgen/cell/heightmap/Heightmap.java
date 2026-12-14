@@ -196,9 +196,8 @@ public record Heightmap(
         	TerrainSettings.Terrain mtnSettings = terrainSettings.mountains;
         	boolean legacy = general.legacyMountainScaling;
         	float chainHScale = legacy ? 1.0F : mtnSettings.horizontalScale * 2.25F;
-        	float chainVScale = legacy ? globalVerticalScale : globalVerticalScale * mtnSettings.verticalScale;
 
-        	TerrainPopulator chainCenter = Populators.makeMountainChain(mountainSeed, ground, mtnSettings, chainHScale, chainVScale, general.fancyMountains, legacy);
+        	TerrainPopulator chainCenter = Populators.makeMountainChain(mountainSeed, ground, mtnSettings, chainHScale, globalVerticalScale, general.fancyMountains, legacy);
 
         	Seed chainVarietySeed = mountainSeed.offset(719);
 
@@ -209,9 +208,8 @@ public record Heightmap(
         		mtnSettings.horizontalScale * (1.0F + 0.35F * variety)
         	);
         	float lowChainHScale = legacy ? 1.0F : lowSettings.horizontalScale * 2.25F;
-        	float lowChainVScale = legacy ? globalVerticalScale : globalVerticalScale * lowSettings.verticalScale;
         	float lowErosion = 0.65F + 0.20F * variety;
-        	TerrainPopulator chainLow = Populators.makeMountainChain(chainVarietySeed, ground, lowSettings, lowChainHScale, lowChainVScale, general.fancyMountains, legacy, lowErosion);
+        	TerrainPopulator chainLow = Populators.makeMountainChain(chainVarietySeed, ground, lowSettings, lowChainHScale, globalVerticalScale, general.fancyMountains, legacy, lowErosion);
 
         	TerrainSettings.Terrain highSettings = new TerrainSettings.Terrain(
         		mtnSettings.weight,
@@ -220,13 +218,12 @@ public record Heightmap(
         		mtnSettings.horizontalScale * (1.0F - 0.35F * variety)
         	);
         	float highChainHScale = legacy ? 1.0F : highSettings.horizontalScale * 2.25F;
-        	float highChainVScale = legacy ? globalVerticalScale : globalVerticalScale * highSettings.verticalScale;
         	float highErosion = 0.65F - 0.25F * variety;
-        	TerrainPopulator chainHigh = Populators.makeMountainChain(chainVarietySeed, ground, highSettings, highChainHScale, highChainVScale, general.fancyMountains, legacy, highErosion);
+        	TerrainPopulator chainHigh = Populators.makeMountainChain(chainVarietySeed, ground, highSettings, highChainHScale, globalVerticalScale, general.fancyMountains, legacy, highErosion);
 
         	mountains = new VariedMountainPopulator(new TerrainPopulator[]{chainLow, chainCenter, chainHigh}, chainCenter, mtnSettings.weight);
         } else {
-        	mountains = Populators.makeMountainChain(mountainSeed, ground, terrainSettings.mountains, terrainSettings.general.legacyMountainScaling ? 1.0F : terrainSettings.mountains.horizontalScale * 2.25F, terrainSettings.general.legacyMountainScaling ? globalVerticalScale : globalVerticalScale * terrainSettings.mountains.verticalScale, general.fancyMountains, general.legacyMountainScaling);
+        	mountains = Populators.makeMountainChain(mountainSeed, ground, terrainSettings.mountains, terrainSettings.general.legacyMountainScaling ? 1.0F : terrainSettings.mountains.horizontalScale * 2.25F, globalVerticalScale, general.fancyMountains, general.legacyMountainScaling);
         }
         Continent continent = world.continent.continentType.create(ctx.seed, ctx);
         Climate climate;
