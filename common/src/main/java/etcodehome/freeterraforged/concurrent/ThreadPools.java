@@ -10,6 +10,15 @@ public class ThreadPools {
 		availableProcessors(), namedDaemonFactory("RTF Worldgen")
 	);
 
+	/**
+	 * Dedicated worker pool for Voronoi continent hydrology solves (L0/L1 terrain sampling and
+	 * reach smoothing/meandering). Kept separate from {@link #WORLD_GEN} so preview tiles and
+	 * worldgen workers running on {@code WORLD_GEN} never deadlock or fall back to single-threaded solves.
+	 */
+	public static final ExecutorService HYDROLOGY = Executors.newFixedThreadPool(
+		availableProcessors(), namedDaemonFactory("FTF Hydrology")
+	);
+
 	public static int availableProcessors() {
 		return Math.max(2, Runtime.getRuntime().availableProcessors());
 	}

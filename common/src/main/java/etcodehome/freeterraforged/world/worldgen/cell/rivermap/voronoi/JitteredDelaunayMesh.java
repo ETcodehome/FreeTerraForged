@@ -146,68 +146,53 @@ public final class JitteredDelaunayMesh {
             }
         }
 
-        // First pass: count degrees (max degree on jittered quad lattice is 8)
+        // First pass: fused degree counting (horizontal + vertical + Delaunay quad diagonals)
         int[] degree = new int[nodeCount];
         // Store chosen diagonal per quad: 0 = none, 1 = TL-BR (a-d), 2 = TR-BL (b-c)
         int quadW = Math.max(0, gridW - 1);
         int quadH = Math.max(0, gridH - 1);
         byte[] quadDiag = new byte[quadW * quadH];
 
-        // Horizontal edges
         for (int gz = 0; gz < gridH; gz++) {
             int row = gz * gridW;
-            for (int gx = 0; gx < gridW - 1; gx++) {
-                int u = gridToNode[row + gx];
-                int v = gridToNode[row + gx + 1];
-                if (u >= 0 && v >= 0) {
-                    degree[u]++;
-                    degree[v]++;
-                }
-            }
-        }
-        // Vertical edges
-        for (int gz = 0; gz < gridH - 1; gz++) {
-            int row = gz * gridW;
-            int nextRow = row + gridW;
-            for (int gx = 0; gx < gridW; gx++) {
-                int u = gridToNode[row + gx];
-                int v = gridToNode[nextRow + gx];
-                if (u >= 0 && v >= 0) {
-                    degree[u]++;
-                    degree[v]++;
-                }
-            }
-        }
-        // Delaunay quad diagonals
-        for (int gz = 0; gz < quadH; gz++) {
-            int row = gz * gridW;
+            boolean hasNextRow = gz < quadH;
             int nextRow = row + gridW;
             int qRow = gz * quadW;
-            for (int gx = 0; gx < quadW; gx++) {
-                int a = gridToNode[row + gx];         // TL
-                int b = gridToNode[row + gx + 1];     // TR
-                int c = gridToNode[nextRow + gx];     // BL
-                int d = gridToNode[nextRow + gx + 1]; // BR
-
-                if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
-                    // Pick diagonal satisfying the 2D Delaunay circumcircle criterion
-                    if (preferDiagonalAD(xs[a], zs[a], xs[b], zs[b], xs[c], zs[c], xs[d], zs[d])) {
-                        quadDiag[qRow + gx] = 1;
+            for (int gx = 0; gx < gridW; gx++) {
+                int a = gridToNode[row + gx];
+                int b = (gx < quadW) ? gridToNode[row + gx + 1] : -1;
+                if (a >= 0 && b >= 0) {
+                    degree[a]++;
+                    degree[b]++;
+                }
+                if (hasNextRow) {
+                    int c = gridToNode[nextRow + gx];
+                    if (a >= 0 && c >= 0) {
                         degree[a]++;
-                        degree[d]++;
-                    } else {
-                        quadDiag[qRow + gx] = 2;
-                        degree[b]++;
                         degree[c]++;
                     }
-                } else if (a >= 0 && d >= 0 && (b >= 0 || c >= 0)) {
-                    quadDiag[qRow + gx] = 1;
-                    degree[a]++;
-                    degree[d]++;
-                } else if (b >= 0 && c >= 0 && (a >= 0 || d >= 0)) {
-                    quadDiag[qRow + gx] = 2;
-                    degree[b]++;
-                    degree[c]++;
+                    if (gx < quadW) {
+                        int d = gridToNode[nextRow + gx + 1];
+                        if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+                            if (preferDiagonalAD(xs[a], zs[a], xs[b], zs[b], xs[c], zs[c], xs[d], zs[d])) {
+                                quadDiag[qRow + gx] = 1;
+                                degree[a]++;
+                                degree[d]++;
+                            } else {
+                                quadDiag[qRow + gx] = 2;
+                                degree[b]++;
+                                degree[c]++;
+                            }
+                        } else if (a >= 0 && d >= 0 && (b >= 0 || c >= 0)) {
+                            quadDiag[qRow + gx] = 1;
+                            degree[a]++;
+                            degree[d]++;
+                        } else if (b >= 0 && c >= 0 && (a >= 0 || d >= 0)) {
+                            quadDiag[qRow + gx] = 2;
+                            degree[b]++;
+                            degree[c]++;
+                        }
+                    }
                 }
             }
         }
@@ -222,40 +207,31 @@ public final class JitteredDelaunayMesh {
         float[] adjDist = new float[totalDirEdges];
         int[] cursor = Arrays.copyOf(adjStart, nodeCount);
 
-        // Fill horizontal edges
+        // Second pass: fused CSR edge fill
         for (int gz = 0; gz < gridH; gz++) {
             int row = gz * gridW;
-            for (int gx = 0; gx < gridW - 1; gx++) {
-                int u = gridToNode[row + gx];
-                int v = gridToNode[row + gx + 1];
-                if (u >= 0 && v >= 0) {
-                    addUndirectedEdge(u, v, xs, zs, cursor, adjNode, adjDist);
-                }
-            }
-        }
-        // Fill vertical edges
-        for (int gz = 0; gz < gridH - 1; gz++) {
-            int row = gz * gridW;
-            int nextRow = row + gridW;
-            for (int gx = 0; gx < gridW; gx++) {
-                int u = gridToNode[row + gx];
-                int v = gridToNode[nextRow + gx];
-                if (u >= 0 && v >= 0) {
-                    addUndirectedEdge(u, v, xs, zs, cursor, adjNode, adjDist);
-                }
-            }
-        }
-        // Fill quad diagonals
-        for (int gz = 0; gz < quadH; gz++) {
-            int row = gz * gridW;
+            boolean hasNextRow = gz < quadH;
             int nextRow = row + gridW;
             int qRow = gz * quadW;
-            for (int gx = 0; gx < quadW; gx++) {
-                byte diag = quadDiag[qRow + gx];
-                if (diag == 1) {
-                    addUndirectedEdge(gridToNode[row + gx], gridToNode[nextRow + gx + 1], xs, zs, cursor, adjNode, adjDist);
-                } else if (diag == 2) {
-                    addUndirectedEdge(gridToNode[row + gx + 1], gridToNode[nextRow + gx], xs, zs, cursor, adjNode, adjDist);
+            for (int gx = 0; gx < gridW; gx++) {
+                int a = gridToNode[row + gx];
+                int b = (gx < quadW) ? gridToNode[row + gx + 1] : -1;
+                if (a >= 0 && b >= 0) {
+                    addUndirectedEdge(a, b, xs, zs, cursor, adjNode, adjDist);
+                }
+                if (hasNextRow) {
+                    int c = gridToNode[nextRow + gx];
+                    if (a >= 0 && c >= 0) {
+                        addUndirectedEdge(a, c, xs, zs, cursor, adjNode, adjDist);
+                    }
+                    if (gx < quadW) {
+                        byte diag = quadDiag[qRow + gx];
+                        if (diag == 1) {
+                            addUndirectedEdge(a, gridToNode[nextRow + gx + 1], xs, zs, cursor, adjNode, adjDist);
+                        } else if (diag == 2) {
+                            addUndirectedEdge(b, c, xs, zs, cursor, adjNode, adjDist);
+                        }
+                    }
                 }
             }
         }

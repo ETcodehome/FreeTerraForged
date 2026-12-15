@@ -53,11 +53,30 @@ public final class VoronoiRiverCarver {
     }
 
     public void apply(Cell cell, float x, float z) {
-        int[] deltaIds = graph.getBucketDeltas(x, z);
-        int[] floodplainIds = graph.getBucketFloodplains(x, z);
-        int[] reachIds = graph.getBucketReaches(x, z);
-        int[] lakeIds = graph.getBucketLakes(x, z);
-        if (deltaIds == null && floodplainIds == null && reachIds == null && lakeIds == null) {
+        boolean perf = HydrologyPerfMetrics.isActive();
+        HydrologyPerfMetrics.ThreadMetrics hm = perf ? HydrologyPerfMetrics.current() : null;
+        long t0 = perf ? System.nanoTime() : 0L;
+
+        int bi = graph.getBucketIndex(x, z);
+        if (bi < 0) {
+            if (perf) {
+                hm.carverCalls++;
+                hm.carverEmptyBucketSkips++;
+                hm.carverTotalNanos += System.nanoTime() - t0;
+            }
+            return;
+        }
+
+        int[] deltaIds = graph.getBucketDeltasByIndex(bi);
+        int[] floodplainIds = graph.getBucketFloodplainsByIndex(bi);
+        int[] reachSlices = graph.getBucketReachSlicesByIndex(bi);
+        int[] lakePacked = graph.getBucketLakeCellsByIndex(bi);
+        if (deltaIds == null && floodplainIds == null && reachSlices == null && lakePacked == null) {
+            if (perf) {
+                hm.carverCalls++;
+                hm.carverEmptyBucketSkips++;
+                hm.carverTotalNanos += System.nanoTime() - t0;
+            }
             return;
         }
 
@@ -69,38 +88,75 @@ public final class VoronoiRiverCarver {
         // 1. Apply delta plain deposition & offshore submarine abyssal fan BEFORE carving distributaries
         //    so distributary channels slice cleanly through emergent delta islands.
         if (deltaIds != null) {
+            long td = perf ? System.nanoTime() : 0L;
             for (int deltaIdx : deltaIds) {
                 applyDeltaFan(cell, graph.deltas[deltaIdx], x, z, warpUnitX, warpUnitZ);
+            }
+            if (perf) {
+                hm.carverDeltaCalls += deltaIds.length;
+                hm.carverDeltaNanos += System.nanoTime() - td;
             }
         }
 
         // 2. Carve broad alluvial floodplain valley floors & oxbow lakes BEFORE active river carving
         //    so the meandering river channel flows cleanly across the leveled alluvial floor.
         if (floodplainIds != null) {
-            for (int fpIdx : floodplainIds) {
-                applyFloodplain(cell, graph.floodplains[fpIdx], x, z, warpUnitX, warpUnitZ);
+            long tf = perf ? System.nanoTime() : 0L;
+            int fpEvalCount = 0;
+            for (int p = 0; p < floodplainIds.length; p += 3) {
+                applyFloodplain(cell, graph.floodplains[floodplainIds[p]], floodplainIds[p + 1], floodplainIds[p + 2], x, z, warpUnitX, warpUnitZ);
+                fpEvalCount++;
+            }
+            if (perf) {
+                hm.carverFloodplainCalls += fpEvalCount;
+                hm.carverFloodplainNanos += System.nanoTime() - tf;
             }
         }
 
-        if (lakeIds != null) {
+        if (lakePacked != null) {
+            long tl = perf ? System.nanoTime() : 0L;
             float lwx = x + warpUnitX * 12.0F;
             float lwz = z + warpUnitZ * 12.0F;
-            for (int lakeIdx : lakeIds) {
-                carveLake(cell, graph.lakes[lakeIdx], x, z, lwx, lwz, warpUnitX, warpUnitZ);
+            int lakeEvalCount = 0;
+            for (int p = 0; p < lakePacked.length; ) {
+                int lakeIdx = lakePacked[p];
+                int cellCount = lakePacked[p + 1];
+                int cellStart = p + 2;
+                carveLake(cell, graph.lakes[lakeIdx], lakePacked, cellStart, cellStart + cellCount, x, z, lwx, lwz, warpUnitX, warpUnitZ);
+                lakeEvalCount++;
+                p = cellStart + cellCount;
+            }
+            if (perf) {
+                hm.carverLakeCalls += lakeEvalCount;
+                hm.carverLakeNanos += System.nanoTime() - tl;
             }
         }
 
-        if (reachIds != null) {
-            for (int reachIdx : reachIds) {
-                HydrologyGraph.RiverReach reach = graph.reaches[reachIdx];
+        if (reachSlices != null) {
+            long tr = perf ? System.nanoTime() : 0L;
+            int reachEvalCount = 0;
+            for (int p = 0; p < reachSlices.length; p += 3) {
+                HydrologyGraph.RiverReach reach = graph.reaches[reachSlices[p]];
+                int segStart = reachSlices[p + 1];
+                int segEnd = reachSlices[p + 2];
                 float baseR = reach.bedRadius.length > 0 ? reach.bedRadius[reach.bedRadius.length - 1] : 3.0F;
                 float warpSpan = reach.isSecondaryChannel()
                         ? Math.min(7.5F, Math.max(2.0F, baseR * 0.72F))
                         : Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
                 float rwx = x + warpUnitX * warpSpan;
                 float rwz = z + warpUnitZ * warpSpan;
-                carveReach(cell, reach, x, z, rwx, rwz);
+                carveReach(cell, reach, segStart, segEnd, x, z, rwx, rwz);
+                reachEvalCount++;
             }
+            if (perf) {
+                hm.carverReachCalls += reachEvalCount;
+                hm.carverReachNanos += System.nanoTime() - tr;
+            }
+        }
+
+        if (perf) {
+            hm.carverCalls++;
+            hm.carverTotalNanos += System.nanoTime() - t0;
         }
     }
 
@@ -272,6 +328,8 @@ public final class VoronoiRiverCarver {
     private void applyFloodplain(
             Cell cell,
             HydrologyGraph.FloodplainZone fp,
+            int segStart,
+            int segEnd,
             float rawX, float rawZ,
             float warpUnitX, float warpUnitZ
     ) {
@@ -297,25 +355,19 @@ public final class VoronoiRiverCarver {
         int bestSeg = -1;
         float bestT = 0.0F;
 
-        float bestRawDistSq = Float.MAX_VALUE;
-        int bestRawSeg = -1;
-        float bestRawT = 0.0F;
-
         float maxInfSq = fp.maxInfluenceRadius * fp.maxInfluenceRadius;
 
-        for (int i = 1; i < n; i++) {
+        for (int i = segStart; i <= segEnd; i++) {
             float ax = xs[i - 1], az = zs[i - 1];
-            float bx = xs[i], bz = zs[i];
-            float dx = bx - ax, dz = bz - az;
+            float dx = xs[i] - ax, dz = zs[i] - az;
             float lenSq = dx * dx + dz * dz;
-            float t, rt;
+            float t;
             if (lenSq < 1.0e-5F) {
                 t = 0.0F;
-                rt = 0.0F;
             } else {
-                float inv = 1.0F / lenSq;
-                t = NoiseUtil.clamp(((wx - ax) * dx + (wz - az) * dz) * inv, 0.0F, 1.0F);
-                rt = NoiseUtil.clamp(((rawX - ax) * dx + (rawZ - az) * dz) * inv, 0.0F, 1.0F);
+                t = ((wx - ax) * dx + (wz - az) * dz) / lenSq;
+                if (t < 0.0F) t = 0.0F;
+                else if (t > 1.0F) t = 1.0F;
             }
 
             float ex = wx - (ax + t * dx);
@@ -326,7 +378,23 @@ public final class VoronoiRiverCarver {
                 bestSeg = i - 1;
                 bestT = t;
             }
+        }
 
+        if (bestSeg < 0 || bestDistSq >= maxInfSq) {
+            return;
+        }
+
+        // Compute unwarped waterY projection only around bestSeg (+/-3 segments)
+        float bestRawDistSq = Float.MAX_VALUE;
+        int bestRawSeg = bestSeg;
+        float bestRawT = bestT;
+        int rStart = Math.max(1, bestSeg - 2);
+        int rEnd = Math.min(n - 1, bestSeg + 4);
+        for (int i = rStart; i <= rEnd; i++) {
+            float ax = xs[i - 1], az = zs[i - 1];
+            float dx = xs[i] - ax, dz = zs[i] - az;
+            float lenSq = dx * dx + dz * dz;
+            float rt = lenSq < 1.0e-5F ? 0.0F : NoiseUtil.clamp(((rawX - ax) * dx + (rawZ - az) * dz) / lenSq, 0.0F, 1.0F);
             float rex = rawX - (ax + rt * dx);
             float rez = rawZ - (az + rt * dz);
             float rd2 = rex * rex + rez * rez;
@@ -335,10 +403,6 @@ public final class VoronoiRiverCarver {
                 bestRawSeg = i - 1;
                 bestRawT = rt;
             }
-        }
-
-        if (bestSeg < 0 || bestDistSq >= maxInfSq) {
-            return;
         }
 
         float baseHalfW = lerp(fp.halfWidth[bestSeg], fp.halfWidth[bestSeg + 1], bestT);
@@ -500,7 +564,14 @@ public final class VoronoiRiverCarver {
         return candidate < current;
     }
 
-    private void carveReach(Cell cell, HydrologyGraph.RiverReach reach, float rawX, float rawZ, float wx, float wz) {
+    private void carveReach(
+            Cell cell,
+            HydrologyGraph.RiverReach reach,
+            int segStart,
+            int segEnd,
+            float rawX, float rawZ,
+            float wx, float wz
+    ) {
         if (wx < reach.minX || wx > reach.maxX || wz < reach.minZ || wz > reach.maxZ) {
             return;
         }
@@ -510,45 +581,34 @@ public final class VoronoiRiverCarver {
         int n = xs.length;
         if (n < 2) return;
 
-        // Find closest point along the polyline:
+        // Find closest point along ONLY this bucket's overlapping segment slice [segStart..segEnd]:
         //  - micro-warped (wx, wz) drives organic bank/channel distance (dist)
-        //  - unwarped (rawX, rawZ) drives monotonic waterY so longitudinal micro-warp never
-        //    jumps backward across a segment boundary to a higher upstream elevation.
+        //  - unwarped (rawX, rawZ) is then projected locally around bestSeg to preserve monotonic waterY
         float bestDistSq = Float.MAX_VALUE;
         int bestSeg = -1;
         float bestT = 0.0F;
         float bestProjX = 0.0F;
         float bestProjZ = 0.0F;
 
-        float bestRawDistSq = Float.MAX_VALUE;
-        int bestRawSeg = -1;
-        float bestRawT = 0.0F;
-
         float maxInfSq = reach.maxInfluenceRadius * reach.maxInfluenceRadius;
 
-        for (int i = 1; i < n; i++) {
+        if (HydrologyPerfMetrics.isActive()) {
+            HydrologyPerfMetrics.current().carverReachSegChecks += (segEnd - segStart + 1);
+        }
+
+        for (int i = segStart; i <= segEnd; i++) {
             float ax = xs[i - 1];
             float az = zs[i - 1];
-            float bx = xs[i];
-            float bz = zs[i];
-
-            float dx = bx - ax;
-            float dz = bz - az;
+            float dx = xs[i] - ax;
+            float dz = zs[i] - az;
             float lenSq = dx * dx + dz * dz;
             float t;
-            float rt;
             if (lenSq < 1.0e-6F) {
                 t = 0.0F;
-                rt = 0.0F;
             } else {
-                float invLenSq = 1.0F / lenSq;
-                t = ((wx - ax) * dx + (wz - az) * dz) * invLenSq;
+                t = ((wx - ax) * dx + (wz - az) * dz) / lenSq;
                 if (t < 0.0F) t = 0.0F;
                 else if (t > 1.0F) t = 1.0F;
-
-                rt = ((rawX - ax) * dx + (rawZ - az) * dz) * invLenSq;
-                if (rt < 0.0F) rt = 0.0F;
-                else if (rt > 1.0F) rt = 1.0F;
             }
 
             float px = ax + t * dx;
@@ -563,21 +623,40 @@ public final class VoronoiRiverCarver {
                 bestProjX = px;
                 bestProjZ = pz;
             }
+        }
 
-            float rpx = ax + rt * dx;
-            float rpz = az + rt * dz;
-            float rex = rawX - rpx;
-            float rez = rawZ - rpz;
+        if (bestSeg < 0 || bestDistSq >= maxInfSq) {
+            return;
+        }
+
+        // Local unwarped projection around bestSeg (+/-3 segments, strictly covers <=11-block micro-warp)
+        float bestRawDistSq = Float.MAX_VALUE;
+        int bestRawSeg = bestSeg;
+        float bestRawT = bestT;
+        int rStart = Math.max(1, bestSeg - 2);
+        int rEnd = Math.min(n - 1, bestSeg + 4);
+        for (int i = rStart; i <= rEnd; i++) {
+            float ax = xs[i - 1];
+            float az = zs[i - 1];
+            float dx = xs[i] - ax;
+            float dz = zs[i] - az;
+            float lenSq = dx * dx + dz * dz;
+            float rt;
+            if (lenSq < 1.0e-6F) {
+                rt = 0.0F;
+            } else {
+                rt = ((rawX - ax) * dx + (rawZ - az) * dz) / lenSq;
+                if (rt < 0.0F) rt = 0.0F;
+                else if (rt > 1.0F) rt = 1.0F;
+            }
+            float rex = rawX - (ax + rt * dx);
+            float rez = rawZ - (az + rt * dz);
             float rd2 = rex * rex + rez * rez;
             if (rd2 < bestRawDistSq) {
                 bestRawDistSq = rd2;
                 bestRawSeg = i - 1;
                 bestRawT = rt;
             }
-        }
-
-        if (bestSeg < 0 || bestDistSq >= maxInfSq) {
-            return;
         }
 
         int i0 = bestSeg;
@@ -695,6 +774,9 @@ public final class VoronoiRiverCarver {
     private void carveLake(
             Cell cell,
             HydrologyGraph.LakeBasin lake,
+            int[] packedCells,
+            int cellStart,
+            int cellEnd,
             float rawX, float rawZ,
             float wx, float wz,
             float warpUnitX, float warpUnitZ
@@ -710,10 +792,14 @@ public final class VoronoiRiverCarver {
         float outerR = r * 2.15F;
         float outerRSq = outerR * outerR;
 
-        // Smooth metaball-like distance to lake Voronoi cells for organic shoreline contours
+        // Smooth metaball-like distance to ONLY this bucket's overlapping lake Voronoi cells
+        if (HydrologyPerfMetrics.isActive()) {
+            HydrologyPerfMetrics.current().carverLakeCellChecks += (cellEnd - cellStart);
+        }
         float minDistSq = Float.MAX_VALUE;
         float nearestDepth = 0.0F;
-        for (int i = 0; i < lxs.length; i++) {
+        for (int p = cellStart; p < cellEnd; p++) {
+            int i = packedCells[p];
             float dx = wx - lxs[i];
             float dz = wz - lzs[i];
             float d2 = dx * dx + dz * dz;

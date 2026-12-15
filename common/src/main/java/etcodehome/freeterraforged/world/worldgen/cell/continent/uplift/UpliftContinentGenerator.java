@@ -15,6 +15,7 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyPerfMetrics;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 public class UpliftContinentGenerator extends AbstractContinent implements SimpleContinent, PlateUpliftBridge.BridgeProvider {
@@ -34,6 +35,9 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
     protected volatile float bridgeChance;
     protected PlateUpliftBridge plateUpliftBridge;
     private final int bridgeSeed;
+    private final java.util.concurrent.ConcurrentHashMap<Long, HydrologyCluster> clusterCache =
+            new java.util.concurrent.ConcurrentHashMap<>(64);
+    private static final int MAX_CLUSTER_CACHE_ENTRIES = 512;
 
     // Constant 8-neighbor lookup tables for flat 1D traversal and bitmask indexing
     private static final int[] NBR_DX = { -1, 0, 1, -1, 1, -1, 0, 1 };
@@ -575,8 +579,27 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
     @Override
     public Rivermap getRivermap(int x, int z) {
         if (this.bridgeChance > 0.0F && this.plateUpliftBridge != null) {
-            HydrologyCluster cluster = this.resolveHydrologyCluster(x, z);
-            return this.riverCache.getRivers(cluster.canonicalX(), cluster.canonicalZ());
+            Rivermap mru = this.riverCache.getMruIfPresent(x, z);
+            if (mru != null) {
+                return mru;
+            }
+            long rawKey = PosUtil.pack(x, z);
+            HydrologyCluster cluster = this.clusterCache.get(rawKey);
+            if (cluster == null) {
+                boolean perf = HydrologyPerfMetrics.isActive();
+                long t0 = perf ? System.nanoTime() : 0L;
+                cluster = this.resolveHydrologyCluster(x, z);
+                if (perf) {
+                    HydrologyPerfMetrics.ThreadMetrics hm = HydrologyPerfMetrics.current();
+                    hm.clusterResolveCount++;
+                    hm.clusterResolveNanos += System.nanoTime() - t0;
+                }
+                if (this.clusterCache.size() > MAX_CLUSTER_CACHE_ENTRIES) {
+                    this.clusterCache.clear();
+                }
+                this.clusterCache.put(rawKey, cluster);
+            }
+            return this.riverCache.getRiversForAlias(x, z, cluster.canonicalX(), cluster.canonicalZ());
         }
         return this.riverCache.getRivers(x, z);
     }

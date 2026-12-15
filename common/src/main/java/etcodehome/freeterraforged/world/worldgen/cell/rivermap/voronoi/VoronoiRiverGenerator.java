@@ -39,6 +39,9 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
         if (centerEdge < heightmap.controlPoints().shallowOcean) {
             // Double-check if Uplift bridged cluster has land before skipping
             if (!(continent instanceof UpliftContinentGenerator uplift) || !uplift.hasLandNearCentroid(x, z)) {
+                if (HydrologyPerfMetrics.isActive()) {
+                    HydrologyPerfMetrics.current().oceanFastSkips++;
+                }
                 return new Rivermap(x, z, new Network[0], GenWarp.EMPTY);
             }
         }

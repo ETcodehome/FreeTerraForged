@@ -179,6 +179,18 @@ public class ClimateModule {
 		return (float) Math.pow(tempNormalized, exponent);
 	}
 
+	/**
+	 * Fast moisture-only sampler for Voronoi hydrology (Level 0), avoiding biome region Voronoi,
+	 * redundant continent lookups, macro-biome noise, temperature, and erosion evaluations.
+	 */
+	public float sampleHydrologyMoisture(float x, float z, float height) {
+		float warpedX = x + this.warpX.compute(x, z, 0) * this.warpStrength;
+		float warpedZ = z + this.warpZ.compute(x, z, 0) * this.warpStrength;
+		float rawMoist = this.moisture.compute(warpedX * this.biomeFreq, warpedZ * this.biomeFreq, 0);
+		float moist = this.modifyMoisture(height, rawMoist);
+		return NoiseUtil.clamp(moist * 2.0F - 1.0F, 0.0F, 1.0F);
+	}
+
 	public float modifyMoisture(float height, float rawMoisture) {
 		float moisture = NoiseUtil.clamp(rawMoisture, 0.0F, 1.0F);
 

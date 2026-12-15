@@ -26,7 +26,8 @@ final class LakeIslandSynthesizer {
             Levels levels,
             long seed
     ) {
-        if (lakes.isEmpty()) {
+        int lakeCount = lakes.size();
+        if (lakeCount == 0) {
             return new HydrologyGraph.LakeBasin[0];
         }
         float islandChance = Math.clamp(settings.lakes.islandChance, 0.0F, 1.0F);
@@ -36,12 +37,46 @@ final class LakeIslandSynthesizer {
 
         float unit = levels.unit;
         int nNodes = mesh.nodeCount;
+
+        // Single O(nNodes) pass to group all submerged lake nodes by lake index (eliminates O(lakes * nNodes) scan)
+        int[] basinToLake = new int[pf.basinCount];
+        Arrays.fill(basinToLake, -1);
+        for (int li = 0; li < lakeCount; li++) {
+            int b = lakeToBasinId[li];
+            if (b >= 0 && b < pf.basinCount) {
+                basinToLake[b] = li;
+            }
+        }
+        int[] lakeNodeCounts = new int[lakeCount];
+        for (int u = 0; u < nNodes; u++) {
+            if (!pf.isLakeCell[u]) continue;
+            int b = pf.basinId[u];
+            if (b >= 0) {
+                int li = basinToLake[b];
+                if (li >= 0) lakeNodeCounts[li]++;
+            }
+        }
+        int[][] lakeNodes = new int[lakeCount][];
+        for (int li = 0; li < lakeCount; li++) {
+            lakeNodes[li] = new int[lakeNodeCounts[li]];
+        }
+        int[] lakeCursor = new int[lakeCount];
+        for (int u = 0; u < nNodes; u++) {
+            if (!pf.isLakeCell[u]) continue;
+            int b = pf.basinId[u];
+            if (b >= 0) {
+                int li = basinToLake[b];
+                if (li >= 0) {
+                    lakeNodes[li][lakeCursor[li]++] = u;
+                }
+            }
+        }
+
         boolean[] visitedPerim = new boolean[nNodes];
         int[] perimNodes = new int[256];
+        HydrologyGraph.LakeBasin[] out = new HydrologyGraph.LakeBasin[lakeCount];
 
-        HydrologyGraph.LakeBasin[] out = new HydrologyGraph.LakeBasin[lakes.size()];
-
-        for (int li = 0; li < lakes.size(); li++) {
+        for (int li = 0; li < lakeCount; li++) {
             HydrologyGraph.LakeBasin lake = lakes.get(li);
             int basinId = lakeToBasinId[li];
             int cnt = lake.cellXs.length;
@@ -50,10 +85,11 @@ final class LakeIslandSynthesizer {
                 continue;
             }
 
-            // 1. Collect all non-lake perimeter neighbor nodes around this basin for accurate shore clearance
+            // 1. Collect all non-lake perimeter neighbor nodes around ONLY this basin's nodes
             int perimCount = 0;
-            for (int u = 0; u < nNodes; u++) {
-                if (!pf.isLakeCell[u] || pf.basinId[u] != basinId) continue;
+            int[] nodesOfLake = lakeNodes[li];
+            for (int ni = 0; ni < nodesOfLake.length; ni++) {
+                int u = nodesOfLake[ni];
                 int s = mesh.adjStart[u];
                 int e = mesh.adjStart[u + 1];
                 for (int k = s; k < e; k++) {
@@ -73,6 +109,16 @@ final class LakeIslandSynthesizer {
                 continue;
             }
 
+            // Cache perimeter coordinates in flat local arrays for tight inner-loop access
+            float[] pxArr = new float[perimCount];
+            float[] pzArr = new float[perimCount];
+            for (int p = 0; p < perimCount; p++) {
+                int pn = perimNodes[p];
+                pxArr[p] = mesh.x[pn];
+                pzArr[p] = mesh.z[pn];
+                visitedPerim[pn] = false;
+            }
+
             // Collect reaches whose AABB overlaps this lake so islands never block through-flowing riverbeds
             List<HydrologyGraph.RiverReach> nearbyReaches = new ArrayList<>(4);
             for (HydrologyGraph.RiverReach r : reaches) {
@@ -85,6 +131,7 @@ final class LakeIslandSynthesizer {
             float[] openClearance = new float[cnt];
             float maxClearance = 0.0F;
             int bestCell = -1;
+            float shoreBias = lake.cellRadius * 0.20F;
 
             for (int i = 0; i < cnt; i++) {
                 float cx = lake.cellXs[i];
@@ -92,31 +139,30 @@ final class LakeIslandSynthesizer {
 
                 float minShoreSq = Float.MAX_VALUE;
                 for (int p = 0; p < perimCount; p++) {
-                    int pn = perimNodes[p];
-                    float dx = cx - mesh.x[pn];
-                    float dz = cz - mesh.z[pn];
+                    float dx = cx - pxArr[p];
+                    float dz = cz - pzArr[p];
                     float d2 = dx * dx + dz * dz;
                     if (d2 < minShoreSq) minShoreSq = d2;
                 }
-                float shoreClear = (float) Math.sqrt(minShoreSq) - lake.cellRadius * 0.20F;
+                float shoreClear = (float) Math.sqrt(minShoreSq) - shoreBias;
 
-                float riverClear = Float.MAX_VALUE;
-                for (HydrologyGraph.RiverReach r : nearbyReaches) {
-                    float d = minDistToReachMinusBed(cx, cz, r);
-                    if (d < riverClear) riverClear = d;
+                // Early skip expensive reach checks if shore clearance already disqualifies this cell
+                float open = shoreClear;
+                if (open >= 34.0F && !nearbyReaches.isEmpty()) {
+                    for (int ri = 0; ri < nearbyReaches.size(); ri++) {
+                        float d = minDistToReachMinusBed(cx, cz, nearbyReaches.get(ri), open);
+                        if (d < open) {
+                            open = d;
+                            if (open < 34.0F) break;
+                        }
+                    }
                 }
 
-                float open = Math.min(shoreClear, riverClear);
                 openClearance[i] = open;
                 if (open > maxClearance) {
                     maxClearance = open;
                     bestCell = i;
                 }
-            }
-
-            // Clear reusable visited flags
-            for (int p = 0; p < perimCount; p++) {
-                visitedPerim[perimNodes[p]] = false;
             }
 
             // Require enough open water (~90+ blk diameter calm basin) so the island has a real water moat
@@ -156,9 +202,12 @@ final class LakeIslandSynthesizer {
                     if (avail < 36.0F) continue;
 
                     // Keep clean open water separation from previously placed islands
-                    for (HydrologyGraph.LakeIsland prev : islands) {
+                    for (int pi = 0; pi < islands.size(); pi++) {
+                        HydrologyGraph.LakeIsland prev = islands.get(pi);
                         float prevMaxR = Math.max(prev.radiusX, prev.radiusZ);
-                        float d = (float) Math.hypot(lake.cellXs[i] - prev.x, lake.cellZs[i] - prev.z) - prevMaxR - 26.0F;
+                        float ddx = lake.cellXs[i] - prev.x;
+                        float ddz = lake.cellZs[i] - prev.z;
+                        float d = (float) Math.sqrt(ddx * ddx + ddz * ddz) - prevMaxR - 26.0F;
                         if (d < avail) avail = d;
                     }
                     if (avail > bestAvail) {
@@ -228,20 +277,33 @@ final class LakeIslandSynthesizer {
         return out;
     }
 
-    private static float minDistToReachMinusBed(float px, float pz, HydrologyGraph.RiverReach r) {
-        float best = Float.MAX_VALUE;
+    private static float minDistToReachMinusBed(float px, float pz, HydrologyGraph.RiverReach r, float upperBound) {
+        if (px < r.minX || px > r.maxX || pz < r.minZ || pz > r.maxZ) {
+            return upperBound;
+        }
+        float best = upperBound;
         float[] xs = r.xs;
         float[] zs = r.zs;
         float[] bedR = r.bedRadius;
         for (int i = 1; i < xs.length; i++) {
             float ax = xs[i - 1], az = zs[i - 1];
-            float dx = xs[i] - ax, dz = zs[i] - az;
+            float bx = xs[i], bz = zs[i];
+            float margin = best + Math.max(bedR[i - 1], bedR[i]) + 10.0F;
+            if (px < Math.min(ax, bx) - margin || px > Math.max(ax, bx) + margin
+                    || pz < Math.min(az, bz) - margin || pz > Math.max(az, bz) + margin) {
+                continue;
+            }
+            float dx = bx - ax, dz = bz - az;
             float lenSq = dx * dx + dz * dz;
             float t = lenSq > 1.0e-5F ? Math.clamp(((px - ax) * dx + (pz - az) * dz) / lenSq, 0.0F, 1.0F) : 0.0F;
             float ex = px - (ax + t * dx);
             float ez = pz - (az + t * dz);
-            float dist = (float) Math.sqrt(ex * ex + ez * ez) - (bedR[i - 1] + (bedR[i] - bedR[i - 1]) * t) - 10.0F;
-            if (dist < best) best = dist;
+            float d2 = ex * ex + ez * ez;
+            float maxD = best + (bedR[i - 1] + (bedR[i] - bedR[i - 1]) * t) + 10.0F;
+            if (maxD <= 0.0F || d2 < maxD * maxD) {
+                float dist = (float) Math.sqrt(d2) - (bedR[i - 1] + (bedR[i] - bedR[i - 1]) * t) - 10.0F;
+                if (dist < best) best = dist;
+            }
         }
         return best;
     }

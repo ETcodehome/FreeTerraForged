@@ -146,9 +146,10 @@ final class DeltaSynthesizer {
             // Avoid overlapping deltas at closely adjacent mouths
             boolean tooClose = false;
             for (HydrologyGraph.DeltaFan existing : deltaList) {
-                float d = (float) Math.hypot(shore.apexX - existing.apexX, shore.apexZ - existing.apexZ);
+                float ddx = shore.apexX - existing.apexX;
+                float ddz = shore.apexZ - existing.apexZ;
                 float minSep = Math.max(140.0F, (deltaRadius + existing.deltaRadius) * 0.68F);
-                if (d < minSep) {
+                if (ddx * ddx + ddz * ddz < minSep * minSep) {
                     tooClose = true;
                     break;
                 }
@@ -246,6 +247,7 @@ final class DeltaSynthesizer {
     ) {
         int n = reach.xs.length;
         if (n < 2) return null;
+        float shallowOceanCP = heightmap.controlPoints().shallowOcean;
 
         // Walk backward from ocean mouth to find the first land vertex / shoreline transition
         int shoreIdx = -1;
@@ -259,7 +261,7 @@ final class DeltaSynthesizer {
             float bz = reach.zs[i];
 
             probe.reset();
-            heightmap.applyTerrain(probe, ax, az);
+            heightmap.sampleHydrologyTerrain(probe, ax, az, shallowOceanCP);
             if (probe.height > waterLevel) {
                 // Binary refine exact shoreline along segment (a=land -> b=ocean)
                 float lx = ax, lz = az;
@@ -268,7 +270,7 @@ final class DeltaSynthesizer {
                     float mx = 0.5F * (lx + ox);
                     float mz = 0.5F * (lz + oz);
                     probe.reset();
-                    heightmap.applyTerrain(probe, mx, mz);
+                    heightmap.sampleHydrologyTerrain(probe, mx, mz, shallowOceanCP);
                     if (probe.height > waterLevel) {
                         lx = mx; lz = mz;
                     } else {
@@ -294,7 +296,9 @@ final class DeltaSynthesizer {
             if (reach.waterY[prev] > waterLevel + unit * 0.35F) {
                 break;
             }
-            distBack += (float) Math.hypot(reach.xs[apexIdx] - reach.xs[prev], reach.zs[apexIdx] - reach.zs[prev]);
+            float ddx = reach.xs[apexIdx] - reach.xs[prev];
+            float ddz = reach.zs[apexIdx] - reach.zs[prev];
+            distBack += (float) Math.sqrt(ddx * ddx + ddz * ddz);
             apexIdx = prev;
         }
 
@@ -305,11 +309,11 @@ final class DeltaSynthesizer {
         int tanStart = Math.max(0, apexIdx - 4);
         float dx = shoreX - reach.xs[tanStart];
         float dz = shoreZ - reach.zs[tanStart];
-        float len = (float) Math.hypot(dx, dz);
+        float len = (float) Math.sqrt(dx * dx + dz * dz);
         if (len < 1.0F) {
             dx = reach.xs[n - 1] - reach.xs[0];
             dz = reach.zs[n - 1] - reach.zs[0];
-            len = (float) Math.hypot(dx, dz);
+            len = (float) Math.sqrt(dx * dx + dz * dz);
         }
         if (len < 1.0F) return null;
         float tanX = dx / len;
@@ -317,7 +321,7 @@ final class DeltaSynthesizer {
 
         // Sample coastal relief ~80 blocks inland to detect steep coastal cliffs vs flat plains
         probe.reset();
-        heightmap.applyTerrain(probe, apexX - tanX * 80.0F, apexZ - tanZ * 80.0F);
+        heightmap.sampleHydrologyTerrain(probe, apexX - tanX * 80.0F, apexZ - tanZ * 80.0F, shallowOceanCP);
         float inlandElevBlocks = Math.max(0.0F, (probe.height - waterLevel) / unit);
 
         return new ShoreProbe(apexIdx, apexX, apexZ, shoreX, shoreZ, tanX, tanZ, inlandElevBlocks);
@@ -333,6 +337,7 @@ final class DeltaSynthesizer {
             float unit
     ) {
         float baseAng = (float) Math.atan2(shore.tanZ, shore.tanX);
+        float shallowOceanCP = heightmap.controlPoints().shallowOcean;
         float[] offsets = { -0.96F, -0.72F, -0.48F, -0.24F, 0.0F, 0.24F, 0.48F, 0.72F, 0.96F };
         float[] probeDists = { 130.0F, 260.0F, 430.0F, 680.0F };
 
@@ -349,7 +354,7 @@ final class DeltaSynthesizer {
             int waterHits = 0;
             for (float dist : probeDists) {
                 probe.reset();
-                heightmap.applyTerrain(probe, shore.shoreX + cx * dist, shore.shoreZ + cz * dist);
+                heightmap.sampleHydrologyTerrain(probe, shore.shoreX + cx * dist, shore.shoreZ + cz * dist, shallowOceanCP);
                 if (probe.height <= waterLevel) {
                     waterHits++;
                     depthSum += Math.min(48.0F, (waterLevel - probe.height) / unit);
@@ -373,7 +378,7 @@ final class DeltaSynthesizer {
         float rightOpen = 0.0F;
         for (int step = 1; step <= 6; step++) {
             float a = step * 0.18F;
-            if (isOpenSeaRay(heightmap, probe, shore.shoreX, shore.shoreZ, bestAng - a, waterLevel, unit)) {
+            if (isOpenSeaRay(heightmap, probe, shore.shoreX, shore.shoreZ, bestAng - a, waterLevel, unit, shallowOceanCP)) {
                 leftOpen = a;
             } else {
                 break;
@@ -381,7 +386,7 @@ final class DeltaSynthesizer {
         }
         for (int step = 1; step <= 6; step++) {
             float a = step * 0.18F;
-            if (isOpenSeaRay(heightmap, probe, shore.shoreX, shore.shoreZ, bestAng + a, waterLevel, unit)) {
+            if (isOpenSeaRay(heightmap, probe, shore.shoreX, shore.shoreZ, bestAng + a, waterLevel, unit, shallowOceanCP)) {
                 rightOpen = a;
             } else {
                 break;
@@ -399,7 +404,7 @@ final class DeltaSynthesizer {
             for (float dist : new float[]{ 150.0F, 300.0F }) {
                 totalChecks++;
                 probe.reset();
-                heightmap.applyTerrain(probe, shore.shoreX + cx * dist, shore.shoreZ + cz * dist);
+                heightmap.sampleHydrologyTerrain(probe, shore.shoreX + cx * dist, shore.shoreZ + cz * dist, shallowOceanCP);
                 if (probe.height <= waterLevel + unit * 1.5F) {
                     oceanChecks++;
                 }
@@ -410,12 +415,12 @@ final class DeltaSynthesizer {
     }
 
     private static boolean isOpenSeaRay(
-            Heightmap heightmap, Cell probe, float originX, float originZ, float ang, float waterLevel, float unit) {
+            Heightmap heightmap, Cell probe, float originX, float originZ, float ang, float waterLevel, float unit, float shallowOceanCP) {
         float cx = (float) Math.cos(ang);
         float cz = (float) Math.sin(ang);
         for (float dist : new float[]{ 110.0F, 210.0F, 330.0F }) {
             probe.reset();
-            heightmap.applyTerrain(probe, originX + cx * dist, originZ + cz * dist);
+            heightmap.sampleHydrologyTerrain(probe, originX + cx * dist, originZ + cz * dist, shallowOceanCP);
             if (probe.height > waterLevel + unit * 5.0F) {
                 return false;
             }
@@ -677,9 +682,10 @@ final class DeltaSynthesizer {
             Heightmap heightmap, Cell probe, HydrologyGraph.RiverReach branch, float waterLevel, float unit) {
         int n = branch.xs.length;
         float maxAllow = waterLevel + unit * 7.0F;
+        float shallowOceanCP = heightmap.controlPoints().shallowOcean;
         for (int i = 2; i < n; i += 2) {
             probe.reset();
-            heightmap.applyTerrain(probe, branch.xs[i], branch.zs[i]);
+            heightmap.sampleHydrologyTerrain(probe, branch.xs[i], branch.zs[i], shallowOceanCP);
             if (probe.height > maxAllow) {
                 return true;
             }
@@ -697,7 +703,9 @@ final class DeltaSynthesizer {
             float startBedR, float endBedR, float bedDepth, float bankW,
             long seedHash
     ) {
-        float chord = (float) Math.hypot(ex - sx, ez - sz);
+        float cdx = ex - sx;
+        float cdz = ez - sz;
+        float chord = (float) Math.sqrt(cdx * cdx + cdz * cdz);
         float c1Dist = chord * 0.34F;
         float c2Dist = chord * 0.34F;
 
@@ -729,7 +737,7 @@ final class DeltaSynthesizer {
             // Tangent for subtle lateral wiggle (pinned to 0 at start and gentle at tip)
             float dtx = 3.0F * omt * omt * (p1x - sx) + 6.0F * omt * t * (p2x - p1x) + 3.0F * t * t * (ex - p2x);
             float dtz = 3.0F * omt * omt * (p1z - sz) + 6.0F * omt * t * (p2z - p1z) + 3.0F * t * t * (ez - p2z);
-            float tLen = (float) Math.hypot(dtx, dtz);
+            float tLen = (float) Math.sqrt(dtx * dtx + dtz * dtz);
             if (tLen > 1.0e-3F && i > 0 && i < n - 1) {
                 float nx = -dtz / tLen;
                 float nz = dtx / tLen;

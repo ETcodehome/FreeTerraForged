@@ -76,7 +76,9 @@ final class FloodplainSynthesizer {
             int wetCount = 0;
             for (int k = 0; k < n; k++) {
                 if (k > 0) {
-                    totalLen += (float) Math.hypot(r.xs[k] - r.xs[k - 1], r.zs[k] - r.zs[k - 1]);
+                    float ddx = r.xs[k] - r.xs[k - 1];
+                    float ddz = r.zs[k] - r.zs[k - 1];
+                    totalLen += (float) Math.sqrt(ddx * ddx + ddz * ddz);
                 }
                 sumExcess += Math.max(0.0F, (r.terrainY[k] - r.waterY[k]) / unit);
                 int ni = mesh.findNearestNode(r.xs[k], r.zs[k]);
@@ -143,7 +145,10 @@ final class FloodplainSynthesizer {
             boolean nearDelta = false;
             if (deltas != null) {
                 for (HydrologyGraph.DeltaFan d : deltas) {
-                    if (Math.hypot(cand.midX - d.apexX, cand.midZ - d.apexZ) < d.deltaRadius + 240.0F) {
+                    float ddx = cand.midX - d.apexX;
+                    float ddz = cand.midZ - d.apexZ;
+                    float lim = d.deltaRadius + 240.0F;
+                    if (ddx * ddx + ddz * ddz < lim * lim) {
                         nearDelta = true;
                         break;
                     }
@@ -153,8 +158,11 @@ final class FloodplainSynthesizer {
 
             // Regional spacing between floodplains
             boolean tooClose = false;
+            float minSepSq = minSeparation * minSeparation;
             for (float[] prev : acceptedCenters) {
-                if (Math.hypot(cand.midX - prev[0], cand.midZ - prev[1]) < minSeparation) {
+                float ddx = cand.midX - prev[0];
+                float ddz = cand.midZ - prev[1];
+                if (ddx * ddx + ddz * ddz < minSepSq) {
                     tooClose = true;
                     break;
                 }
@@ -221,7 +229,9 @@ final class FloodplainSynthesizer {
         for (int i = 1; i < spanCount; i++) {
             int a = startIdx + i - 1;
             int b = startIdx + i;
-            arc[i] = arc[i - 1] + (float) Math.hypot(reach.xs[b] - reach.xs[a], reach.zs[b] - reach.zs[a]);
+            float ddx = reach.xs[b] - reach.xs[a];
+            float ddz = reach.zs[b] - reach.zs[a];
+            arc[i] = arc[i - 1] + (float) Math.sqrt(ddx * ddx + ddz * ddz);
         }
         float spanLen = arc[spanCount - 1];
         if (spanLen < 200.0F) {

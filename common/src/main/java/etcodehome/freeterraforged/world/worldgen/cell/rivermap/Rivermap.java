@@ -45,6 +45,10 @@ public class Rivermap implements ExpiringEntry {
     public HydrologyGraph getHydrologyGraph() {
         return this.voronoiCarver != null ? this.voronoiCarver.getGraph() : null;
     }
+
+    public boolean isEmpty() {
+        return this.voronoiCarver == null && this.networks.length == 0;
+    }
     
     public void apply(Cell cell, float x, float z) {
         if (this.voronoiCarver != null) {

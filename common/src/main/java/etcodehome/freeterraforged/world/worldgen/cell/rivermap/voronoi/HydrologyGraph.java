@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator;
+import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 /**
  * Immutable per-continent hydrological network produced by {@link VoronoiHydrologySolver}.
@@ -14,7 +15,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenera
  */
 public final class HydrologyGraph {
 
-    public static final int BUCKET_SHIFT = 8; // 256 blocks per spatial bucket
+    public static final int BUCKET_SHIFT = 7; // 128 blocks per spatial bucket
     public static final int BUCKET_SIZE = 1 << BUCKET_SHIFT;
 
     /**
@@ -34,6 +35,7 @@ public final class HydrologyGraph {
         public final float[] bedRadius;
         public final float[] bedDepth;
         public final float[] bankWidth;
+        public final float[] vertexInfluence;
         public final float minX, minZ, maxX, maxZ;
         public final float maxInfluenceRadius;
 
@@ -88,6 +90,27 @@ public final class HydrologyGraph {
                 float[] bankWidth,
                 float maxInfluenceRadius
         ) {
+            this(id, strahlerOrder, endorheic, distributary, floodplainBraid,
+                    xs, zs, waterY, terrainY, discharge, bedRadius, bedDepth, bankWidth, null, maxInfluenceRadius);
+        }
+
+        public RiverReach(
+                int id,
+                int strahlerOrder,
+                boolean endorheic,
+                boolean distributary,
+                boolean floodplainBraid,
+                float[] xs,
+                float[] zs,
+                float[] waterY,
+                float[] terrainY,
+                float[] discharge,
+                float[] bedRadius,
+                float[] bedDepth,
+                float[] bankWidth,
+                float[] vertexInfluence,
+                float maxInfluenceRadius
+        ) {
             this.id = id;
             this.strahlerOrder = strahlerOrder;
             this.endorheic = endorheic;
@@ -101,6 +124,7 @@ public final class HydrologyGraph {
             this.bedRadius = bedRadius;
             this.bedDepth = bedDepth;
             this.bankWidth = bankWidth;
+            this.vertexInfluence = vertexInfluence;
             this.maxInfluenceRadius = maxInfluenceRadius;
 
             float x0 = Float.MAX_VALUE, z0 = Float.MAX_VALUE;
@@ -439,8 +463,10 @@ public final class HydrologyGraph {
     public final int bucketMinZ;
     public final int bucketW;
     public final int bucketH;
-    private final int[][] bucketReaches;
-    private final int[][] bucketLakes;
+    /** Packed triplets per bucket: [reachIdx, segStart, segEnd, ...]. */
+    private final int[][] bucketReachSlices;
+    /** Packed lake cell slices per bucket: [lakeIdx, cellCount, c0, c1, ..., nextLakeIdx, ...]. */
+    private final int[][] bucketLakeCells;
     private final int[][] bucketDeltas;
     private final int[][] bucketFloodplains;
 
@@ -515,65 +541,91 @@ public final class HydrologyGraph {
         this.bucketH = Math.max(1, bMaxZ - bucketMinZ + 1);
 
         int totalBuckets = bucketW * bucketH;
-        @SuppressWarnings("unchecked")
-        List<Integer>[] reachLists = new List[totalBuckets];
-        @SuppressWarnings("unchecked")
-        List<Integer>[] lakeLists = new List[totalBuckets];
-        @SuppressWarnings("unchecked")
-        List<Integer>[] deltaLists = new List[totalBuckets];
-        @SuppressWarnings("unchecked")
-        List<Integer>[] floodplainLists = new List[totalBuckets];
+        IntBucket[] reachBuilders = new IntBucket[totalBuckets];
+        IntBucket[] lakeBuilders = new IntBucket[totalBuckets];
+        IntBucket[] deltaBuilders = new IntBucket[totalBuckets];
+        IntBucket[] floodplainBuilders = new IntBucket[totalBuckets];
 
-        // Rasterize each reach's segment bounding boxes into spatial buckets (including micro-warp margin)
+        // Rasterize each reach's segment bounding boxes into spatial buckets as [reachIdx, segStart, segEnd] triplets
         for (int ri = 0; ri < reaches.length; ri++) {
             RiverReach r = reaches[ri];
-            float pad = r.maxInfluenceRadius + 16.0F;
-            for (int i = 1; i < r.xs.length; i++) {
+            int segCount = r.xs.length - 1;
+            if (segCount <= 0) continue;
+            float[] vInf = r.vertexInfluence;
+            float fallbackPad = r.maxInfluenceRadius + 16.0F;
+            for (int i = 1; i <= segCount; i++) {
+                float pad = (vInf != null) ? (Math.max(vInf[i - 1], vInf[i]) + 16.0F) : fallbackPad;
                 float sx0 = Math.min(r.xs[i - 1], r.xs[i]) - pad;
                 float sx1 = Math.max(r.xs[i - 1], r.xs[i]) + pad;
                 float sz0 = Math.min(r.zs[i - 1], r.zs[i]) - pad;
                 float sz1 = Math.max(r.zs[i - 1], r.zs[i]) + pad;
 
-                int bx0 = Math.clamp(Math.floorDiv((int) Math.floor(sx0), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-                int bx1 = Math.clamp(Math.floorDiv((int) Math.floor(sx1), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-                int bz0 = Math.clamp(Math.floorDiv((int) Math.floor(sz0), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
-                int bz1 = Math.clamp(Math.floorDiv((int) Math.floor(sz1), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
+                int bx0 = Math.clamp((NoiseUtil.floor(sx0) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                int bx1 = Math.clamp((NoiseUtil.floor(sx1) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                int bz0 = Math.clamp((NoiseUtil.floor(sz0) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                int bz1 = Math.clamp((NoiseUtil.floor(sz1) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
 
                 for (int bz = bz0; bz <= bz1; bz++) {
                     int row = bz * bucketW;
                     for (int bx = bx0; bx <= bx1; bx++) {
                         int bi = row + bx;
-                        List<Integer> list = reachLists[bi];
-                        if (list == null) {
-                            list = new ArrayList<>(4);
-                            reachLists[bi] = list;
-                            list.add(ri);
-                        } else if (list.get(list.size() - 1) != ri) {
-                            list.add(ri);
+                        IntBucket b = reachBuilders[bi];
+                        if (b == null) {
+                            b = new IntBucket(12);
+                            reachBuilders[bi] = b;
                         }
+                        b.addReachSeg(ri, i);
                     }
                 }
             }
         }
 
-        // Rasterize lake footprints into spatial buckets
-        for (int li = 0; li < lakes.length; li++) {
-            LakeBasin lake = lakes[li];
-            int bx0 = Math.clamp(Math.floorDiv((int) Math.floor(lake.minX), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-            int bx1 = Math.clamp(Math.floorDiv((int) Math.floor(lake.maxX), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-            int bz0 = Math.clamp(Math.floorDiv((int) Math.floor(lake.minZ), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
-            int bz1 = Math.clamp(Math.floorDiv((int) Math.floor(lake.maxZ), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
-
-            for (int bz = bz0; bz <= bz1; bz++) {
-                int row = bz * bucketW;
-                for (int bx = bx0; bx <= bx1; bx++) {
-                    int bi = row + bx;
-                    List<Integer> list = lakeLists[bi];
-                    if (list == null) {
-                        list = new ArrayList<>(2);
-                        lakeLists[bi] = list;
+        // Rasterize each lake's individual Voronoi cells into spatial buckets as packed [lakeIdx, count, c0, ...]
+        if (lakes.length > 0) {
+            IntBucket[] perLakeCells = new IntBucket[totalBuckets];
+            int[] touchedBuckets = new int[Math.min(totalBuckets, 256)];
+            for (int li = 0; li < lakes.length; li++) {
+                LakeBasin lake = lakes[li];
+                float cellPad = lake.cellRadius * 2.15F + 16.0F;
+                int touchedCount = 0;
+                float[] lxs = lake.cellXs;
+                float[] lzs = lake.cellZs;
+                for (int ci = 0; ci < lxs.length; ci++) {
+                    float cx = lxs[ci];
+                    float cz = lzs[ci];
+                    int bx0 = Math.clamp((NoiseUtil.floor(cx - cellPad) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                    int bx1 = Math.clamp((NoiseUtil.floor(cx + cellPad) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                    int bz0 = Math.clamp((NoiseUtil.floor(cz - cellPad) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                    int bz1 = Math.clamp((NoiseUtil.floor(cz + cellPad) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                    for (int bz = bz0; bz <= bz1; bz++) {
+                        int row = bz * bucketW;
+                        for (int bx = bx0; bx <= bx1; bx++) {
+                            int bi = row + bx;
+                            IntBucket cellList = perLakeCells[bi];
+                            if (cellList == null) {
+                                cellList = new IntBucket(16);
+                                perLakeCells[bi] = cellList;
+                                if (touchedCount == touchedBuckets.length) {
+                                    touchedBuckets = Arrays.copyOf(touchedBuckets, touchedBuckets.length * 2);
+                                }
+                                touchedBuckets[touchedCount++] = bi;
+                            }
+                            cellList.add(ci);
+                        }
                     }
-                    list.add(li);
+                }
+                for (int t = 0; t < touchedCount; t++) {
+                    int bi = touchedBuckets[t];
+                    IntBucket cellList = perLakeCells[bi];
+                    perLakeCells[bi] = null;
+                    IntBucket dst = lakeBuilders[bi];
+                    if (dst == null) {
+                        dst = new IntBucket(cellList.size + 2);
+                        lakeBuilders[bi] = dst;
+                    }
+                    dst.add(li);
+                    dst.add(cellList.size);
+                    dst.addAll(cellList.data, cellList.size);
                 }
             }
         }
@@ -581,10 +633,10 @@ public final class HydrologyGraph {
         // Rasterize delta & submarine abyssal fan footprints into spatial buckets
         for (int di = 0; di < this.deltas.length; di++) {
             DeltaFan fan = this.deltas[di];
-            int bx0 = Math.clamp(Math.floorDiv((int) Math.floor(fan.minX), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-            int bx1 = Math.clamp(Math.floorDiv((int) Math.floor(fan.maxX), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-            int bz0 = Math.clamp(Math.floorDiv((int) Math.floor(fan.minZ), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
-            int bz1 = Math.clamp(Math.floorDiv((int) Math.floor(fan.maxZ), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
+            int bx0 = Math.clamp((NoiseUtil.floor(fan.minX) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+            int bx1 = Math.clamp((NoiseUtil.floor(fan.maxX) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+            int bz0 = Math.clamp((NoiseUtil.floor(fan.minZ) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+            int bz1 = Math.clamp((NoiseUtil.floor(fan.maxZ) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
             float maxR = Math.max(fan.deltaRadius * 1.45F, fan.abyssalRadius * 1.12F) + BUCKET_SIZE * 0.9F;
             float maxRSq = maxR * maxR;
 
@@ -600,110 +652,197 @@ public final class HydrologyGraph {
                     if (along < -(BUCKET_SIZE + 96.0F)) continue;
 
                     int bi = row + bx;
-                    List<Integer> list = deltaLists[bi];
-                    if (list == null) {
-                        list = new ArrayList<>(2);
-                        deltaLists[bi] = list;
+                    IntBucket b = deltaBuilders[bi];
+                    if (b == null) {
+                        b = new IntBucket(4);
+                        deltaBuilders[bi] = b;
                     }
-                    list.add(di);
+                    b.add(di);
                 }
             }
         }
 
-        // Rasterize alluvial floodplain belts into spatial buckets
+        // Rasterize alluvial floodplain belts into spatial buckets as [fpIdx, segStart, segEnd] triplets
         for (int fi = 0; fi < this.floodplains.length; fi++) {
             FloodplainZone fp = this.floodplains[fi];
+            int segCount = fp.xs.length - 1;
+            if (segCount <= 0) continue;
             float pad = fp.maxInfluenceRadius + 24.0F;
-            for (int i = 1; i < fp.xs.length; i++) {
+            for (int i = 1; i <= segCount; i++) {
                 float sx0 = Math.min(fp.xs[i - 1], fp.xs[i]) - pad;
                 float sx1 = Math.max(fp.xs[i - 1], fp.xs[i]) + pad;
                 float sz0 = Math.min(fp.zs[i - 1], fp.zs[i]) - pad;
                 float sz1 = Math.max(fp.zs[i - 1], fp.zs[i]) + pad;
 
-                int bx0 = Math.clamp(Math.floorDiv((int) Math.floor(sx0), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-                int bx1 = Math.clamp(Math.floorDiv((int) Math.floor(sx1), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
-                int bz0 = Math.clamp(Math.floorDiv((int) Math.floor(sz0), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
-                int bz1 = Math.clamp(Math.floorDiv((int) Math.floor(sz1), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
+                int bx0 = Math.clamp((NoiseUtil.floor(sx0) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                int bx1 = Math.clamp((NoiseUtil.floor(sx1) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                int bz0 = Math.clamp((NoiseUtil.floor(sz0) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                int bz1 = Math.clamp((NoiseUtil.floor(sz1) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
 
                 for (int bz = bz0; bz <= bz1; bz++) {
                     int row = bz * bucketW;
                     for (int bx = bx0; bx <= bx1; bx++) {
                         int bi = row + bx;
-                        List<Integer> list = floodplainLists[bi];
-                        if (list == null) {
-                            list = new ArrayList<>(2);
-                            floodplainLists[bi] = list;
-                            list.add(fi);
-                        } else if (list.get(list.size() - 1) != fi) {
-                            list.add(fi);
+                        IntBucket b = floodplainBuilders[bi];
+                        if (b == null) {
+                            b = new IntBucket(6);
+                            floodplainBuilders[bi] = b;
                         }
+                        b.addReachSeg(fi, i);
                     }
                 }
             }
         }
 
-        this.bucketReaches = new int[totalBuckets][];
-        this.bucketLakes = new int[totalBuckets][];
+        this.bucketReachSlices = new int[totalBuckets][];
+        this.bucketLakeCells = new int[totalBuckets][];
         this.bucketDeltas = new int[totalBuckets][];
         this.bucketFloodplains = new int[totalBuckets][];
         for (int i = 0; i < totalBuckets; i++) {
-            if (reachLists[i] != null) {
-                int[] arr = new int[reachLists[i].size()];
-                for (int k = 0; k < arr.length; k++) arr[k] = reachLists[i].get(k);
-                this.bucketReaches[i] = arr;
+            if (reachBuilders[i] != null) {
+                int[] arr = reachBuilders[i].toArray();
+                // Expand each slice by +/-1 segment (clamped to [1, segCount]) for micro-warp continuity
+                for (int k = 0; k < arr.length; k += 3) {
+                    int segCount = reaches[arr[k]].xs.length - 1;
+                    arr[k + 1] = Math.max(1, arr[k + 1] - 1);
+                    arr[k + 2] = Math.min(segCount, arr[k + 2] + 1);
+                }
+                this.bucketReachSlices[i] = arr;
             }
-            if (lakeLists[i] != null) {
-                int[] arr = new int[lakeLists[i].size()];
-                for (int k = 0; k < arr.length; k++) arr[k] = lakeLists[i].get(k);
-                this.bucketLakes[i] = arr;
+            if (lakeBuilders[i] != null) {
+                this.bucketLakeCells[i] = lakeBuilders[i].toArray();
             }
-            if (deltaLists[i] != null) {
-                int[] arr = new int[deltaLists[i].size()];
-                for (int k = 0; k < arr.length; k++) arr[k] = deltaLists[i].get(k);
-                this.bucketDeltas[i] = arr;
+            if (deltaBuilders[i] != null) {
+                this.bucketDeltas[i] = deltaBuilders[i].toArray();
             }
-            if (floodplainLists[i] != null) {
-                int[] arr = new int[floodplainLists[i].size()];
-                for (int k = 0; k < arr.length; k++) arr[k] = floodplainLists[i].get(k);
+            if (floodplainBuilders[i] != null) {
+                int[] arr = floodplainBuilders[i].toArray();
+                for (int k = 0; k < arr.length; k += 3) {
+                    int segCount = this.floodplains[arr[k]].xs.length - 1;
+                    arr[k + 1] = Math.max(1, arr[k + 1] - 1);
+                    arr[k + 2] = Math.min(segCount, arr[k + 2] + 1);
+                }
                 this.bucketFloodplains[i] = arr;
             }
         }
     }
 
-    public int[] getBucketReaches(float wx, float wz) {
-        int bx = Math.floorDiv((int) Math.floor(wx), BUCKET_SIZE) - bucketMinX;
-        int bz = Math.floorDiv((int) Math.floor(wz), BUCKET_SIZE) - bucketMinZ;
-        if (bx < 0 || bx >= bucketW || bz < 0 || bz >= bucketH) {
-            return null;
+    private static final class IntBucket {
+        int[] data;
+        int size;
+
+        IntBucket(int initialCap) {
+            this.data = new int[initialCap];
         }
-        return bucketReaches[bz * bucketW + bx];
+
+        void add(int v) {
+            if (size == data.length) {
+                data = Arrays.copyOf(data, data.length * 2);
+            }
+            data[size++] = v;
+        }
+
+        void addAll(int[] src, int len) {
+            if (size + len > data.length) {
+                data = Arrays.copyOf(data, Math.max(data.length * 2, size + len));
+            }
+            System.arraycopy(src, 0, data, size, len);
+            size += len;
+        }
+
+        int last() {
+            return data[size - 1];
+        }
+
+        void addReachSeg(int reachIdx, int segIdx) {
+            if (size >= 3 && data[size - 3] == reachIdx) {
+                if (segIdx < data[size - 2]) data[size - 2] = segIdx;
+                if (segIdx > data[size - 1]) data[size - 1] = segIdx;
+                return;
+            }
+            if (size + 3 > data.length) {
+                data = Arrays.copyOf(data, Math.max(data.length * 2, size + 3));
+            }
+            data[size] = reachIdx;
+            data[size + 1] = segIdx;
+            data[size + 2] = segIdx;
+            size += 3;
+        }
+
+        int[] toArray() {
+            return Arrays.copyOf(data, size);
+        }
+    }
+
+    public int getBucketIndex(float wx, float wz) {
+        int bx = (NoiseUtil.floor(wx) >> BUCKET_SHIFT) - bucketMinX;
+        int bz = (NoiseUtil.floor(wz) >> BUCKET_SHIFT) - bucketMinZ;
+        if (bx < 0 || bx >= bucketW || bz < 0 || bz >= bucketH) {
+            return -1;
+        }
+        return bz * bucketW + bx;
+    }
+
+    public int[] getBucketReachSlicesByIndex(int bucketIdx) {
+        return bucketReachSlices[bucketIdx];
+    }
+
+    public int[] getBucketLakeCellsByIndex(int bucketIdx) {
+        return bucketLakeCells[bucketIdx];
+    }
+
+    public int[] getBucketDeltasByIndex(int bucketIdx) {
+        return bucketDeltas[bucketIdx];
+    }
+
+    public int[] getBucketFloodplainsByIndex(int bucketIdx) {
+        return bucketFloodplains[bucketIdx];
+    }
+
+    public int[] getBucketReaches(float wx, float wz) {
+        int bi = getBucketIndex(wx, wz);
+        if (bi < 0) return null;
+        int[] slices = bucketReachSlices[bi];
+        if (slices == null) return null;
+        int[] ids = new int[slices.length / 3];
+        for (int k = 0, p = 0; p < slices.length; k++, p += 3) {
+            ids[k] = slices[p];
+        }
+        return ids;
     }
 
     public int[] getBucketLakes(float wx, float wz) {
-        int bx = Math.floorDiv((int) Math.floor(wx), BUCKET_SIZE) - bucketMinX;
-        int bz = Math.floorDiv((int) Math.floor(wz), BUCKET_SIZE) - bucketMinZ;
-        if (bx < 0 || bx >= bucketW || bz < 0 || bz >= bucketH) {
-            return null;
+        int bi = getBucketIndex(wx, wz);
+        if (bi < 0) return null;
+        int[] packed = bucketLakeCells[bi];
+        if (packed == null) return null;
+        int count = 0;
+        for (int p = 0; p < packed.length; p += 2 + packed[p + 1]) {
+            count++;
         }
-        return bucketLakes[bz * bucketW + bx];
+        int[] ids = new int[count];
+        int k = 0;
+        for (int p = 0; p < packed.length; p += 2 + packed[p + 1]) {
+            ids[k++] = packed[p];
+        }
+        return ids;
     }
 
     public int[] getBucketDeltas(float wx, float wz) {
-        int bx = Math.floorDiv((int) Math.floor(wx), BUCKET_SIZE) - bucketMinX;
-        int bz = Math.floorDiv((int) Math.floor(wz), BUCKET_SIZE) - bucketMinZ;
-        if (bx < 0 || bx >= bucketW || bz < 0 || bz >= bucketH) {
-            return null;
-        }
-        return bucketDeltas[bz * bucketW + bx];
+        int bi = getBucketIndex(wx, wz);
+        return bi < 0 ? null : bucketDeltas[bi];
     }
 
     public int[] getBucketFloodplains(float wx, float wz) {
-        int bx = Math.floorDiv((int) Math.floor(wx), BUCKET_SIZE) - bucketMinX;
-        int bz = Math.floorDiv((int) Math.floor(wz), BUCKET_SIZE) - bucketMinZ;
-        if (bx < 0 || bx >= bucketW || bz < 0 || bz >= bucketH) {
-            return null;
+        int bi = getBucketIndex(wx, wz);
+        if (bi < 0) return null;
+        int[] slices = bucketFloodplains[bi];
+        if (slices == null) return null;
+        int[] ids = new int[slices.length / 3];
+        for (int k = 0, p = 0; p < slices.length; k++, p += 3) {
+            ids[k] = slices[p];
         }
-        return bucketFloodplains[bz * bucketW + bx];
+        return ids;
     }
 
     /**
@@ -727,19 +866,19 @@ public final class HydrologyGraph {
             int row = bz * bucketW;
             for (int bx = bx0; bx <= bx1; bx++) {
                 int bi = row + bx;
-                int[] rIds = bucketReaches[bi];
-                if (rIds != null) {
-                    for (int ri : rIds) {
-                        RiverReach r = reaches[ri];
+                int[] rSlices = bucketReachSlices[bi];
+                if (rSlices != null) {
+                    for (int p = 0; p < rSlices.length; p += 3) {
+                        RiverReach r = reaches[rSlices[p]];
                         if (r.maxX >= minX && r.minX <= maxX && r.maxZ >= minZ && r.minZ <= maxZ) {
                             return true;
                         }
                     }
                 }
-                int[] lIds = bucketLakes[bi];
-                if (lIds != null) {
-                    for (int li : lIds) {
-                        LakeBasin l = lakes[li];
+                int[] lPacked = bucketLakeCells[bi];
+                if (lPacked != null) {
+                    for (int p = 0; p < lPacked.length; p += 2 + lPacked[p + 1]) {
+                        LakeBasin l = lakes[lPacked[p]];
                         if (l.maxX >= minX && l.minX <= maxX && l.maxZ >= minZ && l.minZ <= maxZ) {
                             return true;
                         }
@@ -754,10 +893,10 @@ public final class HydrologyGraph {
                         }
                     }
                 }
-                int[] fIds = bucketFloodplains[bi];
-                if (fIds != null) {
-                    for (int fi : fIds) {
-                        FloodplainZone fp = floodplains[fi];
+                int[] fSlices = bucketFloodplains[bi];
+                if (fSlices != null) {
+                    for (int p = 0; p < fSlices.length; p += 3) {
+                        FloodplainZone fp = floodplains[fSlices[p]];
                         if (fp.maxX >= minX && fp.minX <= maxX && fp.maxZ >= minZ && fp.minZ <= maxZ) {
                             return true;
                         }
@@ -849,8 +988,8 @@ public final class HydrologyGraph {
         }
 
         int occupied = 0;
-        for (int i = 0; i < bucketReaches.length; i++) {
-            if (bucketReaches[i] != null || bucketLakes[i] != null || bucketDeltas[i] != null || bucketFloodplains[i] != null) occupied++;
+        for (int i = 0; i < bucketReachSlices.length; i++) {
+            if (bucketReachSlices[i] != null || bucketLakeCells[i] != null || bucketDeltas[i] != null || bucketFloodplains[i] != null) occupied++;
         }
 
         return new QualityMetrics(
@@ -864,7 +1003,7 @@ public final class HydrologyGraph {
                 totalLen / 1000.0,
                 meanAngle,
                 occupied,
-                bucketReaches.length
+                bucketReachSlices.length
         );
     }
 

@@ -48,6 +48,8 @@ public final class PriorityFloodSolver {
         public final int[] basinSpillNode;
         public final int[] basinDeepestNode;
         public final int[] basinNodeCount;
+        public final int[] topoOrder;
+        public final int topoCount;
 
         Result(
                 int nodeCount,
@@ -64,7 +66,9 @@ public final class PriorityFloodSolver {
                 float[] basinSpillElev,
                 int[] basinSpillNode,
                 int[] basinDeepestNode,
-                int[] basinNodeCount
+                int[] basinNodeCount,
+                int[] topoOrder,
+                int topoCount
         ) {
             this.nodeCount = nodeCount;
             this.filledH = filledH;
@@ -81,6 +85,8 @@ public final class PriorityFloodSolver {
             this.basinSpillNode = basinSpillNode;
             this.basinDeepestNode = basinDeepestNode;
             this.basinNodeCount = basinNodeCount;
+            this.topoOrder = topoOrder;
+            this.topoCount = topoCount;
         }
     }
 
@@ -461,7 +467,9 @@ public final class PriorityFloodSolver {
                 Arrays.copyOf(basinSpillElev, basinCount),
                 Arrays.copyOf(basinSpillNode, basinCount),
                 Arrays.copyOf(basinDeepestNode, basinCount),
-                Arrays.copyOf(basinNodeCount, basinCount)
+                Arrays.copyOf(basinNodeCount, basinCount),
+                topoOrder,
+                topoCount
         );
     }
 
