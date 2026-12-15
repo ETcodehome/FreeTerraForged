@@ -13,7 +13,8 @@ public class RiverSettings {
         Codec.FLOAT.fieldOf("drainageDensity").orElse(DEFAULT_DRAINAGE_DENSITY).forGetter(o -> o.drainageDensity),
         Codec.INT.fieldOf("maxBreachDistance").orElse(DEFAULT_MAX_BREACH_DISTANCE).forGetter(o -> o.maxBreachDistance),
         Channel.CODEC.fieldOf("channels").orElseGet(Channel::makeDefault).forGetter(o -> o.channels),
-        Lake.CODEC.fieldOf("lakes").orElseGet(Lake::makeDefault).forGetter(o -> o.lakes)
+        Lake.CODEC.fieldOf("lakes").orElseGet(Lake::makeDefault).forGetter(o -> o.lakes),
+        Delta.CODEC.fieldOf("deltas").orElseGet(Delta::makeDefault).forGetter(o -> o.deltas)
     ).apply(instance, RiverSettings::new));
 
     public int seedOffset;
@@ -21,6 +22,7 @@ public class RiverSettings {
     public int maxBreachDistance;
     public Channel channels;
     public Lake lakes;
+    public Delta deltas;
 
     public RiverSettings(
             int seedOffset,
@@ -29,11 +31,23 @@ public class RiverSettings {
             Channel channels,
             Lake lakes
     ) {
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, Delta.makeDefault());
+    }
+
+    public RiverSettings(
+            int seedOffset,
+            float drainageDensity,
+            int maxBreachDistance,
+            Channel channels,
+            Lake lakes,
+            Delta deltas
+    ) {
         this.seedOffset = seedOffset;
         this.drainageDensity = drainageDensity;
         this.maxBreachDistance = maxBreachDistance;
         this.channels = channels != null ? channels.copy() : Channel.makeDefault();
         this.lakes = lakes != null ? lakes.copy() : Lake.makeDefault();
+        this.deltas = deltas != null ? deltas.copy() : Delta.makeDefault();
     }
 
     public RiverSettings copy() {
@@ -42,7 +56,8 @@ public class RiverSettings {
                 this.drainageDensity,
                 this.maxBreachDistance,
                 this.channels.copy(),
-                this.lakes.copy()
+                this.lakes.copy(),
+                this.deltas.copy()
         );
     }
 
@@ -168,13 +183,47 @@ public class RiverSettings {
         }
     }
 
+    /**
+     * Coastal river delta plain, bifurcating distributary network, and submarine abyssal fan settings.
+     */
+    public static class Delta {
+        public static final float DEFAULT_CHANCE = 0.65F;
+        public static final float DEFAULT_FAN_STRENGTH = 1.0F;
+        public static final float DEFAULT_ABYSSAL_FAN = 1.0F;
+
+        public static final Codec<Delta> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.FLOAT.fieldOf("chance").orElse(DEFAULT_CHANCE).forGetter(o -> o.chance),
+            Codec.FLOAT.fieldOf("fanStrength").orElse(DEFAULT_FAN_STRENGTH).forGetter(o -> o.fanStrength),
+            Codec.FLOAT.fieldOf("abyssalFan").orElse(DEFAULT_ABYSSAL_FAN).forGetter(o -> o.abyssalFan)
+        ).apply(instance, Delta::new));
+
+        public float chance;
+        public float fanStrength;
+        public float abyssalFan;
+
+        public Delta(float chance, float fanStrength, float abyssalFan) {
+            this.chance = chance;
+            this.fanStrength = fanStrength;
+            this.abyssalFan = abyssalFan;
+        }
+
+        public Delta copy() {
+            return new Delta(this.chance, this.fanStrength, this.abyssalFan);
+        }
+
+        public static Delta makeDefault() {
+            return new Delta(DEFAULT_CHANCE, DEFAULT_FAN_STRENGTH, DEFAULT_ABYSSAL_FAN);
+        }
+    }
+
     public static RiverSettings makeDefault() {
         return new RiverSettings(
                 DEFAULT_SEED_OFFSET,
                 DEFAULT_DRAINAGE_DENSITY,
                 DEFAULT_MAX_BREACH_DISTANCE,
                 Channel.makeDefault(),
-                Lake.makeDefault()
+                Lake.makeDefault(),
+                Delta.makeDefault()
         );
     }
 }

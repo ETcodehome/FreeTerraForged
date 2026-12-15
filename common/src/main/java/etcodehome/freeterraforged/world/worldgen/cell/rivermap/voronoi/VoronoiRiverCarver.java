@@ -51,9 +51,10 @@ public final class VoronoiRiverCarver {
     }
 
     public void apply(Cell cell, float x, float z) {
+        int[] deltaIds = graph.getBucketDeltas(x, z);
         int[] reachIds = graph.getBucketReaches(x, z);
         int[] lakeIds = graph.getBucketLakes(x, z);
-        if (reachIds == null && lakeIds == null) {
+        if (deltaIds == null && reachIds == null && lakeIds == null) {
             return;
         }
 
@@ -61,6 +62,14 @@ public final class VoronoiRiverCarver {
         // organic bank irregularity while narrow headwater creeks stay locked to their valley centerlines.
         float warpUnitX = microWarpX.compute(x, z, 0) - 0.5F;
         float warpUnitZ = microWarpZ.compute(x, z, 0) - 0.5F;
+
+        // 1. Apply delta plain deposition & offshore submarine abyssal fan BEFORE carving distributaries
+        //    so distributary channels slice cleanly through emergent delta islands.
+        if (deltaIds != null) {
+            for (int deltaIdx : deltaIds) {
+                applyDeltaFan(cell, graph.deltas[deltaIdx], x, z, warpUnitX, warpUnitZ);
+            }
+        }
 
         if (lakeIds != null) {
             float lwx = x + warpUnitX * 12.0F;
@@ -74,10 +83,177 @@ public final class VoronoiRiverCarver {
             for (int reachIdx : reachIds) {
                 HydrologyGraph.RiverReach reach = graph.reaches[reachIdx];
                 float baseR = reach.bedRadius.length > 0 ? reach.bedRadius[reach.bedRadius.length - 1] : 3.0F;
-                float warpSpan = Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
+                float warpSpan = reach.distributary
+                        ? Math.min(7.5F, Math.max(2.0F, baseR * 0.72F))
+                        : Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
                 float rwx = x + warpUnitX * warpSpan;
                 float rwz = z + warpUnitZ * warpSpan;
                 carveReach(cell, reach, x, z, rwx, rwz);
+            }
+        }
+    }
+
+    private void applyDeltaFan(
+            Cell cell,
+            HydrologyGraph.DeltaFan fan,
+            float rawX, float rawZ,
+            float warpUnitX, float warpUnitZ
+    ) {
+        if (rawX < fan.minX || rawX > fan.maxX || rawZ < fan.minZ || rawZ > fan.maxZ) {
+            return;
+        }
+
+        float ox = rawX - fan.apexX;
+        float oz = rawZ - fan.apexZ;
+        float along = ox * fan.dirX + oz * fan.dirZ;
+        if (along < -56.0F) {
+            return;
+        }
+        float across = -ox * fan.dirZ + oz * fan.dirX;
+
+        float rRaw = (float) Math.sqrt(along * along + across * across);
+        float maxOuter = Math.max(fan.deltaRadius * 1.42F, fan.abyssalRadius * 1.08F);
+        if (rRaw >= maxOuter) {
+            return;
+        }
+
+        float unit = levels.unit;
+        float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
+
+        // Smooth domain-warped coordinates so delta island coastlines and abyssal lobes are organic
+        float warpAmp = Math.min(48.0F, 14.0F + rRaw * 0.085F);
+        float wAlong = along + warpUnitX * warpAmp;
+        float wAcross = across + warpUnitZ * warpAmp;
+        float r = (float) Math.sqrt(wAlong * wAlong + wAcross * wAcross);
+        float theta = (float) Math.atan2(wAcross, Math.max(1.0F, wAlong));
+
+        // Smooth entry ramp from behind apex (-32..+24 blk) so sediment tucks seamlessly into existing coast
+        float apexT = NoiseUtil.clamp((along + 32.0F) / 56.0F, 0.0F, 1.0F);
+        float apexRamp = apexT * apexT * (3.0F - 2.0F * apexT);
+
+        // =========================================================================
+        // PART 1: Subaerial Delta Plain & Shoaling Prodelta Slope
+        // =========================================================================
+        if (fan.deltaRadius > 0.001F && Math.abs(theta) < fan.halfAngle * 1.24F) {
+            float angRatio = Math.abs(theta) / (fan.halfAngle * 1.24F);
+            float angEnv = 1.0F - angRatio * angRatio;
+            angEnv = angEnv * angEnv;
+
+            // Bird's-foot / arcuate lobe protrusion aligned with distributary mouth azimuths
+            float lobeBoost = 0.0F;
+            float[] lobeAngs = fan.lobeAngles;
+            float[] lobeWts = fan.lobeWeights;
+            for (int k = 0; k < lobeAngs.length; k++) {
+                float dAng = theta - lobeAngs[k];
+                float g = (float) Math.exp(-(dAng * dAng) / (2.0F * 0.155F * 0.155F));
+                float cand = g * lobeWts[k];
+                if (cand > lobeBoost) {
+                    lobeBoost = cand;
+                }
+            }
+
+            // Inter-distributary bays indent naturally between protruding distributary mouth cusps
+            float localDeltaR = fan.deltaRadius
+                    * (0.58F + 0.56F * lobeBoost)
+                    * (1.0F + det * 0.22F + warpUnitX * 0.14F);
+            float prodeltaOuter = localDeltaR * 1.42F;
+
+            if (r < prodeltaOuter) {
+                float u = r / Math.max(1.0F, localDeltaR);
+                float targetY;
+                if (u <= 0.84F) {
+                    // Low flat alluvial delta islands extending out along distributary levees
+                    float microRelief = (det * 0.65F + warpUnitZ * 0.45F) * unit;
+                    targetY = waterLevel + fan.plainHeight * (1.0F - 0.36F * u) + microRelief;
+                } else {
+                    // Shoaling prodelta slope dipping from emergent marsh edge down into shallow shelf
+                    float st = NoiseUtil.clamp((u - 0.84F) / (1.42F - 0.84F), 0.0F, 1.0F);
+                    float smooth = st * st * (3.0F - 2.0F * st);
+                    float topY = waterLevel + fan.plainHeight * 0.70F;
+                    float footY = waterLevel - 10.0F * unit;
+                    targetY = lerp(topY, footY, smooth);
+                }
+
+                // Feather smoothly at the lateral wings of the fan
+                float blendWeight = apexRamp * NoiseUtil.clamp(angEnv * 1.35F, 0.0F, 1.0F);
+                float depositedY = lerp(cell.height, targetY, blendWeight);
+
+                // Strictly depositional: raise bay/shelf into delta islands, never flatten coastal hills/cliffs
+                if (depositedY > cell.height) {
+                    cell.height = depositedY;
+                    if (cell.height > waterLevel) {
+                        cell.moisture = Math.max(cell.moisture, 0.82F);
+                        cell.riverMask = Math.min(cell.riverMask, 0.22F);
+                        if (cell.terrain.isDeepOcean() || cell.terrain.isShallowOcean()
+                                || cell.terrain == TerrainType.COAST || cell.terrain == TerrainType.BEACH) {
+                            cell.terrain = (cell.height < waterLevel + 1.35F * unit)
+                                    ? TerrainType.BEACH
+                                    : TerrainType.FLATS;
+                        }
+                    } else if (cell.height > waterLevel - 10.0F * unit && cell.terrain.isDeepOcean()) {
+                        cell.terrain = TerrainType.SHALLOW_OCEAN;
+                    }
+                }
+            }
+        }
+
+        // =========================================================================
+        // PART 2: Underwater Submarine Abyssal Fan (Turbidite Apron + Feeder Canyon)
+        // =========================================================================
+        if (fan.abyssalRadius > 0.001F && cell.height < waterLevel - 1.5F * unit
+                && Math.abs(theta) < fan.abyssalHalfAngle) {
+            float startR = Math.max(36.0F, fan.deltaRadius * 0.45F);
+            if (r > startR && r < fan.abyssalRadius) {
+                float uAbyss = (r - startR) / Math.max(1.0F, fan.abyssalRadius - startR);
+
+                // Continental-rise fan profile: rapid rise beneath prodelta slope, broad sweeping
+                // mid-fan sediment dome, then smooth concave feathering onto the abyssal plain.
+                float rise = NoiseUtil.clamp(uAbyss / 0.14F, 0.0F, 1.0F);
+                rise = rise * rise * (3.0F - 2.0F * rise);
+                float decay = (float) Math.pow(Math.max(0.0F, 1.0F - uAbyss), 1.35);
+                float cosCap = 0.5F + 0.5F * (float) Math.cos(uAbyss * Math.PI);
+                float radialEnv = rise * (0.55F * decay + 0.45F * cosCap);
+
+                // Broad lateral fan bell with distinct radiating turbidite depositional lobes
+                float angNorm = Math.abs(theta) / fan.abyssalHalfAngle;
+                float latCos = (float) Math.cos(angNorm * (Math.PI * 0.5));
+                float latEnv = (float) Math.pow(latCos, 1.65);
+
+                float lobeWave = 0.84F
+                        + 0.16F * (float) Math.sin(theta * 4.2F + fan.phaseSeed)
+                        + 0.09F * (float) Math.sin(theta * 8.4F - fan.phaseSeed * 1.3F + uAbyss * 2.2F)
+                        + 0.09F * det;
+
+                float baseDeposit = fan.abyssalThickness * radialEnv * latEnv * lobeWave * apexRamp;
+
+                // Meandering submarine feeder canyon / turbidite channel flanked by raised submarine levees
+                float chanAxisAcross = (float) Math.sin(r * 0.0068F + fan.phaseSeed) * r * 0.105F;
+                float dChan = Math.abs(wAcross - chanAxisAcross);
+                float chanW = 20.0F + 32.0F * uAbyss;
+                float channelMod = 0.0F;
+                if (dChan < chanW * 3.0F) {
+                    if (dChan < chanW) {
+                        float ct = dChan / chanW;
+                        channelMod = -0.44F * (1.0F - ct * ct); // crisp incised submarine turbidite canyon
+                    } else {
+                        float lt = (dChan - chanW) / (chanW * 2.0F);
+                        float levee = (float) Math.sin(lt * Math.PI);
+                        channelMod = +0.24F * levee; // raised flanking submarine levees
+                    }
+                }
+
+                float netDeposit = Math.max(0.0F, baseDeposit * (1.0F + channelMod));
+                if (netDeposit > 0.0002F) {
+                    // Strictly keep submarine fan underwater, sloping naturally deeper seaward from the shelf break
+                    float offFrac = NoiseUtil.clamp(
+                            (r - fan.deltaRadius) / Math.max(120.0F, fan.abyssalRadius - fan.deltaRadius), 0.0F, 1.0F);
+                    float minSubmergeBlocks = 4.0F + 16.0F * offFrac;
+                    float maxSubmergedY = waterLevel - minSubmergeBlocks * unit;
+                    float targetBedY = Math.min(maxSubmergedY, cell.height + netDeposit);
+                    if (targetBedY > cell.height) {
+                        cell.height = targetBedY;
+                    }
+                }
             }
         }
     }
@@ -180,18 +356,22 @@ public final class VoronoiRiverCarver {
         float zone1Radius = Math.max(1.8F, bedRadius * widthMult);
         float zone2Radius = zone1Radius + Math.max(3.5F, baseBankW * 0.30F);
 
-        float valleyFloorY = targetWaterY + bankHeightNorm;
+        float effBankHeight = reach.distributary ? Math.min(bankHeightNorm, levels.unit * 1.85F) : bankHeightNorm;
+        float valleyFloorY = targetWaterY + effBankHeight;
         float heightDiff = Math.max(0.0F, cell.height - valleyFloorY);
         float heightDiffBlocks = heightDiff / levels.unit;
 
         // Floodplain bench widens naturally in lowlands and pinches tight in mountain gorges
+        // Delta distributaries keep compact levees so lush delta islands persist between branching channels.
         float gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
-        float floodplainW = baseBankW * 0.45F * gorgePinch * (0.85F + det * 0.30F);
+        float floodplainMult = reach.distributary ? 0.22F : 0.45F;
+        float floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
         float zone3Radius = zone2Radius + floodplainW;
 
         // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio
-        float slopeRun = heightDiffBlocks * this.valleySlopeRatio;
-        float fadeWidth = Math.max(baseBankW * 0.85F, slopeRun);
+        float effSlopeRatio = reach.distributary ? Math.min(this.valleySlopeRatio, 1.8F) : this.valleySlopeRatio;
+        float slopeRun = heightDiffBlocks * effSlopeRatio;
+        float fadeWidth = Math.max(baseBankW * (reach.distributary ? 0.45F : 0.85F), slopeRun);
         float zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
 
         if (dist >= zone4Radius) {
@@ -234,11 +414,19 @@ public final class VoronoiRiverCarver {
             zoneTag = RiverCarverSettings.RiverZone.ValleyFadeout;
         }
 
+        // At the very seaward mouth tip of a delta distributary where surrounding seabed is already
+        // open shallow ocean, keep carving the submerged mouth-bar trough while transitioning terrain
+        // naturally into ocean so channels open cleanly instead of terminating as blunt stubs.
+        boolean openSeaMouthTip = reach.distributary
+                && bestSeg >= n - 3
+                && cell.height < waterLevel - levels.unit * 1.25F
+                && (cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean());
+
         if (carvedHeight < cell.height) {
             cell.height = carvedHeight;
             cell.riverZone = pickStrongerZone(cell.riverZone, zoneTag);
 
-            if (dist < zone1Radius && carvedHeight < targetWaterY) {
+            if (dist < zone1Radius && carvedHeight < targetWaterY && !openSeaMouthTip) {
                 cell.terrain = TerrainType.RIVER;
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;

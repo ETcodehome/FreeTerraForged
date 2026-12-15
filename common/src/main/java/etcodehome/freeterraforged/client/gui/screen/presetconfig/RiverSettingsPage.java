@@ -13,6 +13,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.FlowSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Channel;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Delta;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
 
 class RiverSettingsPage extends PresetEditorPage {
@@ -33,6 +34,10 @@ class RiverSettingsPage extends PresetEditorPage {
 	private Slider lakeSizeMin;
 	private Slider lakeSizeMax;
 	private Slider lakeBasinDepthThreshold;
+
+	private Slider deltaChance;
+	private Slider deltaFanStrength;
+	private Slider deltaAbyssalFan;
 
 	private CycleButton<Boolean> toggleFlowParticles;
 	private CycleButton<Boolean> toggleBoatFlowDynamics;
@@ -148,6 +153,23 @@ class RiverSettingsPage extends PresetEditorPage {
 			return value;
 		});
 
+		Delta delta = river.deltas;
+		this.deltaChance = PresetWidgets.createFloatSlider(delta.chance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_DELTA_CHANCE, (slider, value) -> {
+			delta.chance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.deltaFanStrength = PresetWidgets.createFloatSlider(delta.fanStrength, 0.0F, 2.0F, FTFTranslationKeys.GUI_SLIDER_DELTA_FAN_STRENGTH, (slider, value) -> {
+			delta.fanStrength = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.deltaAbyssalFan = PresetWidgets.createFloatSlider(delta.abyssalFan, 0.0F, 2.0F, FTFTranslationKeys.GUI_SLIDER_DELTA_ABYSSAL_FAN, (slider, value) -> {
+			delta.abyssalFan = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+
 		this.left.addWidget(this.seedOffset);
 		this.left.addWidget(this.drainageDensity);
 		this.left.addWidget(this.maxBreachDistance);
@@ -172,6 +194,11 @@ class RiverSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.lakeSizeMin);
 		this.left.addWidget(this.lakeSizeMax);
 		this.left.addWidget(this.lakeBasinDepthThreshold);
+
+		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_DELTAS));
+		this.left.addWidget(this.deltaChance);
+		this.left.addWidget(this.deltaFanStrength);
+		this.left.addWidget(this.deltaAbyssalFan);
 	}
 
 	@Override

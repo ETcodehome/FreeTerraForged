@@ -46,7 +46,7 @@ final class PresetViewModel {
 		Map.entry("terrain", List.of(
 			"general", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "mountains", "volcano"
 		)),
-		Map.entry("rivers", List.of("general", "channels", "lakes")),
+		Map.entry("rivers", List.of("general", "channels", "lakes", "deltas")),
 		Map.entry("flow", List.of("riverFlowDynamics")),
 		Map.entry("island", List.of("island", "islandChances", "islandScales", "islandTransitions")),
 		Map.entry("erosionFilters", List.of("erosion")),
@@ -91,6 +91,7 @@ final class PresetViewModel {
 		Map.entry("volcano", FTFTranslationKeys.GUI_LABEL_VOLCANO),
 		Map.entry("channels", FTFTranslationKeys.GUI_LABEL_RIVER_CHANNELS),
 		Map.entry("lakes", FTFTranslationKeys.GUI_LABEL_LAKES),
+		Map.entry("deltas", FTFTranslationKeys.GUI_LABEL_DELTAS),
 		Map.entry("riverFlowDynamics", FTFTranslationKeys.GUI_LABEL_RIVER_FLOW_DYNAMICS),
 		Map.entry("island", FTFTranslationKeys.GUI_LABEL_ISLAND),
 		Map.entry("islandChances", FTFTranslationKeys.GUI_LABEL_ISLAND_CHANCES),
@@ -234,6 +235,8 @@ final class PresetViewModel {
 				candidates.add(GUI + "slider.river." + key);
 			} else if (section.equals("lakes")) {
 				candidates.add(GUI + "slider.lake." + key);
+			} else if (section.equals("deltas")) {
+				candidates.add(GUI + "slider.delta." + key);
 			}
 		}
 		if (category.equals("island")) {

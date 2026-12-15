@@ -201,6 +201,7 @@ public final class EffectivePresetSnapshot {
 		result.addProperty("maxBreachDistance", settings.maxBreachDistance);
 		result.add("channels", channel(settings.channels));
 		result.add("lakes", lake(settings.lakes));
+		result.add("deltas", delta(settings.deltas));
 		return result;
 	}
 
@@ -223,6 +224,14 @@ public final class EffectivePresetSnapshot {
 		result.addProperty("sizeMin", settings.sizeMin);
 		result.addProperty("sizeMax", settings.sizeMax);
 		result.addProperty("basinDepthThreshold", settings.basinDepthThreshold);
+		return result;
+	}
+
+	private static JsonObject delta(RiverSettings.Delta settings) {
+		JsonObject result = new JsonObject();
+		result.addProperty("chance", settings.chance);
+		result.addProperty("fanStrength", settings.fanStrength);
+		result.addProperty("abyssalFan", settings.abyssalFan);
 		return result;
 	}
 

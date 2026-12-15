@@ -273,6 +273,9 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MIN, "Size Min");
 			this.add(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MAX, "Size Max");
 			this.add(FTFTranslationKeys.GUI_SLIDER_LAKE_BASIN_DEPTH_THRESHOLD, "Basin Depth Threshold");
+			this.add(FTFTranslationKeys.GUI_SLIDER_DELTA_CHANCE, "Frequency");
+			this.add(FTFTranslationKeys.GUI_SLIDER_DELTA_FAN_STRENGTH, "Fan Strength");
+			this.add(FTFTranslationKeys.GUI_SLIDER_DELTA_ABYSSAL_FAN, "Abyssal Fan");
 			this.add(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLETS_PER_CHUNK, "Droplets Per Chunk");
 			this.add(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_LIFETIME, "Droplet Lifetime");
 			this.add(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_VOLUME, "Droplet Volume");
@@ -316,6 +319,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_LABEL_VOLCANO, "Volcano");
 			this.add(FTFTranslationKeys.GUI_LABEL_RIVER_CHANNELS, "River Channels");
 			this.add(FTFTranslationKeys.GUI_LABEL_LAKES, "Lakes");
+			this.add(FTFTranslationKeys.GUI_LABEL_DELTAS, "Deltas");
 			this.add(FTFTranslationKeys.GUI_LABEL_EROSION, "Erosion");
 			this.add(FTFTranslationKeys.GUI_LABEL_SMOOTHING, "Smoothing");
 
@@ -442,6 +446,9 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MIN), "Minimum radius (in blocks) of basin lakes.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MAX), "Maximum radius (in blocks) of basin lakes.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LAKE_BASIN_DEPTH_THRESHOLD), "Minimum topographic hollow depth required before an inland depression forms a lake. Lower values produce more lakes.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DELTA_CHANCE), "Controls how frequently coastal river mouths develop branching deltas instead of simple estuaries. Set to 0 to disable deltas.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DELTA_FAN_STRENGTH), "Controls the seaward progradation size, sediment island apron, and distributary branching of river deltas.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DELTA_ABYSSAL_FAN), "Controls the reach and bathymetric thickness of the underwater submarine abyssal fan extending offshore from river deltas. Set to 0 to disable submarine fans.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLETS_PER_CHUNK), "The average number of water droplets to simulate per chunk");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_LIFETIME), "Controls the number of iterations that a single water droplet is simulated for");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_VOLUME), "Controls the starting volume of water that a simulated water droplet carries");

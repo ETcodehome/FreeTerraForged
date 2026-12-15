@@ -235,11 +235,11 @@ public final class VoronoiHydrologySolver {
         long t1SolveEnd = System.nanoTime();
 
         // =========================================================================
-        // EXTRACTION: Monotonic Water Profile, Polylines, Lakes & Spatial Index
+        // EXTRACTION: Monotonic Water Profile, Polylines, Lakes, Deltas & Spatial Index
         // =========================================================================
         long tExtractStart = System.nanoTime();
         ExtractedNetwork extracted = extractNetwork(
-                mesh1, rawH1, isOcean1, isSeedExit1, pf1, settings, levels, streamHeadDischarge1, meshSeed);
+                heightmap, mesh1, rawH1, isOcean1, isSeedExit1, pf1, settings, levels, streamHeadDischarge1, meshSeed);
         long tExtractEnd = System.nanoTime();
 
         long tEnd = System.nanoTime();
@@ -258,6 +258,7 @@ public final class VoronoiHydrologySolver {
                 originX0 + gridW0 * spacing0, originZ0 + gridH0 * spacing0,
                 extracted.reaches,
                 extracted.lakes,
+                extracted.deltas,
                 stats
         );
     }
@@ -374,10 +375,12 @@ public final class VoronoiHydrologySolver {
 
     private record ExtractedNetwork(
             HydrologyGraph.RiverReach[] reaches,
-            HydrologyGraph.LakeBasin[] lakes
+            HydrologyGraph.LakeBasin[] lakes,
+            HydrologyGraph.DeltaFan[] deltas
     ) {}
 
     private static ExtractedNetwork extractNetwork(
+            Heightmap heightmap,
             JitteredDelaunayMesh mesh,
             float[] rawH,
             boolean[] isOcean,
@@ -619,16 +622,20 @@ public final class VoronoiHydrologySolver {
 
             // Smooth valley axis then synthesize width-scaled, valley-confined Kinoshita meanders
             HydrologyGraph.RiverReach smoothed = buildSmoothedReach(
-                    reachList.size(), reachOrder, reachEndorheic,
+                    reachList.size(), reachOrder, reachEndorheic, riverInDeg[start] >= 2,
                     rxs, rzs, rwy, rty, rq, rBedR, rBedD, rBankW,
                     mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, settings, levels, seed
             );
             reachList.add(smoothed);
         }
 
+        DeltaSynthesizer.SynthesisResult deltaRes = DeltaSynthesizer.synthesize(
+                heightmap, mesh, isOcean, reachList, settings, levels, streamHeadQ, seed);
+
         return new ExtractedNetwork(
-                reachList.toArray(new HydrologyGraph.RiverReach[0]),
-                lakeList.toArray(new HydrologyGraph.LakeBasin[0])
+                deltaRes.reaches(),
+                lakeList.toArray(new HydrologyGraph.LakeBasin[0]),
+                deltaRes.deltas()
         );
     }
 
@@ -642,6 +649,7 @@ public final class VoronoiHydrologySolver {
             int id,
             int strahlerOrder,
             boolean endorheic,
+            boolean startsAtConfluence,
             float[] xs, float[] zs, float[] wy, float[] ty, float[] q,
             float[] bedR, float[] bedD, float[] bankW,
             JitteredDelaunayMesh mesh,
@@ -723,6 +731,19 @@ public final class VoronoiHydrologySolver {
             );
             sxs = m.xs; szs = m.zs; swy = m.wy; sty = m.ty;
             sq = m.q; sBedR = m.bedR; sBedD = m.bedD; sBankW = m.bankW;
+        }
+
+        // Level the immediate confluence pool (~1 channel width past a junction) so acute-angle
+        // incoming tributaries share a flat water surface with the departing reach at the junction.
+        if (startsAtConfluence && swy.length >= 3) {
+            float poolDist = Math.clamp(sBedR[0] * 2.2F, 14.0F, 28.0F);
+            float acc = 0.0F;
+            float poolY = swy[0];
+            for (int i = 1; i < swy.length - 1; i++) {
+                acc += (float) Math.hypot(sxs[i] - sxs[i - 1], szs[i] - szs[i - 1]);
+                if (acc > poolDist) break;
+                swy[i] = poolY;
+            }
         }
 
         // Re-enforce monotonic waterY and compute maximum valley influence radius
@@ -870,7 +891,7 @@ public final class VoronoiHydrologySolver {
             // inter-confluence trunk segments still express strong sweeping meanders.
             float sPos = i * actualDs;
             float distToEnd = Math.min(sPos, totalLen - sPos);
-            float pinDist = Math.min(totalLen * 0.28F, Math.clamp(fullWidth * 1.25F, 18.0F, 72.0F));
+            float pinDist = Math.min(totalLen * 0.32F, Math.clamp(fullWidth * 1.60F, 34.0F, 84.0F));
             float pinT = pinDist > 1.0e-3F ? Math.clamp(distToEnd / pinDist, 0.0F, 1.0F) : 1.0F;
             float pinEnv = pinT * pinT * (3.0F - 2.0F * pinT);
 
@@ -957,8 +978,20 @@ public final class VoronoiHydrologySolver {
                 continue;
             }
             // Prevent perched streams from meandering sideways into a lower adjacent river valley
-            if (isRiverNode[ni] && nodeWaterY[ni] < waterY - unit * 0.75F) {
+            // (check both nearest node and its immediate Delaunay neighbors so wide adjacent beds never overlap)
+            if (isRiverNode[ni] && nodeWaterY[ni] < waterY - unit * 0.5F) {
                 return 0.0F;
+            }
+            int adjS = mesh.adjStart[ni];
+            int adjE = mesh.adjStart[ni + 1];
+            for (int e = adjS; e < adjE; e++) {
+                int nb = mesh.adjNode[e];
+                if (isRiverNode[nb] && nodeWaterY[nb] < waterY - unit * 0.5F) {
+                    float dnb = (float) Math.hypot(px - mesh.x[nb], pz - mesh.z[nb]);
+                    if (dnb < mesh.spacing * 0.85F) {
+                        return 0.0F;
+                    }
+                }
             }
             float dropBelow = (waterY - rawH[ni]) / unit;
             if (dropBelow > 5.0F) {
