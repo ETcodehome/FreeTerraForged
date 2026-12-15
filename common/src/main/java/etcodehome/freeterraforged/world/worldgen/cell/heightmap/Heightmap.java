@@ -268,7 +268,9 @@ public record Heightmap(
         TerrainCeiling terrainCeiling = TerrainCeiling.isEnabled(preset)
             ? TerrainCeiling.make(world.properties)
             : null;
-        return new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, beachNoise, terrainCeiling);
+        Heightmap heightmap = new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, beachNoise, terrainCeiling);
+        continent.bindHeightmap(heightmap, preset.rivers(), ctx.seed.root());
+        return heightmap;
 	}
 
 	@Override

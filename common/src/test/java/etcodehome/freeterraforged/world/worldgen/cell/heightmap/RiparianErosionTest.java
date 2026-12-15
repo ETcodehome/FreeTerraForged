@@ -175,53 +175,40 @@ public class RiparianErosionTest {
 
     @Test
     @DisplayName("Inspect real river networks: main rivers vs child branches riverMask")
-    void testMainRiversVsForksRiverMask() throws Exception {
+    void testMainRiversVsForksRiverMask() {
         Cell centerCell = new Cell();
         heightmap.applyTerrain(centerCell, 0, 0);
         Rivermap rivermap = heightmap.continent().getRivermap(centerCell);
         assertNotNull(rivermap, "Rivermap must exist");
 
-        java.lang.reflect.Field networksField = Rivermap.class.getDeclaredField("networks");
-        networksField.setAccessible(true);
-        etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.Network[] networks = 
-            (etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.Network[]) networksField.get(rivermap);
+        var graph = rivermap.getHydrologyGraph();
+        assertNotNull(graph, "Voronoi HydrologyGraph must exist on active continent");
 
-        boolean verifiedRoot = false;
-        boolean verifiedChild = false;
+        boolean verifiedTrunk = false;
+        boolean verifiedTributary = false;
 
-        for (int i = 0; i < networks.length; i++) {
-            var root = networks[i];
-            var carver = root.riverCarver();
-            var river = carver.getRiver();
+        for (var reach : graph.reaches) {
+            if (reach.xs.length < 2) continue;
+            int mid = reach.xs.length / 2;
+            float rx = reach.xs[mid];
+            float rz = reach.zs[mid];
 
-            // Check midpoint of ROOT river
-            float rMidX = river.x1 + 0.5F * river.dx;
-            float rMidZ = river.z1 + 0.5F * river.dz;
-            Cell rootCell = new Cell();
-            heightmap.applyTerrain(rootCell, rMidX, rMidZ);
-            heightmap.applyRivers(rootCell, rMidX, rMidZ, rivermap);
-            if (rootCell.riverMask < 0.10F) {
-                verifiedRoot = true;
-            }
-
-            for (int j = 0; j < root.children().length; j++) {
-                var child = root.children()[j];
-                var childCarver = child.riverCarver();
-                var childRiver = childCarver.getRiver();
-
-                // Check midpoint of CHILD river
-                float cMidX = childRiver.x1 + 0.5F * childRiver.dx;
-                float cMidZ = childRiver.z1 + 0.5F * childRiver.dz;
-                Cell childCell = new Cell();
-                heightmap.applyTerrain(childCell, cMidX, cMidZ);
-                heightmap.applyRivers(childCell, cMidX, cMidZ, rivermap);
-                if (childCell.riverMask < 0.10F) {
-                    verifiedChild = true;
+            Cell riverCell = new Cell();
+            heightmap.applyTerrain(riverCell, rx, rz);
+            heightmap.applyRivers(riverCell, rx, rz, rivermap);
+            if (riverCell.riverMask < 0.10F) {
+                if (reach.strahlerOrder >= 2) {
+                    verifiedTrunk = true;
+                } else {
+                    verifiedTributary = true;
                 }
+            }
+            if (verifiedTrunk && verifiedTributary) {
+                break;
             }
         }
 
-        assertTrue(verifiedRoot, "Main root rivers must update riverMask (< 0.10 near channel center)");
-        assertTrue(verifiedChild, "Child fork branches must also update riverMask (< 0.10 near channel center)");
+        assertTrue(verifiedTrunk, "Higher-order trunk rivers must update riverMask (< 0.10 near channel center)");
+        assertTrue(verifiedTributary, "Order-1 tributary branches must also update riverMask (< 0.10 near channel center)");
     }
 }

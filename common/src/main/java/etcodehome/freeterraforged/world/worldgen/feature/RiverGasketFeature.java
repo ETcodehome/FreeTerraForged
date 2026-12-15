@@ -144,13 +144,14 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
             // Reuse any already evaluated cell directly from the cache
             Cell cell = chunkCells[index];
 
-            float targetWaterLevel = (ContinentalHydrology.getComplexWaterHeight(
-                    cell.waterTable,
-                    cell.globalContinentScale,
-                    cell.continentSizeModifier)
-            ) + oceanHeightOffset;
+            float targetWaterLevel = (cell.riverWaterLevel > 0.0F)
+                    ? cell.riverWaterLevel
+                    : (ContinentalHydrology.getComplexWaterHeight(
+                            cell.waterTable,
+                            cell.globalContinentScale,
+                            cell.continentSizeModifier) + oceanHeightOffset);
 
-            int localWaterY = levels.scale(targetWaterLevel);
+            int localWaterY = Math.max(levels.scale(oceanHeightOffset), levels.scale(targetWaterLevel));
             int currentFloorHeight = levels.scale(cell.height);
 
             int scanTopY = Math.max(localWaterY, currentFloorHeight);
@@ -296,12 +297,13 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
         // Reuse cached cell directly if the coordinate is within the current chunk bounds
         if (relX >= 0 && relX < 16 && relZ >= 0 && relZ < 16) {
             Cell cell = chunkCells[relX + (relZ * 16)];
-            float water = ContinentalHydrology.getComplexWaterHeight(
-                    cell.waterTable,
-                    cell.globalContinentScale,
-                    cell.continentSizeModifier
-            ) + oceanHeightOffset;
-            return levels.scale(water);
+            float water = (cell.riverWaterLevel > 0.0F)
+                    ? cell.riverWaterLevel
+                    : (ContinentalHydrology.getComplexWaterHeight(
+                            cell.waterTable,
+                            cell.globalContinentScale,
+                            cell.continentSizeModifier) + oceanHeightOffset);
+            return Math.max(levels.scale(oceanHeightOffset), levels.scale(water));
         }
 
         // Lazy computation & threadlocal caching for out of chunk coordinates
@@ -321,13 +323,14 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
                 false
         );
 
-        float water = ContinentalHydrology.getComplexWaterHeight(
-                cachedNeighbor.waterTable,
-                cachedNeighbor.globalContinentScale,
-                cachedNeighbor.continentSizeModifier
-        ) + oceanHeightOffset;
+        float water = (cachedNeighbor.riverWaterLevel > 0.0F)
+                ? cachedNeighbor.riverWaterLevel
+                : (ContinentalHydrology.getComplexWaterHeight(
+                        cachedNeighbor.waterTable,
+                        cachedNeighbor.globalContinentScale,
+                        cachedNeighbor.continentSizeModifier) + oceanHeightOffset);
 
-        int computedY = levels.scale(water);
+        int computedY = Math.max(levels.scale(oceanHeightOffset), levels.scale(water));
         cache[cacheIndex] = computedY;
         return computedY;
     }

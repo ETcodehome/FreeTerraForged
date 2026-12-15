@@ -4,13 +4,20 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 public class RiverSettings {
+	public static final int DEFAULT_MAX_BREACH_DISTANCE = 2800;
+	public static final float DEFAULT_LAKE_DEPTH_THRESHOLD = 0.068F;
+	public static final float DEFAULT_DRAINAGE_DENSITY = 1.0F;
+
 	public static final Codec<RiverSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 		Codec.INT.fieldOf("seedOffset").forGetter((o) -> o.seedOffset),
 		Codec.INT.fieldOf("riverCount").forGetter((o) -> o.riverCount),
 		River.CODEC.fieldOf("mainRivers").forGetter((o) -> o.mainRivers),
 		River.CODEC.fieldOf("branchRivers").forGetter((o) -> o.branchRivers),
 		Lake.CODEC.fieldOf("lakes").forGetter((o) -> o.lakes),
-		Wetland.CODEC.fieldOf("wetlands").forGetter((o) -> o.wetlands)
+		Wetland.CODEC.fieldOf("wetlands").forGetter((o) -> o.wetlands),
+		Codec.INT.optionalFieldOf("maxBreachDistance", DEFAULT_MAX_BREACH_DISTANCE).forGetter((o) -> o.maxBreachDistance),
+		Codec.FLOAT.optionalFieldOf("lakeDepthThreshold", DEFAULT_LAKE_DEPTH_THRESHOLD).forGetter((o) -> o.lakeDepthThreshold),
+		Codec.FLOAT.optionalFieldOf("drainageDensity", DEFAULT_DRAINAGE_DENSITY).forGetter((o) -> o.drainageDensity)
 	).apply(instance, RiverSettings::new));
 	
     public int seedOffset;
@@ -19,18 +26,31 @@ public class RiverSettings {
     public River branchRivers;
     public Lake lakes;
     public Wetland wetlands;
+    public int maxBreachDistance;
+    public float lakeDepthThreshold;
+    public float drainageDensity;
     
     public RiverSettings(int seedOffset, int riverCount, River mainRivers, River branchRivers, Lake lakes, Wetland wetlands) {
+        this(seedOffset, riverCount, mainRivers, branchRivers, lakes, wetlands,
+                DEFAULT_MAX_BREACH_DISTANCE, DEFAULT_LAKE_DEPTH_THRESHOLD, DEFAULT_DRAINAGE_DENSITY);
+    }
+
+    public RiverSettings(int seedOffset, int riverCount, River mainRivers, River branchRivers, Lake lakes, Wetland wetlands,
+                         int maxBreachDistance, float lakeDepthThreshold, float drainageDensity) {
         this.seedOffset = seedOffset;
         this.riverCount = riverCount;
         this.mainRivers = mainRivers;
         this.branchRivers = branchRivers;
         this.lakes = lakes;
         this.wetlands = wetlands;
+        this.maxBreachDistance = maxBreachDistance;
+        this.lakeDepthThreshold = lakeDepthThreshold;
+        this.drainageDensity = drainageDensity;
     }
     
     public RiverSettings copy() {
-    	return new RiverSettings(this.seedOffset, this.riverCount, this.mainRivers.copy(), this.branchRivers.copy(), this.lakes.copy(), this.wetlands.copy());
+    	return new RiverSettings(this.seedOffset, this.riverCount, this.mainRivers.copy(), this.branchRivers.copy(),
+                this.lakes.copy(), this.wetlands.copy(), this.maxBreachDistance, this.lakeDepthThreshold, this.drainageDensity);
     }
 
     public static class River {

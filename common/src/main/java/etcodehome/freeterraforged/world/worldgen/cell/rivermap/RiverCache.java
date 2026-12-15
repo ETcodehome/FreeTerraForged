@@ -3,7 +3,9 @@ package etcodehome.freeterraforged.world.worldgen.cell.rivermap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import etcodehome.freeterraforged.concurrent.cache.Cache;
 import etcodehome.freeterraforged.concurrent.cache.map.StampedLongMap;
@@ -11,10 +13,14 @@ import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 public class RiverCache implements AutoCloseable {
+    private static final int MAX_ENTRIES = 24;
+
     protected final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
     protected RiverGenerator generator;
     protected Cache<Rivermap> cache;
     private final ConcurrentHashMap<Long, CompletableFuture<Rivermap>> inFlight = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<Long> evictionOrder = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger trackedCount = new AtomicInteger();
     
     public RiverCache(RiverGenerator generator) {
         this.cache = new Cache<>(32, 5L, 1L, TimeUnit.MINUTES, StampedLongMap::new);
@@ -49,7 +55,26 @@ public class RiverCache implements AutoCloseable {
                 rivermap = this.cache.getIfOpen(key);
                 if (rivermap == null) {
                     Rivermap generated = this.generateRivers(x, z, key);
-                    Rivermap cached = this.cache.computeIfAbsentIfOpen(key, id -> generated);
+                    boolean[] inserted = { false };
+                    Rivermap cached = this.cache.computeIfAbsentIfOpen(key, id -> {
+                        inserted[0] = true;
+                        return generated;
+                    });
+                    if (inserted[0]) {
+                        this.evictionOrder.offer(key);
+                        if (this.trackedCount.incrementAndGet() > MAX_ENTRIES) {
+                            Long oldest = this.evictionOrder.poll();
+                            if (oldest != null) {
+                                this.trackedCount.decrementAndGet();
+                                if (oldest.longValue() != key) {
+                                    Rivermap evicted = this.cache.getIfOpen(oldest.longValue());
+                                    if (evicted != null) {
+                                        this.cache.removeIfOpen(oldest.longValue(), evicted);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     rivermap = (cached != null) ? cached : generated;
                 }
                 promise.complete(rivermap);
@@ -81,6 +106,8 @@ public class RiverCache implements AutoCloseable {
 	@Override
 	public void close() {
         this.inFlight.clear();
+        this.evictionOrder.clear();
+        this.trackedCount.set(0);
 		this.cache.close();
         this.generation.invalidate();
 	}

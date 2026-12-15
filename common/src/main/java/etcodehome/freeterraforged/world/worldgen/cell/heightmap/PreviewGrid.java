@@ -140,6 +140,7 @@ public final class PreviewGrid implements FilterGrid {
                 CompletableFuture<?> batch = CompletableFuture.runAsync(() -> {
                     checkCancelled(cancelled);
                     Rivermap rivers = null;
+                    boolean sampleRivers = zoom < 128.0F;
                     for (int z = startZ; z < endZ; z++) {
                         checkCancelled(cancelled);
                         for (int x = startX; x < endX; x++) {
@@ -148,8 +149,10 @@ public final class PreviewGrid implements FilterGrid {
                             Cell cell = grid.getCell(x, z);
 
                             heightmap.applyTerrain(cell, worldX, worldZ);
-                            rivers = Rivermap.get(cell, rivers, heightmap);
-                            heightmap.applyRivers(cell, worldX, worldZ, rivers);
+                            if (sampleRivers) {
+                                rivers = Rivermap.get(cell, rivers, heightmap);
+                                heightmap.applyRivers(cell, worldX, worldZ, rivers);
+                            }
                             heightmap.applyClimate(cell, worldX, worldZ, true);
                         }
                     }
