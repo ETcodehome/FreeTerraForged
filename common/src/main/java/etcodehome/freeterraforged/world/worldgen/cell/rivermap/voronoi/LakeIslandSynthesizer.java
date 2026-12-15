@@ -72,6 +72,7 @@ final class LakeIslandSynthesizer {
             }
         }
 
+        boolean[] inCurrentLake = new boolean[nNodes];
         boolean[] visitedPerim = new boolean[nNodes];
         int[] perimNodes = new int[256];
         HydrologyGraph.LakeBasin[] out = new HydrologyGraph.LakeBasin[lakeCount];
@@ -85,16 +86,26 @@ final class LakeIslandSynthesizer {
                 continue;
             }
 
-            // 1. Collect all non-lake perimeter neighbor nodes around ONLY this basin's nodes
+            // 1. Collect all non-lake perimeter neighbor nodes around ONLY this lake's actual surviving cells
+            //    (so cells peeled during HydrologyGrounding are correctly treated as dry shoreline!).
+            int[] activeNodes = new int[cnt];
+            int activeCount = 0;
+            for (int i = 0; i < cnt; i++) {
+                int u = mesh.findNearestNode(lake.cellXs[i], lake.cellZs[i]);
+                if (u >= 0 && !inCurrentLake[u]) {
+                    inCurrentLake[u] = true;
+                    activeNodes[activeCount++] = u;
+                }
+            }
+
             int perimCount = 0;
-            int[] nodesOfLake = lakeNodes[li];
-            for (int ni = 0; ni < nodesOfLake.length; ni++) {
-                int u = nodesOfLake[ni];
+            for (int ni = 0; ni < activeCount; ni++) {
+                int u = activeNodes[ni];
                 int s = mesh.adjStart[u];
                 int e = mesh.adjStart[u + 1];
                 for (int k = s; k < e; k++) {
                     int nb = mesh.adjNode[k];
-                    if ((!pf.isLakeCell[nb] || pf.basinId[nb] != basinId) && !visitedPerim[nb]) {
+                    if (!inCurrentLake[nb] && !visitedPerim[nb]) {
                         visitedPerim[nb] = true;
                         if (perimCount == perimNodes.length) {
                             perimNodes = Arrays.copyOf(perimNodes, perimNodes.length * 2);
@@ -102,6 +113,9 @@ final class LakeIslandSynthesizer {
                         perimNodes[perimCount++] = nb;
                     }
                 }
+            }
+            for (int ni = 0; ni < activeCount; ni++) {
+                inCurrentLake[activeNodes[ni]] = false;
             }
 
             if (perimCount == 0) {
@@ -145,6 +159,16 @@ final class LakeIslandSynthesizer {
                     if (d2 < minShoreSq) minShoreSq = d2;
                 }
                 float shoreClear = (float) Math.sqrt(minShoreSq) - shoreBias;
+                // Respect ridge-clamped shoreline sectors on elevated contour-hugging lakes
+                if (lake.cellSectorRadii != null) {
+                    int base = i << 3;
+                    for (int s = 0; s < 8; s++) {
+                        float sr = lake.cellSectorRadii[base + s];
+                        if (sr < lake.cellRadius * 0.95F && sr < shoreClear) {
+                            shoreClear = sr;
+                        }
+                    }
+                }
 
                 // Early skip expensive reach checks if shore clearance already disqualifies this cell
                 float open = shoreClear;
@@ -269,6 +293,7 @@ final class LakeIslandSynthesizer {
                         lake.cellXs,
                         lake.cellZs,
                         lake.cellDepths,
+                        lake.cellSectorRadii,
                         islands.toArray(new HydrologyGraph.LakeIsland[0])
                 );
             }

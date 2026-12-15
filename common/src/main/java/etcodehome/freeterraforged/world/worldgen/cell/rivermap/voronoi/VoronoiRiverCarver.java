@@ -115,8 +115,8 @@ public final class VoronoiRiverCarver {
 
         if (lakePacked != null) {
             long tl = perf ? System.nanoTime() : 0L;
-            float lwx = x + warpUnitX * 12.0F;
-            float lwz = z + warpUnitZ * 12.0F;
+            float lwx = x + warpUnitX * 4.5F;
+            float lwz = z + warpUnitZ * 4.5F;
             int lakeEvalCount = 0;
             for (int p = 0; p < lakePacked.length; ) {
                 int lakeIdx = lakePacked[p];
@@ -788,52 +788,112 @@ public final class VoronoiRiverCarver {
         float[] lxs = lake.cellXs;
         float[] lzs = lake.cellZs;
         float[] lds = lake.cellDepths;
+        float[] sectorRadii = lake.cellSectorRadii;
         float r = lake.cellRadius;
         float outerR = r * 2.15F;
         float outerRSq = outerR * outerR;
 
-        // Smooth metaball-like distance to ONLY this bucket's overlapping lake Voronoi cells
+        // Smooth metaball-like normalized distance to ONLY this bucket's overlapping lake Voronoi cells
         if (HydrologyPerfMetrics.isActive()) {
             HydrologyPerfMetrics.current().carverLakeCellChecks += (cellEnd - cellStart);
         }
-        float minDistSq = Float.MAX_VALUE;
+        float minNorm = Float.MAX_VALUE;
         float nearestDepth = 0.0F;
-        for (int p = cellStart; p < cellEnd; p++) {
-            int i = packedCells[p];
-            float dx = wx - lxs[i];
-            float dz = wz - lzs[i];
-            float d2 = dx * dx + dz * dz;
-            if (d2 < minDistSq) {
-                minDistSq = d2;
-                nearestDepth = lds[i];
+        if (sectorRadii == null) {
+            float minDistSq = Float.MAX_VALUE;
+            for (int p = cellStart; p < cellEnd; p++) {
+                int i = packedCells[p];
+                float dx = wx - lxs[i];
+                float dz = wz - lzs[i];
+                float d2 = dx * dx + dz * dz;
+                if (d2 < minDistSq) {
+                    minDistSq = d2;
+                    nearestDepth = lds[i];
+                }
+            }
+            if (minDistSq >= outerRSq) {
+                return;
+            }
+            minNorm = (float) Math.sqrt(minDistSq) / Math.max(1.0F, r);
+        } else {
+            for (int p = cellStart; p < cellEnd; p++) {
+                int i = packedCells[p];
+                float dx = wx - lxs[i];
+                float dz = wz - lzs[i];
+                float d2 = dx * dx + dz * dz;
+                if (d2 >= outerRSq) {
+                    continue;
+                }
+                float effR = d2 > 1.0e-4F ? sampleLakeSectorRadius(sectorRadii, i, dx, dz) : r;
+                float norm = (float) Math.sqrt(d2) / Math.max(4.0F, effR);
+                if (norm < minNorm) {
+                    minNorm = norm;
+                    nearestDepth = lds[i];
+                }
+            }
+            if (minNorm >= 2.15F) {
+                return;
             }
         }
 
-        if (minDistSq >= outerRSq) {
-            return;
-        }
-
-        float dist = (float) Math.sqrt(minDistSq);
         float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
-        float shoreR = r * (1.08F + det * 0.22F);
         float targetWaterY = Math.max(waterLevel, lake.waterY);
+        boolean elevatedContour = sectorRadii != null && targetWaterY > waterLevel + levels.unit * 2.0F;
+        float shoreNorm = elevatedContour ? (1.04F + det * 0.12F) : (1.08F + det * 0.22F);
 
-        if (dist < shoreR) {
-            float t = dist / shoreR;
+        if (minNorm < shoreNorm) {
+            float t = minNorm / shoreNorm;
             float bowl = 1.0F - t * t;
             float lakeDepth = Math.min(this.maxLakeDepthNorm, Math.max(levels.unit * 2.5F, nearestDepth));
             float bedY = targetWaterY - lakeDepth * (0.20F + 0.80F * bowl);
 
-            if (bedY < cell.height) {
-                cell.height = bedY;
-            }
-            if (cell.height < targetWaterY) {
-                cell.terrain = TerrainType.LAKE;
-                cell.erosionMask = true;
-                cell.moisture = 1.0F;
-                cell.riverMask = 0.0F;
-                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
-                cell.riverWaterLevel = targetWaterY;
+            if (elevatedContour) {
+                // C1-continuous topographic lake fill:
+                // - Naturally submerged pixels (origH < targetWaterY) flood and deepen smoothly into the lakebed.
+                // - Dry interior terrain (origH >= targetWaterY) blends smoothly from bedY at minNorm <= 0.55
+                //   up to untouched origH at minNorm >= 0.95 (~20 blk wide ramp) so cell centers & island moats
+                //   stay submerged without creating vertical cliff discontinuities against plateau walls.
+                if (cell.height < targetWaterY) {
+                    float submergeFrac = NoiseUtil.clamp((targetWaterY - cell.height) / (levels.unit * 3.0F), 0.0F, 1.0F);
+                    float sculptedBedY = lerp(cell.height, Math.min(cell.height, bedY), 0.35F + 0.65F * submergeFrac);
+                    cell.height = Math.min(cell.height, sculptedBedY);
+                    cell.terrain = TerrainType.LAKE;
+                    cell.erosionMask = true;
+                    cell.moisture = 1.0F;
+                    cell.riverMask = 0.0F;
+                    cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                    cell.riverWaterLevel = targetWaterY;
+                } else if (minNorm < 0.95F) {
+                    float rt = NoiseUtil.clamp((minNorm - 0.55F) / 0.40F, 0.0F, 1.0F);
+                    float st = rt * rt * (3.0F - 2.0F * rt);
+                    float blendedY = lerp(bedY, cell.height, st);
+                    if (blendedY < cell.height) {
+                        cell.height = blendedY;
+                        if (cell.height < targetWaterY) {
+                            cell.terrain = TerrainType.LAKE;
+                            cell.erosionMask = true;
+                            cell.moisture = 1.0F;
+                            cell.riverMask = 0.0F;
+                            cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                            cell.riverWaterLevel = targetWaterY;
+                        } else {
+                            cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
+                            cell.riverMask = Math.min(cell.riverMask, st);
+                        }
+                    }
+                }
+            } else {
+                if (bedY < cell.height) {
+                    cell.height = bedY;
+                }
+                if (cell.height < targetWaterY) {
+                    cell.terrain = TerrainType.LAKE;
+                    cell.erosionMask = true;
+                    cell.moisture = 1.0F;
+                    cell.riverMask = 0.0F;
+                    cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                    cell.riverWaterLevel = targetWaterY;
+                }
             }
 
             // Raise any scenic emergent islands & their shallow shoal rings inside this lake basin
@@ -842,9 +902,9 @@ public final class VoronoiRiverCarver {
                     applyLakeIsland(cell, isl, rawX, rawZ, targetWaterY, bedY, warpUnitX, warpUnitZ, det);
                 }
             }
-        } else {
-            // Smooth shore fadeout from lake rim into surrounding hills
-            float t = (dist - shoreR) / Math.max(1.0F, outerR - shoreR);
+        } else if (!elevatedContour) {
+            // Smooth shore fadeout from sea-level lake rim into surrounding hills
+            float t = (minNorm - shoreNorm) / Math.max(0.05F, 2.15F - shoreNorm);
             float st = t * t * (3.0F - 2.0F * t);
             float rimY = targetWaterY + bankHeightNorm * 0.75F;
             float blended = lerp(rimY, cell.height, st);
@@ -854,6 +914,21 @@ public final class VoronoiRiverCarver {
             }
             cell.riverMask = Math.min(cell.riverMask, st);
         }
+    }
+
+    private static float sampleLakeSectorRadius(float[] sectorRadii, int cellIdx, float dx, float dz) {
+        double ang = Math.atan2(dz, dx);
+        if (ang < 0.0) {
+            ang += Math.PI * 2.0;
+        }
+        float pos = (float) (ang * (4.0 / Math.PI));
+        int s0 = ((int) pos) & 7;
+        int s1 = (s0 + 1) & 7;
+        float frac = pos - (int) pos;
+        int base = cellIdx << 3;
+        float r0 = sectorRadii[base + s0];
+        float r1 = sectorRadii[base + s1];
+        return r0 + (r1 - r0) * frac;
     }
 
     private void applyLakeIsland(

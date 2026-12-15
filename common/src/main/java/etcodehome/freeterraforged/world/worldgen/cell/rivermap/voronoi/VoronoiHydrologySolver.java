@@ -255,7 +255,8 @@ public final class VoronoiHydrologySolver {
         // =========================================================================
         long tExtractStart = System.nanoTime();
         ExtractedNetwork extracted = extractNetwork(
-                heightmap, mesh1, rawH1, isOcean1, isSeedExit1, pf1, settings, levels, streamHeadDischarge1, meshSeed);
+                heightmap, mesh1, rawH1, isOcean1, isSeedExit1, pf1, settings, levels, streamHeadDischarge1, meshSeed,
+                originX0, originZ0, originX0 + gridW0 * spacing0, originZ0 + gridH0 * spacing0);
         long tExtractEnd = System.nanoTime();
 
         long tBucketStart = System.nanoTime();
@@ -465,7 +466,11 @@ public final class VoronoiHydrologySolver {
             RiverSettings settings,
             Levels levels,
             float streamHeadQ,
-            long seed
+            long seed,
+            int domainMinX,
+            int domainMinZ,
+            int domainMaxX,
+            int domainMaxZ
     ) {
         final int n = mesh.nodeCount;
         final float waterLevel = levels.water;
@@ -602,6 +607,7 @@ public final class VoronoiHydrologySolver {
                         allLds[li]
                 ));
             }
+            lakeList = HydrologyGrounding.groundLakes(heightmap, mesh, isRiverNode, lakeList, lakeBasinIds, levels);
         }
 
         long tLakeEnd = System.nanoTime();
@@ -716,6 +722,7 @@ public final class VoronoiHydrologySolver {
 
             rawReaches.add(new RawReach(
                     rawReaches.size(), reachOrder, reachEndorheic, riverInDeg[start] >= 2,
+                    start, endNode,
                     rxs, rzs, rwy, rty, rq, rBedR, rBedD, rBankW
             ));
         }
@@ -767,20 +774,41 @@ public final class VoronoiHydrologySolver {
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
         long tFpEnd = System.nanoTime();
 
+        HydrologyGraph.LakeBasin[] preIslandLakes = lakeList.toArray(new HydrologyGraph.LakeBasin[0]);
+        HydrologyGrounding.GroundedResult grounded = HydrologyGrounding.groundNetwork(
+                heightmap,
+                fpRes.reaches(),
+                preIslandLakes,
+                deltaRes.deltas(),
+                fpRes.floodplains(),
+                domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                settings,
+                levels,
+                seed
+        );
+
         long tIslStart = System.nanoTime();
-        int[] lakeToBasinArr = new int[lakeBasinIds.size()];
-        for (int i = 0; i < lakeToBasinArr.length; i++) {
-            lakeToBasinArr[i] = lakeBasinIds.get(i);
+        List<HydrologyGraph.LakeBasin> groundedLakeList = Arrays.asList(grounded.lakes());
+        int[] lakeToBasinArr = new int[groundedLakeList.size()];
+        Arrays.fill(lakeToBasinArr, -1);
+        for (int i = 0; i < groundedLakeList.size(); i++) {
+            HydrologyGraph.LakeBasin gl = groundedLakeList.get(i);
+            if (gl.cellXs.length > 0) {
+                int ni = mesh.findNearestNode(gl.cellXs[0], gl.cellZs[0]);
+                if (ni >= 0) {
+                    lakeToBasinArr[i] = pf.basinId[ni];
+                }
+            }
         }
         HydrologyGraph.LakeBasin[] lakesWithIslands = LakeIslandSynthesizer.synthesize(
-                mesh, pf, lakeList, lakeToBasinArr, fpRes.reaches(), settings, levels, seed);
+                mesh, pf, groundedLakeList, lakeToBasinArr, grounded.reaches(), settings, levels, seed);
         long tIslEnd = System.nanoTime();
 
         return new ExtractedNetwork(
-                fpRes.reaches(),
+                grounded.reaches(),
                 lakesWithIslands,
                 deltaRes.deltas(),
-                fpRes.floodplains(),
+                grounded.floodplains(),
                 tProfEnd - tProfStart,
                 tLakeEnd - tLakeStart,
                 tReachEnd - tReachStart,
@@ -925,6 +953,7 @@ public final class VoronoiHydrologySolver {
 
     private record RawReach(
             int id, int order, boolean endorheic, boolean startsAtConfluence,
+            int startNode, int endNode,
             float[] xs, float[] zs, float[] wy, float[] ty,
             float[] q, float[] bedR, float[] bedD, float[] bankW
     ) {}

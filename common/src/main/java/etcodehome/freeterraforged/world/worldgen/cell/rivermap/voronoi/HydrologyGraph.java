@@ -199,6 +199,8 @@ public final class HydrologyGraph {
         public final float[] cellXs;
         public final float[] cellZs;
         public final float[] cellDepths;
+        /** Optional per-cell 8-sector (45-deg) shoreline radius clamps (length cellXs.length * 8), or null for uniform cellRadius. */
+        public final float[] cellSectorRadii;
         public final LakeIsland[] islands;
         public final float minX, minZ, maxX, maxZ;
 
@@ -211,7 +213,7 @@ public final class HydrologyGraph {
                 float[] cellZs,
                 float[] cellDepths
         ) {
-            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, new LakeIsland[0]);
+            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, null, new LakeIsland[0]);
         }
 
         public LakeBasin(
@@ -224,6 +226,20 @@ public final class HydrologyGraph {
                 float[] cellDepths,
                 LakeIsland[] islands
         ) {
+            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, null, islands);
+        }
+
+        public LakeBasin(
+                int id,
+                float waterY,
+                boolean endorheic,
+                float cellRadius,
+                float[] cellXs,
+                float[] cellZs,
+                float[] cellDepths,
+                float[] cellSectorRadii,
+                LakeIsland[] islands
+        ) {
             this.id = id;
             this.waterY = waterY;
             this.endorheic = endorheic;
@@ -231,6 +247,7 @@ public final class HydrologyGraph {
             this.cellXs = cellXs;
             this.cellZs = cellZs;
             this.cellDepths = cellDepths;
+            this.cellSectorRadii = cellSectorRadii;
             this.islands = islands != null ? islands : new LakeIsland[0];
 
             float pad = cellRadius * 2.4F + 16.0F;
