@@ -225,6 +225,7 @@ public final class EffectivePresetSnapshot {
 		result.addProperty("sizeMin", settings.sizeMin);
 		result.addProperty("sizeMax", settings.sizeMax);
 		result.addProperty("basinDepthThreshold", settings.basinDepthThreshold);
+		result.addProperty("islandChance", settings.islandChance);
 		return result;
 	}
 

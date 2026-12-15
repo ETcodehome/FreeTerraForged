@@ -161,13 +161,15 @@ public class RiverSettings {
         public static final int DEFAULT_SIZE_MIN = 135;
         public static final int DEFAULT_SIZE_MAX = 650;
         public static final float DEFAULT_BASIN_DEPTH_THRESHOLD = 0.068F;
+        public static final float DEFAULT_ISLAND_CHANCE = 0.45F;
 
         public static final Codec<Lake> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.FLOAT.fieldOf("chance").orElse(DEFAULT_CHANCE).forGetter(o -> o.chance),
             Codec.INT.fieldOf("depth").orElse(DEFAULT_DEPTH).forGetter(o -> o.depth),
             Codec.INT.fieldOf("sizeMin").orElse(DEFAULT_SIZE_MIN).forGetter(o -> o.sizeMin),
             Codec.INT.fieldOf("sizeMax").orElse(DEFAULT_SIZE_MAX).forGetter(o -> o.sizeMax),
-            Codec.FLOAT.fieldOf("basinDepthThreshold").orElse(DEFAULT_BASIN_DEPTH_THRESHOLD).forGetter(o -> o.basinDepthThreshold)
+            Codec.FLOAT.fieldOf("basinDepthThreshold").orElse(DEFAULT_BASIN_DEPTH_THRESHOLD).forGetter(o -> o.basinDepthThreshold),
+            Codec.FLOAT.fieldOf("islandChance").orElse(DEFAULT_ISLAND_CHANCE).forGetter(o -> o.islandChance)
         ).apply(instance, Lake::new));
 
         public float chance;
@@ -175,17 +177,23 @@ public class RiverSettings {
         public int sizeMin;
         public int sizeMax;
         public float basinDepthThreshold;
+        public float islandChance;
 
         public Lake(float chance, int depth, int sizeMin, int sizeMax, float basinDepthThreshold) {
+            this(chance, depth, sizeMin, sizeMax, basinDepthThreshold, DEFAULT_ISLAND_CHANCE);
+        }
+
+        public Lake(float chance, int depth, int sizeMin, int sizeMax, float basinDepthThreshold, float islandChance) {
             this.chance = chance;
             this.depth = depth;
             this.sizeMin = sizeMin;
             this.sizeMax = sizeMax;
             this.basinDepthThreshold = basinDepthThreshold;
+            this.islandChance = islandChance;
         }
 
         public Lake copy() {
-            return new Lake(this.chance, this.depth, this.sizeMin, this.sizeMax, this.basinDepthThreshold);
+            return new Lake(this.chance, this.depth, this.sizeMin, this.sizeMax, this.basinDepthThreshold, this.islandChance);
         }
 
         public static Lake makeDefault() {
@@ -194,7 +202,8 @@ public class RiverSettings {
                     DEFAULT_DEPTH,
                     DEFAULT_SIZE_MIN,
                     DEFAULT_SIZE_MAX,
-                    DEFAULT_BASIN_DEPTH_THRESHOLD
+                    DEFAULT_BASIN_DEPTH_THRESHOLD,
+                    DEFAULT_ISLAND_CHANCE
             );
         }
     }

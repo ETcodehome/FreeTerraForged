@@ -180,6 +180,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_SLIDER_LAKE_SIZE_MIN = resolve("gui.slider.lake.sizeMin");
 	public static final String GUI_SLIDER_LAKE_SIZE_MAX = resolve("gui.slider.lake.sizeMax");
 	public static final String GUI_SLIDER_LAKE_BASIN_DEPTH_THRESHOLD = resolve("gui.slider.lake.basinDepthThreshold");
+	public static final String GUI_SLIDER_LAKE_ISLAND_CHANCE = resolve("gui.slider.lake.islandChance");
 	public static final String GUI_SLIDER_DELTA_CHANCE = resolve("gui.slider.delta.chance");
 	public static final String GUI_SLIDER_DELTA_FAN_STRENGTH = resolve("gui.slider.delta.fanStrength");
 	public static final String GUI_SLIDER_DELTA_ABYSSAL_FAN = resolve("gui.slider.delta.abyssalFan");

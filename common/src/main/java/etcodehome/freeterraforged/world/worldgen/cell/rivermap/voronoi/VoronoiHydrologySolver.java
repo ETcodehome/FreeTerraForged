@@ -482,6 +482,7 @@ public final class VoronoiHydrologySolver {
 
         // 3. Extract active lake basins (with enough submerged cells)
         List<HydrologyGraph.LakeBasin> lakeList = new ArrayList<>();
+        List<Integer> lakeBasinIds = new ArrayList<>();
         int[] basinToLakeIdx = new int[pf.basinCount];
         Arrays.fill(basinToLakeIdx, -1);
 
@@ -512,6 +513,7 @@ public final class VoronoiHydrologySolver {
                 }
             }
             basinToLakeIdx[b] = lakeList.size();
+            lakeBasinIds.add(b);
             lakeList.add(new HydrologyGraph.LakeBasin(
                     lakeList.size(),
                     wy,
@@ -637,9 +639,16 @@ public final class VoronoiHydrologySolver {
                 mesh, rawH, isOcean, pf.isLakeCell, isRiverNode,
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
 
+        int[] lakeToBasinArr = new int[lakeBasinIds.size()];
+        for (int i = 0; i < lakeToBasinArr.length; i++) {
+            lakeToBasinArr[i] = lakeBasinIds.get(i);
+        }
+        HydrologyGraph.LakeBasin[] lakesWithIslands = LakeIslandSynthesizer.synthesize(
+                mesh, pf, lakeList, lakeToBasinArr, fpRes.reaches(), settings, levels, seed);
+
         return new ExtractedNetwork(
                 fpRes.reaches(),
-                lakeList.toArray(new HydrologyGraph.LakeBasin[0]),
+                lakesWithIslands,
                 deltaRes.deltas(),
                 fpRes.floodplains()
         );

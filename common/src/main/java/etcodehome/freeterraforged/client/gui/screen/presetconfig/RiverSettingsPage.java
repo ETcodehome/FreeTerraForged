@@ -35,6 +35,7 @@ class RiverSettingsPage extends PresetEditorPage {
 	private Slider lakeSizeMin;
 	private Slider lakeSizeMax;
 	private Slider lakeBasinDepthThreshold;
+	private Slider lakeIslandChance;
 
 	private Slider deltaChance;
 	private Slider deltaFanStrength;
@@ -157,6 +158,11 @@ class RiverSettingsPage extends PresetEditorPage {
 			this.regenerate();
 			return value;
 		});
+		this.lakeIslandChance = PresetWidgets.createFloatSlider(lake.islandChance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_LAKE_ISLAND_CHANCE, (slider, value) -> {
+			lake.islandChance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
 
 		Delta delta = river.deltas;
 		this.deltaChance = PresetWidgets.createFloatSlider(delta.chance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_DELTA_CHANCE, (slider, value) -> {
@@ -216,6 +222,7 @@ class RiverSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.lakeSizeMin);
 		this.left.addWidget(this.lakeSizeMax);
 		this.left.addWidget(this.lakeBasinDepthThreshold);
+		this.left.addWidget(this.lakeIslandChance);
 
 		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_DELTAS));
 		this.left.addWidget(this.deltaChance);

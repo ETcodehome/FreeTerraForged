@@ -86,7 +86,7 @@ public final class VoronoiRiverCarver {
             float lwx = x + warpUnitX * 12.0F;
             float lwz = z + warpUnitZ * 12.0F;
             for (int lakeIdx : lakeIds) {
-                carveLake(cell, graph.lakes[lakeIdx], x, z, lwx, lwz);
+                carveLake(cell, graph.lakes[lakeIdx], x, z, lwx, lwz, warpUnitX, warpUnitZ);
             }
         }
 
@@ -692,7 +692,13 @@ public final class VoronoiRiverCarver {
         }
     }
 
-    private void carveLake(Cell cell, HydrologyGraph.LakeBasin lake, float rawX, float rawZ, float wx, float wz) {
+    private void carveLake(
+            Cell cell,
+            HydrologyGraph.LakeBasin lake,
+            float rawX, float rawZ,
+            float wx, float wz,
+            float warpUnitX, float warpUnitZ
+    ) {
         if (wx < lake.minX || wx > lake.maxX || wz < lake.minZ || wz > lake.maxZ) {
             return;
         }
@@ -743,6 +749,13 @@ public final class VoronoiRiverCarver {
                 cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
                 cell.riverWaterLevel = targetWaterY;
             }
+
+            // Raise any scenic emergent islands & their shallow shoal rings inside this lake basin
+            if (lake.islands.length > 0) {
+                for (HydrologyGraph.LakeIsland isl : lake.islands) {
+                    applyLakeIsland(cell, isl, rawX, rawZ, targetWaterY, bedY, warpUnitX, warpUnitZ, det);
+                }
+            }
         } else {
             // Smooth shore fadeout from lake rim into surrounding hills
             float t = (dist - shoreR) / Math.max(1.0F, outerR - shoreR);
@@ -754,6 +767,79 @@ public final class VoronoiRiverCarver {
                 cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
             }
             cell.riverMask = Math.min(cell.riverMask, st);
+        }
+    }
+
+    private void applyLakeIsland(
+            Cell cell,
+            HydrologyGraph.LakeIsland isl,
+            float rawX, float rawZ,
+            float targetWaterY,
+            float lakeBedY,
+            float warpUnitX, float warpUnitZ,
+            float det
+    ) {
+        if (rawX < isl.minX || rawX > isl.maxX || rawZ < isl.minZ || rawZ > isl.maxZ) {
+            return;
+        }
+
+        float dx = rawX - isl.x;
+        float dz = rawZ - isl.z;
+        // Transform into island's local rotated frame
+        float lx = dx * isl.cosAngle + dz * isl.sinAngle;
+        float lz = -dx * isl.sinAngle + dz * isl.cosAngle;
+
+        float meanR = 0.5F * (isl.radiusX + isl.radiusZ);
+        float wAmp = Math.min(14.0F, meanR * 0.24F);
+        float wlx = lx + warpUnitX * wAmp + det * (wAmp * 0.35F);
+        float wlz = lz + warpUnitZ * wAmp + det * (wAmp * 0.35F);
+
+        float ang = (float) Math.atan2(wlz, wlx);
+        // 2-lobe and 3-lobe angular harmonics produce natural coves, headlands, and asymmetric islands
+        float lobeMod = 1.00F
+                + 0.14F * (float) Math.sin(2.0F * ang + isl.shapeSeed)
+                + 0.09F * (float) Math.sin(3.0F * ang - isl.shapeSeed * 1.4F);
+
+        float nx = wlx / Math.max(4.0F, isl.radiusX * lobeMod);
+        float nz = wlz / Math.max(4.0F, isl.radiusZ * lobeMod);
+        float u = (float) Math.sqrt(nx * nx + nz * nz);
+        if (u >= 1.48F) {
+            return;
+        }
+
+        float unit = levels.unit;
+        if (u < 1.0F) {
+            // Emergent island rising organically from a gentle shoreline to a rounded/rocky summit knoll
+            float radial = 1.0F - u * u;
+            float hill = (float) Math.pow(radial, 1.15) * isl.peakHeight;
+            float knoll = (det * 1.35F + warpUnitX * 0.65F) * unit * (1.0F - u * 0.7F);
+            float islandY = targetWaterY + Math.max(unit * 0.35F, hill + knoll);
+
+            if (islandY > cell.height) {
+                cell.height = islandY;
+            }
+            if (cell.height > targetWaterY) {
+                cell.erosionMask = false;
+                cell.riverWaterLevel = 0.0F;
+                cell.riverMask = Math.min(1.0F, 0.35F + 0.65F * (1.0F - u));
+                cell.riverZone = RiverCarverSettings.RiverZone.Banks;
+                cell.moisture = Math.max(cell.moisture, 0.72F);
+                if (cell.height < targetWaterY + unit * 1.55F) {
+                    cell.terrain = TerrainType.BEACH;
+                } else if (isl.peakHeight > unit * 11.0F && u < 0.52F) {
+                    cell.terrain = TerrainType.HILLS;
+                } else {
+                    cell.terrain = TerrainType.FLATS;
+                }
+            }
+        } else {
+            // Smooth submerged shoal apron sloping gently from island shore down to the lake bed
+            float st = (u - 1.0F) / 0.48F;
+            float smooth = st * st * (3.0F - 2.0F * st);
+            float shoalY = lerp(targetWaterY - unit * 0.25F, lakeBedY, smooth);
+            if (shoalY > cell.height && shoalY < targetWaterY) {
+                cell.height = shoalY;
+            }
         }
     }
 

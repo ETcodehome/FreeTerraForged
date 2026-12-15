@@ -273,6 +273,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MIN, "Size Min");
 			this.add(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MAX, "Size Max");
 			this.add(FTFTranslationKeys.GUI_SLIDER_LAKE_BASIN_DEPTH_THRESHOLD, "Basin Depth Threshold");
+			this.add(FTFTranslationKeys.GUI_SLIDER_LAKE_ISLAND_CHANCE, "Island Chance");
 			this.add(FTFTranslationKeys.GUI_SLIDER_DELTA_CHANCE, "Frequency");
 			this.add(FTFTranslationKeys.GUI_SLIDER_DELTA_FAN_STRENGTH, "Fan Strength");
 			this.add(FTFTranslationKeys.GUI_SLIDER_DELTA_ABYSSAL_FAN, "Abyssal Fan");
@@ -450,6 +451,7 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MIN), "Minimum radius (in blocks) of basin lakes.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MAX), "Maximum radius (in blocks) of basin lakes.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LAKE_BASIN_DEPTH_THRESHOLD), "Minimum topographic hollow depth required before an inland depression forms a lake. Lower values produce more lakes.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LAKE_ISLAND_CHANCE), "Controls the chance for lakes to generate scenic islands inside their basins. Set to 0 to disable lake islands.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DELTA_CHANCE), "Controls how frequently coastal river mouths develop branching deltas instead of simple estuaries. Set to 0 to disable deltas.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DELTA_FAN_STRENGTH), "Controls the seaward progradation size, sediment island apron, and distributary branching of river deltas.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DELTA_ABYSSAL_FAN), "Controls the reach and bathymetric thickness of the underwater submarine abyssal fan extending offshore from river deltas. Set to 0 to disable submarine fans.");

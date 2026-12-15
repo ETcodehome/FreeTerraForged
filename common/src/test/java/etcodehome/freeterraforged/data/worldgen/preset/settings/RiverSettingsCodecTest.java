@@ -93,6 +93,7 @@ public class RiverSettingsCodecTest {
 		assertEquals(RiverSettings.Channel.DEFAULT_MEANDER_STRENGTH, parsed.channels.meanderStrength, 1.0e-5F);
 		assertEquals(RiverSettings.Channel.DEFAULT_MEANDER_SCALE, parsed.channels.meanderScale, 1.0e-5F);
 		assertEquals(RiverSettings.Lake.DEFAULT_BASIN_DEPTH_THRESHOLD, parsed.lakes.basinDepthThreshold, 1.0e-5F);
+		assertEquals(RiverSettings.Lake.DEFAULT_ISLAND_CHANCE, parsed.lakes.islandChance, 1.0e-5F);
 		assertEquals(RiverSettings.Delta.DEFAULT_CHANCE, parsed.deltas.chance, 1.0e-5F);
 		assertEquals(RiverSettings.Delta.DEFAULT_FAN_STRENGTH, parsed.deltas.fanStrength, 1.0e-5F);
 		assertEquals(RiverSettings.Delta.DEFAULT_ABYSSAL_FAN, parsed.deltas.abyssalFan, 1.0e-5F);
@@ -151,7 +152,7 @@ public class RiverSettingsCodecTest {
 			1.65F,
 			1450,
 			new RiverSettings.Channel(18, 9, 36, 5, 3.1F, 1.4F, 0.8F),
-			new RiverSettings.Lake(0.75F, 16, 100, 720, 0.045F),
+			new RiverSettings.Lake(0.75F, 16, 100, 720, 0.045F, 0.85F),
 			new RiverSettings.Delta(0.85F, 1.45F, 1.30F),
 			new RiverSettings.Floodplain(0.45F, 1.35F, 0.80F)
 		);
@@ -178,6 +179,7 @@ public class RiverSettingsCodecTest {
 		assertEquals(original.lakes.sizeMin, decoded.lakes.sizeMin);
 		assertEquals(original.lakes.sizeMax, decoded.lakes.sizeMax);
 		assertEquals(original.lakes.basinDepthThreshold, decoded.lakes.basinDepthThreshold, 1.0e-5F);
+		assertEquals(original.lakes.islandChance, decoded.lakes.islandChance, 1.0e-5F);
 		assertEquals(original.deltas.chance, decoded.deltas.chance, 1.0e-5F);
 		assertEquals(original.deltas.fanStrength, decoded.deltas.fanStrength, 1.0e-5F);
 		assertEquals(original.deltas.abyssalFan, decoded.deltas.abyssalFan, 1.0e-5F);

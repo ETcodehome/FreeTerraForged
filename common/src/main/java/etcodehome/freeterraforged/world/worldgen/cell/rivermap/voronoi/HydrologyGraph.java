@@ -124,6 +124,47 @@ public final class HydrologyGraph {
     }
 
     /**
+     * Scenic emergent island situated inside a {@link LakeBasin} with organic anisotropic contours
+     * and a shallow submerged shoal shelf.
+     */
+    public static final class LakeIsland {
+        public final float x;
+        public final float z;
+        public final float radiusX;
+        public final float radiusZ;
+        public final float cosAngle;
+        public final float sinAngle;
+        public final float peakHeight;
+        public final float shapeSeed;
+        public final float minX, minZ, maxX, maxZ;
+
+        public LakeIsland(
+                float x,
+                float z,
+                float radiusX,
+                float radiusZ,
+                float angleRad,
+                float peakHeight,
+                float shapeSeed
+        ) {
+            this.x = x;
+            this.z = z;
+            this.radiusX = radiusX;
+            this.radiusZ = radiusZ;
+            this.cosAngle = (float) Math.cos(angleRad);
+            this.sinAngle = (float) Math.sin(angleRad);
+            this.peakHeight = peakHeight;
+            this.shapeSeed = shapeSeed;
+
+            float maxR = Math.max(radiusX, radiusZ) * 1.65F + 18.0F;
+            this.minX = x - maxR;
+            this.minZ = z - maxR;
+            this.maxX = x + maxR;
+            this.maxZ = z + maxR;
+        }
+    }
+
+    /**
      * Resolved topographic lake (exorheic spillway lake or endorheic terminal basin/playa).
      */
     public static final class LakeBasin {
@@ -134,6 +175,7 @@ public final class HydrologyGraph {
         public final float[] cellXs;
         public final float[] cellZs;
         public final float[] cellDepths;
+        public final LakeIsland[] islands;
         public final float minX, minZ, maxX, maxZ;
 
         public LakeBasin(
@@ -145,6 +187,19 @@ public final class HydrologyGraph {
                 float[] cellZs,
                 float[] cellDepths
         ) {
+            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, new LakeIsland[0]);
+        }
+
+        public LakeBasin(
+                int id,
+                float waterY,
+                boolean endorheic,
+                float cellRadius,
+                float[] cellXs,
+                float[] cellZs,
+                float[] cellDepths,
+                LakeIsland[] islands
+        ) {
             this.id = id;
             this.waterY = waterY;
             this.endorheic = endorheic;
@@ -152,6 +207,7 @@ public final class HydrologyGraph {
             this.cellXs = cellXs;
             this.cellZs = cellZs;
             this.cellDepths = cellDepths;
+            this.islands = islands != null ? islands : new LakeIsland[0];
 
             float pad = cellRadius * 2.4F + 16.0F;
             float x0 = Float.MAX_VALUE, z0 = Float.MAX_VALUE;

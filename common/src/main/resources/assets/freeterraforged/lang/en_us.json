@@ -392,6 +392,8 @@
   "freeterraforged.gui.slider.lake.chance.tooltip": "Controls the probability and cap for natural topographic basin lakes. Set to 0 to disable lakes.",
   "freeterraforged.gui.slider.lake.depth": "Depth",
   "freeterraforged.gui.slider.lake.depth.tooltip": "Maximum carved depth (in blocks) of basin lakes below their water surface.",
+  "freeterraforged.gui.slider.lake.islandChance": "Island Chance",
+  "freeterraforged.gui.slider.lake.islandChance.tooltip": "Controls the chance for lakes to generate scenic islands inside their basins. Set to 0 to disable lake islands.",
   "freeterraforged.gui.slider.lake.sizeMax": "Size Max",
   "freeterraforged.gui.slider.lake.sizeMax.tooltip": "Maximum radius (in blocks) of basin lakes.",
   "freeterraforged.gui.slider.lake.sizeMin": "Size Min",
