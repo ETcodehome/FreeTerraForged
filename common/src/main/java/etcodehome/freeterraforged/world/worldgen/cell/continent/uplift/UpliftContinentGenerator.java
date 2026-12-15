@@ -576,6 +576,28 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
         return this.resolveHydrologyCluster(worldCx, worldCz).hasLand();
     }
 
+    /**
+     * Resolves a raw continent centroid {@code (worldCx, worldCz)} to its canonical hydrology cluster
+     * key using the shared lock-free {@code clusterCache}. Used by {@code VoronoiHydrologySolver}
+     * to detect dry-land boundaries against foreign hydrology clusters so rivers never carve across
+     * a cluster partition seam.
+     */
+    public long resolveClusterKey(int worldCx, int worldCz) {
+        if (this.bridgeChance <= 0.0F || this.plateUpliftBridge == null) {
+            return PosUtil.pack(worldCx, worldCz);
+        }
+        long rawKey = PosUtil.pack(worldCx, worldCz);
+        HydrologyCluster cluster = this.clusterCache.get(rawKey);
+        if (cluster == null) {
+            cluster = this.resolveHydrologyCluster(worldCx, worldCz);
+            if (this.clusterCache.size() > MAX_CLUSTER_CACHE_ENTRIES) {
+                this.clusterCache.clear();
+            }
+            this.clusterCache.put(rawKey, cluster);
+        }
+        return PosUtil.pack(cluster.canonicalX(), cluster.canonicalZ());
+    }
+
     @Override
     public Rivermap getRivermap(int x, int z) {
         if (this.bridgeChance > 0.0F && this.plateUpliftBridge != null) {

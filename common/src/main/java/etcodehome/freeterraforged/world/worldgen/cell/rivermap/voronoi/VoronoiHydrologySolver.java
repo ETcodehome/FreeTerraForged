@@ -3,14 +3,16 @@ package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 
 import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.climate.Climate;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
  * Stepped multi-fidelity Voronoi/Delaunay hydrology solver.
@@ -39,6 +41,25 @@ public final class VoronoiHydrologySolver {
             int minZ,
             int maxX,
             int maxZ
+    ) {
+        return solveDomain(heightmap, settings, worldSeed, minX, minZ, maxX, maxZ, false, 0L);
+    }
+
+    /**
+     * Solves realistic dendritic hydrology over the specified world-space domain bounds, optionally
+     * enforcing continent-cluster ownership so dry-land borders against foreign hydrology clusters
+     * act as natural watershed divides with zero carving seams.
+     */
+    public static HydrologyGraph solveDomain(
+            Heightmap heightmap,
+            RiverSettings settings,
+            long worldSeed,
+            int minX,
+            int minZ,
+            int maxX,
+            int maxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey
     ) {
         long tStart = System.nanoTime();
         if (settings.drainageDensity <= 0.001F) {
@@ -80,20 +101,37 @@ public final class VoronoiHydrologySolver {
         float[] rawH0 = new float[n0];
         float[] moisture0 = new float[n0];
         boolean[] isOcean0 = new boolean[n0];
+        boolean[] isForeign0 = new boolean[n0];
         boolean[] isSeedExit0 = new boolean[n0];
 
         long t0SampleStart = System.nanoTime();
-        sampleNodesParallel(heightmap, mesh0.x, mesh0.z, rawH0, moisture0, isOcean0, waterLevel, shallowOceanCP, true, true);
+        sampleNodesParallel(heightmap, mesh0.x, mesh0.z, rawH0, moisture0, isOcean0, isForeign0,
+                waterLevel, shallowOceanCP, true, true, enforceOwnerCluster, ownerClusterKey);
         long t0SampleEnd = System.nanoTime();
 
+        // Dilate foreign-cluster dry land by 1 ring at Level 0 so rivers never route into a cluster split seam
+        boolean[] foreignBuf0 = enforceOwnerCluster ? dilateMask(mesh0, isForeign0) : isForeign0;
+        if (enforceOwnerCluster) {
+            for (int i = 0; i < n0; i++) {
+                foreignBuf0[i] = foreignBuf0[i] || isForeign0[i];
+            }
+        }
+
         for (int i = 0; i < n0; i++) {
-            isSeedExit0[i] = isOcean0[i] || mesh0.isBoundary[i];
+            isSeedExit0[i] = isOcean0[i] || (mesh0.isBoundary[i] && !foreignBuf0[i]);
         }
 
         // Gentle 1-pass Laplacian conditioning on land nodes suppresses single-sample Nyquist spikes
         // at 140-block spacing so macro drainage follows true valleys and mountain saddles.
         long t0SmoothStart = System.nanoTime();
         float[] guideH0 = smoothLandHeights(mesh0, rawH0, isOcean0, 0.34F);
+        if (enforceOwnerCluster) {
+            for (int i = 0; i < n0; i++) {
+                if (foreignBuf0[i] && !isOcean0[i]) {
+                    guideH0[i] += 1.0F;
+                }
+            }
+        }
         long t0SmoothEnd = System.nanoTime();
 
         float cellArea0 = (float) spacing0 * (float) spacing0;
@@ -130,7 +168,7 @@ public final class VoronoiHydrologySolver {
         boolean[] majorTrunkOrLakeL0 = new boolean[n0];
         int activeCount0 = 0;
         for (int i = 0; i < n0; i++) {
-            if (isOcean0[i]) continue;
+            if (isOcean0[i] || foreignBuf0[i]) continue;
             boolean inCorridor = pf0.discharge[i] >= corridorStreamHead0
                     || pf0.isLakeCell[i];
             if (inCorridor) {
@@ -197,12 +235,25 @@ public final class VoronoiHydrologySolver {
         float[] rawH1 = new float[n1];
         float[] moisture1 = new float[n1];
         boolean[] isOcean1 = new boolean[n1];
+        boolean[] isForeign1 = new boolean[n1];
         boolean[] isSeedExit1 = new boolean[n1];
 
         long t1SampleStart = System.nanoTime();
         // Skip climate evaluation at Level 1; inherit smooth moisture from Level 0
-        sampleNodesParallel(heightmap, mesh1.x, mesh1.z, rawH1, null, isOcean1, waterLevel, shallowOceanCP, false, false);
+        sampleNodesParallel(heightmap, mesh1.x, mesh1.z, rawH1, null, isOcean1, isForeign1,
+                waterLevel, shallowOceanCP, false, false, enforceOwnerCluster, ownerClusterKey);
         long t1SampleEnd = System.nanoTime();
+
+        // 2-ring watershed-divide buffer (~140-180 blocks) around foreign-cluster dry land so neither
+        // river channels nor Zone-4 valley slopes ever cross a continent-cluster partition seam.
+        boolean[] foreignBuf1 = isForeign1;
+        if (enforceOwnerCluster) {
+            boolean[] d1 = dilateMask(mesh1, isForeign1);
+            for (int i = 0; i < n1; i++) d1[i] = d1[i] || isForeign1[i];
+            boolean[] d2 = dilateMask(mesh1, d1);
+            for (int i = 0; i < n1; i++) d2[i] = d2[i] || d1[i];
+            foreignBuf1 = d2;
+        }
 
         for (int i = 0; i < n1; i++) {
             int gi1 = mesh1.nodeToGrid[i];
@@ -213,15 +264,22 @@ public final class VoronoiHydrologySolver {
             int ni0 = mesh0.gridToNode[gz0 * gridW0 + gx0];
             moisture1[i] = (ni0 >= 0) ? moisture0[ni0] : 0.5F;
 
-            // Exits at Level 1: true ocean nodes OR outermost perimeter of the continent domain.
-            // Internal corridor rim walls are NOT exits so they drain inward into the valley.
+            // Exits at Level 1: true ocean nodes OR outermost perimeter of the continent domain
+            // (never foreign dry land).
             boolean onOuterDomain = (gx1 <= 1 || gx1 >= gridW1 - 2 || gz1 <= 1 || gz1 >= gridH1 - 2);
-            isSeedExit1[i] = isOcean1[i] || onOuterDomain;
+            isSeedExit1[i] = isOcean1[i] || (onOuterDomain && !foreignBuf1[i]);
         }
 
         // Light smoothing at Level 1 so channels lock crisply onto real valleys without 1-cell jitter
         long t1SmoothStart = System.nanoTime();
         float[] guideH1 = smoothLandHeights(mesh1, rawH1, isOcean1, 0.16F);
+        if (enforceOwnerCluster) {
+            for (int i = 0; i < n1; i++) {
+                if (foreignBuf1[i] && !isOcean1[i]) {
+                    guideH1[i] += 1.0F;
+                }
+            }
+        }
         long t1SmoothEnd = System.nanoTime();
 
         // Calibrate Level-1 river headwater threshold and lake basin size bounds from preset settings
@@ -255,7 +313,7 @@ public final class VoronoiHydrologySolver {
         // =========================================================================
         long tExtractStart = System.nanoTime();
         ExtractedNetwork extracted = extractNetwork(
-                heightmap, mesh1, rawH1, isOcean1, isSeedExit1, pf1, settings, levels, streamHeadDischarge1, meshSeed,
+                heightmap, mesh1, rawH1, isOcean1, foreignBuf1, isSeedExit1, pf1, settings, levels, streamHeadDischarge1, meshSeed, worldSeed,
                 originX0, originZ0, originX0 + gridW0 * spacing0, originZ0 + gridH0 * spacing0);
         long tExtractEnd = System.nanoTime();
 
@@ -318,10 +376,13 @@ public final class VoronoiHydrologySolver {
             float[] outRawH,
             float[] outMoisture,
             boolean[] outIsOcean,
+            boolean[] outIsForeign,
             float waterLevel,
             float shallowOceanCP,
             boolean sampleClimate,
-            boolean isLevel0
+            boolean isLevel0,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey
     ) {
         int n = xs.length;
         int batches = Math.min(ThreadPools.availableProcessors() * 2, Math.max(1, n / 256));
@@ -331,19 +392,17 @@ public final class VoronoiHydrologySolver {
         // still get full multi-core parallelism without deadlocking.
         boolean onHydrologyPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
         if (batches <= 1 || onHydrologyPool) {
-            sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, waterLevel, shallowOceanCP, 0, n, isLevel0);
+            sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, outIsForeign,
+                    waterLevel, shallowOceanCP, 0, n, isLevel0, enforceOwnerCluster, ownerClusterKey);
             return;
         }
 
-        CompletableFuture<?>[] tasks = new CompletableFuture<?>[batches];
-        for (int b = 0; b < batches; b++) {
-            final int start = (b * n) / batches;
-            final int end = ((b + 1) * n) / batches;
-            tasks[b] = CompletableFuture.runAsync(() ->
-                    sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, waterLevel, shallowOceanCP, start, end, isLevel0),
-                    ThreadPools.HYDROLOGY);
-        }
-        CompletableFuture.allOf(tasks).join();
+        ThreadPools.runParallel(ThreadPools.HYDROLOGY, batches, b -> {
+            int start = (b * n) / batches;
+            int end = ((b + 1) * n) / batches;
+            sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, outIsForeign,
+                    waterLevel, shallowOceanCP, start, end, isLevel0, enforceOwnerCluster, ownerClusterKey);
+        });
     }
 
     private static void sampleRange(
@@ -354,13 +413,18 @@ public final class VoronoiHydrologySolver {
             float[] outRawH,
             float[] outMoisture,
             boolean[] outIsOcean,
+            boolean[] outIsForeign,
             float waterLevel,
             float shallowOceanCP,
             int start,
             int end,
-            boolean isLevel0
+            boolean isLevel0,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey
     ) {
         Cell cell = new Cell();
+        Continent continent = enforceOwnerCluster ? heightmap.continent() : null;
+        UpliftContinentGenerator uplift = (continent instanceof UpliftContinentGenerator u) ? u : null;
         long oceanSkipped = 0L;
         for (int i = start; i < end; i++) {
             float wx = xs[i];
@@ -380,6 +444,15 @@ public final class VoronoiHydrologySolver {
             outRawH[i] = h;
             boolean ocean = (h <= waterLevel);
             outIsOcean[i] = ocean;
+
+            if (!ocean && enforceOwnerCluster) {
+                long nodeOwner = (uplift != null)
+                        ? uplift.resolveClusterKey(cell.continentX, cell.continentZ)
+                        : PosUtil.pack(cell.continentX, cell.continentZ);
+                if (nodeOwner != ownerClusterKey) {
+                    outIsForeign[i] = true;
+                }
+            }
 
             if (outMoisture != null && climate != null) {
                 if (!ocean) {
@@ -461,12 +534,14 @@ public final class VoronoiHydrologySolver {
             JitteredDelaunayMesh mesh,
             float[] rawH,
             boolean[] isOcean,
+            boolean[] isForeignBuffer,
             boolean[] isSeedExit,
             PriorityFloodSolver.Result pf,
             RiverSettings settings,
             Levels levels,
             float streamHeadQ,
             long seed,
+            long worldSeed,
             int domainMinX,
             int domainMinZ,
             int domainMaxX,
@@ -477,11 +552,11 @@ public final class VoronoiHydrologySolver {
         final float unit = levels.unit;
         long tProfStart = System.nanoTime();
 
-        // 1. Identify which nodes belong to active river channels (strahler >= 1 and not ocean)
+        // 1. Identify which nodes belong to active river channels (strahler >= 1, not ocean, not foreign cluster)
         boolean[] isRiverNode = new boolean[n];
         int[] riverInDeg = new int[n];
         for (int i = 0; i < n; i++) {
-            if (pf.strahler[i] >= 1 && !isOcean[i]) {
+            if (pf.strahler[i] >= 1 && !isOcean[i] && !isForeignBuffer[i]) {
                 isRiverNode[i] = true;
             }
         }
@@ -557,7 +632,7 @@ public final class VoronoiHydrologySolver {
 
         int[] lakeCellCounts = new int[pf.basinCount];
         for (int i = 0; i < n; i++) {
-            if (pf.isLakeCell[i]) {
+            if (pf.isLakeCell[i] && !isForeignBuffer[i]) {
                 int b = pf.basinId[i];
                 if (b >= 0) lakeCellCounts[b]++;
             }
@@ -584,7 +659,7 @@ public final class VoronoiHydrologySolver {
             }
             float minDepth = unit * 2.0F;
             for (int i = 0; i < n; i++) {
-                if (!pf.isLakeCell[i]) continue;
+                if (!pf.isLakeCell[i] || isForeignBuffer[i]) continue;
                 int b = pf.basinId[i];
                 if (b < 0) continue;
                 int li = basinToLakeIdx[b];
@@ -742,22 +817,18 @@ public final class VoronoiHydrologySolver {
             }
         } else {
             int batches = Math.min(ThreadPools.availableProcessors(), Math.max(2, totalReaches / 64));
-            CompletableFuture<?>[] tasks = new CompletableFuture<?>[batches];
-            for (int b = 0; b < batches; b++) {
-                final int bStart = (b * totalReaches) / batches;
-                final int bEnd = ((b + 1) * totalReaches) / batches;
-                tasks[b] = CompletableFuture.runAsync(() -> {
-                    for (int i = bStart; i < bEnd; i++) {
-                        RawReach rr = rawReaches.get(i);
-                        smoothedArr[i] = buildSmoothedReach(
-                                rr.id, rr.order, rr.endorheic, rr.startsAtConfluence,
-                                rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
-                                mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, settings, levels, seed
-                        );
-                    }
-                }, ThreadPools.HYDROLOGY);
-            }
-            CompletableFuture.allOf(tasks).join();
+            ThreadPools.runParallel(ThreadPools.HYDROLOGY, batches, b -> {
+                int bStart = (b * totalReaches) / batches;
+                int bEnd = ((b + 1) * totalReaches) / batches;
+                for (int i = bStart; i < bEnd; i++) {
+                    RawReach rr = rawReaches.get(i);
+                    smoothedArr[i] = buildSmoothedReach(
+                            rr.id, rr.order, rr.endorheic, rr.startsAtConfluence,
+                            rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
+                            mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, settings, levels, seed
+                    );
+                }
+            });
         }
         List<HydrologyGraph.RiverReach> reachList = Arrays.asList(smoothedArr);
 
@@ -784,7 +855,7 @@ public final class VoronoiHydrologySolver {
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                 settings,
                 levels,
-                seed
+                worldSeed
         );
 
         long tIslStart = System.nanoTime();
@@ -801,7 +872,7 @@ public final class VoronoiHydrologySolver {
             }
         }
         HydrologyGraph.LakeBasin[] lakesWithIslands = LakeIslandSynthesizer.synthesize(
-                mesh, pf, groundedLakeList, lakeToBasinArr, grounded.reaches(), settings, levels, seed);
+                heightmap, mesh, pf, groundedLakeList, lakeToBasinArr, grounded.reaches(), settings, levels, seed);
         long tIslEnd = System.nanoTime();
 
         return new ExtractedNetwork(

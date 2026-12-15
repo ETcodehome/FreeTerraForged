@@ -180,7 +180,7 @@ public final class HydrologyGraph {
             this.peakHeight = peakHeight;
             this.shapeSeed = shapeSeed;
 
-            float maxR = Math.max(radiusX, radiusZ) * 1.65F + 18.0F;
+            float maxR = Math.max(radiusX, radiusZ) * 1.65F + 32.0F;
             this.minX = x - maxR;
             this.minZ = z - maxR;
             this.maxX = x + maxR;
@@ -430,7 +430,7 @@ public final class HydrologyGraph {
                 if (zs[i] < z0) z0 = zs[i];
                 if (zs[i] > z1) z1 = zs[i];
             }
-            float pad = maxInfluenceRadius + 32.0F;
+            float pad = maxInfluenceRadius + 48.0F;
             this.minX = x0 - pad;
             this.minZ = z0 - pad;
             this.maxX = x1 + pad;
@@ -568,10 +568,8 @@ public final class HydrologyGraph {
             RiverReach r = reaches[ri];
             int segCount = r.xs.length - 1;
             if (segCount <= 0) continue;
-            float[] vInf = r.vertexInfluence;
-            float fallbackPad = r.maxInfluenceRadius + 16.0F;
+            float pad = r.maxInfluenceRadius + 24.0F;
             for (int i = 1; i <= segCount; i++) {
-                float pad = (vInf != null) ? (Math.max(vInf[i - 1], vInf[i]) + 16.0F) : fallbackPad;
                 float sx0 = Math.min(r.xs[i - 1], r.xs[i]) - pad;
                 float sx1 = Math.max(r.xs[i - 1], r.xs[i]) + pad;
                 float sz0 = Math.min(r.zs[i - 1], r.zs[i]) - pad;
@@ -684,7 +682,7 @@ public final class HydrologyGraph {
             FloodplainZone fp = this.floodplains[fi];
             int segCount = fp.xs.length - 1;
             if (segCount <= 0) continue;
-            float pad = fp.maxInfluenceRadius + 24.0F;
+            float pad = fp.maxInfluenceRadius + 44.0F;
             for (int i = 1; i <= segCount; i++) {
                 float sx0 = Math.min(fp.xs[i - 1], fp.xs[i]) - pad;
                 float sx1 = Math.max(fp.xs[i - 1], fp.xs[i]) + pad;

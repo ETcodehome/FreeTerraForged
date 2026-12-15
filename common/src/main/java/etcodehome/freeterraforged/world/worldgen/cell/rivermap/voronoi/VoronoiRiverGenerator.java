@@ -8,6 +8,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.gen.GenWarp;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.Network;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
  * {@link RiverGenerator} backed by the stepped multi-fidelity {@link VoronoiHydrologySolver}.
@@ -47,22 +48,25 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
         }
 
         int minX, minZ, maxX, maxZ;
+        long ownerClusterKey;
         if (continent instanceof UpliftContinentGenerator uplift) {
             UpliftContinentGenerator.HydrologyCluster cluster = uplift.resolveHydrologyCluster(x, z);
             minX = cluster.minX();
             minZ = cluster.minZ();
             maxX = cluster.maxX();
             maxZ = cluster.maxZ();
+            ownerClusterKey = PosUtil.pack(cluster.canonicalX(), cluster.canonicalZ());
         } else {
             int halfSpan = Math.round(tectonicScale * 0.72F);
             minX = x - halfSpan;
             minZ = z - halfSpan;
             maxX = x + halfSpan;
             maxZ = z + halfSpan;
+            ownerClusterKey = PosUtil.pack(x, z);
         }
 
         HydrologyGraph graph = VoronoiHydrologySolver.solveDomain(
-                heightmap, settings, worldSeed, minX, minZ, maxX, maxZ);
+                heightmap, settings, worldSeed, minX, minZ, maxX, maxZ, true, ownerClusterKey);
         VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, worldSeed);
         return new Rivermap(x, z, carver);
     }

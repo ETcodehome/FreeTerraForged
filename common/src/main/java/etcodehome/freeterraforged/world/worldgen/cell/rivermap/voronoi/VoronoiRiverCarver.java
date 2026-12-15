@@ -154,6 +154,29 @@ public final class VoronoiRiverCarver {
             }
         }
 
+        // 5. Raise scenic emergent lake islands AFTER river carving so nearby river outer valley slopes
+        //    never shave down emergent island summits (submerged shoals still blend smoothly into riverbeds
+        //    so no vertical step ever forms along an island-river edge).
+        if (lakePacked != null) {
+            float det = Float.NaN;
+            for (int p = 0; p < lakePacked.length; ) {
+                int lakeIdx = lakePacked[p];
+                int cellCount = lakePacked[p + 1];
+                HydrologyGraph.LakeBasin lake = graph.lakes[lakeIdx];
+                if (lake.islands.length > 0 && x >= lake.minX && x <= lake.maxX && z >= lake.minZ && z <= lake.maxZ) {
+                    if (Float.isNaN(det)) {
+                        det = detailNoise.compute(x, z, 0) - 0.5F;
+                    }
+                    float targetWaterY = Math.max(waterLevel, lake.waterY);
+                    float approxBedY = targetWaterY - Math.min(this.maxLakeDepthNorm, levels.unit * 4.5F);
+                    for (HydrologyGraph.LakeIsland isl : lake.islands) {
+                        applyLakeIsland(cell, isl, x, z, targetWaterY, approxBedY, warpUnitX, warpUnitZ, det);
+                    }
+                }
+                p += 2 + cellCount;
+            }
+        }
+
         if (perf) {
             hm.carverCalls++;
             hm.carverTotalNanos += System.nanoTime() - t0;
@@ -351,13 +374,20 @@ public final class VoronoiRiverCarver {
         float wx = rawX + macro * 42.0F + warpUnitX * 10.0F;
         float wz = rawZ + (macroValleyNoise.compute(rawX + 317.0F, rawZ - 241.0F, 0) - 0.5F) * 42.0F + warpUnitZ * 10.0F;
 
-        float bestDistSq = Float.MAX_VALUE;
+        // Minimize signed capsule distance (dist - benchR) across ALL segments of this floodplain (only 8..44
+        // vertices). Because min_i(dist_i - R_i) is strictly 1-Lipschitz continuous even across concave bends
+        // and tapered ends, floodplain bluffs never jump discontinuously across medial-axis creases.
+        float benchMod = 1.0F + macro * 0.28F + warpUnitX * 0.05F;
+        float maxBenchR = fp.maxInfluenceRadius * 0.62F;
+        float maxInfSq = fp.maxInfluenceRadius * fp.maxInfluenceRadius;
+
+        float bestSd = Float.MAX_VALUE;
+        float bestDist = Float.MAX_VALUE;
+        float bestBenchR = 0.0F;
         int bestSeg = -1;
         float bestT = 0.0F;
 
-        float maxInfSq = fp.maxInfluenceRadius * fp.maxInfluenceRadius;
-
-        for (int i = segStart; i <= segEnd; i++) {
+        for (int i = 1; i < n; i++) {
             float ax = xs[i - 1], az = zs[i - 1];
             float dx = xs[i] - ax, dz = zs[i] - az;
             float lenSq = dx * dx + dz * dz;
@@ -373,14 +403,26 @@ public final class VoronoiRiverCarver {
             float ex = wx - (ax + t * dx);
             float ez = wz - (az + t * dz);
             float d2 = ex * ex + ez * ez;
-            if (d2 < bestDistSq) {
-                bestDistSq = d2;
+            if (d2 >= maxInfSq) {
+                continue;
+            }
+            float baseHW = lerp(fp.halfWidth[i - 1], fp.halfWidth[i], t);
+            if (baseHW <= 0.01F) {
+                continue;
+            }
+            float segBenchR = Math.min(maxBenchR, baseHW * benchMod);
+            float d = (float) Math.sqrt(d2);
+            float sd = d - segBenchR;
+            if (sd < bestSd) {
+                bestSd = sd;
+                bestDist = d;
+                bestBenchR = segBenchR;
                 bestSeg = i - 1;
                 bestT = t;
             }
         }
 
-        if (bestSeg < 0 || bestDistSq >= maxInfSq) {
+        if (bestSeg < 0) {
             return;
         }
 
@@ -405,34 +447,30 @@ public final class VoronoiRiverCarver {
             }
         }
 
-        float baseHalfW = lerp(fp.halfWidth[bestSeg], fp.halfWidth[bestSeg + 1], bestT);
-        if (baseHalfW < 6.0F) {
-            return;
-        }
-
         int ri0 = bestRawSeg >= 0 ? bestRawSeg : bestSeg;
         float localWaterY = Math.max(waterLevel, lerp(fp.waterY[ri0], fp.waterY[ri0 + 1], bestRawT));
         float unit = levels.unit;
         float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
 
-        float dist = (float) Math.sqrt(bestDistSq);
-        // Modulate valley bench width with smooth macro noise so outer bluffs form graceful amphitheater curves
-        float benchR = baseHalfW * (1.0F + macro * 0.28F + warpUnitX * 0.05F);
+        float dist = bestDist;
+        float benchR = bestBenchR;
         float benchBaseY = localWaterY + Math.min(bankHeightNorm, 2.3F * unit);
 
         float heightDiff = Math.max(0.0F, cell.height - benchBaseY);
         float heightDiffBlocks = heightDiff / unit;
         float bluffSlope = Math.max(2.3F, this.valleySlopeRatio * 1.25F);
-        float bluffFadeW = Math.max(benchR * 0.48F, heightDiffBlocks * bluffSlope);
-        float outerR = Math.min(benchR + bluffFadeW, fp.maxInfluenceRadius);
+        // Use a floodplain-uniform bluff fade width bounded by (maxInfluenceRadius - maxBenchR) so
+        // t = bestSd / bluffFadeW is strictly continuous across segment bisectors (zero step jumps!).
+        float maxBluffFade = Math.max(24.0F, fp.maxInfluenceRadius - maxBenchR);
+        float bluffFadeW = Math.min(maxBluffFade, Math.max(fp.peakHalfWidth * 0.45F, heightDiffBlocks * bluffSlope));
 
-        if (dist >= outerR) {
+        if (bestSd >= bluffFadeW) {
             return;
         }
 
-        if (dist < benchR) {
+        if (bestSd < 0.0F) {
             // Smooth, gently undulating alluvial terrace with subtle scroll bars and coherent backswamp meadows
-            float frac = dist / Math.max(1.0F, benchR);
+            float frac = NoiseUtil.clamp(1.0F + bestSd / Math.max(1.0F, benchR), 0.0F, 1.0F);
             float scrollBar = (float) Math.sin(dist * 0.085F + macro * 5.0F) * 0.30F * unit;
             // Gentle backswamp swale dip across outer 45..88% of terrace
             float backswamp = 0.0F;
@@ -464,7 +502,7 @@ public final class VoronoiRiverCarver {
             }
         } else {
             // Smooth sweeping alluvial valley bluffs rising naturally into surrounding hillsides
-            float t = (dist - benchR) / Math.max(1.0F, outerR - benchR);
+            float t = bestSd / Math.max(1.0F, bluffFadeW);
             float st = t * t * (3.0F - 2.0F * t);
             float gully = 1.0F + macro * 0.18F * (1.0F - Math.abs(2.0F * t - 1.0F));
             float rimY = benchBaseY + 1.35F * unit;
@@ -688,13 +726,75 @@ public final class VoronoiRiverCarver {
         float gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
         float floodplainMult = secondary ? 0.22F : 0.45F;
         float floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
-        float zone3Radius = zone2Radius + floodplainW;
+        float zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, reach.maxInfluenceRadius * 0.45F));
 
         // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio
         float effSlopeRatio = secondary ? Math.min(this.valleySlopeRatio, 1.8F) : this.valleySlopeRatio;
         float slopeRun = heightDiffBlocks * effSlopeRatio;
         float fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
         float zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
+
+        // On steep cascade slices OR multi-segment curved U-bend slices, smoothly blend waterY,
+        // bedRadius, and bankWidth across nearly-tied segments (exponential softmin on d - bestDist,
+        // vanishing smoothly at dist == zone1Radius). This keeps riverbeds & banks locked to exact
+        // targetWaterY (zero bank undercutting) while melting concave-bend Voronoi medial-axis creases
+        // out on the hillsides into C-infinity smooth slopes.
+        if (dist > zone1Radius && segEnd > segStart
+                && ((reach.waterY[segStart - 1] - reach.waterY[segEnd]) > levels.unit * 2.0F
+                || Math.abs(reach.bankWidth[segEnd] - reach.bankWidth[segStart - 1]) > 2.5F
+                || (segEnd - segStart) >= 3)) {
+            float scale = (dist - zone1Radius) * 0.24F;
+            if (scale > 0.35F) {
+                float invScale = 1.0F / scale;
+                float wSum = 0.0F;
+                float wySum = 0.0F;
+                float bedSum = 0.0F;
+                float bankSum = 0.0F;
+                for (int i = segStart; i <= segEnd; i++) {
+                    float ax = xs[i - 1], az = zs[i - 1];
+                    float dx = xs[i] - ax, dz = zs[i] - az;
+                    float lenSq = dx * dx + dz * dz;
+                    float stSeg = lenSq < 1.0e-6F ? 0.0F : NoiseUtil.clamp(((wx - ax) * dx + (wz - az) * dz) / lenSq, 0.0F, 1.0F);
+                    float ex = wx - (ax + stSeg * dx);
+                    float ez = wz - (az + stSeg * dz);
+                    float d2 = ex * ex + ez * ez;
+                    if (d2 >= maxInfSq) continue;
+                    float sDist = (float) Math.sqrt(d2);
+                    float delta = Math.max(0.0F, sDist - dist) * invScale;
+                    if (delta > 12.0F) continue;
+                    float w = (float) Math.exp(-delta);
+                    float sWy = Math.max(waterLevel, lerp(reach.waterY[i - 1], reach.waterY[i], stSeg));
+                    float sBed = lerp(reach.bedRadius[i - 1], reach.bedRadius[i], stSeg);
+                    float sBank = lerp(reach.bankWidth[i - 1], reach.bankWidth[i], stSeg);
+                    wSum += w;
+                    wySum += w * sWy;
+                    bedSum += w * sBed;
+                    bankSum += w * sBank;
+                }
+                if (wSum > 0.0F) {
+                    float blendedWy = wySum / wSum;
+                    float blendedBed = bedSum / wSum;
+                    float blendedBank = bankSum / wSum;
+                    // Ramp hillside softmin smoothly outside zone1 so steep creeks and concave U-bends never form cliffs
+                    float bankBlend = NoiseUtil.clamp((dist - zone1Radius) / Math.max(8.0F, (zone2Radius - zone1Radius) * 1.6F), 0.0F, 1.0F);
+                    float sb = bankBlend * bankBlend * (3.0F - 2.0F * bankBlend);
+                    targetWaterY = lerp(targetWaterY, blendedWy, sb);
+                    bedRadius = lerp(bedRadius, blendedBed, sb);
+                    baseBankW = lerp(baseBankW, blendedBank, sb);
+                    zone1Radius = Math.max(1.8F, bedRadius * widthMult);
+                    zone2Radius = zone1Radius + Math.max(3.5F, baseBankW * 0.30F);
+                    valleyFloorY = targetWaterY + effBankHeight;
+                    heightDiff = Math.max(0.0F, cell.height - valleyFloorY);
+                    heightDiffBlocks = heightDiff / levels.unit;
+                    gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
+                    floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
+                    zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, reach.maxInfluenceRadius * 0.45F));
+                    slopeRun = heightDiffBlocks * effSlopeRatio;
+                    fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
+                    zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
+                }
+            }
+        }
 
         if (dist >= zone4Radius) {
             return;
@@ -847,72 +947,51 @@ public final class VoronoiRiverCarver {
             float lakeDepth = Math.min(this.maxLakeDepthNorm, Math.max(levels.unit * 2.5F, nearestDepth));
             float bedY = targetWaterY - lakeDepth * (0.20F + 0.80F * bowl);
 
-            if (elevatedContour) {
-                // C1-continuous topographic lake fill:
-                // - Naturally submerged pixels (origH < targetWaterY) flood and deepen smoothly into the lakebed.
-                // - Dry interior terrain (origH >= targetWaterY) blends smoothly from bedY at minNorm <= 0.55
-                //   up to untouched origH at minNorm >= 0.95 (~20 blk wide ramp) so cell centers & island moats
-                //   stay submerged without creating vertical cliff discontinuities against plateau walls.
-                if (cell.height < targetWaterY) {
-                    float submergeFrac = NoiseUtil.clamp((targetWaterY - cell.height) / (levels.unit * 3.0F), 0.0F, 1.0F);
-                    float sculptedBedY = lerp(cell.height, Math.min(cell.height, bedY), 0.35F + 0.65F * submergeFrac);
-                    cell.height = Math.min(cell.height, sculptedBedY);
-                    cell.terrain = TerrainType.LAKE;
-                    cell.erosionMask = true;
-                    cell.moisture = 1.0F;
-                    cell.riverMask = 0.0F;
-                    cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
-                    cell.riverWaterLevel = targetWaterY;
-                } else if (minNorm < 0.95F) {
-                    float rt = NoiseUtil.clamp((minNorm - 0.55F) / 0.40F, 0.0F, 1.0F);
-                    float st = rt * rt * (3.0F - 2.0F * rt);
-                    float blendedY = lerp(bedY, cell.height, st);
-                    if (blendedY < cell.height) {
-                        cell.height = blendedY;
-                        if (cell.height < targetWaterY) {
-                            cell.terrain = TerrainType.LAKE;
-                            cell.erosionMask = true;
-                            cell.moisture = 1.0F;
-                            cell.riverMask = 0.0F;
-                            cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
-                            cell.riverWaterLevel = targetWaterY;
-                        } else {
-                            cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
-                            cell.riverMask = Math.min(cell.riverMask, st);
+            // Pure C1-continuous topographic lake fill for both elevated and lowland lakes:
+            // - Naturally submerged pixels (origH < targetWaterY) flood and deepen smoothly into the lakebed.
+            // - Shallow interior bumps (<= 3.5 blocks above targetWaterY inside minNorm < 0.88) gently submerge
+            //   so basins & island moats stay continuous; taller surrounding hills are NEVER carved into sheer
+            //   vertical crater walls.
+            if (cell.height < targetWaterY) {
+                float submergeFrac = NoiseUtil.clamp((targetWaterY - cell.height) / (levels.unit * 3.5F), 0.0F, 1.0F);
+                float smoothSub = submergeFrac * submergeFrac * (3.0F - 2.0F * submergeFrac);
+                float edgeFade = 1.0F - t * t;
+                float sculptedBedY = lerp(cell.height, Math.min(cell.height, bedY), smoothSub * edgeFade);
+                cell.height = Math.min(cell.height, sculptedBedY);
+                cell.terrain = TerrainType.LAKE;
+                cell.erosionMask = true;
+                cell.moisture = 1.0F;
+                cell.riverMask = 0.0F;
+                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                cell.riverWaterLevel = targetWaterY;
+            } else if (minNorm < 0.88F) {
+                float excess = cell.height - targetWaterY;
+                float maxBump = levels.unit * 2.5F;
+                if (excess < maxBump) {
+                    float rt = NoiseUtil.clamp((minNorm - 0.38F) / 0.50F, 0.0F, 1.0F);
+                    float radialEnv = 1.0F - rt * rt * (3.0F - 2.0F * rt);
+                    float ht = excess / maxBump;
+                    float heightEnv = 1.0F - ht * ht * (3.0F - 2.0F * ht);
+                    float w = radialEnv * heightEnv;
+                    if (w > 0.001F) {
+                        float blendedY = lerp(cell.height, bedY, w);
+                        if (blendedY < cell.height) {
+                            cell.height = blendedY;
+                            if (cell.height < targetWaterY) {
+                                cell.terrain = TerrainType.LAKE;
+                                cell.erosionMask = true;
+                                cell.moisture = 1.0F;
+                                cell.riverMask = 0.0F;
+                                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                                cell.riverWaterLevel = targetWaterY;
+                            } else {
+                                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
+                                cell.riverMask = Math.min(cell.riverMask, 1.0F - w);
+                            }
                         }
                     }
                 }
-            } else {
-                if (bedY < cell.height) {
-                    cell.height = bedY;
-                }
-                if (cell.height < targetWaterY) {
-                    cell.terrain = TerrainType.LAKE;
-                    cell.erosionMask = true;
-                    cell.moisture = 1.0F;
-                    cell.riverMask = 0.0F;
-                    cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
-                    cell.riverWaterLevel = targetWaterY;
-                }
             }
-
-            // Raise any scenic emergent islands & their shallow shoal rings inside this lake basin
-            if (lake.islands.length > 0) {
-                for (HydrologyGraph.LakeIsland isl : lake.islands) {
-                    applyLakeIsland(cell, isl, rawX, rawZ, targetWaterY, bedY, warpUnitX, warpUnitZ, det);
-                }
-            }
-        } else if (!elevatedContour) {
-            // Smooth shore fadeout from sea-level lake rim into surrounding hills
-            float t = (minNorm - shoreNorm) / Math.max(0.05F, 2.15F - shoreNorm);
-            float st = t * t * (3.0F - 2.0F * t);
-            float rimY = targetWaterY + bankHeightNorm * 0.75F;
-            float blended = lerp(rimY, cell.height, st);
-            if (blended < cell.height) {
-                cell.height = blended;
-                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
-            }
-            cell.riverMask = Math.min(cell.riverMask, st);
         }
     }
 
@@ -964,7 +1043,10 @@ public final class VoronoiRiverCarver {
         float nx = wlx / Math.max(4.0F, isl.radiusX * lobeMod);
         float nz = wlz / Math.max(4.0F, isl.radiusZ * lobeMod);
         float u = (float) Math.sqrt(nx * nx + nz * nz);
-        if (u >= 1.48F) {
+        // Ensure submerged shoal apron always spans >= 16 blocks even on tiny islets in deep lakes
+        float shoalSpanU = Math.max(0.55F, 16.0F / Math.max(4.0F, meanR));
+        float maxU = 1.0F + shoalSpanU;
+        if (u >= maxU) {
             return;
         }
 
@@ -994,10 +1076,11 @@ public final class VoronoiRiverCarver {
                 }
             }
         } else {
-            // Smooth submerged shoal apron sloping gently from island shore down to the lake bed
-            float st = (u - 1.0F) / 0.48F;
+            // Smooth submerged shoal apron sloping gently from island shore down to the actual lake bed
+            // (blending directly to cell.height guarantees exact C1 continuity at u == maxU for any lake depth).
+            float st = (u - 1.0F) / shoalSpanU;
             float smooth = st * st * (3.0F - 2.0F * st);
-            float shoalY = lerp(targetWaterY - unit * 0.25F, lakeBedY, smooth);
+            float shoalY = lerp(targetWaterY - unit * 0.25F, cell.height, smooth);
             if (shoalY > cell.height && shoalY < targetWaterY) {
                 cell.height = shoalY;
             }

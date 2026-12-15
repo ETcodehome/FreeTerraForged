@@ -478,6 +478,9 @@ public final class PresetValidationRunner {
 						int by = levels.scale(bankCell.height);
 
 						if (!foundShore) {
+							if (bankCell.terrain.isRiver() && levels.scale(bankCell.riverWaterLevel) >= actualLakeY - 2) {
+								break;
+							}
 							if (isWaterLike) {
 								continue;
 							}

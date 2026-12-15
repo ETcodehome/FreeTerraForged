@@ -228,6 +228,10 @@ public class FloatingHydrologyTest {
                         int by = levels.scale(bankCell.height);
 
                         if (!foundShore) {
+                            // Natural matched-elevation inflow/outflow river channel is a spillway, not a dry shoreline wall
+                            if (bankCell.terrain.isRiver() && levels.scale(bankCell.riverWaterLevel) >= actualLakeY - 2) {
+                                break;
+                            }
                             if (isWater) continue;
                             if (by <= seaLevelY) break;
                             foundShore = true;

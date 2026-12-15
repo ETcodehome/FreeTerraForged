@@ -1,8 +1,9 @@
 package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
 
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
@@ -34,7 +35,7 @@ public class FilteredChunkCache {
     private final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
     private final ConcurrentHashMap<Long, Cell[]> cache = new ConcurrentHashMap<>(MAX_ENTRIES);
     private final ConcurrentLinkedQueue<Long> evictionQueue = new ConcurrentLinkedQueue<>();
-    private final ConcurrentHashMap<Long, CompletableFuture<Void>> inFlightRegions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, CountDownLatch> inFlightRegions = new ConcurrentHashMap<>();
     private final GeneratorContext context;
 
     public FilteredChunkCache(GeneratorContext context) {
@@ -75,17 +76,14 @@ public class FilteredChunkCache {
                 return existing;
             }
 
-            CompletableFuture<Void> future = new CompletableFuture<>();
-            CompletableFuture<Void> inFlight = this.inFlightRegions.putIfAbsent(regionKey, future);
+            CountDownLatch latch = new CountDownLatch(1);
+            CountDownLatch inFlight = this.inFlightRegions.putIfAbsent(regionKey, latch);
             if (inFlight == null) {
                 try {
                     this.generateRegion(regionChunkX, regionChunkZ);
-                    future.complete(null);
-                } catch (Throwable t) {
-                    future.completeExceptionally(t);
-                    throw t;
                 } finally {
-                    this.inFlightRegions.remove(regionKey);
+                    this.inFlightRegions.remove(regionKey, latch);
+                    latch.countDown();
                 }
                 if (WorldgenPerfTracker.ACTIVE) {
                     WorldgenPerfTracker.stats().filteredChunkCacheMisses++;
@@ -94,10 +92,7 @@ public class FilteredChunkCache {
                 mru.set(gen, chunkKey, generated);
                 return generated;
             } else {
-                try {
-                    inFlight.join();
-                } catch (Throwable ignored) {
-                }
+                ThreadPools.awaitUncompensated(inFlight);
             }
         }
     }
