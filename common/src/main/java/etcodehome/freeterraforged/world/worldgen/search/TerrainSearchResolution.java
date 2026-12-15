@@ -52,16 +52,10 @@ public record TerrainSearchResolution(int horizontalStep) {
 
 		int step = BiomeSearchResolution.fromScale(scale);
 		if (target == TerrainType.RIVER) {
-			int narrowestBed = Math.min(
-				Math.max(1, preset.rivers().mainRivers.bedWidth),
-				Math.max(1, preset.rivers().branchRivers.bedWidth)
-			);
+			int narrowestBed = Math.max(1, Math.min(4, preset.rivers().channels.bedWidth));
 			step = Math.min(step, BiomeSearchResolution.fromScale(narrowestBed));
 		} else if (target == TerrainType.WETLAND) {
-			step = Math.min(
-				step,
-				BiomeSearchResolution.fromScale(Math.max(1, preset.rivers().wetlands.sizeMin))
-			);
+			step = Math.min(step, BiomeSearchResolution.fromScale(64));
 		} else if (target == TerrainType.COAST || target == TerrainType.BEACH
 			|| target == TerrainType.VOLCANO_PIPE) {
 			// These can collapse to only a few blocks regardless of the containing terrain-region scale.

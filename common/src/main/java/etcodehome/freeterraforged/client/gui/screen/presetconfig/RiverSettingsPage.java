@@ -12,40 +12,28 @@ import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetListPage.
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.FlowSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Channel;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.River;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Wetland;
 
 class RiverSettingsPage extends PresetEditorPage {
 	private ValueButton<Integer> seedOffset;
-	private Slider riverCount;
-	
-	private Slider mainRiverBedDepth;
-	private Slider mainRiverMinBankHeight;
-	private Slider mainRiverMaxBankHeight;
-	private Slider mainRiverBedWidth;
-	private Slider mainRiverBankWidth;
-	private Slider mainRiverFade;
+	private Slider drainageDensity;
+	private Slider maxBreachDistance;
 
-	private Slider branchRiverBedDepth;
-	private Slider branchRiverMinBankHeight;
-	private Slider branchRiverMaxBankHeight;
-	private Slider branchRiverBedWidth;
-	private Slider branchRiverBankWidth;
-	private Slider branchRiverFade;
-	
+	private Slider channelBedWidth;
+	private Slider channelBedDepth;
+	private Slider channelBankWidth;
+	private Slider channelBankHeight;
+	private Slider channelValleySlope;
+	private Slider channelMeanderStrength;
+	private Slider channelMeanderScale;
+
 	private Slider lakeChance;
-	private Slider lakeMinStartDistance;
-	private Slider lakeMaxStartDistance;
 	private Slider lakeDepth;
 	private Slider lakeSizeMin;
 	private Slider lakeSizeMax;
-	private Slider lakeMinBankHeight;
-	private Slider lakeMaxBankHeight;
-	
-	private Slider wetlandChance;
-	private Slider wetlandSizeMin;
-	private Slider wetlandSizeMax;
+	private Slider lakeBasinDepthThreshold;
+
 	private CycleButton<Boolean> toggleFlowParticles;
 	private CycleButton<Boolean> toggleBoatFlowDynamics;
 	private CycleButton<Boolean> toggleNavigableWaterfalls;
@@ -80,178 +68,110 @@ class RiverSettingsPage extends PresetEditorPage {
 		});
 
 		RiverSettings river = preset.rivers();
-		
+
 		this.seedOffset = PresetWidgets.createRandomButton(FTFTranslationKeys.GUI_BUTTON_RIVER_SEED_OFFSET, river.seedOffset, (value) -> {
 			river.seedOffset = value;
 			this.regenerate();
 		});
-		this.riverCount = PresetWidgets.createIntSlider(river.riverCount, 0, 30, FTFTranslationKeys.GUI_SLIDER_RIVER_COUNT, (slider, value) -> {
-			river.riverCount = (int) slider.scaleValue(value);
+		this.drainageDensity = PresetWidgets.createFloatSlider(river.drainageDensity, 0.0F, 2.5F, FTFTranslationKeys.GUI_SLIDER_DRAINAGE_DENSITY, (slider, value) -> {
+			river.drainageDensity = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		
-		River mainRivers = river.mainRivers;
-		this.mainRiverBedDepth = PresetWidgets.createIntSlider(mainRivers.bedDepth, 1, 10, FTFTranslationKeys.GUI_SLIDER_RIVER_BED_DEPTH, (slider, value) -> {
-			mainRivers.bedDepth = (int) slider.scaleValue(value);
+		this.maxBreachDistance = PresetWidgets.createIntSlider(river.maxBreachDistance, 0, 6000, FTFTranslationKeys.GUI_SLIDER_MAX_BREACH_DISTANCE, (slider, value) -> {
+			river.maxBreachDistance = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.mainRiverMinBankHeight = PresetWidgets.createIntSlider(mainRivers.minBankHeight, 0, 10, FTFTranslationKeys.GUI_SLIDER_RIVER_MIN_BANK_HEIGHT, (slider, value) -> {
-			mainRivers.minBankHeight = (int) slider.scaleValue(value);
+
+		Channel channels = river.channels;
+		this.channelBedWidth = PresetWidgets.createIntSlider(channels.bedWidth, 2, 32, FTFTranslationKeys.GUI_SLIDER_RIVER_BED_WIDTH, (slider, value) -> {
+			channels.bedWidth = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.mainRiverMaxBankHeight = PresetWidgets.createIntSlider(mainRivers.maxBankHeight, 1, 10, FTFTranslationKeys.GUI_SLIDER_RIVER_MAX_BANK_HEIGHT, (slider, value) -> {
-			mainRivers.maxBankHeight = (int) slider.scaleValue(value);
+		this.channelBedDepth = PresetWidgets.createIntSlider(channels.bedDepth, 2, 14, FTFTranslationKeys.GUI_SLIDER_RIVER_BED_DEPTH, (slider, value) -> {
+			channels.bedDepth = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.mainRiverBedWidth = PresetWidgets.createIntSlider(mainRivers.bedWidth, 1, 20, FTFTranslationKeys.GUI_SLIDER_RIVER_BED_WIDTH, (slider, value) -> {
-			mainRivers.bedWidth = (int) slider.scaleValue(value);
+		this.channelBankWidth = PresetWidgets.createIntSlider(channels.bankWidth, 4, 200, FTFTranslationKeys.GUI_SLIDER_RIVER_BANK_WIDTH, (slider, value) -> {
+			channels.bankWidth = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.mainRiverBankWidth = PresetWidgets.createIntSlider(mainRivers.bankWidth, 1, 200, FTFTranslationKeys.GUI_SLIDER_RIVER_BANK_WIDTH, (slider, value) -> {
-			mainRivers.bankWidth = (int) slider.scaleValue(value);
+		this.channelBankHeight = PresetWidgets.createIntSlider(channels.bankHeight, 1, 10, FTFTranslationKeys.GUI_SLIDER_RIVER_BANK_HEIGHT, (slider, value) -> {
+			channels.bankHeight = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.mainRiverFade = PresetWidgets.createFloatSlider(mainRivers.fade, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_RIVER_FADE, (slider, value) -> {
-			mainRivers.fade = (float) slider.scaleValue(value);
+		this.channelValleySlope = PresetWidgets.createFloatSlider(channels.valleySlope, 1.0F, 4.5F, FTFTranslationKeys.GUI_SLIDER_RIVER_VALLEY_SLOPE, (slider, value) -> {
+			channels.valleySlope = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		
-		River branchRivers = river.branchRivers;
-		this.branchRiverBedDepth = PresetWidgets.createIntSlider(branchRivers.bedDepth, 1, 10, FTFTranslationKeys.GUI_SLIDER_RIVER_BED_DEPTH, (slider, value) -> {
-			branchRivers.bedDepth = (int) slider.scaleValue(value);
+		this.channelMeanderStrength = PresetWidgets.createFloatSlider(channels.meanderStrength, 0.0F, 2.0F, FTFTranslationKeys.GUI_SLIDER_RIVER_MEANDER_STRENGTH, (slider, value) -> {
+			channels.meanderStrength = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.branchRiverMinBankHeight = PresetWidgets.createIntSlider(branchRivers.minBankHeight, 0, 10, FTFTranslationKeys.GUI_SLIDER_RIVER_MIN_BANK_HEIGHT, (slider, value) -> {
-			branchRivers.minBankHeight = (int) slider.scaleValue(value);
+		this.channelMeanderScale = PresetWidgets.createFloatSlider(channels.meanderScale, 0.5F, 2.0F, FTFTranslationKeys.GUI_SLIDER_RIVER_MEANDER_SCALE, (slider, value) -> {
+			channels.meanderScale = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.branchRiverMaxBankHeight = PresetWidgets.createIntSlider(branchRivers.maxBankHeight, 1, 10, FTFTranslationKeys.GUI_SLIDER_RIVER_MAX_BANK_HEIGHT, (slider, value) -> {
-			branchRivers.maxBankHeight = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.branchRiverBedWidth = PresetWidgets.createIntSlider(branchRivers.bedWidth, 1, 20, FTFTranslationKeys.GUI_SLIDER_RIVER_BED_WIDTH, (slider, value) -> {
-			branchRivers.bedWidth = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.branchRiverBankWidth = PresetWidgets.createIntSlider(branchRivers.bankWidth, 1, 200, FTFTranslationKeys.GUI_SLIDER_RIVER_BANK_WIDTH, (slider, value) -> {
-			branchRivers.bankWidth = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.branchRiverFade = PresetWidgets.createFloatSlider(branchRivers.fade, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_RIVER_FADE, (slider, value) -> {
-			branchRivers.fade = (float) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		
+
 		Lake lake = river.lakes;
 		this.lakeChance = PresetWidgets.createFloatSlider(lake.chance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_LAKE_CHANCE, (slider, value) -> {
 			lake.chance = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.lakeMinStartDistance = PresetWidgets.createFloatSlider(lake.minStartDistance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_LAKE_MIN_START_DISTANCE, (slider, value) -> {
-			lake.minStartDistance = (float) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.lakeMaxStartDistance = PresetWidgets.createFloatSlider(lake.maxStartDistance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_LAKE_MAX_START_DISTANCE, (slider, value) -> {
-			lake.maxStartDistance = (float) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.lakeDepth = PresetWidgets.createIntSlider(lake.depth, 1, 20, FTFTranslationKeys.GUI_SLIDER_LAKE_DEPTH, (slider, value) -> {
+		this.lakeDepth = PresetWidgets.createIntSlider(lake.depth, 2, 20, FTFTranslationKeys.GUI_SLIDER_LAKE_DEPTH, (slider, value) -> {
 			lake.depth = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.lakeSizeMin = PresetWidgets.createIntSlider(lake.sizeMin, 1, 500, FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MIN, (slider, value) -> {
+		this.lakeSizeMin = PresetWidgets.createIntSlider(lake.sizeMin, 60, 300, FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MIN, (slider, value) -> {
 			lake.sizeMin = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.lakeSizeMax = PresetWidgets.createIntSlider(lake.sizeMax, 1, 500, FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MAX, (slider, value) -> {
+		this.lakeSizeMax = PresetWidgets.createIntSlider(lake.sizeMax, 150, 900, FTFTranslationKeys.GUI_SLIDER_LAKE_SIZE_MAX, (slider, value) -> {
 			lake.sizeMax = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.lakeMinBankHeight = PresetWidgets.createIntSlider(lake.minBankHeight, 1, 10, FTFTranslationKeys.GUI_SLIDER_LAKE_MIN_BANK_HEIGHT, (slider, value) -> {
-			lake.minBankHeight = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.lakeMaxBankHeight = PresetWidgets.createIntSlider(lake.maxBankHeight, 1, 10, FTFTranslationKeys.GUI_SLIDER_LAKE_MAX_BANK_HEIGHT, (slider, value) -> {
-			lake.maxBankHeight = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		
-		Wetland wetland = river.wetlands;
-		this.wetlandChance = PresetWidgets.createFloatSlider(wetland.chance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_WETLAND_CHANCE, (slider, value) -> {
-			wetland.chance = (float) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.wetlandSizeMin = PresetWidgets.createIntSlider(wetland.sizeMin, 50, 500, FTFTranslationKeys.GUI_SLIDER_WETLAND_SIZE_MIN, (slider, value) -> {
-			wetland.sizeMin = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.wetlandSizeMax = PresetWidgets.createIntSlider(wetland.sizeMax, 50, 500, FTFTranslationKeys.GUI_SLIDER_WETLAND_SIZE_MAX, (slider, value) -> {
-			wetland.sizeMax = (int) slider.scaleValue(value);
+		this.lakeBasinDepthThreshold = PresetWidgets.createFloatSlider(lake.basinDepthThreshold, 0.02F, 0.15F, FTFTranslationKeys.GUI_SLIDER_LAKE_BASIN_DEPTH_THRESHOLD, (slider, value) -> {
+			lake.basinDepthThreshold = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
 
 		this.left.addWidget(this.seedOffset);
-		this.left.addWidget(this.riverCount);
+		this.left.addWidget(this.drainageDensity);
+		this.left.addWidget(this.maxBreachDistance);
 
 		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_RIVER_FLOW_DYNAMICS));
 		this.left.addWidget(this.toggleFlowParticles);
 		this.left.addWidget(this.toggleBoatFlowDynamics);
 		this.left.addWidget(this.toggleNavigableWaterfalls);
 
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_MAIN_RIVERS));
-		this.left.addWidget(this.mainRiverBedDepth);
-		this.left.addWidget(this.mainRiverMinBankHeight);
-		this.left.addWidget(this.mainRiverMaxBankHeight);
-		this.left.addWidget(this.mainRiverBedWidth);
-		this.left.addWidget(this.mainRiverBankWidth);
-		this.left.addWidget(this.mainRiverFade);
-		
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_BRANCH_RIVERS));
-		this.left.addWidget(this.branchRiverBedDepth);
-		this.left.addWidget(this.branchRiverMinBankHeight);
-		this.left.addWidget(this.branchRiverMaxBankHeight);
-		this.left.addWidget(this.branchRiverBedWidth);
-		this.left.addWidget(this.branchRiverBankWidth);
-		this.left.addWidget(this.branchRiverFade);
-		
+		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_RIVER_CHANNELS));
+		this.left.addWidget(this.channelBedWidth);
+		this.left.addWidget(this.channelBedDepth);
+		this.left.addWidget(this.channelBankWidth);
+		this.left.addWidget(this.channelBankHeight);
+		this.left.addWidget(this.channelValleySlope);
+		this.left.addWidget(this.channelMeanderStrength);
+		this.left.addWidget(this.channelMeanderScale);
+
 		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_LAKES));
 		this.left.addWidget(this.lakeChance);
-		this.left.addWidget(this.lakeMinStartDistance);
-		this.left.addWidget(this.lakeMaxStartDistance);
 		this.left.addWidget(this.lakeDepth);
 		this.left.addWidget(this.lakeSizeMin);
 		this.left.addWidget(this.lakeSizeMax);
-		this.left.addWidget(this.lakeMinBankHeight);
-		this.left.addWidget(this.lakeMaxBankHeight);
-		
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_WETLANDS));
-		this.left.addWidget(this.wetlandChance);
-		this.left.addWidget(this.wetlandSizeMin);
-		this.left.addWidget(this.wetlandSizeMax);
+		this.left.addWidget(this.lakeBasinDepthThreshold);
 	}
 
 	@Override

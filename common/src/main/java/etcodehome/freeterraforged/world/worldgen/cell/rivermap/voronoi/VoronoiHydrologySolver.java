@@ -41,12 +41,16 @@ public final class VoronoiHydrologySolver {
             int maxZ
     ) {
         long tStart = System.nanoTime();
+        if (settings.drainageDensity <= 0.001F) {
+            return HydrologyGraph.empty((minX + maxX) / 2, (minZ + maxZ) / 2);
+        }
+
         Levels levels = heightmap.levels();
         float waterLevel = levels.water;
         float shallowOceanCP = heightmap.controlPoints().shallowOcean;
-        float drainageDensity = Math.clamp(settings.drainageDensity, 0.25F, 3.0F);
+        float drainageDensity = Math.clamp(settings.drainageDensity, 0.10F, 3.0F);
         float maxBreachDist = Math.max(0.0F, settings.maxBreachDistance);
-        float lakeDepthThresh = Math.max(0.005F, settings.lakeDepthThreshold);
+        float lakeDepthThresh = Math.max(0.005F, settings.lakes.basinDepthThreshold);
 
         int spanX = Math.max(1024, maxX - minX);
         int spanZ = Math.max(1024, maxZ - minZ);
@@ -204,12 +208,15 @@ public final class VoronoiHydrologySolver {
         // Light smoothing at Level 1 so channels lock crisply onto real valleys without 1-cell jitter
         float[] guideH1 = smoothLandHeights(mesh1, rawH1, isOcean1, 0.16F);
 
-        // Calibrate Level-1 river headwater threshold in physical catchment area (square blocks)
-        // ~32,000 blk^2 gives rich coastal dendritic twigs AND majestic Strahler 4-5 continental trunks.
+        // Calibrate Level-1 river headwater threshold and lake basin size bounds from preset settings
         float streamHeadDischarge1 = (32_000.0F) / drainageDensity;
         float cellArea1 = (float) spacing1 * (float) spacing1;
-        int minLakeNodes1 = Math.max(7, Math.round(18_000.0F / cellArea1));
-        int maxLakeNodes1 = Math.max(minLakeNodes1 + 16, Math.round(420_000.0F / cellArea1));
+        float minLakeDiam = Math.max(50.0F, settings.lakes.sizeMin);
+        float maxLakeDiam = Math.max(minLakeDiam + 60.0F, settings.lakes.sizeMax);
+        float minLakeArea = minLakeDiam * minLakeDiam;
+        float maxLakeArea = maxLakeDiam * maxLakeDiam;
+        int minLakeNodes1 = Math.max(6, Math.round(minLakeArea / cellArea1));
+        int maxLakeNodes1 = Math.max(minLakeNodes1 + 12, Math.round(maxLakeArea / cellArea1));
 
         PriorityFloodSolver.Config cfg1 = new PriorityFloodSolver.Config(
                 waterLevel,
@@ -217,7 +224,7 @@ public final class VoronoiHydrologySolver {
                 lakeDepthThresh,
                 minLakeNodes1,
                 maxLakeNodes1,
-                Math.max(2, lakeBudget),
+                settings.lakes.chance <= 0.001F ? 0 : Math.max(2, lakeBudget),
                 streamHeadDischarge1,
                 1.05F,
                 maxBreachDist > 0.0F
@@ -439,7 +446,7 @@ public final class VoronoiHydrologySolver {
         // Upstream-to-downstream strictly non-increasing water surface
         float[] nodeWaterY = new float[n];
         Arrays.fill(nodeWaterY, Float.MAX_VALUE);
-        float bankRecess = Math.max(1.5F, settings.mainRivers.minBankHeight) * unit;
+        float bankRecess = Math.max(1.5F, settings.channels.bankHeight * 0.55F) * unit;
 
         for (int ti = 0; ti < qt; ti++) {
             int u = topo[ti];
@@ -569,9 +576,10 @@ public final class VoronoiHydrologySolver {
             float[] rBedD = new float[len];
             float[] rBankW = new float[len];
 
-            float maxBedRadius = Math.max(6.0F, settings.mainRivers.bedWidth * 1.35F);
-            float maxBankWidth = Math.max(16.0F, settings.mainRivers.bankWidth * 1.45F);
-            float maxBedDepth = Math.max(3.0F, settings.mainRivers.bedDepth) * unit;
+            float maxBedRadius = Math.max(4.0F, settings.channels.bedWidth * 1.15F);
+            float maxBankWidth = Math.max(12.0F, settings.channels.bankWidth * 1.45F);
+            float maxBedDepth = Math.max(2.0F, settings.channels.bedDepth) * unit;
+            float baseHeadRadius = Math.clamp(settings.channels.bedWidth * 0.20F, 1.8F, 5.0F);
 
             for (int i = 0; i < len; i++) {
                 int u = pathBuf[i];
@@ -582,12 +590,12 @@ public final class VoronoiHydrologySolver {
                 float q = Math.max(streamHeadQ, pf.discharge[u]);
                 rq[i] = q;
 
-                // Hydraulic geometry scaling: width ~ Q^0.40, depth ~ Q^0.26
+                // Hydraulic geometry scaling: width ~ Q^0.36, depth ~ Q^0.24
                 float qRatio = Math.max(1.0F, q / streamHeadQ);
                 float widthFactor = (float) Math.pow(qRatio, 0.36);
                 float depthFactor = (float) Math.pow(qRatio, 0.24);
 
-                float bedR = Math.clamp(2.4F * widthFactor, 2.2F, maxBedRadius);
+                float bedR = Math.clamp(baseHeadRadius * widthFactor, 1.8F, maxBedRadius);
                 // Taper gently at the very headwater tip
                 if (i == 0 && riverInDeg[start] == 0) {
                     bedR *= 0.65F;
@@ -613,7 +621,7 @@ public final class VoronoiHydrologySolver {
             HydrologyGraph.RiverReach smoothed = buildSmoothedReach(
                     reachList.size(), reachOrder, reachEndorheic,
                     rxs, rzs, rwy, rty, rq, rBedR, rBedD, rBankW,
-                    mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, levels, seed
+                    mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, settings, levels, seed
             );
             reachList.add(smoothed);
         }
@@ -642,6 +650,7 @@ public final class VoronoiHydrologySolver {
             boolean[] isLakeCell,
             boolean[] isRiverNode,
             float[] nodeWaterY,
+            RiverSettings settings,
             Levels levels,
             long seed
     ) {
@@ -706,26 +715,30 @@ public final class VoronoiHydrologySolver {
         }
 
         // 2. Width-scaled, valley-confined Kinoshita meandering along resampled arc-length
-        MeanderedSpine m = applyLocalizedMeander(
-                id, sxs, szs, swy, sty, sq, sBedR, sBedD, sBankW,
-                mesh, rawH, isOcean, isLakeCell, isRiverNode, nodeWaterY, levels, seed
-        );
-        sxs = m.xs; szs = m.zs; swy = m.wy; sty = m.ty;
-        sq = m.q; sBedR = m.bedR; sBedD = m.bedD; sBankW = m.bankW;
+        if (settings.channels.meanderStrength > 0.001F) {
+            MeanderedSpine m = applyLocalizedMeander(
+                    id, sxs, szs, swy, sty, sq, sBedR, sBedD, sBankW,
+                    mesh, rawH, isOcean, isLakeCell, isRiverNode, nodeWaterY,
+                    settings.channels.meanderStrength, settings.channels.meanderScale, levels, seed
+            );
+            sxs = m.xs; szs = m.zs; swy = m.wy; sty = m.ty;
+            sq = m.q; sBedR = m.bedR; sBedD = m.bedD; sBankW = m.bankW;
+        }
 
         // Re-enforce monotonic waterY and compute maximum valley influence radius
+        float slopeRatio = Math.clamp(settings.channels.valleySlope, 1.0F, 5.0F);
         float maxInfluence = 24.0F;
         for (int i = 0; i < sxs.length; i++) {
             if (i > 0 && swy[i] > swy[i - 1]) {
                 swy[i] = swy[i - 1];
             }
             float excessBlocks = Math.max(0.0F, sty[i] - swy[i]) / levels.unit;
-            float valleyRun = sBedR[i] + sBankW[i] + Math.min(180.0F, excessBlocks * 2.2F);
+            float valleyRun = sBedR[i] + sBankW[i] + Math.min(200.0F, excessBlocks * slopeRatio);
             if (valleyRun > maxInfluence) {
                 maxInfluence = valleyRun;
             }
         }
-        maxInfluence = Math.min(maxInfluence, 260.0F);
+        maxInfluence = Math.min(maxInfluence, 280.0F);
 
         return new HydrologyGraph.RiverReach(
                 id, strahlerOrder, endorheic,
@@ -748,6 +761,8 @@ public final class VoronoiHydrologySolver {
             boolean[] isLakeCell,
             boolean[] isRiverNode,
             float[] nodeWaterY,
+            float meanderStrength,
+            float meanderScale,
             Levels levels,
             long seed
     ) {
@@ -834,12 +849,14 @@ public final class VoronoiHydrologySolver {
         final float twoPi = (float) (Math.PI * 2.0);
         float[] delta = new float[n];
 
+        float mStrength = Math.clamp(meanderStrength, 0.0F, 2.5F);
+        float mScale = Math.clamp(meanderScale, 0.4F, 2.5F);
+
         for (int i = 1; i < n - 1; i++) {
             float fullWidth = 2.0F * rBedR[i];
-            // Leopold-Wolman empirical scaling: larger rivers take broad sweeping meanders,
-            // narrow creeks take tight localized wiggles.
-            float wavelength = Math.clamp(fullWidth * 9.5F, 48.0F, 420.0F);
-            float ampBase = Math.clamp(fullWidth * 3.10F, 11.0F, 145.0F);
+            // Leopold-Wolman empirical scaling modulated by user meanderScale & meanderStrength
+            float wavelength = Math.clamp(fullWidth * 9.5F * mScale, 42.0F, 640.0F);
+            float ampBase = Math.clamp(fullWidth * 3.10F * mStrength, 0.0F, 190.0F);
             phi += (twoPi * actualDs) / wavelength;
 
             // Skip meandering inside submerged lakes or ocean

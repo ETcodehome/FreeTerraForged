@@ -44,7 +44,10 @@ public class ActivePresetSnapshotTest {
 			assertEquals(original.caves().cheeseCaveProbability, parsed.caves().cheeseCaveProbability);
 			assertEquals(original.climate().temperature.scale, parsed.climate().temperature.scale);
 			assertEquals(original.terrain().general.terrainRegionSize, parsed.terrain().general.terrainRegionSize);
-			assertEquals(original.rivers().riverCount, parsed.rivers().riverCount);
+			assertEquals(original.rivers().drainageDensity, parsed.rivers().drainageDensity);
+			assertEquals(original.rivers().maxBreachDistance, parsed.rivers().maxBreachDistance);
+			assertEquals(original.rivers().channels.meanderStrength, parsed.rivers().channels.meanderStrength);
+			assertEquals(original.rivers().lakes.basinDepthThreshold, parsed.rivers().lakes.basinDepthThreshold);
 			assertEquals(original.flow().flowParticles, parsed.flow().flowParticles);
 			assertEquals(original.island().density, parsed.island().density);
 			assertEquals(original.erosionFilters().scale, parsed.erosionFilters().scale);

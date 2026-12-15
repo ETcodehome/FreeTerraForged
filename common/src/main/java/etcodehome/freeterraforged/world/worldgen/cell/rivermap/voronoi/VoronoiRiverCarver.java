@@ -22,6 +22,8 @@ public final class VoronoiRiverCarver {
     private final HydrologyGraph graph;
     private final Levels levels;
     private final float bankHeightNorm;
+    private final float valleySlopeRatio;
+    private final float maxLakeDepthNorm;
     private final float waterLevel;
 
     // Subtle high-frequency micro-variation noises (evaluated ONLY inside occupied buckets)
@@ -33,8 +35,10 @@ public final class VoronoiRiverCarver {
         this.graph = graph;
         this.levels = levels;
         this.waterLevel = levels.water;
-        int bankBlocks = Math.max(2, settings.mainRivers.maxBankHeight);
+        int bankBlocks = Math.max(1, settings.channels.bankHeight);
         this.bankHeightNorm = bankBlocks * levels.unit;
+        this.valleySlopeRatio = Math.clamp(settings.channels.valleySlope, 1.0F, 5.0F);
+        this.maxLakeDepthNorm = Math.max(2, settings.lakes.depth) * levels.unit;
 
         int s = (int) (seed ^ (seed >>> 32)) ^ settings.seedOffset;
         this.microWarpX = Noises.simplex(s + 1013, 44, 2);
@@ -185,8 +189,8 @@ public final class VoronoiRiverCarver {
         float floodplainW = baseBankW * 0.45F * gorgePinch * (0.85F + det * 0.30F);
         float zone3Radius = zone2Radius + floodplainW;
 
-        // Gusseted V-shape valley wall fadeout (~2.2 horizontal blocks per 1 vertical block)
-        float slopeRun = heightDiffBlocks * 2.2F;
+        // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio
+        float slopeRun = heightDiffBlocks * this.valleySlopeRatio;
         float fadeWidth = Math.max(baseBankW * 0.85F, slopeRun);
         float zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
 
@@ -294,7 +298,7 @@ public final class VoronoiRiverCarver {
         if (dist < shoreR) {
             float t = dist / shoreR;
             float bowl = 1.0F - t * t;
-            float lakeDepth = Math.min(levels.unit * 14.0F, Math.max(levels.unit * 3.0F, nearestDepth));
+            float lakeDepth = Math.min(this.maxLakeDepthNorm, Math.max(levels.unit * 2.5F, nearestDepth));
             float bedY = targetWaterY - lakeDepth * (0.20F + 0.80F * bowl);
 
             if (bedY < cell.height) {

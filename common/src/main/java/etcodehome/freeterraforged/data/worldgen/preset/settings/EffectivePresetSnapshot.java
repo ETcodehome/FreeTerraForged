@@ -5,9 +5,8 @@ import com.google.gson.JsonObject;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeNoise;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeShape;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Channel;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.River;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Wetland;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings.Terrain;
 
 /**
@@ -198,43 +197,32 @@ public final class EffectivePresetSnapshot {
 	private static JsonObject rivers(RiverSettings settings) {
 		JsonObject result = new JsonObject();
 		result.addProperty("seedOffset", settings.seedOffset);
-		result.addProperty("riverCount", settings.riverCount);
-		result.add("mainRivers", river(settings.mainRivers));
-		result.add("branchRivers", river(settings.branchRivers));
+		result.addProperty("drainageDensity", settings.drainageDensity);
+		result.addProperty("maxBreachDistance", settings.maxBreachDistance);
+		result.add("channels", channel(settings.channels));
 		result.add("lakes", lake(settings.lakes));
-		result.add("wetlands", wetland(settings.wetlands));
 		return result;
 	}
 
-	private static JsonObject river(River settings) {
+	private static JsonObject channel(Channel settings) {
 		JsonObject result = new JsonObject();
-		result.addProperty("bedDepth", settings.bedDepth);
-		result.addProperty("minBankHeight", settings.minBankHeight);
-		result.addProperty("maxBankHeight", settings.maxBankHeight);
-		result.addProperty("bankWidth", settings.bankWidth);
 		result.addProperty("bedWidth", settings.bedWidth);
-		result.addProperty("fade", settings.fade);
+		result.addProperty("bedDepth", settings.bedDepth);
+		result.addProperty("bankWidth", settings.bankWidth);
+		result.addProperty("bankHeight", settings.bankHeight);
+		result.addProperty("valleySlope", settings.valleySlope);
+		result.addProperty("meanderStrength", settings.meanderStrength);
+		result.addProperty("meanderScale", settings.meanderScale);
 		return result;
 	}
 
 	private static JsonObject lake(Lake settings) {
 		JsonObject result = new JsonObject();
 		result.addProperty("chance", settings.chance);
-		result.addProperty("minStartDistance", settings.minStartDistance);
-		result.addProperty("maxStartDistance", settings.maxStartDistance);
 		result.addProperty("depth", settings.depth);
 		result.addProperty("sizeMin", settings.sizeMin);
 		result.addProperty("sizeMax", settings.sizeMax);
-		result.addProperty("minBankHeight", settings.minBankHeight);
-		result.addProperty("maxBankHeight", settings.maxBankHeight);
-		return result;
-	}
-
-	private static JsonObject wetland(Wetland settings) {
-		JsonObject result = new JsonObject();
-		result.addProperty("chance", settings.chance);
-		result.addProperty("sizeMin", settings.sizeMin);
-		result.addProperty("sizeMax", settings.sizeMax);
+		result.addProperty("basinDepthThreshold", settings.basinDepthThreshold);
 		return result;
 	}
 
