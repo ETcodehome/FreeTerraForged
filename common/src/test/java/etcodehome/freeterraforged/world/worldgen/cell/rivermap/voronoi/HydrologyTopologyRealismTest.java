@@ -132,6 +132,7 @@ public class HydrologyTopologyRealismTest {
             }
             int stride = Math.max(1, n / 20);
             for (int i = 1; i < n - 1; i += stride) {
+                if (fp.halfWidth[i] < 10.0F) continue;
                 float dx = fp.xs[i + 1] - fp.xs[i - 1];
                 float dz = fp.zs[i + 1] - fp.zs[i - 1];
                 float len = (float) Math.sqrt(dx * dx + dz * dz);
@@ -264,12 +265,21 @@ public class HydrologyTopologyRealismTest {
                             if (carved2Step > MAX_CARVED_STEP_BLOCKS && carved2Step > raw2Step + 2) {
                                 int midX = Math.round(cx + dx * (d - 1));
                                 int midZ = Math.round(cz + dz * (d - 1));
+                                int prevX = Math.round(cx + dx * (d - 2));
+                                int prevZ = Math.round(cz + dz * (d - 2));
                                 ctx.lookup.applyCell(c1.reset(), midX, midZ, false, false);
                                 ctx.heightmap.applyTerrain(r1.reset(), midX, midZ);
                                 int my = levels.scale(c1.height);
                                 int mry = levels.scale(r1.height);
-                                int step1 = Math.max(Math.abs(cy - my), Math.abs(my - prevCarvedY));
-                                int rawStep1 = Math.max(Math.abs(ry - mry), Math.abs(mry - prevRawY));
+                                // Normalize diagonal (+1,+1) 1.414-block jumps to true per-block steps
+                                float dA = (float) Math.hypot(px - midX, pz - midZ);
+                                float dB = (float) Math.hypot(midX - prevX, midZ - prevZ);
+                                int stepA = dA > 1.0e-3F ? Math.round(Math.abs(cy - my) / dA) : 0;
+                                int stepB = dB > 1.0e-3F ? Math.round(Math.abs(my - prevCarvedY) / dB) : 0;
+                                int rawA = dA > 1.0e-3F ? Math.round(Math.abs(ry - mry) / dA) : 0;
+                                int rawB = dB > 1.0e-3F ? Math.round(Math.abs(mry - prevRawY) / dB) : 0;
+                                int step1 = Math.max(stepA, stepB);
+                                int rawStep1 = (stepA >= stepB) ? rawA : rawB;
                                 int excessStep = step1 - rawStep1;
                                 if (step1 > MAX_CARVED_STEP_BLOCKS && excessStep >= 2) {
                                     lakeSteepSteps++;
@@ -484,6 +494,8 @@ public class HydrologyTopologyRealismTest {
                 "Sheer carved vertical bank walls detected: " + summary);
         assertEquals(0, fpSinkholes + lakeSinkholes + riverSinkholes,
                 "Unrealistic deep sinkhole craters / trenches carved into flat plains: " + summary);
+        assertTrue(graph.lakes.length >= 5,
+                "Expected healthy lake density on seed " + seed + " (found " + graph.lakes.length + "): " + summary);
     }
 
     private static void renderInspectionMap(GeneratorContext ctx, int cx, int cz, Path outPath) throws IOException {

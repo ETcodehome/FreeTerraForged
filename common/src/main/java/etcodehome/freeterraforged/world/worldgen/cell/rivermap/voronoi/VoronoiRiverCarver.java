@@ -939,7 +939,50 @@ public final class VoronoiRiverCarver {
         float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
         float targetWaterY = Math.max(waterLevel, lake.waterY);
         boolean elevatedContour = sectorRadii != null && targetWaterY > waterLevel + levels.unit * 2.0F;
-        float shoreNorm = elevatedContour ? (1.04F + det * 0.12F) : (1.08F + det * 0.22F);
+        float shoreNorm = elevatedContour ? (1.04F + det * 0.12F) : (0.98F + det * 0.24F);
+
+        if (!elevatedContour) {
+            // Lowland / sea-level lake: smooth, slope-proportional shallow basin that naturally carves
+            // into gentle lowland plains (<= 14 blocks above sea level) with wide sweeping grassy shores
+            // and zero vertical crater walls or interior Voronoi depth bisector steps.
+            float lakeDepth = Math.min(this.maxLakeDepthNorm, levels.unit * (6.2F + det * 1.8F));
+            if (minNorm < shoreNorm) {
+                float t = minNorm / shoreNorm;
+                float bowl = 1.0F - t * t;
+                float bedY = targetWaterY - lakeDepth * bowl;
+                if (bedY < cell.height) {
+                    cell.height = bedY;
+                }
+                if (cell.height < targetWaterY) {
+                    cell.terrain = TerrainType.LAKE;
+                    cell.erosionMask = true;
+                    cell.moisture = 1.0F;
+                    cell.riverMask = 0.0F;
+                    cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                    cell.riverWaterLevel = targetWaterY;
+                }
+            } else {
+                float rimY = targetWaterY + levels.unit * 0.65F;
+                float excess = Math.max(0.0F, cell.height - rimY);
+                float excessBlocks = excess / levels.unit;
+                float shoreSlope = Math.max(2.8F, this.valleySlopeRatio * 1.40F);
+                float maxFade = Math.max(24.0F, (2.15F - shoreNorm) * r);
+                float fadeW = Math.min(maxFade, Math.max(22.0F, excessBlocks * shoreSlope));
+                float distPastShore = (minNorm - shoreNorm) * r;
+                if (distPastShore < fadeW) {
+                    float ft = distPastShore / Math.max(1.0F, fadeW);
+                    float st = ft * ft * (3.0F - 2.0F * ft);
+                    float bankY = lerp(targetWaterY, cell.height, st);
+                    if (bankY < cell.height) {
+                        cell.height = bankY;
+                        cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.ValleyFadeout);
+                        cell.riverMask = Math.min(cell.riverMask, 0.20F + 0.80F * st);
+                        cell.moisture = Math.max(cell.moisture, 0.72F * (1.0F - st));
+                    }
+                }
+            }
+            return;
+        }
 
         if (minNorm < shoreNorm) {
             float t = minNorm / shoreNorm;
@@ -947,13 +990,13 @@ public final class VoronoiRiverCarver {
             float lakeDepth = Math.min(this.maxLakeDepthNorm, Math.max(levels.unit * 2.5F, nearestDepth));
             float bedY = targetWaterY - lakeDepth * (0.20F + 0.80F * bowl);
 
-            // Pure C1-continuous topographic lake fill for both elevated and lowland lakes:
+            // Pure C1-continuous topographic lake fill for elevated highland lakes:
             // - Naturally submerged pixels (origH < targetWaterY) flood and deepen smoothly into the lakebed.
-            // - Shallow interior bumps (<= 3.5 blocks above targetWaterY inside minNorm < 0.88) gently submerge
+            // - Shallow interior bumps (<= 2.5 blocks above targetWaterY inside minNorm < 0.88) gently submerge
             //   so basins & island moats stay continuous; taller surrounding hills are NEVER carved into sheer
             //   vertical crater walls.
             if (cell.height < targetWaterY) {
-                float submergeFrac = NoiseUtil.clamp((targetWaterY - cell.height) / (levels.unit * 3.5F), 0.0F, 1.0F);
+                float submergeFrac = NoiseUtil.clamp((targetWaterY - cell.height) / (levels.unit * 10.0F), 0.0F, 1.0F);
                 float smoothSub = submergeFrac * submergeFrac * (3.0F - 2.0F * submergeFrac);
                 float edgeFade = 1.0F - t * t;
                 float sculptedBedY = lerp(cell.height, Math.min(cell.height, bedY), smoothSub * edgeFade);

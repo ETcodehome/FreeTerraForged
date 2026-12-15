@@ -23,6 +23,8 @@ final class HydrologyGrounding {
     private static final float LAKE_RIM_RECESS_BLOCKS = 2.25F;
     private static final float LAKE_WARP_BLOCKS = 4.5F;
     private static final float MAX_LAKE_LOWER_BLOCKS = 18.0F;
+    private static final float MAX_LOWLAND_LAKE_EXCESS_BLOCKS = 14.0F;
+    private static final int MIN_SURVIVING_LAKE_CELLS = 3;
     private static final float MAX_FLOODPLAIN_MEAN_INCISION_BLOCKS = 25.0F;
     // Maximum allowed channel drop per horizontal block along a reach (~40-deg mountain cascade)
     // so alpine streams stay high on plateaus while cascades never form 5+ block vertical steps.
@@ -134,7 +136,7 @@ final class HydrologyGrounding {
             float shallowOceanCP
     ) {
         int n = lake.cellXs.length;
-        if (n < 6) {
+        if (n < MIN_SURVIVING_LAKE_CELLS) {
             return null;
         }
 
@@ -158,7 +160,7 @@ final class HydrologyGrounding {
             for (int i = 0; i < n; i++) {
                 if (keep[i]) keptCount++;
             }
-            if (keptCount < 6) {
+            if (keptCount < MIN_SURVIVING_LAKE_CELLS) {
                 return null;
             }
 
@@ -227,9 +229,9 @@ final class HydrologyGrounding {
                                 if (h < minDropAfterRim) minDropAfterRim = h;
                             }
                         } else {
-                            if (h < safeWaterY - 2.0F * unit) {
+                            if (h < safeWaterY - 3.0F * unit) {
                                 rimBackD = d;
-                                if (d < firstRimD + 22.0F) {
+                                if (d < firstRimD + 18.0F) {
                                     breach = true;
                                     if (h < minDropAfterRim) minDropAfterRim = h;
                                 }
@@ -283,8 +285,8 @@ final class HydrologyGrounding {
                 break;
             }
 
-            // If peeling a leaky edge fringe preserves a solid >= 6-cell bowl, peel them first
-            if (iter < 2 && keptCount - leakyCells >= 6 && leakyCells <= Math.max(4, keptCount / 2)) {
+            // If peeling a leaky edge fringe preserves a solid >= MIN_SURVIVING_LAKE_CELLS bowl, peel them first
+            if (iter < 2 && keptCount - leakyCells >= MIN_SURVIVING_LAKE_CELLS && leakyCells <= Math.max(4, keptCount / 2)) {
                 for (int i = 0; i < n; i++) {
                     if (keep[i] && cellBreachY[i] < Float.MAX_VALUE) {
                         keep[i] = false;
@@ -334,7 +336,7 @@ final class HydrologyGrounding {
             System.arraycopy(sectorRadii, i << 3, nSec, k << 3, 8);
             k++;
         }
-        if (k < 6) {
+        if (k < MIN_SURVIVING_LAKE_CELLS) {
             return null;
         }
         if (k < n) {
@@ -368,10 +370,10 @@ final class HydrologyGrounding {
             float shallowOceanCP
     ) {
         int n = lake.cellXs.length;
-        if (n < 6) {
+        if (n < MIN_SURVIVING_LAKE_CELLS) {
             return null;
         }
-        float maxNaturalFloor = waterLevel + MAX_LAKE_LOWER_BLOCKS * unit;
+        float maxNaturalFloor = waterLevel + MAX_LOWLAND_LAKE_EXCESS_BLOCKS * unit;
         int lowCount = 0;
         boolean[] keep = new boolean[n];
         for (int i = 0; i < n; i++) {
@@ -381,7 +383,7 @@ final class HydrologyGrounding {
                 lowCount++;
             }
         }
-        if (lowCount < 6) {
+        if (lowCount < MIN_SURVIVING_LAKE_CELLS) {
             return null;
         }
         if (lowCount == n) {
@@ -479,25 +481,29 @@ final class HydrologyGrounding {
         // PASS C: Exact Zone-4 Valley-Cone Grounding bounded by each reach's true maxInfluenceRadius
         // ---------------------------------------------------------------------
         working = rebuildInfluenceRadii(working, unit, slopeRatio);
-        HydrologyGraph.FloodplainZone[] syncedFps = syncFloodplains(floodplains, working, waterLevel, unit, slopeRatio);
+        HydrologyGraph.FloodplainZone[] syncedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
         relaxValleyCones(working, syncedFps, lakes, confGraph,
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                 waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY);
 
         working = rebuildInfluenceRadii(working, unit, slopeRatio);
-        HydrologyGraph.FloodplainZone[] groundedFps = syncFloodplains(floodplains, working, waterLevel, unit, slopeRatio);
+        HydrologyGraph.FloodplainZone[] groundedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
 
         // ---------------------------------------------------------------------
         // PASS D: Convergent Post-Carve Verification of Elevated Lake Shorelines
         // ---------------------------------------------------------------------
         HydrologyGraph.LakeBasin[] finalLakes = lakes;
-        for (int round = 0; round < 8; round++) {
+        int prevLowlandCount = countLowlandLakes(finalLakes, minElevY);
+        for (int round = 0; round < 16; round++) {
             HydrologyGraph.LakeBasin[] prevLakes = finalLakes;
             boolean[] anyLakeChanged = new boolean[1];
             finalLakes = verifyLakesAgainstCarvedValleys(
                     heightmap, working, finalLakes, deltas, groundedFps,
                     domainMinX, domainMinZ, domainMaxX, domainMaxZ, settings, levels, seed, anyLakeChanged);
             boolean anyRetired = finalLakes.length < prevLakes.length;
+            int curLowlandCount = countLowlandLakes(finalLakes, minElevY);
+            boolean newlySettledLowland = curLowlandCount > prevLowlandCount;
+            prevLowlandCount = curLowlandCount;
             if (!anyLakeChanged[0] && !anyRetired) {
                 break;
             }
@@ -506,7 +512,16 @@ final class HydrologyGrounding {
             changedReaches |= regroundReachesInRetiredLakes(
                     heightmap, working, prevLakes, finalLakes, waterLevel, unit, shallowOceanCP, minElevY);
             if (!changedReaches) {
-                break;
+                if (newlySettledLowland) {
+                    relaxValleyCones(working, groundedFps, finalLakes, confGraph,
+                            domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                            waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY);
+                    working = rebuildInfluenceRadii(working, unit, slopeRatio);
+                    groundedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
+                    continue;
+                }
+                // Even if reaches didn't move directly, re-verify once whenever a lake mutated on the final internal pass
+                continue;
             }
             propagateMonotonicDag(working, null, confGraph, waterLevel, unit, null);
             working = rebuildInfluenceRadii(working, unit, slopeRatio);
@@ -514,7 +529,7 @@ final class HydrologyGrounding {
                     domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                     waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY);
             working = rebuildInfluenceRadii(working, unit, slopeRatio);
-            groundedFps = syncFloodplains(floodplains, working, waterLevel, unit, slopeRatio);
+            groundedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
         }
 
         return new GroundedResult(working, finalLakes, groundedFps);
@@ -525,6 +540,18 @@ final class HydrologyGrounding {
             HydrologyGraph.LakeBasin[] lakes,
             HydrologyGraph.FloodplainZone[] floodplains
     ) {}
+
+    private static int countLowlandLakes(HydrologyGraph.LakeBasin[] lakes, float minElevY) {
+        int count = 0;
+        if (lakes != null) {
+            for (HydrologyGraph.LakeBasin l : lakes) {
+                if (l.cellSectorRadii == null && l.waterY <= minElevY) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
 
     private static boolean regroundReachesInRetiredLakes(
             Heightmap heightmap,
@@ -729,19 +756,21 @@ final class HydrologyGrounding {
             for (int li = 0; li < lakes.length; li++) {
                 HydrologyGraph.LakeBasin lake = lakes[li];
                 float r = lake.cellRadius;
+                boolean lowlandCarved = lake.cellSectorRadii == null && lake.waterY <= minElevY;
                 for (int k = 0; k < lake.cellXs.length; k++) {
                     int vi = cursorV++;
                     vx[vi] = lake.cellXs[k];
                     vz[vi] = lake.cellZs[k];
                     vWy[vi] = lake.waterY;
                     vBankW[vi] = r * 1.10F;
-                    vBedFloor[vi] = r * 1.20F + LAKE_WARP_BLOCKS;
-                    vZone2[vi] = r * 1.28F + LAKE_WARP_BLOCKS;
-                    vFloor[vi] = r * 1.35F + LAKE_WARP_BLOCKS;
-                    vMaxInf[vi] = r * 1.35F + LAKE_WARP_BLOCKS;
+                    vBedFloor[vi] = r * (lowlandCarved ? 1.10F : 1.20F) + LAKE_WARP_BLOCKS;
+                    vZone2[vi] = r * (lowlandCarved ? 1.14F : 1.28F) + LAKE_WARP_BLOCKS;
+                    vFloor[vi] = r * (lowlandCarved ? 1.14F : 1.35F) + LAKE_WARP_BLOCKS;
+                    vMaxInf[vi] = r * (lowlandCarved ? 2.18F : 1.35F) + LAKE_WARP_BLOCKS;
                     vReach[vi] = -1;
                     vLocal[vi] = -1;
                     vKind[vi] = KIND_LAKE;
+                    vSec[vi] = (byte) (lowlandCarved ? 1 : 0);
                 }
             }
         }
@@ -1058,21 +1087,29 @@ final class HydrologyGrounding {
                                 coneCap = qW + st2 * qEffBankH;
                             } else {
                                 float slopeDist = Math.max(0.0F, dist - vFloor[qi] - pBankReach);
-                                if (kind == KIND_LAKE) {
-                                    // Pure contour-hugging lakes never carve outer rims; only direct basin proximity applies
+                                if (kind == KIND_LAKE && vSec[qi] == 0) {
+                                    // Pure contour-hugging elevated lakes never carve outer rims; only direct basin proximity applies
                                     continue;
                                 } else {
-                                    boolean qSec = vSec[qi] != 0;
-                                    float qEffBankH = (kind == KIND_FLOODPLAIN)
+                                    boolean qSec = kind != KIND_LAKE && vSec[qi] != 0;
+                                    float qEffBankH = (kind == KIND_LAKE)
+                                            ? 0.0F
+                                            : ((kind == KIND_FLOODPLAIN)
                                             ? bankHNorm
-                                            : (qSec ? secBankHNorm : bankHNorm);
-                                    float qBaseFloor = qW + qEffBankH + 1.25F * unit;
+                                            : (qSec ? secBankHNorm : bankHNorm));
+                                    float qBaseFloor = (kind == KIND_LAKE)
+                                            ? qW
+                                            : (qW + qEffBankH + 1.25F * unit);
                                     float effTerr = Math.max(pTerrY, qBaseFloor);
                                     float hBlocks = (effTerr - qBaseFloor) * invUnit;
-                                    float qSlope = qSec ? secSlopeRatio : valleySlopeRatio;
-                                    float minFade = (kind == KIND_FLOODPLAIN)
+                                    float qSlope = (kind == KIND_LAKE)
+                                            ? Math.max(2.8F, valleySlopeRatio * 1.40F)
+                                            : (qSec ? secSlopeRatio : valleySlopeRatio);
+                                    float minFade = (kind == KIND_LAKE)
+                                            ? 22.0F
+                                            : ((kind == KIND_FLOODPLAIN)
                                             ? Math.max(36.0F, vBankW[qi] * 0.65F)
-                                            : (vBankW[qi] * (qSec ? 0.45F : 0.85F));
+                                            : (vBankW[qi] * (qSec ? 0.45F : 0.85F)));
                                     float maxFadeByInf = Math.max(1.0F, vMaxInf[qi] - vFloor[qi]);
                                     float fadeW = Math.min(maxFadeByInf, Math.max(minFade, hBlocks * qSlope));
                                     if (slopeDist >= fadeW * 0.99F) {
@@ -1251,6 +1288,7 @@ final class HydrologyGrounding {
         float minDryShoreH = Float.MAX_VALUE;
         int leakyCells = 0;
         boolean[] cellLeaky = new boolean[nCells];
+        boolean shrunkAnySector = false;
 
         for (int ci = 0; ci < nCells; ci++) {
             float cx = Math.round(lake.cellXs[ci]);
@@ -1300,12 +1338,20 @@ final class HydrologyGrounding {
                     }
                 }
 
-                // Match physical shoreline containment: immediate shore must not drop > 1.5 blocks
-                // below lake surface, and near-shore (<= 20 blocks) must not plunge > 3.5 blocks below.
-                if (foundDry && (immDryH < actualLakeY - 1.5F * unit || rayMinDry < actualLakeY - 3.5F * unit)) {
+                // Match physical shoreline containment with a slight buffer for post-carve erosion filters:
+                // immediate shore must not drop > 1.25 blocks below lake surface, and near-shore (<= 20 blk)
+                // must not plunge > 3.25 blocks below.
+                if (foundDry && (immDryH < actualLakeY - 1.25F * unit || rayMinDry < actualLakeY - 3.25F * unit)) {
                     float breachH = Math.min(immDryH, rayMinDry);
                     if (breachH < minDryShoreH) {
                         minDryShoreH = breachH;
+                    }
+                    if (passIdx < 3 && secR != null) {
+                        int sIdx = (ci << 3) + dir;
+                        if (secR[sIdx] > 14.0F) {
+                            secR[sIdx] = Math.max(10.0F, secR[sIdx] * 0.70F);
+                            shrunkAnySector = true;
+                        }
                     }
                     if (!cellLeaky[ci]) {
                         cellLeaky[ci] = true;
@@ -1324,7 +1370,14 @@ final class HydrologyGrounding {
             lakeLoweredFlags[lakeSlot] = true;
             return null;
         }
-        if (passIdx < 7 && nCells - leakyCells >= 6 && leakyCells <= Math.max(4, nCells / 2)) {
+        // First try tightening leaking directional sector radii so lakes hug post-carve rims without losing cells
+        if (passIdx < 3 && shrunkAnySector) {
+            return new HydrologyGraph.LakeBasin(
+                    lake.id, lake.waterY, lake.endorheic, lake.cellRadius,
+                    lake.cellXs, lake.cellZs, lake.cellDepths, secR, lake.islands);
+        }
+        // Next peel leaking perimeter cells down to MIN_SURVIVING_LAKE_CELLS (3 cells ~ 140-200 blk lake)
+        if (passIdx < 7 && nCells - leakyCells >= MIN_SURVIVING_LAKE_CELLS) {
             float[] nxs = new float[nCells - leakyCells];
             float[] nzs = new float[nCells - leakyCells];
             float[] nds = new float[nCells - leakyCells];
@@ -1352,25 +1405,43 @@ final class HydrologyGrounding {
         if (newWaterY < lake.waterY - 0.5F * unit) {
             lakeLoweredFlags[lakeSlot] = true;
         }
+
+        // Lowland lakes settling naturally to sea level cannot float; preserve all cells sitting in gentle
+        // lowland terrain (<= 14 blocks above sea level) so lowland basins form scenic sloped lakes instead
+        // of vanishing when their river outlet reaches sea level.
+        boolean settledToLowland = newWaterY <= minElevY;
+        float maxLowlandRawH = waterLevel + MAX_LOWLAND_LAKE_EXCESS_BLOCKS * unit;
+
         float[] nxs = new float[nCells];
         float[] nzs = new float[nCells];
         float[] nds = new float[nCells];
-        float[] nSec = secR != null ? new float[nCells * 8] : null;
+        float[] nSec = (!settledToLowland && secR != null) ? new float[nCells * 8] : null;
         int kept = 0;
         float minCellDepth = (lake.waterY - newWaterY <= 8.0F * unit) ? (0.5F * unit) : (1.5F * unit);
         for (int i = 0; i < nCells; i++) {
-            float floorY = lake.waterY - lake.cellDepths[i];
-            float d = newWaterY - floorY;
-            if (d < minCellDepth) {
-                continue;
+            if (settledToLowland) {
+                float rawH = sampleTerrainH(heightmap, probe, lake.cellXs[i], lake.cellZs[i], shallowOceanCP, waterLevel);
+                if (rawH > maxLowlandRawH) {
+                    continue;
+                }
+                nxs[kept] = lake.cellXs[i];
+                nzs[kept] = lake.cellZs[i];
+                nds[kept] = Math.clamp(lake.cellDepths[i], 3.5F * unit, 9.0F * unit);
+                kept++;
+            } else {
+                float floorY = lake.waterY - lake.cellDepths[i];
+                float d = newWaterY - floorY;
+                if (d < minCellDepth) {
+                    continue;
+                }
+                nxs[kept] = lake.cellXs[i];
+                nzs[kept] = lake.cellZs[i];
+                nds[kept] = Math.max(2.0F * unit, d);
+                if (nSec != null) System.arraycopy(secR, i << 3, nSec, kept << 3, 8);
+                kept++;
             }
-            nxs[kept] = lake.cellXs[i];
-            nzs[kept] = lake.cellZs[i];
-            nds[kept] = Math.max(2.0F * unit, d);
-            if (nSec != null) System.arraycopy(secR, i << 3, nSec, kept << 3, 8);
-            kept++;
         }
-        if (kept < 6) {
+        if (kept < MIN_SURVIVING_LAKE_CELLS) {
             return null;
         }
         if (kept < nCells) {
@@ -1379,17 +1450,19 @@ final class HydrologyGrounding {
             nds = Arrays.copyOf(nds, kept);
             if (nSec != null) nSec = Arrays.copyOf(nSec, kept << 3);
         }
-        float[] finalSec = newWaterY > minElevY ? nSec : null;
+        float[] finalSec = settledToLowland ? null : nSec;
         return new HydrologyGraph.LakeBasin(
-                lake.id, newWaterY, lake.endorheic, lake.cellRadius,
+                lake.id, settledToLowland ? waterLevel : newWaterY, lake.endorheic, lake.cellRadius,
                 nxs, nzs, nds, finalSec, lake.islands);
     }
 
     private static HydrologyGraph.FloodplainZone[] syncFloodplains(
+            Heightmap heightmap,
             HydrologyGraph.FloodplainZone[] floodplains,
             HydrologyGraph.RiverReach[] reaches,
             float waterLevel,
             float unit,
+            float shallowOceanCP,
             float slopeRatio
     ) {
         if (floodplains == null || floodplains.length == 0) {
@@ -1397,6 +1470,7 @@ final class HydrologyGrounding {
         }
         float invUnit = 1.0F / unit;
         float bluffSlope = Math.max(2.3F, slopeRatio * 1.25F);
+        Cell probe = new Cell();
         List<HydrologyGraph.FloodplainZone> surviving = new ArrayList<>(floodplains.length);
         for (int fi = 0; fi < floodplains.length; fi++) {
             HydrologyGraph.FloodplainZone fp = floodplains[fi];
@@ -1435,9 +1509,35 @@ final class HydrologyGrounding {
                     maxExcessBlocks = ex;
                 }
             }
-            // Alluvial floodplains only belong in gentle low-relief valleys, never at the bottom of deep canyons.
+            // Alluvial floodplains only belong in gentle low-relief valleys, never carved deep into flat high plateaus.
             float meanExcessBlocks = sumExcessBlocks / Math.max(1, fp.xs.length);
             if (meanExcessBlocks > MAX_FLOODPLAIN_MEAN_INCISION_BLOCKS) {
+                continue;
+            }
+            // Verify lateral bench edges don't excavate a deep flat-plateau sinkhole (> 18 blk below flat plain)
+            boolean cutsFlatPlateauSinkhole = false;
+            int checkStride = Math.max(1, fp.xs.length / 10);
+            for (int i = 1; i < fp.xs.length - 1 && !cutsFlatPlateauSinkhole; i += checkStride) {
+                float dx = fp.xs[i + 1] - fp.xs[i - 1];
+                float dz = fp.zs[i + 1] - fp.zs[i - 1];
+                float len = (float) Math.sqrt(dx * dx + dz * dz);
+                if (len < 1.0e-3F) continue;
+                float nx = -dz / len;
+                float nz = dx / len;
+                float hw = fp.halfWidth[i];
+                float h0 = sampleTerrainH(heightmap, probe, fp.xs[i], fp.zs[i], shallowOceanCP, waterLevel);
+                for (int side = -1; side <= 1; side += 2) {
+                    float hMid = sampleTerrainH(heightmap, probe, fp.xs[i] + nx * side * hw, fp.zs[i] + nz * side * hw, shallowOceanCP, waterLevel);
+                    float hOut = sampleTerrainH(heightmap, probe, fp.xs[i] + nx * side * (hw * 1.9F + 40.0F), fp.zs[i] + nz * side * (hw * 1.9F + 40.0F), shallowOceanCP, waterLevel);
+                    float relief = (Math.max(h0, Math.max(hMid, hOut)) - Math.min(h0, Math.min(hMid, hOut))) * invUnit;
+                    float inc = (hOut - newWy[i]) * invUnit;
+                    if (relief <= 10.0F && inc > 32.0F) {
+                        cutsFlatPlateauSinkhole = true;
+                        break;
+                    }
+                }
+            }
+            if (cutsFlatPlateauSinkhole) {
                 continue;
             }
             HydrologyGraph.OxbowLake[] newOxbows = new HydrologyGraph.OxbowLake[fp.oxbows.length];

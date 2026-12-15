@@ -137,7 +137,7 @@ public final class VoronoiHydrologySolver {
         float cellArea0 = (float) spacing0 * (float) spacing0;
         float corridorStreamHead0 = (cellArea0 * 2.5F) / drainageDensity;
 
-        // Scale lake budget proportionally to land area and preset lake chance (~4-10 scenic lakes per continent)
+        // Scale lake budget proportionally to land area and preset lake chance
         int landNodes0 = 0;
         for (int i = 0; i < n0; i++) {
             if (!isOcean0[i]) landNodes0++;
@@ -298,7 +298,7 @@ public final class VoronoiHydrologySolver {
                 lakeDepthThresh,
                 minLakeNodes1,
                 maxLakeNodes1,
-                settings.lakes.chance <= 0.001F ? 0 : Math.max(2, lakeBudget),
+                settings.lakes.chance <= 0.001F ? 0 : Math.max(2, Math.round(lakeBudget * 1.45F)),
                 streamHeadDischarge1,
                 1.05F,
                 maxBreachDist > 0.0F

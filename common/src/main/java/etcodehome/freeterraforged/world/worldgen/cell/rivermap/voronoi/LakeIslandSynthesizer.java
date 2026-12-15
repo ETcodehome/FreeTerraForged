@@ -457,8 +457,9 @@ final class LakeIslandSynthesizer {
             float shallowOceanCP
     ) {
         float lakeWaterY = lake.waterY;
-        float subThresh = lakeWaterY + 1.5F * unit;
-        float cellRSq = (lake.cellRadius * 1.02F) * (lake.cellRadius * 1.02F);
+        boolean lowland = lake.cellSectorRadii == null && lakeWaterY <= waterLevel + 2.0F * unit;
+        float subThresh = lowland ? (waterLevel + 15.0F * unit) : (lakeWaterY + 1.5F * unit);
+        float cellRSq = (lake.cellRadius * (lowland ? 0.88F : 1.02F)) * (lake.cellRadius * (lowland ? 0.88F : 1.02F));
         int wet = 0;
         for (int k = 0; k < 12; k++) {
             double ang = (k / 12.0) * (Math.PI * 2.0);
