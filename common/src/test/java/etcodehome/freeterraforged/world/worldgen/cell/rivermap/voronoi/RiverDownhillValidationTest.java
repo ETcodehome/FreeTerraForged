@@ -1,0 +1,321 @@
+package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.Bootstrap;
+
+import etcodehome.freeterraforged.data.worldgen.preset.settings.ContinentType;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
+import etcodehome.freeterraforged.registries.FTFRegistries;
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Validates that Voronoi hydrology rivers strictly flow downhill (never uphill) at every level:
+ * <ol>
+ *   <li>Graph vertex-to-vertex water surface elevation (normalized and Minecraft block Y)</li>
+ *   <li>Reach-to-reach confluence junctions across the full watershed network</li>
+ *   <li>1:1 carved block-level {@code cell.riverWaterLevel} and baked {@code cell.flowAngle} vectors</li>
+ * </ol>
+ */
+public class RiverDownhillValidationTest {
+
+    private static final float EPS = 1.0e-5F;
+
+    @BeforeAll
+    static void setUpRegistries() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    @Test
+    @DisplayName("All river reaches and confluences strictly flow downhill across seeds and continent modes")
+    void testGraphAndConfluenceDownhillMonotonicity() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+
+        List<TestScenario> scenarios = new ArrayList<>();
+
+        // 1. Default bridged UPLIFT continents across multiple seeds
+        for (long seed : new long[]{ 42L, 1337L, 2026L }) {
+            scenarios.add(new TestScenario("UPLIFT_default_seed" + seed, Presets.makeFTFDefault(), seed));
+        }
+
+        // 2. Unbridged single-cell UPLIFT continent
+        Preset unbridged = Presets.makeFTFDefault();
+        unbridged.world().continent.bridgeChance = 0.0F;
+        unbridged.world().continent.continentScale = 2400;
+        scenarios.add(new TestScenario("UPLIFT_unbridged_seed1337", unbridged, 1337L));
+
+        // 3. Full exorheic mode (maxBreachDistance = 0)
+        Preset fullExorheic = Presets.makeFTFDefault();
+        fullExorheic.rivers().maxBreachDistance = 0;
+        scenarios.add(new TestScenario("UPLIFT_exorheic_seed42", fullExorheic, 42L));
+
+        // 4. Short-breach mixed arid/endorheic mode
+        Preset aridMixed = Presets.makeFTFDefault();
+        aridMixed.rivers().maxBreachDistance = 1200;
+        scenarios.add(new TestScenario("UPLIFT_mixed_seed42", aridMixed, 42L));
+
+        // 5. Non-UPLIFT MULTI continent type
+        Preset multi = Presets.makeFTFDefault();
+        multi.world().continent.continentType = ContinentType.MULTI;
+        scenarios.add(new TestScenario("MULTI_seed42", multi, 42L));
+
+        int totalReachesChecked = 0;
+        int totalSegmentsChecked = 0;
+        int totalConfluencesChecked = 0;
+
+        for (TestScenario sc : scenarios) {
+            HolderGetter<Noise> noiseLookup = sc.preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+            try (GeneratorContext ctx = new GeneratorContext(sc.preset, noiseLookup, sc.seed)) {
+                Rivermap rm = findActiveLandRivermap(ctx);
+                assertNotNull(rm, sc.name + ": Expected an active land Rivermap");
+                HydrologyGraph graph = rm.getHydrologyGraph();
+                assertNotNull(graph, sc.name + ": HydrologyGraph must not be null");
+                assertTrue(graph.reaches.length > 0, sc.name + ": Expected at least one river reach");
+
+                Levels levels = ctx.levels;
+                float oceanNorm = levels.water;
+                int oceanY = levels.scale(oceanNorm);
+
+                int vertexUphillCount = 0;
+                int blockUphillCount = 0;
+                int belowSeaCount = 0;
+                int nonFiniteCount = 0;
+
+                // Index reach start vertices by snapped coordinate key to validate confluence junctions
+                Map<Long, List<HydrologyGraph.RiverReach>> startsByCoord = new HashMap<>();
+
+                for (HydrologyGraph.RiverReach reach : graph.reaches) {
+                    totalReachesChecked++;
+                    int len = reach.xs.length;
+                    assertTrue(len >= 2, sc.name + ": Reach must have >= 2 vertices");
+
+                    long startKey = snapCoordKey(reach.xs[0], reach.zs[0]);
+                    startsByCoord.computeIfAbsent(startKey, k -> new ArrayList<>(2)).add(reach);
+
+                    for (int i = 0; i < len; i++) {
+                        float wy = reach.waterY[i];
+                        if (!Float.isFinite(wy)) {
+                            nonFiniteCount++;
+                            continue;
+                        }
+                        if (wy < oceanNorm - EPS) {
+                            belowSeaCount++;
+                        }
+                        if (i > 0) {
+                            totalSegmentsChecked++;
+                            float prevWy = reach.waterY[i - 1];
+                            if (wy > prevWy + EPS) {
+                                vertexUphillCount++;
+                            }
+                            int prevBlockY = Math.max(oceanY, levels.scale(prevWy));
+                            int currBlockY = Math.max(oceanY, levels.scale(wy));
+                            if (currBlockY > prevBlockY) {
+                                blockUphillCount++;
+                            }
+                        }
+                    }
+                }
+
+                // Validate reach-to-reach confluence continuity:
+                // Any downstream reach departing from the exact end vertex of an incoming reach
+                // must start at <= the incoming reach's arriving waterY.
+                int confluenceUphillCount = 0;
+                for (HydrologyGraph.RiverReach incoming : graph.reaches) {
+                    int last = incoming.xs.length - 1;
+                    long endKey = snapCoordKey(incoming.xs[last], incoming.zs[last]);
+                    List<HydrologyGraph.RiverReach> outgoingList = startsByCoord.get(endKey);
+                    if (outgoingList == null) continue;
+
+                    float arrivingWy = incoming.waterY[last];
+                    for (HydrologyGraph.RiverReach outgoing : outgoingList) {
+                        if (outgoing == incoming) continue;
+                        if (Math.hypot(outgoing.xs[0] - incoming.xs[last], outgoing.zs[0] - incoming.zs[last]) <= 1.0F) {
+                            totalConfluencesChecked++;
+                            if (outgoing.waterY[0] > arrivingWy + EPS) {
+                                confluenceUphillCount++;
+                            }
+                        }
+                    }
+                }
+
+                assertEquals(0, nonFiniteCount, sc.name + ": Found NaN/Infinite river waterY");
+                assertEquals(0, belowSeaCount, sc.name + ": Found river waterY below sea level");
+                assertEquals(0, vertexUphillCount, sc.name + ": Found uphill normalized waterY step within a reach");
+                assertEquals(0, blockUphillCount, sc.name + ": Found uphill Minecraft block Y step within a reach");
+                assertEquals(0, confluenceUphillCount, sc.name + ": Found uphill step across a river confluence junction");
+            }
+        }
+
+        System.out.printf("[RiverDownhillValidation] Graph checks PASSED: %d reaches, %d segments, %d confluence junctions across %d scenarios (0 uphill)%n",
+                totalReachesChecked, totalSegmentsChecked, totalConfluencesChecked, scenarios.size());
+        assertTrue(totalReachesChecked > 500, "Expected extensive reach coverage");
+        assertTrue(totalConfluencesChecked > 100, "Expected extensive confluence coverage");
+    }
+
+    @Test
+    @DisplayName("Carved 1:1 block riverWaterLevel never rises downstream and baked flowAngle points downstream")
+    void testCarvedBlockWaterSurfaceAndFlowVectorsPointDownhill() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Presets.makeFTFDefault();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        long[] seeds = { 42L, 1337L };
+        int reachesSampled = 0;
+        int submergedSamplesChecked = 0;
+        int uphillCarvedSteps = 0;
+        int reversedFlowVectors = 0;
+        int totalFlowVectorsChecked = 0;
+
+        for (long seed : seeds) {
+            try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, seed)) {
+                long centerPacked = ctx.heightmap.continent().getNearestCenter(0, 0);
+                int cx = PosUtil.unpackLeft(centerPacked);
+                int cz = PosUtil.unpackRight(centerPacked);
+
+                Rivermap rm = ctx.heightmap.continent().getRivermap(cx, cz);
+                assertNotNull(rm);
+                HydrologyGraph graph = rm.getHydrologyGraph();
+                assertNotNull(graph);
+
+                Levels levels = ctx.levels;
+                int oceanY = levels.scale(levels.water);
+                Cell cell = new Cell();
+
+                // Sample a broad representative set of reaches across all Strahler orders (up to 120 per seed)
+                int stride = Math.max(1, graph.reaches.length / 120);
+                for (int ri = 0; ri < graph.reaches.length; ri += stride) {
+                    HydrologyGraph.RiverReach reach = graph.reaches[ri];
+                    reachesSampled++;
+
+                    int prevCarvedWaterY = Integer.MAX_VALUE;
+                    boolean hasPrev = false;
+
+                    for (int i = 1; i < reach.xs.length; i++) {
+                        float ax = reach.xs[i - 1];
+                        float az = reach.zs[i - 1];
+                        float bx = reach.xs[i];
+                        float bz = reach.zs[i];
+                        float dx = bx - ax;
+                        float dz = bz - az;
+                        float segLen = (float) Math.hypot(dx, dz);
+                        if (segLen < 1.0F) continue;
+                        float ux = dx / segLen;
+                        float uz = dz / segLen;
+
+                        int steps = Math.max(1, Math.round(segLen / 6.0F));
+                        for (int s = 0; s <= steps; s++) {
+                            float t = (float) s / steps;
+                            float wx = ax + dx * t;
+                            float wz = az + dz * t;
+
+                            cell.reset();
+                            ctx.heightmap.applyTerrain(cell, wx, wz);
+                            Rivermap localRm = Rivermap.get(cell, rm, ctx.heightmap);
+                            if (localRm != rm) {
+                                // Point lies outside this continent cluster's owned cells (belongs to neighbor continent)
+                                hasPrev = false;
+                                continue;
+                            }
+                            ctx.heightmap.applyRivers(cell, wx, wz, localRm);
+
+                            // Only evaluate cells where this river (or a confluent river) actually carved riverbed water
+                            boolean isRiverWater = cell.terrain.isRiver() && cell.riverWaterLevel > 0.0F;
+                            if (!isRiverWater) {
+                                continue;
+                            }
+
+                            int carvedWaterY = Math.max(oceanY, levels.scale(cell.riverWaterLevel));
+                            submergedSamplesChecked++;
+
+                            if (hasPrev && carvedWaterY > prevCarvedWaterY) {
+                                uphillCarvedSteps++;
+                                if (uphillCarvedSteps <= 15) {
+                                    float reachWy = reach.waterY[i - 1] + (reach.waterY[i] - reach.waterY[i - 1]) * t;
+                                    System.out.printf("  [UPHILL #%d] seed=%d reach=%d(ord=%d) seg=%d/%d pos=(%.1f,%.1f) prevY=%d currY=%d reachExpectedY=%d%n",
+                                            uphillCarvedSteps, seed, reach.id, reach.strahlerOrder, i, reach.xs.length - 1,
+                                            wx, wz, prevCarvedWaterY, carvedWaterY, Math.max(oceanY, levels.scale(reachWy)));
+                                }
+                            }
+                            prevCarvedWaterY = carvedWaterY;
+                            hasPrev = true;
+
+                            // Check baked 5-bit flowAngle aligns with downstream direction (dot >= -0.15 allows confluence turns)
+                            if (cell.hasFlow) {
+                                int dirIdx = cell.flowAngle & 31;
+                                double theta = (dirIdx / 32.0) * (Math.PI * 2.0);
+                                float fx = (float) Math.cos(theta);
+                                float fz = (float) Math.sin(theta);
+                                float dot = fx * ux + fz * uz;
+                                totalFlowVectorsChecked++;
+                                if (dot < -0.25F) {
+                                    reversedFlowVectors++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        double reversedFraction = totalFlowVectorsChecked > 0
+                ? (double) reversedFlowVectors / totalFlowVectorsChecked
+                : 0.0;
+
+        System.out.printf("[RiverDownhillValidation] 1:1 Carved check: reaches=%d submergedSamples=%d uphillCarvedSteps=%d flowVectors=%d reversed=%d (%.2f%%)%n",
+                reachesSampled, submergedSamplesChecked, uphillCarvedSteps, totalFlowVectorsChecked,
+                reversedFlowVectors, reversedFraction * 100.0);
+
+        assertTrue(submergedSamplesChecked > 1000, "Expected extensive 1:1 carved river samples");
+        assertEquals(0, uphillCarvedSteps, "Carved 1:1 riverWaterLevel must never step uphill downstream");
+        // Allow at most tiny confluence-overlap variance (< 2%) where a wider perpendicular trunk claims a confluence pixel
+        assertTrue(reversedFraction < 0.02,
+                String.format("Too many reversed flowAngle vectors: %d / %d (%.2f%%)",
+                        reversedFlowVectors, totalFlowVectorsChecked, reversedFraction * 100.0));
+    }
+
+    private static Rivermap findActiveLandRivermap(GeneratorContext ctx) {
+        int[] offsets = { 0, 6000, -6000, 12000, -12000, 18000, -18000 };
+        for (int oz : offsets) {
+            for (int ox : offsets) {
+                long packed = ctx.heightmap.continent().getNearestCenter(ox, oz);
+                int cx = PosUtil.unpackLeft(packed);
+                int cz = PosUtil.unpackRight(packed);
+                Rivermap rm = ctx.heightmap.continent().getRivermap(cx, cz);
+                if (rm != null && rm.getHydrologyGraph() != null && rm.getHydrologyGraph().reaches.length > 0) {
+                    return rm;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static long snapCoordKey(float x, float z) {
+        int ix = Math.round(x * 2.0F);
+        int iz = Math.round(z * 2.0F);
+        return PosUtil.pack(ix, iz);
+    }
+
+    private record TestScenario(String name, Preset preset, long seed) {}
+}

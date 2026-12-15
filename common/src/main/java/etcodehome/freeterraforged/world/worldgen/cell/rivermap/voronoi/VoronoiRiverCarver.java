@@ -53,19 +53,27 @@ public final class VoronoiRiverCarver {
             return;
         }
 
-        // Subtle organic shoreline micro-warp (~6 block amplitude) so banks and beds feel natural at 1:1 block scale
-        float wx = x + (microWarpX.compute(x, z, 0) - 0.5F) * 12.0F;
-        float wz = z + (microWarpZ.compute(x, z, 0) - 0.5F) * 12.0F;
+        // Compute unit micro-warp offsets in [-0.5, +0.5]; scale per feature so wide rivers get full
+        // organic bank irregularity while narrow headwater creeks stay locked to their valley centerlines.
+        float warpUnitX = microWarpX.compute(x, z, 0) - 0.5F;
+        float warpUnitZ = microWarpZ.compute(x, z, 0) - 0.5F;
 
         if (lakeIds != null) {
+            float lwx = x + warpUnitX * 12.0F;
+            float lwz = z + warpUnitZ * 12.0F;
             for (int lakeIdx : lakeIds) {
-                carveLake(cell, graph.lakes[lakeIdx], x, z, wx, wz);
+                carveLake(cell, graph.lakes[lakeIdx], x, z, lwx, lwz);
             }
         }
 
         if (reachIds != null) {
             for (int reachIdx : reachIds) {
-                carveReach(cell, graph.reaches[reachIdx], x, z, wx, wz);
+                HydrologyGraph.RiverReach reach = graph.reaches[reachIdx];
+                float baseR = reach.bedRadius.length > 0 ? reach.bedRadius[reach.bedRadius.length - 1] : 3.0F;
+                float warpSpan = Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
+                float rwx = x + warpUnitX * warpSpan;
+                float rwz = z + warpUnitZ * warpSpan;
+                carveReach(cell, reach, x, z, rwx, rwz);
             }
         }
     }
@@ -80,12 +88,19 @@ public final class VoronoiRiverCarver {
         int n = xs.length;
         if (n < 2) return;
 
-        // Find closest point along the polyline
+        // Find closest point along the polyline:
+        //  - micro-warped (wx, wz) drives organic bank/channel distance (dist)
+        //  - unwarped (rawX, rawZ) drives monotonic waterY so longitudinal micro-warp never
+        //    jumps backward across a segment boundary to a higher upstream elevation.
         float bestDistSq = Float.MAX_VALUE;
         int bestSeg = -1;
         float bestT = 0.0F;
         float bestProjX = 0.0F;
         float bestProjZ = 0.0F;
+
+        float bestRawDistSq = Float.MAX_VALUE;
+        int bestRawSeg = -1;
+        float bestRawT = 0.0F;
 
         float maxInfSq = reach.maxInfluenceRadius * reach.maxInfluenceRadius;
 
@@ -99,12 +114,19 @@ public final class VoronoiRiverCarver {
             float dz = bz - az;
             float lenSq = dx * dx + dz * dz;
             float t;
+            float rt;
             if (lenSq < 1.0e-6F) {
                 t = 0.0F;
+                rt = 0.0F;
             } else {
-                t = ((wx - ax) * dx + (wz - az) * dz) / lenSq;
+                float invLenSq = 1.0F / lenSq;
+                t = ((wx - ax) * dx + (wz - az) * dz) * invLenSq;
                 if (t < 0.0F) t = 0.0F;
                 else if (t > 1.0F) t = 1.0F;
+
+                rt = ((rawX - ax) * dx + (rawZ - az) * dz) * invLenSq;
+                if (rt < 0.0F) rt = 0.0F;
+                else if (rt > 1.0F) rt = 1.0F;
             }
 
             float px = ax + t * dx;
@@ -119,6 +141,17 @@ public final class VoronoiRiverCarver {
                 bestProjX = px;
                 bestProjZ = pz;
             }
+
+            float rpx = ax + rt * dx;
+            float rpz = az + rt * dz;
+            float rex = rawX - rpx;
+            float rez = rawZ - rpz;
+            float rd2 = rex * rex + rez * rez;
+            if (rd2 < bestRawDistSq) {
+                bestRawDistSq = rd2;
+                bestRawSeg = i - 1;
+                bestRawT = rt;
+            }
         }
 
         if (bestSeg < 0 || bestDistSq >= maxInfSq) {
@@ -127,7 +160,10 @@ public final class VoronoiRiverCarver {
 
         int i0 = bestSeg;
         int i1 = bestSeg + 1;
-        float targetWaterY = Math.max(waterLevel, lerp(reach.waterY[i0], reach.waterY[i1], bestT));
+        int ri0 = (bestRawSeg >= 0) ? bestRawSeg : i0;
+        int ri1 = ri0 + 1;
+
+        float targetWaterY = Math.max(waterLevel, lerp(reach.waterY[ri0], reach.waterY[ri1], bestRawT));
         float bedRadius = lerp(reach.bedRadius[i0], reach.bedRadius[i1], bestT);
         float bedDepth = lerp(reach.bedDepth[i0], reach.bedDepth[i1], bestT);
         float baseBankW = lerp(reach.bankWidth[i0], reach.bankWidth[i1], bestT);
