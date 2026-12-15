@@ -223,6 +223,96 @@ public final class HydrologyGraph {
         }
     }
 
+    /**
+     * Abandoned crescent meander (oxbow lake) nestled on an alluvial floodplain terrace.
+     */
+    public static final class OxbowLake {
+        public final float[] xs;
+        public final float[] zs;
+        public final float waterY;
+        public final float bedRadius;
+        public final float bedDepth;
+        public final float minX, minZ, maxX, maxZ;
+
+        public OxbowLake(float[] xs, float[] zs, float waterY, float bedRadius, float bedDepth) {
+            this.xs = xs;
+            this.zs = zs;
+            this.waterY = waterY;
+            this.bedRadius = bedRadius;
+            this.bedDepth = bedDepth;
+
+            float x0 = Float.MAX_VALUE, z0 = Float.MAX_VALUE;
+            float x1 = -Float.MAX_VALUE, z1 = -Float.MAX_VALUE;
+            for (int i = 0; i < xs.length; i++) {
+                if (xs[i] < x0) x0 = xs[i];
+                if (xs[i] > x1) x1 = xs[i];
+                if (zs[i] < z0) z0 = zs[i];
+                if (zs[i] > z1) z1 = zs[i];
+            }
+            float pad = bedRadius + 20.0F;
+            this.minX = x0 - pad;
+            this.minZ = z0 - pad;
+            this.maxX = x1 + pad;
+            this.maxZ = z1 + pad;
+        }
+    }
+
+    /**
+     * Broad alluvial floodplain belt along a low-gradient inland river valley, complete with
+     * scroll-bar micro-topography, damp backswamp pockets, outer valley bluffs, and oxbow lakes.
+     */
+    public static final class FloodplainZone {
+        public final int id;
+        public final int reachId;
+        public final float[] xs;
+        public final float[] zs;
+        public final float[] waterY;
+        public final float[] halfWidth;
+        public final float[] bedRadius;
+        public final OxbowLake[] oxbows;
+        public final float peakHalfWidth;
+        public final float maxInfluenceRadius;
+        public final float minX, minZ, maxX, maxZ;
+
+        public FloodplainZone(
+                int id,
+                int reachId,
+                float[] xs,
+                float[] zs,
+                float[] waterY,
+                float[] halfWidth,
+                float[] bedRadius,
+                OxbowLake[] oxbows,
+                float peakHalfWidth,
+                float maxInfluenceRadius
+        ) {
+            this.id = id;
+            this.reachId = reachId;
+            this.xs = xs;
+            this.zs = zs;
+            this.waterY = waterY;
+            this.halfWidth = halfWidth;
+            this.bedRadius = bedRadius;
+            this.oxbows = oxbows != null ? oxbows : new OxbowLake[0];
+            this.peakHalfWidth = peakHalfWidth;
+            this.maxInfluenceRadius = maxInfluenceRadius;
+
+            float x0 = Float.MAX_VALUE, z0 = Float.MAX_VALUE;
+            float x1 = -Float.MAX_VALUE, z1 = -Float.MAX_VALUE;
+            for (int i = 0; i < xs.length; i++) {
+                if (xs[i] < x0) x0 = xs[i];
+                if (xs[i] > x1) x1 = xs[i];
+                if (zs[i] < z0) z0 = zs[i];
+                if (zs[i] > z1) z1 = zs[i];
+            }
+            float pad = maxInfluenceRadius + 32.0F;
+            this.minX = x0 - pad;
+            this.minZ = z0 - pad;
+            this.maxX = x1 + pad;
+            this.maxZ = z1 + pad;
+        }
+    }
+
     public record SolveStats(
             int level0Nodes,
             int level1Nodes,
@@ -257,6 +347,7 @@ public final class HydrologyGraph {
     public final RiverReach[] reaches;
     public final LakeBasin[] lakes;
     public final DeltaFan[] deltas;
+    public final FloodplainZone[] floodplains;
     public final SolveStats stats;
 
     // 256-block uniform spatial bucket index
@@ -267,6 +358,7 @@ public final class HydrologyGraph {
     private final int[][] bucketReaches;
     private final int[][] bucketLakes;
     private final int[][] bucketDeltas;
+    private final int[][] bucketFloodplains;
 
     public HydrologyGraph(
             int domainMinX,
@@ -277,7 +369,7 @@ public final class HydrologyGraph {
             LakeBasin[] lakes,
             SolveStats stats
     ) {
-        this(domainMinX, domainMinZ, domainMaxX, domainMaxZ, reaches, lakes, new DeltaFan[0], stats);
+        this(domainMinX, domainMinZ, domainMaxX, domainMaxZ, reaches, lakes, new DeltaFan[0], new FloodplainZone[0], stats);
     }
 
     public HydrologyGraph(
@@ -290,6 +382,20 @@ public final class HydrologyGraph {
             DeltaFan[] deltas,
             SolveStats stats
     ) {
+        this(domainMinX, domainMinZ, domainMaxX, domainMaxZ, reaches, lakes, deltas, new FloodplainZone[0], stats);
+    }
+
+    public HydrologyGraph(
+            int domainMinX,
+            int domainMinZ,
+            int domainMaxX,
+            int domainMaxZ,
+            RiverReach[] reaches,
+            LakeBasin[] lakes,
+            DeltaFan[] deltas,
+            FloodplainZone[] floodplains,
+            SolveStats stats
+    ) {
         this.domainMinX = domainMinX;
         this.domainMinZ = domainMinZ;
         this.domainMaxX = domainMaxX;
@@ -297,6 +403,7 @@ public final class HydrologyGraph {
         this.reaches = reaches;
         this.lakes = lakes;
         this.deltas = deltas != null ? deltas : new DeltaFan[0];
+        this.floodplains = floodplains != null ? floodplains : new FloodplainZone[0];
         this.stats = stats;
 
         int extMinX = domainMinX;
@@ -308,6 +415,12 @@ public final class HydrologyGraph {
             extMinZ = Math.min(extMinZ, (int) Math.floor(d.minZ));
             extMaxX = Math.max(extMaxX, (int) Math.ceil(d.maxX));
             extMaxZ = Math.max(extMaxZ, (int) Math.ceil(d.maxZ));
+        }
+        for (FloodplainZone fp : this.floodplains) {
+            extMinX = Math.min(extMinX, (int) Math.floor(fp.minX));
+            extMinZ = Math.min(extMinZ, (int) Math.floor(fp.minZ));
+            extMaxX = Math.max(extMaxX, (int) Math.ceil(fp.maxX));
+            extMaxZ = Math.max(extMaxZ, (int) Math.ceil(fp.maxZ));
         }
 
         this.bucketMinX = Math.floorDiv(extMinX, BUCKET_SIZE) - 1;
@@ -324,6 +437,8 @@ public final class HydrologyGraph {
         List<Integer>[] lakeLists = new List[totalBuckets];
         @SuppressWarnings("unchecked")
         List<Integer>[] deltaLists = new List[totalBuckets];
+        @SuppressWarnings("unchecked")
+        List<Integer>[] floodplainLists = new List[totalBuckets];
 
         // Rasterize each reach's segment bounding boxes into spatial buckets (including micro-warp margin)
         for (int ri = 0; ri < reaches.length; ri++) {
@@ -411,9 +526,42 @@ public final class HydrologyGraph {
             }
         }
 
+        // Rasterize alluvial floodplain belts into spatial buckets
+        for (int fi = 0; fi < this.floodplains.length; fi++) {
+            FloodplainZone fp = this.floodplains[fi];
+            float pad = fp.maxInfluenceRadius + 24.0F;
+            for (int i = 1; i < fp.xs.length; i++) {
+                float sx0 = Math.min(fp.xs[i - 1], fp.xs[i]) - pad;
+                float sx1 = Math.max(fp.xs[i - 1], fp.xs[i]) + pad;
+                float sz0 = Math.min(fp.zs[i - 1], fp.zs[i]) - pad;
+                float sz1 = Math.max(fp.zs[i - 1], fp.zs[i]) + pad;
+
+                int bx0 = Math.clamp(Math.floorDiv((int) Math.floor(sx0), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
+                int bx1 = Math.clamp(Math.floorDiv((int) Math.floor(sx1), BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
+                int bz0 = Math.clamp(Math.floorDiv((int) Math.floor(sz0), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
+                int bz1 = Math.clamp(Math.floorDiv((int) Math.floor(sz1), BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
+
+                for (int bz = bz0; bz <= bz1; bz++) {
+                    int row = bz * bucketW;
+                    for (int bx = bx0; bx <= bx1; bx++) {
+                        int bi = row + bx;
+                        List<Integer> list = floodplainLists[bi];
+                        if (list == null) {
+                            list = new ArrayList<>(2);
+                            floodplainLists[bi] = list;
+                            list.add(fi);
+                        } else if (list.get(list.size() - 1) != fi) {
+                            list.add(fi);
+                        }
+                    }
+                }
+            }
+        }
+
         this.bucketReaches = new int[totalBuckets][];
         this.bucketLakes = new int[totalBuckets][];
         this.bucketDeltas = new int[totalBuckets][];
+        this.bucketFloodplains = new int[totalBuckets][];
         for (int i = 0; i < totalBuckets; i++) {
             if (reachLists[i] != null) {
                 int[] arr = new int[reachLists[i].size()];
@@ -429,6 +577,11 @@ public final class HydrologyGraph {
                 int[] arr = new int[deltaLists[i].size()];
                 for (int k = 0; k < arr.length; k++) arr[k] = deltaLists[i].get(k);
                 this.bucketDeltas[i] = arr;
+            }
+            if (floodplainLists[i] != null) {
+                int[] arr = new int[floodplainLists[i].size()];
+                for (int k = 0; k < arr.length; k++) arr[k] = floodplainLists[i].get(k);
+                this.bucketFloodplains[i] = arr;
             }
         }
     }
@@ -458,6 +611,15 @@ public final class HydrologyGraph {
             return null;
         }
         return bucketDeltas[bz * bucketW + bx];
+    }
+
+    public int[] getBucketFloodplains(float wx, float wz) {
+        int bx = Math.floorDiv((int) Math.floor(wx), BUCKET_SIZE) - bucketMinX;
+        int bz = Math.floorDiv((int) Math.floor(wz), BUCKET_SIZE) - bucketMinZ;
+        if (bx < 0 || bx >= bucketW || bz < 0 || bz >= bucketH) {
+            return null;
+        }
+        return bucketFloodplains[bz * bucketW + bx];
     }
 
     /**
@@ -504,6 +666,15 @@ public final class HydrologyGraph {
                     for (int di : dIds) {
                         DeltaFan d = deltas[di];
                         if (d.maxX >= minX && d.minX <= maxX && d.maxZ >= minZ && d.minZ <= maxZ) {
+                            return true;
+                        }
+                    }
+                }
+                int[] fIds = bucketFloodplains[bi];
+                if (fIds != null) {
+                    for (int fi : fIds) {
+                        FloodplainZone fp = floodplains[fi];
+                        if (fp.maxX >= minX && fp.minX <= maxX && fp.maxZ >= minZ && fp.minZ <= maxZ) {
                             return true;
                         }
                     }
@@ -595,7 +766,7 @@ public final class HydrologyGraph {
 
         int occupied = 0;
         for (int i = 0; i < bucketReaches.length; i++) {
-            if (bucketReaches[i] != null || bucketLakes[i] != null || bucketDeltas[i] != null) occupied++;
+            if (bucketReaches[i] != null || bucketLakes[i] != null || bucketDeltas[i] != null || bucketFloodplains[i] != null) occupied++;
         }
 
         return new QualityMetrics(

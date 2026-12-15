@@ -30,6 +30,7 @@ public final class VoronoiRiverCarver {
     private final Noise microWarpX;
     private final Noise microWarpZ;
     private final Noise detailNoise;
+    private final Noise macroValleyNoise;
 
     public VoronoiRiverCarver(HydrologyGraph graph, Levels levels, RiverSettings settings, long seed) {
         this.graph = graph;
@@ -44,6 +45,7 @@ public final class VoronoiRiverCarver {
         this.microWarpX = Noises.simplex(s + 1013, 44, 2);
         this.microWarpZ = Noises.simplex(s + 2027, 44, 2);
         this.detailNoise = Noises.simplex(s + 3037, 28, 2);
+        this.macroValleyNoise = Noises.simplex(s + 4099, 145, 2);
     }
 
     public HydrologyGraph getGraph() {
@@ -52,9 +54,10 @@ public final class VoronoiRiverCarver {
 
     public void apply(Cell cell, float x, float z) {
         int[] deltaIds = graph.getBucketDeltas(x, z);
+        int[] floodplainIds = graph.getBucketFloodplains(x, z);
         int[] reachIds = graph.getBucketReaches(x, z);
         int[] lakeIds = graph.getBucketLakes(x, z);
-        if (deltaIds == null && reachIds == null && lakeIds == null) {
+        if (deltaIds == null && floodplainIds == null && reachIds == null && lakeIds == null) {
             return;
         }
 
@@ -68,6 +71,14 @@ public final class VoronoiRiverCarver {
         if (deltaIds != null) {
             for (int deltaIdx : deltaIds) {
                 applyDeltaFan(cell, graph.deltas[deltaIdx], x, z, warpUnitX, warpUnitZ);
+            }
+        }
+
+        // 2. Carve broad alluvial floodplain valley floors & oxbow lakes BEFORE active river carving
+        //    so the meandering river channel flows cleanly across the leveled alluvial floor.
+        if (floodplainIds != null) {
+            for (int fpIdx : floodplainIds) {
+                applyFloodplain(cell, graph.floodplains[fpIdx], x, z, warpUnitX, warpUnitZ);
             }
         }
 
@@ -256,6 +267,237 @@ public final class VoronoiRiverCarver {
                 }
             }
         }
+    }
+
+    private void applyFloodplain(
+            Cell cell,
+            HydrologyGraph.FloodplainZone fp,
+            float rawX, float rawZ,
+            float warpUnitX, float warpUnitZ
+    ) {
+        if (rawX < fp.minX || rawX > fp.maxX || rawZ < fp.minZ || rawZ > fp.maxZ) {
+            return;
+        }
+        // Floodplains are inland alluvial valleys — never alter open ocean
+        if (cell.height <= waterLevel + levels.unit * 0.4F) {
+            return;
+        }
+
+        float[] xs = fp.xs;
+        float[] zs = fp.zs;
+        int n = xs.length;
+        if (n < 2) return;
+
+        float macro = macroValleyNoise.compute(rawX, rawZ, 0) - 0.5F;
+        // Smooth macro-scale domain warp for natural sweeping valley walls (no high-frequency pimpling)
+        float wx = rawX + macro * 42.0F + warpUnitX * 10.0F;
+        float wz = rawZ + (macroValleyNoise.compute(rawX + 317.0F, rawZ - 241.0F, 0) - 0.5F) * 42.0F + warpUnitZ * 10.0F;
+
+        float bestDistSq = Float.MAX_VALUE;
+        int bestSeg = -1;
+        float bestT = 0.0F;
+
+        float bestRawDistSq = Float.MAX_VALUE;
+        int bestRawSeg = -1;
+        float bestRawT = 0.0F;
+
+        float maxInfSq = fp.maxInfluenceRadius * fp.maxInfluenceRadius;
+
+        for (int i = 1; i < n; i++) {
+            float ax = xs[i - 1], az = zs[i - 1];
+            float bx = xs[i], bz = zs[i];
+            float dx = bx - ax, dz = bz - az;
+            float lenSq = dx * dx + dz * dz;
+            float t, rt;
+            if (lenSq < 1.0e-5F) {
+                t = 0.0F;
+                rt = 0.0F;
+            } else {
+                float inv = 1.0F / lenSq;
+                t = NoiseUtil.clamp(((wx - ax) * dx + (wz - az) * dz) * inv, 0.0F, 1.0F);
+                rt = NoiseUtil.clamp(((rawX - ax) * dx + (rawZ - az) * dz) * inv, 0.0F, 1.0F);
+            }
+
+            float ex = wx - (ax + t * dx);
+            float ez = wz - (az + t * dz);
+            float d2 = ex * ex + ez * ez;
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                bestSeg = i - 1;
+                bestT = t;
+            }
+
+            float rex = rawX - (ax + rt * dx);
+            float rez = rawZ - (az + rt * dz);
+            float rd2 = rex * rex + rez * rez;
+            if (rd2 < bestRawDistSq) {
+                bestRawDistSq = rd2;
+                bestRawSeg = i - 1;
+                bestRawT = rt;
+            }
+        }
+
+        if (bestSeg < 0 || bestDistSq >= maxInfSq) {
+            return;
+        }
+
+        float baseHalfW = lerp(fp.halfWidth[bestSeg], fp.halfWidth[bestSeg + 1], bestT);
+        if (baseHalfW < 6.0F) {
+            return;
+        }
+
+        int ri0 = bestRawSeg >= 0 ? bestRawSeg : bestSeg;
+        float localWaterY = Math.max(waterLevel, lerp(fp.waterY[ri0], fp.waterY[ri0 + 1], bestRawT));
+        float unit = levels.unit;
+        float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
+
+        float dist = (float) Math.sqrt(bestDistSq);
+        // Modulate valley bench width with smooth macro noise so outer bluffs form graceful amphitheater curves
+        float benchR = baseHalfW * (1.0F + macro * 0.28F + warpUnitX * 0.05F);
+        float benchBaseY = localWaterY + Math.min(bankHeightNorm, 2.3F * unit);
+
+        float heightDiff = Math.max(0.0F, cell.height - benchBaseY);
+        float heightDiffBlocks = heightDiff / unit;
+        float bluffSlope = Math.max(2.3F, this.valleySlopeRatio * 1.25F);
+        float bluffFadeW = Math.max(benchR * 0.48F, heightDiffBlocks * bluffSlope);
+        float outerR = Math.min(benchR + bluffFadeW, fp.maxInfluenceRadius);
+
+        if (dist >= outerR) {
+            return;
+        }
+
+        if (dist < benchR) {
+            // Smooth, gently undulating alluvial terrace with subtle scroll bars and coherent backswamp meadows
+            float frac = dist / Math.max(1.0F, benchR);
+            float scrollBar = (float) Math.sin(dist * 0.085F + macro * 5.0F) * 0.30F * unit;
+            // Gentle backswamp swale dip across outer 45..88% of terrace
+            float backswamp = 0.0F;
+            if (frac > 0.45F && frac < 0.90F) {
+                float bt = (frac - 0.45F) / 0.45F;
+                backswamp = (float) Math.sin(bt * Math.PI) * 0.72F * unit;
+            }
+            float edgeRise = frac > 0.82F ? ((frac - 0.82F) / 0.18F) * 1.35F * unit : 0.0F;
+            float floorY = Math.max(
+                    localWaterY + 0.65F * unit,
+                    benchBaseY + scrollBar - backswamp + edgeRise
+            );
+
+            if (floorY < cell.height) {
+                cell.height = floorY;
+                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.ValleyFloor);
+                cell.riverMask = Math.min(cell.riverMask, 0.20F + 0.36F * frac);
+                cell.moisture = Math.max(cell.moisture, 0.80F + 0.18F * (backswamp > 0.22F * unit ? 1.0F : 0.0F));
+                if (!cell.terrain.isRiver() && !cell.terrain.isLake()
+                        && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
+                    // Use coherent macro + medium noise so backswamp wetlands form natural 40-100 block meadows
+                    float marshField = macro * 0.70F + warpUnitZ * 0.30F;
+                    if (backswamp > 0.28F * unit && marshField < -0.06F) {
+                        cell.terrain = TerrainType.WETLAND;
+                    } else {
+                        cell.terrain = TerrainType.FLATS;
+                    }
+                }
+            }
+        } else {
+            // Smooth sweeping alluvial valley bluffs rising naturally into surrounding hillsides
+            float t = (dist - benchR) / Math.max(1.0F, outerR - benchR);
+            float st = t * t * (3.0F - 2.0F * t);
+            float gully = 1.0F + macro * 0.18F * (1.0F - Math.abs(2.0F * t - 1.0F));
+            float rimY = benchBaseY + 1.35F * unit;
+            float bluffY = lerp(rimY, cell.height, NoiseUtil.clamp(st * gully, 0.0F, 1.0F));
+            if (bluffY < cell.height) {
+                cell.height = bluffY;
+                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.ValleyFadeout);
+                cell.riverMask = Math.min(cell.riverMask, 0.56F + 0.44F * st);
+            }
+        }
+
+        // Carve any abandoned organic oxbow lakes nestled on this alluvial floodplain bench
+        if (fp.oxbows.length > 0 && dist < benchR * 0.96F) {
+            float oxWx = rawX + warpUnitX * 13.0F;
+            float oxWz = rawZ + warpUnitZ * 13.0F;
+            for (HydrologyGraph.OxbowLake ox : fp.oxbows) {
+                carveOxbowLake(cell, ox, rawX, rawZ, oxWx, oxWz, det);
+            }
+        }
+    }
+
+    private void carveOxbowLake(
+            Cell cell,
+            HydrologyGraph.OxbowLake ox,
+            float rawX, float rawZ,
+            float wx, float wz,
+            float det
+    ) {
+        if (wx < ox.minX || wx > ox.maxX || wz < ox.minZ || wz > ox.maxZ) {
+            return;
+        }
+        if (cell.terrain.isRiver()) {
+            return;
+        }
+
+        float[] oxs = ox.xs;
+        float[] ozs = ox.zs;
+        int n = oxs.length;
+        if (n < 2) return;
+
+        float bestDistSq = Float.MAX_VALUE;
+        float bestArcFrac = 0.5F;
+        for (int i = 1; i < n; i++) {
+            float ax = oxs[i - 1], az = ozs[i - 1];
+            float dx = oxs[i] - ax, dz = ozs[i] - az;
+            float lenSq = dx * dx + dz * dz;
+            float t = lenSq > 1.0e-5F ? NoiseUtil.clamp(((wx - ax) * dx + (wz - az) * dz) / lenSq, 0.0F, 1.0F) : 0.0F;
+            float ex = wx - (ax + t * dx);
+            float ez = wz - (az + t * dz);
+            float d2 = ex * ex + ez * ez;
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                bestArcFrac = ((i - 1) + t) / (n - 1);
+            }
+        }
+
+        // Taper smoothly toward both silted-up crescent horn tips with organic shoreline variation
+        float tipTaper = 0.34F + 0.66F * (float) Math.sin(bestArcFrac * Math.PI);
+        float effRad = Math.max(2.0F, ox.bedRadius * tipTaper * (1.0F + det * 0.32F));
+        float rimRad = effRad + 9.0F;
+        if (bestDistSq >= rimRad * rimRad) {
+            return;
+        }
+
+        float dist = (float) Math.sqrt(bestDistSq);
+        float targetWaterY = Math.max(waterLevel, ox.waterY);
+
+        if (dist < effRad) {
+            float rNorm = dist / effRad;
+            float bowl = 1.0F - rNorm * rNorm;
+            float bedY = targetWaterY - ox.bedDepth * tipTaper * (0.25F + 0.75F * bowl);
+            if (bedY < cell.height) {
+                cell.height = bedY;
+            }
+            if (cell.height < targetWaterY) {
+                cell.terrain = TerrainType.LAKE;
+                cell.erosionMask = true;
+                cell.moisture = 1.0F;
+                cell.riverMask = 0.0F;
+                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                cell.riverWaterLevel = targetWaterY;
+            }
+        } else {
+            float t = (dist - effRad) / Math.max(1.0F, rimRad - effRad);
+            float st = t * t * (3.0F - 2.0F * t);
+            float rimY = targetWaterY + levels.unit * 1.15F;
+            float blended = lerp(rimY, cell.height, st);
+            if (bluffOk(blended, cell.height)) {
+                cell.height = blended;
+                cell.moisture = Math.max(cell.moisture, 0.92F);
+                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
+            }
+        }
+    }
+
+    private static boolean bluffOk(float candidate, float current) {
+        return candidate < current;
     }
 
     private void carveReach(Cell cell, HydrologyGraph.RiverReach reach, float rawX, float rawZ, float wx, float wz) {

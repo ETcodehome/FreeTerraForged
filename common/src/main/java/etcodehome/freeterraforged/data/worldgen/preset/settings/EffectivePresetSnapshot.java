@@ -202,6 +202,7 @@ public final class EffectivePresetSnapshot {
 		result.add("channels", channel(settings.channels));
 		result.add("lakes", lake(settings.lakes));
 		result.add("deltas", delta(settings.deltas));
+		result.add("floodplains", floodplain(settings.floodplains));
 		return result;
 	}
 
@@ -232,6 +233,13 @@ public final class EffectivePresetSnapshot {
 		result.addProperty("chance", settings.chance);
 		result.addProperty("fanStrength", settings.fanStrength);
 		result.addProperty("abyssalFan", settings.abyssalFan);
+		return result;
+	}
+
+	private static JsonObject floodplain(RiverSettings.Floodplain settings) {
+		JsonObject result = new JsonObject();
+		result.addProperty("chance", settings.chance);
+		result.addProperty("width", settings.width);
 		return result;
 	}
 

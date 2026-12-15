@@ -14,7 +14,8 @@ public class RiverSettings {
         Codec.INT.fieldOf("maxBreachDistance").orElse(DEFAULT_MAX_BREACH_DISTANCE).forGetter(o -> o.maxBreachDistance),
         Channel.CODEC.fieldOf("channels").orElseGet(Channel::makeDefault).forGetter(o -> o.channels),
         Lake.CODEC.fieldOf("lakes").orElseGet(Lake::makeDefault).forGetter(o -> o.lakes),
-        Delta.CODEC.fieldOf("deltas").orElseGet(Delta::makeDefault).forGetter(o -> o.deltas)
+        Delta.CODEC.fieldOf("deltas").orElseGet(Delta::makeDefault).forGetter(o -> o.deltas),
+        Floodplain.CODEC.fieldOf("floodplains").orElseGet(Floodplain::makeDefault).forGetter(o -> o.floodplains)
     ).apply(instance, RiverSettings::new));
 
     public int seedOffset;
@@ -23,6 +24,7 @@ public class RiverSettings {
     public Channel channels;
     public Lake lakes;
     public Delta deltas;
+    public Floodplain floodplains;
 
     public RiverSettings(
             int seedOffset,
@@ -31,7 +33,7 @@ public class RiverSettings {
             Channel channels,
             Lake lakes
     ) {
-        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, Delta.makeDefault());
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, Delta.makeDefault(), Floodplain.makeDefault());
     }
 
     public RiverSettings(
@@ -42,12 +44,25 @@ public class RiverSettings {
             Lake lakes,
             Delta deltas
     ) {
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, deltas, Floodplain.makeDefault());
+    }
+
+    public RiverSettings(
+            int seedOffset,
+            float drainageDensity,
+            int maxBreachDistance,
+            Channel channels,
+            Lake lakes,
+            Delta deltas,
+            Floodplain floodplains
+    ) {
         this.seedOffset = seedOffset;
         this.drainageDensity = drainageDensity;
         this.maxBreachDistance = maxBreachDistance;
         this.channels = channels != null ? channels.copy() : Channel.makeDefault();
         this.lakes = lakes != null ? lakes.copy() : Lake.makeDefault();
         this.deltas = deltas != null ? deltas.copy() : Delta.makeDefault();
+        this.floodplains = floodplains != null ? floodplains.copy() : Floodplain.makeDefault();
     }
 
     public RiverSettings copy() {
@@ -57,7 +72,8 @@ public class RiverSettings {
                 this.maxBreachDistance,
                 this.channels.copy(),
                 this.lakes.copy(),
-                this.deltas.copy()
+                this.deltas.copy(),
+                this.floodplains.copy()
         );
     }
 
@@ -216,6 +232,36 @@ public class RiverSettings {
         }
     }
 
+    /**
+     * Infrequent broad alluvial floodplain valley floors, backswamp marshes, and oxbow lakes
+     * along low-gradient inland trunk rivers.
+     */
+    public static class Floodplain {
+        public static final float DEFAULT_CHANCE = 0.14F;
+        public static final float DEFAULT_WIDTH = 1.0F;
+
+        public static final Codec<Floodplain> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.FLOAT.fieldOf("chance").orElse(DEFAULT_CHANCE).forGetter(o -> o.chance),
+            Codec.FLOAT.fieldOf("width").orElse(DEFAULT_WIDTH).forGetter(o -> o.width)
+        ).apply(instance, Floodplain::new));
+
+        public float chance;
+        public float width;
+
+        public Floodplain(float chance, float width) {
+            this.chance = chance;
+            this.width = width;
+        }
+
+        public Floodplain copy() {
+            return new Floodplain(this.chance, this.width);
+        }
+
+        public static Floodplain makeDefault() {
+            return new Floodplain(DEFAULT_CHANCE, DEFAULT_WIDTH);
+        }
+    }
+
     public static RiverSettings makeDefault() {
         return new RiverSettings(
                 DEFAULT_SEED_OFFSET,
@@ -223,7 +269,8 @@ public class RiverSettings {
                 DEFAULT_MAX_BREACH_DISTANCE,
                 Channel.makeDefault(),
                 Lake.makeDefault(),
-                Delta.makeDefault()
+                Delta.makeDefault(),
+                Floodplain.makeDefault()
         );
     }
 }

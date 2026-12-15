@@ -14,6 +14,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.FlowSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Channel;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Delta;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Floodplain;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
 
 class RiverSettingsPage extends PresetEditorPage {
@@ -38,6 +39,9 @@ class RiverSettingsPage extends PresetEditorPage {
 	private Slider deltaChance;
 	private Slider deltaFanStrength;
 	private Slider deltaAbyssalFan;
+
+	private Slider floodplainChance;
+	private Slider floodplainWidth;
 
 	private CycleButton<Boolean> toggleFlowParticles;
 	private CycleButton<Boolean> toggleBoatFlowDynamics;
@@ -170,6 +174,18 @@ class RiverSettingsPage extends PresetEditorPage {
 			return value;
 		});
 
+		Floodplain floodplain = river.floodplains;
+		this.floodplainChance = PresetWidgets.createFloatSlider(floodplain.chance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_CHANCE, (slider, value) -> {
+			floodplain.chance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.floodplainWidth = PresetWidgets.createFloatSlider(floodplain.width, 0.4F, 2.0F, FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_WIDTH, (slider, value) -> {
+			floodplain.width = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+
 		this.left.addWidget(this.seedOffset);
 		this.left.addWidget(this.drainageDensity);
 		this.left.addWidget(this.maxBreachDistance);
@@ -199,6 +215,10 @@ class RiverSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.deltaChance);
 		this.left.addWidget(this.deltaFanStrength);
 		this.left.addWidget(this.deltaAbyssalFan);
+
+		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_FLOODPLAINS));
+		this.left.addWidget(this.floodplainChance);
+		this.left.addWidget(this.floodplainWidth);
 	}
 
 	@Override

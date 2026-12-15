@@ -183,6 +183,8 @@ public final class FTFTranslationKeys {
 	public static final String GUI_SLIDER_DELTA_CHANCE = resolve("gui.slider.delta.chance");
 	public static final String GUI_SLIDER_DELTA_FAN_STRENGTH = resolve("gui.slider.delta.fanStrength");
 	public static final String GUI_SLIDER_DELTA_ABYSSAL_FAN = resolve("gui.slider.delta.abyssalFan");
+	public static final String GUI_SLIDER_FLOODPLAIN_CHANCE = resolve("gui.slider.floodplain.chance");
+	public static final String GUI_SLIDER_FLOODPLAIN_WIDTH = resolve("gui.slider.floodplain.width");
 	public static final String GUI_SLIDER_EROSION_DROPLETS_PER_CHUNK = resolve("gui.slider.erosion.dropletsPerChunk");
 	public static final String GUI_SLIDER_EROSION_DROPLET_LIFETIME = resolve("gui.slider.erosion.dropletLifetime");
 	public static final String GUI_SLIDER_EROSION_DROPLET_VOLUME = resolve("gui.slider.erosion.dropletVolume");
@@ -227,6 +229,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_LABEL_RIVER_CHANNELS = resolve("gui.label.riverChannels");
 	public static final String GUI_LABEL_LAKES = resolve("gui.label.lakes");
 	public static final String GUI_LABEL_DELTAS = resolve("gui.label.deltas");
+	public static final String GUI_LABEL_FLOODPLAINS = resolve("gui.label.floodplains");
 	public static final String GUI_LABEL_EROSION = resolve("gui.label.erosion");
 	public static final String GUI_LABEL_HYDRAULIC_EROSION = resolve("gui.label.hydraulic.erosion");
 	public static final String GUI_LABEL_SMOOTHING = resolve("gui.label.smoothing");

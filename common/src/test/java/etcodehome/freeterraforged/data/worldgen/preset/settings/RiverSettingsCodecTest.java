@@ -96,6 +96,8 @@ public class RiverSettingsCodecTest {
 		assertEquals(RiverSettings.Delta.DEFAULT_CHANCE, parsed.deltas.chance, 1.0e-5F);
 		assertEquals(RiverSettings.Delta.DEFAULT_FAN_STRENGTH, parsed.deltas.fanStrength, 1.0e-5F);
 		assertEquals(RiverSettings.Delta.DEFAULT_ABYSSAL_FAN, parsed.deltas.abyssalFan, 1.0e-5F);
+		assertEquals(RiverSettings.Floodplain.DEFAULT_CHANCE, parsed.floodplains.chance, 1.0e-5F);
+		assertEquals(RiverSettings.Floodplain.DEFAULT_WIDTH, parsed.floodplains.width, 1.0e-5F);
 
 		// Re-encoding discards all legacy keys
 		JsonObject reEncoded = RiverSettings.CODEC.encodeStart(JsonOps.INSTANCE, parsed)
@@ -149,7 +151,8 @@ public class RiverSettingsCodecTest {
 			1450,
 			new RiverSettings.Channel(18, 9, 36, 5, 3.1F, 1.4F, 0.8F),
 			new RiverSettings.Lake(0.75F, 16, 100, 720, 0.045F),
-			new RiverSettings.Delta(0.85F, 1.45F, 1.30F)
+			new RiverSettings.Delta(0.85F, 1.45F, 1.30F),
+			new RiverSettings.Floodplain(0.45F, 1.35F)
 		);
 
 		JsonElement encoded = RiverSettings.CODEC.encodeStart(JsonOps.INSTANCE, original)
@@ -177,6 +180,8 @@ public class RiverSettingsCodecTest {
 		assertEquals(original.deltas.chance, decoded.deltas.chance, 1.0e-5F);
 		assertEquals(original.deltas.fanStrength, decoded.deltas.fanStrength, 1.0e-5F);
 		assertEquals(original.deltas.abyssalFan, decoded.deltas.abyssalFan, 1.0e-5F);
+		assertEquals(original.floodplains.chance, decoded.floodplains.chance, 1.0e-5F);
+		assertEquals(original.floodplains.width, decoded.floodplains.width, 1.0e-5F);
 	}
 
 	@Test
