@@ -380,6 +380,8 @@
   "freeterraforged.gui.slider.delta.chance.tooltip": "Controls how frequently coastal river mouths develop branching deltas instead of simple estuaries. Set to 0 to disable deltas.",
   "freeterraforged.gui.slider.delta.fanStrength": "Fan Strength",
   "freeterraforged.gui.slider.delta.fanStrength.tooltip": "Controls the seaward progradation size, sediment island apron, and distributary branching of river deltas.",
+  "freeterraforged.gui.slider.floodplain.bifurcationChance": "Bifurcation Chance",
+  "freeterraforged.gui.slider.floodplain.bifurcationChance.tooltip": "Controls the chance that an alluvial floodplain river splits into criss-crossing braided distributary channels weaving around alluvial islands. Set to 0 for single-channel floodplains.",
   "freeterraforged.gui.slider.floodplain.chance": "Frequency",
   "freeterraforged.gui.slider.floodplain.chance.tooltip": "Controls how frequently low-gradient inland river valleys expand into broad alluvial floodplains with backswamp marshes and oxbow lakes. Set to 0 to disable floodplains.",
   "freeterraforged.gui.slider.floodplain.width": "Valley Width",

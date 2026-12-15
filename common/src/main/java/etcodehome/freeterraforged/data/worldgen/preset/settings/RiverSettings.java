@@ -239,26 +239,34 @@ public class RiverSettings {
     public static class Floodplain {
         public static final float DEFAULT_CHANCE = 0.14F;
         public static final float DEFAULT_WIDTH = 1.0F;
+        public static final float DEFAULT_BIFURCATION_CHANCE = 0.55F;
 
         public static final Codec<Floodplain> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.FLOAT.fieldOf("chance").orElse(DEFAULT_CHANCE).forGetter(o -> o.chance),
-            Codec.FLOAT.fieldOf("width").orElse(DEFAULT_WIDTH).forGetter(o -> o.width)
+            Codec.FLOAT.fieldOf("width").orElse(DEFAULT_WIDTH).forGetter(o -> o.width),
+            Codec.FLOAT.fieldOf("bifurcationChance").orElse(DEFAULT_BIFURCATION_CHANCE).forGetter(o -> o.bifurcationChance)
         ).apply(instance, Floodplain::new));
 
         public float chance;
         public float width;
+        public float bifurcationChance;
 
         public Floodplain(float chance, float width) {
+            this(chance, width, DEFAULT_BIFURCATION_CHANCE);
+        }
+
+        public Floodplain(float chance, float width, float bifurcationChance) {
             this.chance = chance;
             this.width = width;
+            this.bifurcationChance = bifurcationChance;
         }
 
         public Floodplain copy() {
-            return new Floodplain(this.chance, this.width);
+            return new Floodplain(this.chance, this.width, this.bifurcationChance);
         }
 
         public static Floodplain makeDefault() {
-            return new Floodplain(DEFAULT_CHANCE, DEFAULT_WIDTH);
+            return new Floodplain(DEFAULT_CHANCE, DEFAULT_WIDTH, DEFAULT_BIFURCATION_CHANCE);
         }
     }
 

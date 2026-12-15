@@ -633,15 +633,15 @@ public final class VoronoiHydrologySolver {
 
         DeltaSynthesizer.SynthesisResult deltaRes = DeltaSynthesizer.synthesize(
                 heightmap, mesh, isOcean, reachList, settings, levels, streamHeadQ, seed);
-        HydrologyGraph.FloodplainZone[] floodplains = FloodplainSynthesizer.synthesize(
+        FloodplainSynthesizer.SynthesisResult fpRes = FloodplainSynthesizer.synthesize(
                 mesh, rawH, isOcean, pf.isLakeCell, isRiverNode,
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
 
         return new ExtractedNetwork(
-                deltaRes.reaches(),
+                fpRes.reaches(),
                 lakeList.toArray(new HydrologyGraph.LakeBasin[0]),
                 deltaRes.deltas(),
-                floodplains
+                fpRes.floodplains()
         );
     }
 

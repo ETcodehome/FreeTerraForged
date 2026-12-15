@@ -25,6 +25,7 @@ public final class HydrologyGraph {
         public final int strahlerOrder;
         public final boolean endorheic;
         public final boolean distributary;
+        public final boolean floodplainBraid;
         public final float[] xs;
         public final float[] zs;
         public final float[] waterY;
@@ -50,7 +51,7 @@ public final class HydrologyGraph {
                 float[] bankWidth,
                 float maxInfluenceRadius
         ) {
-            this(id, strahlerOrder, endorheic, false, xs, zs, waterY, terrainY, discharge, bedRadius, bedDepth, bankWidth, maxInfluenceRadius);
+            this(id, strahlerOrder, endorheic, false, false, xs, zs, waterY, terrainY, discharge, bedRadius, bedDepth, bankWidth, maxInfluenceRadius);
         }
 
         public RiverReach(
@@ -68,10 +69,30 @@ public final class HydrologyGraph {
                 float[] bankWidth,
                 float maxInfluenceRadius
         ) {
+            this(id, strahlerOrder, endorheic, distributary, false, xs, zs, waterY, terrainY, discharge, bedRadius, bedDepth, bankWidth, maxInfluenceRadius);
+        }
+
+        public RiverReach(
+                int id,
+                int strahlerOrder,
+                boolean endorheic,
+                boolean distributary,
+                boolean floodplainBraid,
+                float[] xs,
+                float[] zs,
+                float[] waterY,
+                float[] terrainY,
+                float[] discharge,
+                float[] bedRadius,
+                float[] bedDepth,
+                float[] bankWidth,
+                float maxInfluenceRadius
+        ) {
             this.id = id;
             this.strahlerOrder = strahlerOrder;
             this.endorheic = endorheic;
             this.distributary = distributary;
+            this.floodplainBraid = floodplainBraid;
             this.xs = xs;
             this.zs = zs;
             this.waterY = waterY;
@@ -95,6 +116,10 @@ public final class HydrologyGraph {
             this.minZ = z0 - pad;
             this.maxX = x1 + pad;
             this.maxZ = z1 + pad;
+        }
+
+        public boolean isSecondaryChannel() {
+            return distributary || floodplainBraid;
         }
     }
 
@@ -270,6 +295,7 @@ public final class HydrologyGraph {
         public final float[] halfWidth;
         public final float[] bedRadius;
         public final OxbowLake[] oxbows;
+        public final int braidCount;
         public final float peakHalfWidth;
         public final float maxInfluenceRadius;
         public final float minX, minZ, maxX, maxZ;
@@ -283,6 +309,7 @@ public final class HydrologyGraph {
                 float[] halfWidth,
                 float[] bedRadius,
                 OxbowLake[] oxbows,
+                int braidCount,
                 float peakHalfWidth,
                 float maxInfluenceRadius
         ) {
@@ -294,6 +321,7 @@ public final class HydrologyGraph {
             this.halfWidth = halfWidth;
             this.bedRadius = bedRadius;
             this.oxbows = oxbows != null ? oxbows : new OxbowLake[0];
+            this.braidCount = braidCount;
             this.peakHalfWidth = peakHalfWidth;
             this.maxInfluenceRadius = maxInfluenceRadius;
 

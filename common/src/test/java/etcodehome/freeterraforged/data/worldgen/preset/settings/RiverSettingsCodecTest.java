@@ -98,6 +98,7 @@ public class RiverSettingsCodecTest {
 		assertEquals(RiverSettings.Delta.DEFAULT_ABYSSAL_FAN, parsed.deltas.abyssalFan, 1.0e-5F);
 		assertEquals(RiverSettings.Floodplain.DEFAULT_CHANCE, parsed.floodplains.chance, 1.0e-5F);
 		assertEquals(RiverSettings.Floodplain.DEFAULT_WIDTH, parsed.floodplains.width, 1.0e-5F);
+		assertEquals(RiverSettings.Floodplain.DEFAULT_BIFURCATION_CHANCE, parsed.floodplains.bifurcationChance, 1.0e-5F);
 
 		// Re-encoding discards all legacy keys
 		JsonObject reEncoded = RiverSettings.CODEC.encodeStart(JsonOps.INSTANCE, parsed)
@@ -152,7 +153,7 @@ public class RiverSettingsCodecTest {
 			new RiverSettings.Channel(18, 9, 36, 5, 3.1F, 1.4F, 0.8F),
 			new RiverSettings.Lake(0.75F, 16, 100, 720, 0.045F),
 			new RiverSettings.Delta(0.85F, 1.45F, 1.30F),
-			new RiverSettings.Floodplain(0.45F, 1.35F)
+			new RiverSettings.Floodplain(0.45F, 1.35F, 0.80F)
 		);
 
 		JsonElement encoded = RiverSettings.CODEC.encodeStart(JsonOps.INSTANCE, original)
@@ -182,6 +183,7 @@ public class RiverSettingsCodecTest {
 		assertEquals(original.deltas.abyssalFan, decoded.deltas.abyssalFan, 1.0e-5F);
 		assertEquals(original.floodplains.chance, decoded.floodplains.chance, 1.0e-5F);
 		assertEquals(original.floodplains.width, decoded.floodplains.width, 1.0e-5F);
+		assertEquals(original.floodplains.bifurcationChance, decoded.floodplains.bifurcationChance, 1.0e-5F);
 	}
 
 	@Test
@@ -231,13 +233,13 @@ public class RiverSettingsCodecTest {
 			HydrologyGraph gC = findLandRivermap(ctxC).getHydrologyGraph();
 			int topoS = 0, topoC = 0;
 			for (HydrologyGraph.RiverReach r : gS.reaches) {
-				if (!r.distributary) {
+				if (!r.isSecondaryChannel()) {
 					topoS++;
 					straightArcLen += arcLength(r);
 				}
 			}
 			for (HydrologyGraph.RiverReach r : gC.reaches) {
-				if (!r.distributary) {
+				if (!r.isSecondaryChannel()) {
 					topoC++;
 					curvyArcLen += arcLength(r);
 				}

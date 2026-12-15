@@ -185,6 +185,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_SLIDER_DELTA_ABYSSAL_FAN = resolve("gui.slider.delta.abyssalFan");
 	public static final String GUI_SLIDER_FLOODPLAIN_CHANCE = resolve("gui.slider.floodplain.chance");
 	public static final String GUI_SLIDER_FLOODPLAIN_WIDTH = resolve("gui.slider.floodplain.width");
+	public static final String GUI_SLIDER_FLOODPLAIN_BIFURCATION_CHANCE = resolve("gui.slider.floodplain.bifurcationChance");
 	public static final String GUI_SLIDER_EROSION_DROPLETS_PER_CHUNK = resolve("gui.slider.erosion.dropletsPerChunk");
 	public static final String GUI_SLIDER_EROSION_DROPLET_LIFETIME = resolve("gui.slider.erosion.dropletLifetime");
 	public static final String GUI_SLIDER_EROSION_DROPLET_VOLUME = resolve("gui.slider.erosion.dropletVolume");

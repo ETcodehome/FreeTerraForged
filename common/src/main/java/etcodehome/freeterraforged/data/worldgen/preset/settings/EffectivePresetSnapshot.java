@@ -240,6 +240,7 @@ public final class EffectivePresetSnapshot {
 		JsonObject result = new JsonObject();
 		result.addProperty("chance", settings.chance);
 		result.addProperty("width", settings.width);
+		result.addProperty("bifurcationChance", settings.bifurcationChance);
 		return result;
 	}
 

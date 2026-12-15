@@ -53,6 +53,7 @@ public class ActivePresetSnapshotTest {
 			assertEquals(original.rivers().deltas.abyssalFan, parsed.rivers().deltas.abyssalFan);
 			assertEquals(original.rivers().floodplains.chance, parsed.rivers().floodplains.chance);
 			assertEquals(original.rivers().floodplains.width, parsed.rivers().floodplains.width);
+			assertEquals(original.rivers().floodplains.bifurcationChance, parsed.rivers().floodplains.bifurcationChance);
 			assertEquals(original.flow().flowParticles, parsed.flow().flowParticles);
 			assertEquals(original.island().density, parsed.island().density);
 			assertEquals(original.erosionFilters().scale, parsed.erosionFilters().scale);

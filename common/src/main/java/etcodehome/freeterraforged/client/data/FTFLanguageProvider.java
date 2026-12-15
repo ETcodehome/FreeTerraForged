@@ -278,6 +278,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_SLIDER_DELTA_ABYSSAL_FAN, "Abyssal Fan");
 			this.add(FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_CHANCE, "Frequency");
 			this.add(FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_WIDTH, "Valley Width");
+			this.add(FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_BIFURCATION_CHANCE, "Bifurcation Chance");
 			this.add(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLETS_PER_CHUNK, "Droplets Per Chunk");
 			this.add(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_LIFETIME, "Droplet Lifetime");
 			this.add(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_VOLUME, "Droplet Volume");
@@ -454,6 +455,7 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DELTA_ABYSSAL_FAN), "Controls the reach and bathymetric thickness of the underwater submarine abyssal fan extending offshore from river deltas. Set to 0 to disable submarine fans.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_CHANCE), "Controls how frequently low-gradient inland river valleys expand into broad alluvial floodplains with backswamp marshes and oxbow lakes. Set to 0 to disable floodplains.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_WIDTH), "Controls the width scale of alluvial floodplain valley floors and oxbow belts.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_BIFURCATION_CHANCE), "Controls the chance that an alluvial floodplain river splits into criss-crossing braided distributary channels weaving around alluvial islands. Set to 0 for single-channel floodplains.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLETS_PER_CHUNK), "The average number of water droplets to simulate per chunk");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_LIFETIME), "Controls the number of iterations that a single water droplet is simulated for");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_EROSION_DROPLET_VOLUME), "Controls the starting volume of water that a simulated water droplet carries");

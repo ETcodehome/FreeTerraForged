@@ -47,12 +47,15 @@ public class AlluvialFloodplainTest {
                     "Default floodplains should remain infrequent (< 5% of reaches), found " + fpCount + "/" + graph.reaches.length);
 
             int totalOxbows = 0;
+            int totalBraids = 0;
             HydrologyGraph.FloodplainZone widest = graph.floodplains[0];
             for (HydrologyGraph.FloodplainZone fp : graph.floodplains) {
                 totalOxbows += fp.oxbows.length;
+                totalBraids += fp.braidCount;
                 if (fp.peakHalfWidth > widest.peakHalfWidth) widest = fp;
             }
             assertTrue(totalOxbows > 0, "Expected abandoned crescent oxbow lakes across alluvial floodplains");
+            assertTrue(totalBraids > 0, "Expected bifurcating braided distributaries across default floodplains");
 
             // Sample across the widest floodplain to confirm flat leveled terrace carving & oxbow water
             Heightmap hm = ctx.heightmap;
@@ -149,6 +152,39 @@ public class AlluvialFloodplainTest {
                 "Higher floodplain chance must produce more floodplains (freq=" + countFreq + ", rare=" + countRare + ")");
         assertTrue(maxWFreq > maxWRare * 1.4F,
                 "Higher floodplain width must produce wider alluvial valleys (wide=" + maxWFreq + ", narrow=" + maxWRare + ")");
+
+        // 3. bifurcationChance controls criss-crossing braided distributaries across floodplains
+        Preset noBraids = Presets.makeFTFDefault();
+        noBraids.rivers().floodplains.chance = 0.50F;
+        noBraids.rivers().floodplains.bifurcationChance = 0.0F;
+
+        Preset allBraids = Presets.makeFTFDefault();
+        allBraids.rivers().floodplains.chance = 0.50F;
+        allBraids.rivers().floodplains.bifurcationChance = 1.0F;
+
+        HolderGetter<Noise> nNoBraid = noBraids.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+        HolderGetter<Noise> nAllBraid = allBraids.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        int braidsOff = 0;
+        int braidsOn = 0;
+        int braidedZonesOn = 0;
+        try (GeneratorContext ctx0 = new GeneratorContext(noBraids, nNoBraid, 42L);
+             GeneratorContext ctx1 = new GeneratorContext(allBraids, nAllBraid, 42L)) {
+            HydrologyGraph g0 = findLandRivermap(ctx0).getHydrologyGraph();
+            HydrologyGraph g1 = findLandRivermap(ctx1).getHydrologyGraph();
+            for (HydrologyGraph.FloodplainZone fp : g0.floodplains) {
+                braidsOff += fp.braidCount;
+            }
+            for (HydrologyGraph.FloodplainZone fp : g1.floodplains) {
+                braidsOn += fp.braidCount;
+                if (fp.braidCount > 0) braidedZonesOn++;
+            }
+            assertEquals(0, g1.computeQualityMetrics().uphillWaterViolations(),
+                    "Braided floodplain channels must remain strictly downhill");
+        }
+        assertEquals(0, braidsOff, "bifurcationChance=0 must produce 0 floodplain braids");
+        assertTrue(braidsOn > 10 && braidedZonesOn > 3,
+                "bifurcationChance=1 must generate criss-crossing floodplain braids (braids=" + braidsOn + ", zones=" + braidedZonesOn + ")");
     }
 
     private static Rivermap findLandRivermap(GeneratorContext ctx) {

@@ -94,7 +94,7 @@ public final class VoronoiRiverCarver {
             for (int reachIdx : reachIds) {
                 HydrologyGraph.RiverReach reach = graph.reaches[reachIdx];
                 float baseR = reach.bedRadius.length > 0 ? reach.bedRadius[reach.bedRadius.length - 1] : 3.0F;
-                float warpSpan = reach.distributary
+                float warpSpan = reach.isSecondaryChannel()
                         ? Math.min(7.5F, Math.max(2.0F, baseR * 0.72F))
                         : Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
                 float rwx = x + warpUnitX * warpSpan;
@@ -598,22 +598,23 @@ public final class VoronoiRiverCarver {
         float zone1Radius = Math.max(1.8F, bedRadius * widthMult);
         float zone2Radius = zone1Radius + Math.max(3.5F, baseBankW * 0.30F);
 
-        float effBankHeight = reach.distributary ? Math.min(bankHeightNorm, levels.unit * 1.85F) : bankHeightNorm;
+        boolean secondary = reach.isSecondaryChannel();
+        float effBankHeight = secondary ? Math.min(bankHeightNorm, levels.unit * 1.85F) : bankHeightNorm;
         float valleyFloorY = targetWaterY + effBankHeight;
         float heightDiff = Math.max(0.0F, cell.height - valleyFloorY);
         float heightDiffBlocks = heightDiff / levels.unit;
 
         // Floodplain bench widens naturally in lowlands and pinches tight in mountain gorges
-        // Delta distributaries keep compact levees so lush delta islands persist between branching channels.
+        // Delta distributaries and floodplain braids keep compact levees so alluvial islands persist between channels.
         float gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
-        float floodplainMult = reach.distributary ? 0.22F : 0.45F;
+        float floodplainMult = secondary ? 0.22F : 0.45F;
         float floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
         float zone3Radius = zone2Radius + floodplainW;
 
         // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio
-        float effSlopeRatio = reach.distributary ? Math.min(this.valleySlopeRatio, 1.8F) : this.valleySlopeRatio;
+        float effSlopeRatio = secondary ? Math.min(this.valleySlopeRatio, 1.8F) : this.valleySlopeRatio;
         float slopeRun = heightDiffBlocks * effSlopeRatio;
-        float fadeWidth = Math.max(baseBankW * (reach.distributary ? 0.45F : 0.85F), slopeRun);
+        float fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
         float zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
 
         if (dist >= zone4Radius) {

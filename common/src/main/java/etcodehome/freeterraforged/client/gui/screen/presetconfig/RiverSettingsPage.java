@@ -42,6 +42,7 @@ class RiverSettingsPage extends PresetEditorPage {
 
 	private Slider floodplainChance;
 	private Slider floodplainWidth;
+	private Slider floodplainBifurcationChance;
 
 	private CycleButton<Boolean> toggleFlowParticles;
 	private CycleButton<Boolean> toggleBoatFlowDynamics;
@@ -185,6 +186,11 @@ class RiverSettingsPage extends PresetEditorPage {
 			this.regenerate();
 			return value;
 		});
+		this.floodplainBifurcationChance = PresetWidgets.createFloatSlider(floodplain.bifurcationChance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_FLOODPLAIN_BIFURCATION_CHANCE, (slider, value) -> {
+			floodplain.bifurcationChance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
 
 		this.left.addWidget(this.seedOffset);
 		this.left.addWidget(this.drainageDensity);
@@ -219,6 +225,7 @@ class RiverSettingsPage extends PresetEditorPage {
 		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_FLOODPLAINS));
 		this.left.addWidget(this.floodplainChance);
 		this.left.addWidget(this.floodplainWidth);
+		this.left.addWidget(this.floodplainBifurcationChance);
 	}
 
 	@Override
