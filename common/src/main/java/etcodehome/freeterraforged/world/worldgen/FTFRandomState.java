@@ -27,6 +27,8 @@ public interface FTFRandomState extends AutoCloseable {
 
 	boolean isTerraForged();
 
+	boolean hasFTFDensityFunctions();
+
 	@Nullable
 	Preset preset();
 
