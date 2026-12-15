@@ -609,10 +609,11 @@ public final class VoronoiHydrologySolver {
                 }
             }
 
-            // Smooth polyline with 1 Chaikin corner-rounding pass (preserving endpoints for watertight confluences)
+            // Smooth valley axis then synthesize width-scaled, valley-confined Kinoshita meanders
             HydrologyGraph.RiverReach smoothed = buildSmoothedReach(
                     reachList.size(), reachOrder, reachEndorheic,
-                    rxs, rzs, rwy, rty, rq, rBedR, rBedD, rBankW, levels
+                    rxs, rzs, rwy, rty, rq, rBedR, rBedD, rBankW,
+                    mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, levels, seed
             );
             reachList.add(smoothed);
         }
@@ -624,9 +625,10 @@ public final class VoronoiHydrologySolver {
     }
 
     /**
-     * Applies 2 gentle Chaikin corner-rounding passes while pinning exact endpoints so all confluences,
-     * lake portals, and coastal mouths remain watertight, eliminating polygonal kinks and producing
-     * smooth, organic river bends while strictly preserving monotonic waterY.
+     * Smooths the valley centerline (preserving exact endpoints so confluences, lake portals, and
+     * coastal mouths stay watertight), then applies width-scaled, slope-attenuated, valley-wall
+     * confined Kinoshita meandering (Leopold-Wolman scaling: larger rivers take sweeping bends,
+     * narrow creeks take tight localized wiggles) while strictly preserving monotonic waterY.
      */
     private static HydrologyGraph.RiverReach buildSmoothedReach(
             int id,
@@ -634,12 +636,18 @@ public final class VoronoiHydrologySolver {
             boolean endorheic,
             float[] xs, float[] zs, float[] wy, float[] ty, float[] q,
             float[] bedR, float[] bedD, float[] bankW,
-            Levels levels
+            JitteredDelaunayMesh mesh,
+            float[] rawH,
+            boolean[] isOcean,
+            boolean[] isLakeCell,
+            boolean[] isRiverNode,
+            float[] nodeWaterY,
+            Levels levels,
+            long seed
     ) {
         float[] sxs = xs, szs = zs, swy = wy, sty = ty, sq = q, sBedR = bedR, sBedD = bedD, sBankW = bankW;
 
-        // Apply 1 Laplacian interior relaxation pass to dampen single-cell micro-kinks, followed by
-        // 1 Chaikin subdivision pass for smooth curved splines (~18-24 block vertex spacing).
+        // 1. Valley centerline smoothing (1 Laplacian pass + 1 endpoint-pinned Chaikin pass)
         if (sxs.length >= 3) {
             int n = sxs.length;
             float[] rx = Arrays.copyOf(sxs, n);
@@ -661,7 +669,6 @@ public final class VoronoiHydrologySolver {
             float[] cBedD = new float[outLen];
             float[] cBankW = new float[outLen];
 
-            // Pin start
             cx[0] = sxs[0]; cz[0] = szs[0]; cwy[0] = swy[0]; cty[0] = sty[0];
             cq[0] = sq[0]; cBedR[0] = sBedR[0]; cBedD[0] = sBedD[0]; cBankW[0] = sBankW[0];
 
@@ -691,13 +698,20 @@ public final class VoronoiHydrologySolver {
                 }
             }
 
-            // Pin end
             cx[k] = sxs[n - 1]; cz[k] = szs[n - 1]; cwy[k] = swy[n - 1]; cty[k] = sty[n - 1];
             cq[k] = sq[n - 1]; cBedR[k] = sBedR[n - 1]; cBedD[k] = sBedD[n - 1]; cBankW[k] = sBankW[n - 1];
 
             sxs = cx; szs = cz; swy = cwy; sty = cty;
             sq = cq; sBedR = cBedR; sBedD = cBedD; sBankW = cBankW;
         }
+
+        // 2. Width-scaled, valley-confined Kinoshita meandering along resampled arc-length
+        MeanderedSpine m = applyLocalizedMeander(
+                id, sxs, szs, swy, sty, sq, sBedR, sBedD, sBankW,
+                mesh, rawH, isOcean, isLakeCell, isRiverNode, nodeWaterY, levels, seed
+        );
+        sxs = m.xs; szs = m.zs; swy = m.wy; sty = m.ty;
+        sq = m.q; sBedR = m.bedR; sBedD = m.bedD; sBankW = m.bankW;
 
         // Re-enforce monotonic waterY and compute maximum valley influence radius
         float maxInfluence = 24.0F;
@@ -717,5 +731,231 @@ public final class VoronoiHydrologySolver {
                 id, strahlerOrder, endorheic,
                 sxs, szs, swy, sty, sq, sBedR, sBedD, sBankW, maxInfluence
         );
+    }
+
+    private record MeanderedSpine(
+            float[] xs, float[] zs, float[] wy, float[] ty,
+            float[] q, float[] bedR, float[] bedD, float[] bankW
+    ) {}
+
+    private static MeanderedSpine applyLocalizedMeander(
+            int reachId,
+            float[] xs, float[] zs, float[] wy, float[] ty, float[] q,
+            float[] bedR, float[] bedD, float[] bankW,
+            JitteredDelaunayMesh mesh,
+            float[] rawH,
+            boolean[] isOcean,
+            boolean[] isLakeCell,
+            boolean[] isRiverNode,
+            float[] nodeWaterY,
+            Levels levels,
+            long seed
+    ) {
+        int srcN = xs.length;
+        if (srcN < 2) {
+            return new MeanderedSpine(xs, zs, wy, ty, q, bedR, bedD, bankW);
+        }
+
+        // Compute cumulative arc length
+        float[] srcArc = new float[srcN];
+        float sumBedR = bedR[0];
+        for (int i = 1; i < srcN; i++) {
+            srcArc[i] = srcArc[i - 1] + (float) Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
+            sumBedR += bedR[i];
+        }
+        float totalLen = srcArc[srcN - 1];
+        if (totalLen < 42.0F) {
+            return new MeanderedSpine(xs, zs, wy, ty, q, bedR, bedD, bankW);
+        }
+
+        float meanBedR = sumBedR / srcN;
+        float ds = Math.clamp(meanBedR * 1.15F, 8.5F, 20.0F);
+        int n = Math.max(5, Math.min(512, (int) Math.ceil(totalLen / ds) + 1));
+        float actualDs = totalLen / (n - 1);
+
+        // Resample evenly by arc length
+        float[] rxs = new float[n];
+        float[] rzs = new float[n];
+        float[] rwy = new float[n];
+        float[] rty = new float[n];
+        float[] rq = new float[n];
+        float[] rBedR = new float[n];
+        float[] rBedD = new float[n];
+        float[] rBankW = new float[n];
+
+        int seg = 0;
+        for (int i = 0; i < n; i++) {
+            float sTarget = (i == n - 1) ? totalLen : i * actualDs;
+            while (seg < srcN - 2 && srcArc[seg + 1] < sTarget) {
+                seg++;
+            }
+            float segLen = srcArc[seg + 1] - srcArc[seg];
+            float t = segLen > 1.0e-5F ? Math.clamp((sTarget - srcArc[seg]) / segLen, 0.0F, 1.0F) : 0.0F;
+            rxs[i] = xs[seg] + (xs[seg + 1] - xs[seg]) * t;
+            rzs[i] = zs[seg] + (zs[seg + 1] - zs[seg]) * t;
+            rwy[i] = wy[seg] + (wy[seg + 1] - wy[seg]) * t;
+            rty[i] = ty[seg] + (ty[seg + 1] - ty[seg]) * t;
+            rq[i] = q[seg] + (q[seg + 1] - q[seg]) * t;
+            rBedR[i] = bedR[seg] + (bedR[seg + 1] - bedR[seg]) * t;
+            rBedD[i] = bedD[seg] + (bedD[seg + 1] - bedD[seg]) * t;
+            rBankW[i] = bankW[seg] + (bankW[seg + 1] - bankW[seg]) * t;
+        }
+
+        // Compute smoothed unit tangents, perpendicular normals, and local bend curvature
+        float[] tx = new float[n];
+        float[] tz = new float[n];
+        float[] nx = new float[n];
+        float[] nz = new float[n];
+
+        for (int i = 0; i < n; i++) {
+            int i0 = Math.max(0, i - 2);
+            int i1 = Math.min(n - 1, i + 2);
+            float dx = rxs[i1] - rxs[i0];
+            float dz = rzs[i1] - rzs[i0];
+            float len = (float) Math.hypot(dx, dz);
+            if (len < 1.0e-4F) {
+                tx[i] = 1.0F; tz[i] = 0.0F;
+            } else {
+                tx[i] = dx / len; tz[i] = dz / len;
+            }
+            nx[i] = -tz[i];
+            nz[i] = tx[i];
+        }
+
+        // Deterministic per-reach meander phase & asymmetry
+        long h = seed ^ (reachId * 0x9E3779B97F4A7C15L) ^ (Double.doubleToLongBits(xs[0]) * 0xBF58476D1CE4E5B9L);
+        h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
+        h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
+        float phi = ((h & 0xFFFFL) / 65535.0F) * (float) (Math.PI * 2.0);
+        float phiMod = (((h >>> 16) & 0xFFFFL) / 65535.0F) * (float) (Math.PI * 2.0);
+        float skewSign = (((h >>> 32) & 1L) == 0L) ? 1.0F : -1.0F;
+
+        final float unit = levels.unit;
+        final float twoPi = (float) (Math.PI * 2.0);
+        float[] delta = new float[n];
+
+        for (int i = 1; i < n - 1; i++) {
+            float fullWidth = 2.0F * rBedR[i];
+            // Leopold-Wolman empirical scaling: larger rivers take broad sweeping meanders,
+            // narrow creeks take tight localized wiggles.
+            float wavelength = Math.clamp(fullWidth * 9.5F, 48.0F, 420.0F);
+            float ampBase = Math.clamp(fullWidth * 3.10F, 11.0F, 145.0F);
+            phi += (twoPi * actualDs) / wavelength;
+
+            // Skip meandering inside submerged lakes or ocean
+            int centerNode = mesh.findNearestNode(rxs[i], rzs[i]);
+            if (centerNode >= 0 && (isLakeCell[centerNode] || isOcean[centerNode])) {
+                delta[i] = 0.0F;
+                continue;
+            }
+
+            // Compact endpoint pinning envelope so confluences stay watertight while medium
+            // inter-confluence trunk segments still express strong sweeping meanders.
+            float sPos = i * actualDs;
+            float distToEnd = Math.min(sPos, totalLen - sPos);
+            float pinDist = Math.min(totalLen * 0.28F, Math.clamp(fullWidth * 1.25F, 18.0F, 72.0F));
+            float pinT = pinDist > 1.0e-3F ? Math.clamp(distToEnd / pinDist, 0.0F, 1.0F) : 1.0F;
+            float pinEnv = pinT * pinT * (3.0F - 2.0F * pinT);
+
+            // Longitudinal slope attenuation: flat floodplains get sweeping bends, steep canyons stay tight
+            int s0 = Math.max(0, i - 2);
+            int s1 = Math.min(n - 1, i + 2);
+            float dropBlocks = Math.max(0.0F, (rwy[s0] - rwy[s1]) / unit);
+            float runBlocks = Math.max(1.0F, (s1 - s0) * actualDs);
+            float slope = dropBlocks / runBlocks;
+            float slopeRatio = slope / 0.038F;
+            float slopeAtten = 1.0F / (1.0F + slopeRatio * slopeRatio);
+            slopeAtten = 0.28F + 0.72F * slopeAtten;
+
+            // Asymmetric Kinoshita waveform + slow amplitude modulation
+            float mod = 0.62F + 0.38F * (float) Math.sin(phi * 0.37F + phiMod);
+            float wave = ((float) Math.sin(phi) + 0.24F * (float) Math.sin(3.0F * phi + 0.55F * skewSign)) * mod;
+
+            float candDelta = wave * ampBase * pinEnv * slopeAtten;
+
+            // Curvature self-intersection guard (prevents inner-bend hairpin folding / figure-8 knots)
+            float dtx = tx[Math.min(n - 1, i + 1)] - tx[Math.max(0, i - 1)];
+            float dtz = tz[Math.min(n - 1, i + 1)] - tz[Math.max(0, i - 1)];
+            float kappa = (float) Math.hypot(dtx, dtz) / Math.max(1.0F, 2.0F * actualDs);
+            float maxCurvDelta = 0.36F / Math.max(kappa, 1.0e-4F);
+            if (Math.abs(candDelta) > maxCurvDelta) {
+                candDelta = Math.copySign(maxCurvDelta, candDelta);
+            }
+
+            // Valley-wall & lower-neighbor-river confinement using Level-1 mesh heights (O(1), zero extra noise!)
+            float wallFactor = evaluateValleyConfinement(
+                    rxs[i], rzs[i], nx[i], nz[i], candDelta, rwy[i], unit,
+                    mesh, rawH, isOcean, isLakeCell, isRiverNode, nodeWaterY
+            );
+            delta[i] = candDelta * wallFactor;
+        }
+
+        // Smooth displacement envelope (2 passes, endpoints pinned) so valley-wall clamping never introduces kinks
+        float[] tmp = new float[n];
+        for (int pass = 0; pass < 2; pass++) {
+            tmp[0] = 0.0F;
+            tmp[n - 1] = 0.0F;
+            for (int i = 1; i < n - 1; i++) {
+                tmp[i] = 0.25F * delta[i - 1] + 0.50F * delta[i] + 0.25F * delta[i + 1];
+            }
+            System.arraycopy(tmp, 0, delta, 0, n);
+        }
+
+        // Apply perpendicular displacement and refresh local terrain height estimate for valley-fade bounds
+        for (int i = 1; i < n - 1; i++) {
+            rxs[i] += nx[i] * delta[i];
+            rzs[i] += nz[i] * delta[i];
+            int ni = mesh.findNearestNode(rxs[i], rzs[i]);
+            if (ni >= 0) {
+                rty[i] = rawH[ni];
+            }
+        }
+
+        return new MeanderedSpine(rxs, rzs, rwy, rty, rq, rBedR, rBedD, rBankW);
+    }
+
+    /**
+     * Evaluates how freely a meander can swing to offset {@code candDelta} along {@code (nx, nz)}
+     * without cutting into steep valley walls, dropping into lower adjacent river channels,
+     * exiting the refined corridor, or straying into ocean/lakes.
+     */
+    private static float evaluateValleyConfinement(
+            float x, float z, float nx, float nz, float candDelta,
+            float waterY, float unit,
+            JitteredDelaunayMesh mesh, float[] rawH,
+            boolean[] isOcean, boolean[] isLakeCell,
+            boolean[] isRiverNode, float[] nodeWaterY
+    ) {
+        if (Math.abs(candDelta) < 2.0F) {
+            return 1.0F;
+        }
+        float minFactor = 1.0F;
+        float[] fracs = { 0.50F, 1.0F };
+        for (float f : fracs) {
+            float px = x + nx * (candDelta * f);
+            float pz = z + nz * (candDelta * f);
+            int ni = mesh.findNearestNode(px, pz);
+            if (ni < 0 || isOcean[ni] || isLakeCell[ni]) {
+                minFactor = Math.min(minFactor, f * 0.20F);
+                continue;
+            }
+            // Prevent perched streams from meandering sideways into a lower adjacent river valley
+            if (isRiverNode[ni] && nodeWaterY[ni] < waterY - unit * 0.75F) {
+                return 0.0F;
+            }
+            float dropBelow = (waterY - rawH[ni]) / unit;
+            if (dropBelow > 5.0F) {
+                minFactor = Math.min(minFactor, 0.10F);
+                continue;
+            }
+            float wallBlocks = (rawH[ni] - waterY) / unit;
+            if (wallBlocks > 16.0F) {
+                float t = Math.clamp((wallBlocks - 16.0F) / 36.0F, 0.0F, 1.0F);
+                float smooth = t * t * (3.0F - 2.0F * t);
+                float allow = 1.0F - 0.78F * smooth;
+                minFactor = Math.min(minFactor, allow);
+            }
+        }
+        return minFactor;
     }
 }
