@@ -87,17 +87,18 @@ final class FloodplainSynthesizer {
                 }
             }
             if (totalLen < 240.0F) continue;
-            if (wetCount > n * 0.35F) continue;
+            if (wetCount > n * 0.48F) continue;
 
-            // Require genuine lowland/piedmont gradient (avoid steep mountain torrents & deep alpine gorges)
+            // Require genuine lowland/piedmont gradient (avoid steep mountain torrents & deep alpine gorges
+            // so incised canyons never steal regional spacing slots from true flat alluvial valleys)
             float dropBlocks = Math.max(0.0F, (r.waterY[0] - r.waterY[n - 1]) / unit);
             float avgSlope = dropBlocks / totalLen;
             float meanExcess = sumExcess / n;
-            if (avgSlope > 0.028F || meanExcess > 44.0F) continue;
+            if (avgSlope > 0.030F || meanExcess > 24.0F) continue;
 
-            // Must sit above sea level (coastal delta mouths are handled by DeltaSynthesizer)
+            // Must not be submerged ocean (coastal delta mouths are explicitly excluded below via nearDelta)
             int mid = n / 2;
-            if (r.waterY[mid] <= waterLevel + unit * 1.5F) continue;
+            if (r.waterY[mid] < waterLevel - unit * 0.5F) continue;
 
             float maxQ = r.discharge[n - 1];
             float qRatio = maxQ / Math.max(1.0F, streamHeadQ);
@@ -117,7 +118,7 @@ final class FloodplainSynthesizer {
                 -(c.strahlerOrder * 1_000_000.0 + c.maxDischarge * 0.01 + c.arcLength * 50.0)));
 
         // Wider separation when frequency is low so floodplains remain genuinely infrequent regional landmarks
-        float minSeparation = 2500.0F - 1850.0F * chance;
+        float minSeparation = 1800.0F - 1250.0F * chance;
         float slopeRatio = Math.clamp(settings.channels.valleySlope, 1.0F, 5.0F);
 
         List<HydrologyGraph.RiverReach> outReaches = new ArrayList<>(Arrays.asList(reaches));
@@ -131,9 +132,9 @@ final class FloodplainSynthesizer {
             long h = mixHash(seed, cand.reachIdx, cand.midX, cand.midZ);
             float roll = hashFloat01(h);
             float orderFactor = switch (cand.strahlerOrder) {
-                case 2 -> 0.30F;
-                case 3 -> 0.85F;
-                default -> 1.25F;
+                case 2 -> 0.40F;
+                case 3 -> 1.15F;
+                default -> 1.55F;
             };
             float slopeBonus = 1.15F - 0.35F * Math.clamp(cand.meanSlope / 0.025F, 0.0F, 1.0F);
             float effectiveChance = Math.min(1.0F, chance * orderFactor * slopeBonus);
@@ -207,7 +208,7 @@ final class FloodplainSynthesizer {
         int startIdx = 0;
         while (startIdx < srcN - 3) {
             int ni = mesh.findNearestNode(reach.xs[startIdx], reach.zs[startIdx]);
-            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni] && reach.waterY[startIdx] > waterLevel + unit) {
+            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni]) {
                 break;
             }
             startIdx++;
@@ -215,7 +216,7 @@ final class FloodplainSynthesizer {
         int endIdx = srcN - 1;
         while (endIdx > startIdx + 3) {
             int ni = mesh.findNearestNode(reach.xs[endIdx], reach.zs[endIdx]);
-            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni] && reach.waterY[endIdx] > waterLevel + unit) {
+            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni]) {
                 break;
             }
             endIdx--;
@@ -310,9 +311,10 @@ final class FloodplainSynthesizer {
 
         // Synthesize optional bifurcating & criss-crossing braided distributaries across the alluvial floor
         List<HydrologyGraph.RiverReach> localBraids = new ArrayList<>();
-        if (bifurcationChance > 0.001F && spanLen >= 260.0F && actualPeak >= 62.0F) {
+        if (bifurcationChance > 0.001F && spanLen >= 210.0F && actualPeak >= 54.0F) {
             float braidRoll = hashFloat01(mixHash(hash, 7919, xs[n / 2], zs[n / 2]));
-            if (braidRoll < bifurcationChance) {
+            float effBraidChance = Math.min(1.0F, bifurcationChance * (actualPeak >= 85.0F ? 1.55F : 1.30F));
+            if (braidRoll < effBraidChance) {
                 synthesizeBraidedDistributaries(
                         reach, startIdx, endIdx, arc, spanLen,
                         xs, zs, halfW, actualPeak,
@@ -798,101 +800,118 @@ final class FloodplainSynthesizer {
         List<HydrologyGraph.OxbowLake> oxbows = new ArrayList<>(desired);
 
         float sideSign = ((hash & 1L) == 0L) ? 1.0F : -1.0F;
+        final float[] uOffsets = { 0.0F, -0.14F, 0.14F };
         for (int k = 0; k < desired; k++) {
-            float u = (desired == 1)
+            float baseU = (desired == 1)
                     ? 0.50F
                     : (0.25F + (0.50F * k) / (desired - 1));
             long oh = mixHash(hash, k + 41, xs[n / 2], zs[n / 2]);
-            u = Math.clamp(u + (hashFloat01(oh) - 0.5F) * 0.12F, 0.22F, 0.78F);
+            baseU = Math.clamp(baseU + (hashFloat01(oh) - 0.5F) * 0.12F, 0.22F, 0.78F);
 
-            int idx = Math.clamp(Math.round(u * (n - 1)), 2, n - 3);
-            float hw = halfW[idx];
-            if (hw < 64.0F) continue;
+            for (float uOff : uOffsets) {
+                float u = Math.clamp(baseU + uOff, 0.20F, 0.80F);
+                int idx = Math.clamp(Math.round(u * (n - 1)), 2, n - 3);
+                float hw = halfW[idx];
+                if (hw < 60.0F) continue;
 
-            float dx = xs[idx + 1] - xs[idx - 1];
-            float dz = zs[idx + 1] - zs[idx - 1];
-            float len = (float) Math.hypot(dx, dz);
-            if (len < 1.0e-3F) continue;
-            float tx = dx / len;
-            float tz = dz / len;
-            float nx = -tz * sideSign;
-            float nz = tx * sideSign;
-            sideSign = -sideSign;
+                float dx = xs[idx + 1] - xs[idx - 1];
+                float dz = zs[idx + 1] - zs[idx - 1];
+                float len = (float) Math.hypot(dx, dz);
+                if (len < 1.0e-3F) continue;
+                float tx = dx / len;
+                float tz = dz / len;
+                float nx = -tz * sideSign;
+                float nz = tx * sideSign;
 
-            float oxRad = Math.clamp(bedR[idx] * (0.58F + hashFloat01(oh ^ 0x3141L) * 0.34F), 4.2F, 11.5F);
-            float oxDepth = Math.clamp((2.6F + bedR[idx] * 0.14F) * unit, 2.5F * unit, 4.5F * unit);
-            float arcRadius = Math.clamp(hw * (0.20F + hashFloat01(oh ^ 0x1234L) * 0.16F), 22.0F, 58.0F);
-            float minCenterOff = bedR[idx] + arcRadius * 0.52F + 22.0F;
-            float maxCenterOff = hw * 0.68F;
-            if (minCenterOff >= maxCenterOff) {
-                continue;
-            }
-            float centerOffset = Math.clamp(hw * (0.44F + hashFloat01(oh ^ 0x2718L) * 0.14F), minCenterOff, maxCenterOff);
+                float oxRad = Math.clamp(bedR[idx] * (0.58F + hashFloat01(oh ^ 0x3141L) * 0.34F), 4.0F, 11.5F);
+                float oxDepth = Math.clamp((2.6F + bedR[idx] * 0.14F) * unit, 2.5F * unit, 4.5F * unit);
+                float arcRadius = Math.clamp(hw * (0.20F + hashFloat01(oh ^ 0x1234L) * 0.16F), 20.0F, 58.0F);
+                float minCenterOff = bedR[idx] + arcRadius * 0.50F + 18.0F;
+                float maxCenterOff = hw * 0.72F;
+                if (minCenterOff >= maxCenterOff) {
+                    continue;
+                }
+                float centerOffset = Math.clamp(hw * (0.44F + hashFloat01(oh ^ 0x2718L) * 0.14F), minCenterOff, maxCenterOff);
 
-            float cx = xs[idx] + nx * centerOffset;
-            float cz = zs[idx] + nz * centerOffset;
-            float oxWaterY = Math.max(waterLevel, wy[idx]);
+                float cx = xs[idx] + nx * centerOffset;
+                float cz = zs[idx] + nz * centerOffset;
+                float oxWaterY = Math.max(waterLevel, wy[idx]);
 
-            int pts = 13;
-            float[] oxs = new float[pts];
-            float[] ozs = new float[pts];
-            float sweep = (float) Math.toRadians(135.0 + hashFloat01(oh ^ 0x5678L) * 85.0);
-            float tilt = (hashFloat01(oh ^ 0x7711L) - 0.5F) * 0.55F;
-            float cosT = (float) Math.cos(tilt);
-            float sinT = (float) Math.sin(tilt);
-            float rtx = tx * cosT - tz * sinT;
-            float rtz = tx * sinT + tz * cosT;
-            float rnx = nx * cosT - nz * sinT;
-            float rnz = nx * sinT + nz * cosT;
+                int pts = 13;
+                float[] oxs = new float[pts];
+                float[] ozs = new float[pts];
+                float sweep = (float) Math.toRadians(135.0 + hashFloat01(oh ^ 0x5678L) * 85.0);
+                float tilt = (hashFloat01(oh ^ 0x7711L) - 0.5F) * 0.55F;
+                float cosT = (float) Math.cos(tilt);
+                float sinT = (float) Math.sin(tilt);
+                float rtx = tx * cosT - tz * sinT;
+                float rtz = tx * sinT + tz * cosT;
+                float rnx = nx * cosT - nz * sinT;
+                float rnz = nx * sinT + nz * cosT;
 
-            float aspect = 0.95F + hashFloat01(oh ^ 0x9ABCL) * 0.65F;
-            float skew = (hashFloat01(oh ^ 0xBEEFL) - 0.5F) * 0.42F;
-            float pinch = 0.16F + hashFloat01(oh ^ 0xCAFEFL) * 0.22F;
-            float wobblePhase = hashFloat01(oh ^ 0xDEADL) * (float) (Math.PI * 2.0);
+                float aspect = 0.95F + hashFloat01(oh ^ 0x9ABCL) * 0.65F;
+                float skew = (hashFloat01(oh ^ 0xBEEFL) - 0.5F) * 0.42F;
+                float pinch = 0.16F + hashFloat01(oh ^ 0xCAFEFL) * 0.22F;
+                float wobblePhase = hashFloat01(oh ^ 0xDEADL) * (float) (Math.PI * 2.0);
 
-            boolean valid = true;
-            for (int p = 0; p < pts; p++) {
-                float frac = (p / (float) (pts - 1)) - 0.5F;
-                float a = frac * sweep;
-                float rMod = 1.0F + skew * (float) Math.sin(a * 1.4F)
-                        - pinch * (frac * frac * 4.0F)
-                        + 0.08F * (float) Math.sin(frac * 9.0F + wobblePhase);
-                float localOut = (float) Math.cos(a) * arcRadius * 0.88F * rMod;
-                float localAlong = (float) Math.sin(a) * arcRadius * aspect * rMod;
-                float px = cx + rnx * localOut + rtx * localAlong;
-                float pz = cz + rnz * localOut + rtz * localAlong;
-                oxs[p] = px;
-                ozs[p] = pz;
+                boolean valid = true;
+                for (int sideAttempt = 0; sideAttempt < 2; sideAttempt++) {
+                    if (sideAttempt == 1) {
+                        nx = -nx;
+                        nz = -nz;
+                        rnx = -rnx;
+                        rnz = -rnz;
+                        cx = xs[idx] + nx * centerOffset;
+                        cz = zs[idx] + nz * centerOffset;
+                    }
+                    valid = true;
+                    for (int p = 0; p < pts; p++) {
+                        float frac = (p / (float) (pts - 1)) - 0.5F;
+                        float a = frac * sweep;
+                        float rMod = 1.0F + skew * (float) Math.sin(a * 1.4F)
+                                - pinch * (frac * frac * 4.0F)
+                                + 0.08F * (float) Math.sin(frac * 9.0F + wobblePhase);
+                        float localOut = (float) Math.cos(a) * arcRadius * 0.88F * rMod;
+                        float localAlong = (float) Math.sin(a) * arcRadius * aspect * rMod;
+                        float px = cx + rnx * localOut + rtx * localAlong;
+                        float pz = cz + rnz * localOut + rtz * localAlong;
+                        oxs[p] = px;
+                        ozs[p] = pz;
 
-                float minRiverDist = minDistToPolyline(px, pz, activeReach.xs, activeReach.zs);
-                if (minRiverDist < bedR[idx] + oxRad + 16.0F) {
-                    valid = false;
+                        float minRiverDist = minDistToPolyline(px, pz, activeReach.xs, activeReach.zs);
+                        if (minRiverDist < bedR[idx] + oxRad + 12.0F) {
+                            valid = false;
+                            break;
+                        }
+                        for (HydrologyGraph.RiverReach br : localBraids) {
+                            if (minDistToPolyline(px, pz, br.xs, br.zs) < oxRad + 12.0F) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                        if (!valid) break;
+
+                        int ni = mesh.findNearestNode(px, pz);
+                        if (ni < 0 || isOcean[ni] || isLakeCell[ni] || rawH[ni] <= waterLevel) {
+                            valid = false;
+                            break;
+                        }
+                        if (isRiverNode[ni]) {
+                            float dNode = (float) Math.hypot(px - mesh.x[ni], pz - mesh.z[ni]);
+                            if (dNode < oxRad + 16.0F) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (valid) break;
+                }
+
+                if (valid) {
+                    oxbows.add(new HydrologyGraph.OxbowLake(oxs, ozs, oxWaterY, oxRad, oxDepth));
+                    sideSign = -sideSign;
                     break;
                 }
-                for (HydrologyGraph.RiverReach br : localBraids) {
-                    if (minDistToPolyline(px, pz, br.xs, br.zs) < oxRad + 15.0F) {
-                        valid = false;
-                        break;
-                    }
-                }
-                if (!valid) break;
-
-                int ni = mesh.findNearestNode(px, pz);
-                if (ni < 0 || isOcean[ni] || isLakeCell[ni] || rawH[ni] <= waterLevel + unit * 1.5F) {
-                    valid = false;
-                    break;
-                }
-                if (isRiverNode[ni]) {
-                    float dNode = (float) Math.hypot(px - mesh.x[ni], pz - mesh.z[ni]);
-                    if (dNode < oxRad + 22.0F) {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-
-            if (valid) {
-                oxbows.add(new HydrologyGraph.OxbowLake(oxs, ozs, oxWaterY, oxRad, oxDepth));
             }
         }
 

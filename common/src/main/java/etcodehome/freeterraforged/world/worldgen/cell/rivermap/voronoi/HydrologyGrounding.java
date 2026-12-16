@@ -9,8 +9,10 @@ import java.util.Map;
 import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
  * Grounds Voronoi river reaches and lakes to true 1:1 terrain elevations and mutual carved-valley
@@ -48,9 +50,10 @@ final class HydrologyGrounding {
     private HydrologyGrounding() {}
 
     /**
-     * Grounds elevated lake basins using outward ray-marching from each perimeter lake cell,
-     * computing per-cell 8-sector ridge-clamped shoreline radii so lakes hug their true 1:1
-     * topographic basin contours without bulldozing narrow rims or spilling onto outer slopes.
+     * Grounds candidate lake basins using exact 2D local Priority-Flood spill-saddle resolution and
+     * sub-grid shoreline rim auditing, producing a compact bilinear 2D basin mask so every lake
+     * fills its true topographic drainage basin organically (zero circles, zero crater walls, zero
+     * floating water).
      */
     static List<HydrologyGraph.LakeBasin> groundLakes(
             Heightmap heightmap,
@@ -58,6 +61,9 @@ final class HydrologyGrounding {
             boolean[] isRiverNode,
             List<HydrologyGraph.LakeBasin> lakes,
             List<Integer> lakeBasinIds,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
+            RiverSettings settings,
             Levels levels
     ) {
         if (lakes.isEmpty()) {
@@ -66,56 +72,83 @@ final class HydrologyGrounding {
         float waterLevel = levels.water;
         float unit = levels.unit;
         float shallowOceanCP = heightmap.controlPoints().shallowOcean;
-        float minElevatedY = waterLevel + 2.0F * unit;
+        float minLakeR = Math.max(40.0F, settings.lakes.sizeMin);
+        float maxLakeR = Math.max(minLakeR + 80.0F, settings.lakes.sizeMax);
 
         int nLakes = lakes.size();
         HydrologyGraph.LakeBasin[] results = new HydrologyGraph.LakeBasin[nLakes];
-        int elevatedCount = 0;
-        Cell seaProbe = new Cell();
-        for (int li = 0; li < nLakes; li++) {
-            HydrologyGraph.LakeBasin lake = lakes.get(li);
-            if (lake.waterY > minElevatedY) {
-                elevatedCount++;
-            } else {
-                // Verify sea-level lakes actually sit in low-lying terrain (never excavate craters into high plains)
-                results[li] = validateSeaLevelLake(heightmap, seaProbe, lake, waterLevel, unit, shallowOceanCP);
-            }
-        }
 
         boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
-        if (elevatedCount <= 1 || onHydroPool) {
+        if (nLakes <= 1 || onHydroPool) {
             Cell probe = new Cell();
             for (int li = 0; li < nLakes; li++) {
-                if (results[li] != null) continue;
-                results[li] = groundSingleLake(
-                        heightmap, mesh, isRiverNode, probe, lakes.get(li), waterLevel, unit, shallowOceanCP);
+                results[li] = solveBasinMaskLake(
+                        heightmap, probe, lakes.get(li), Float.MAX_VALUE,
+                        enforceOwnerCluster, ownerClusterKey,
+                        waterLevel, unit, shallowOceanCP, minLakeR, maxLakeR);
             }
         } else {
-            int[] elevIndices = new int[elevatedCount];
-            int ei = 0;
-            for (int li = 0; li < nLakes; li++) {
-                if (results[li] == null) elevIndices[ei++] = li;
-            }
-            ThreadPools.runParallel(ThreadPools.HYDROLOGY, elevatedCount, k -> {
-                int idx = elevIndices[k];
+            ThreadPools.runParallel(ThreadPools.HYDROLOGY, nLakes, idx -> {
                 Cell probe = new Cell();
-                results[idx] = groundSingleLake(
-                        heightmap, mesh, isRiverNode, probe, lakes.get(idx), waterLevel, unit, shallowOceanCP);
+                results[idx] = solveBasinMaskLake(
+                        heightmap, probe, lakes.get(idx), Float.MAX_VALUE,
+                        enforceOwnerCluster, ownerClusterKey,
+                        waterLevel, unit, shallowOceanCP, minLakeR, maxLakeR);
             });
         }
 
-        List<HydrologyGraph.LakeBasin> grounded = new ArrayList<>(nLakes);
-        List<Integer> groundedBasinIds = new ArrayList<>(nLakes);
+        // Deduplicate overlapping grounded basins (e.g. two sub-pits that flooded into the same valley),
+        // keeping the larger-area organic basin in each overlapping pair.
+        int[] areaOrder = new int[nLakes];
+        float[] areas = new float[nLakes];
+        int validCount = 0;
         for (int li = 0; li < nLakes; li++) {
-            HydrologyGraph.LakeBasin fixed = results[li];
-            if (fixed != null) {
-                int newId = grounded.size();
-                if (fixed.id != newId) {
-                    fixed = new HydrologyGraph.LakeBasin(
-                            newId, fixed.waterY, fixed.endorheic, fixed.cellRadius,
-                            fixed.cellXs, fixed.cellZs, fixed.cellDepths, fixed.cellSectorRadii, fixed.islands);
+            HydrologyGraph.LakeBasin b = results[li];
+            if (b == null) continue;
+            float a = 0.0F;
+            if (b.basinMask != null) {
+                float ca = (float) b.maskStep * (float) b.maskStep;
+                for (byte v : b.basinMask) {
+                    if ((v & 0xFF) >= 250) a += ca;
                 }
-                grounded.add(fixed);
+            } else {
+                a = b.cellXs.length * b.cellRadius * b.cellRadius;
+            }
+            areas[li] = a;
+            areaOrder[validCount++] = li;
+        }
+        for (int i = 0; i < validCount; i++) {
+            for (int j = i + 1; j < validCount; j++) {
+                if (areas[areaOrder[j]] > areas[areaOrder[i]]) {
+                    int tmp = areaOrder[i];
+                    areaOrder[i] = areaOrder[j];
+                    areaOrder[j] = tmp;
+                }
+            }
+        }
+
+        List<HydrologyGraph.LakeBasin> grounded = new ArrayList<>(validCount);
+        List<Integer> groundedBasinIds = new ArrayList<>(validCount);
+        for (int oi = 0; oi < validCount; oi++) {
+            int li = areaOrder[oi];
+            HydrologyGraph.LakeBasin cand = results[li];
+            boolean overlapsExisting = false;
+            for (int ei = 0; ei < grounded.size(); ei++) {
+                HydrologyGraph.LakeBasin ex = grounded.get(ei);
+                if (cand.maxX < ex.minX || cand.minX > ex.maxX || cand.maxZ < ex.minZ || cand.minZ > ex.maxZ) {
+                    continue;
+                }
+                for (int c = 0; c < cand.cellXs.length; c++) {
+                    if (ex.sampleMask(cand.cellXs[c], cand.cellZs[c]) >= 0.45F) {
+                        overlapsExisting = true;
+                        break;
+                    }
+                }
+                if (overlapsExisting) break;
+            }
+            if (!overlapsExisting) {
+                int newId = grounded.size();
+                grounded.add(cand.withId(newId));
                 groundedBasinIds.add(lakeBasinIds.get(li));
             }
         }
@@ -125,299 +158,631 @@ final class HydrologyGrounding {
         return grounded;
     }
 
-    private static HydrologyGraph.LakeBasin groundSingleLake(
+    private static final int[] DX8 = { 1, 1, 0, -1, -1, -1, 0, 1 };
+    private static final int[] DZ8 = { 0, 1, 1, 1, 0, -1, -1, -1 };
+    private static final int[] DX4 = { 1, -1, 0, 0 };
+    private static final int[] DZ4 = { 0, 0, 1, -1 };
+
+    /**
+     * Resolves an exact 2D topographic basin flood-fill mask around a candidate lake.
+     * {@code maxAllowedWaterY} is {@code Float.MAX_VALUE} in Pass 0 (allowing full organic basin fill),
+     * or a post-carve breach cap in Pass D (lowering the lake smoothly while preserving its organic mask & rimGuard).
+     */
+    private static HydrologyGraph.LakeBasin solveBasinMaskLake(
             Heightmap heightmap,
-            JitteredDelaunayMesh mesh,
-            boolean[] isRiverNode,
             Cell probe,
             HydrologyGraph.LakeBasin lake,
+            float maxAllowedWaterY,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
             float waterLevel,
             float unit,
-            float shallowOceanCP
+            float shallowOceanCP,
+            float minLakeR,
+            float maxLakeR
     ) {
-        int n = lake.cellXs.length;
-        if (n < MIN_SURVIVING_LAKE_CELLS) {
+        if (lake.cellXs.length == 0) {
             return null;
         }
 
-        float r = lake.cellRadius;
-        float maxAllowSectorR = r * 1.45F;
-        float innerCoverR = r * 1.05F;
-        float innerCoverRSq = innerCoverR * innerCoverR;
-        float maxShoreR = r * 1.15F + LAKE_WARP_BLOCKS;
-        float checkMaxDist = Math.min(144.0F, maxAllowSectorR * 1.25F + 30.0F);
-        float riverSkipRadSq = 14.0F * 14.0F;
-
-        boolean[] keep = new boolean[n];
-        Arrays.fill(keep, true);
-        float[] sectorRadii = new float[n * 8];
-        Arrays.fill(sectorRadii, r);
-        float safeWaterY = lake.waterY;
-        float minAllowedWaterY = Math.max(waterLevel, lake.waterY - MAX_LAKE_LOWER_BLOCKS * unit);
-
-        for (int iter = 0; iter < 4; iter++) {
-            int keptCount = 0;
-            for (int i = 0; i < n; i++) {
-                if (keep[i]) keptCount++;
+        // 1. Compute generous local 2D grid bounds covering the candidate basin + enclosing rim
+        float cMinX = Float.MAX_VALUE, cMaxX = -Float.MAX_VALUE;
+        float cMinZ = Float.MAX_VALUE, cMaxZ = -Float.MAX_VALUE;
+        float seedX = lake.cellXs[0], seedZ = lake.cellZs[0];
+        float bestSeedDepth = -1.0F;
+        for (int i = 0; i < lake.cellXs.length; i++) {
+            float lx = lake.cellXs[i];
+            float lz = lake.cellZs[i];
+            if (lx < cMinX) cMinX = lx;
+            if (lx > cMaxX) cMaxX = lx;
+            if (lz < cMinZ) cMinZ = lz;
+            if (lz > cMaxZ) cMaxZ = lz;
+            if (lake.cellDepths[i] > bestSeedDepth) {
+                bestSeedDepth = lake.cellDepths[i];
+                seedX = lx;
+                seedZ = lz;
             }
-            if (keptCount < MIN_SURVIVING_LAKE_CELLS) {
+        }
+        float rawSpan = Math.max(cMaxX - cMinX, cMaxZ - cMinZ);
+        float pad = Math.clamp(rawSpan * 0.55F, 320.0F, 640.0F);
+        float boxMinX = cMinX - pad;
+        float boxMaxX = cMaxX + pad;
+        float boxMinZ = cMinZ - pad;
+        float boxMaxZ = cMaxZ + pad;
+
+        int step = 16;
+        int w = (int) Math.ceil((boxMaxX - boxMinX) / step) + 1;
+        int h = (int) Math.ceil((boxMaxZ - boxMinZ) / step) + 1;
+        while ((long) w * h > 11_000L && step < 32) {
+            step += 4;
+            w = (int) Math.ceil((boxMaxX - boxMinX) / step) + 1;
+            h = (int) Math.ceil((boxMaxZ - boxMinZ) / step) + 1;
+        }
+        if (w < 5 || h < 5) {
+            return null;
+        }
+        int originX = (int) Math.floor(boxMinX / step) * step;
+        int originZ = (int) Math.floor(boxMinZ / step) * step;
+        int total = w * h;
+
+        float[] gridH = new float[total];
+        boolean[] isOcean = new boolean[total];
+        boolean[] isForeign = enforceOwnerCluster ? new boolean[total] : null;
+        UpliftContinentGenerator uplift = (enforceOwnerCluster && heightmap.continent() instanceof UpliftContinentGenerator u) ? u : null;
+
+        for (int iz = 0; iz < h; iz++) {
+            int row = iz * w;
+            float wz = originZ + iz * step;
+            for (int ix = 0; ix < w; ix++) {
+                float wx = originX + ix * step;
+                probe.reset();
+                boolean oc = heightmap.sampleHydrologyTerrain(probe, wx, wz, shallowOceanCP);
+                if (isForeign != null && !oc) {
+                    long cellKey = uplift != null
+                            ? uplift.resolveClusterKey(probe.continentX, probe.continentZ)
+                            : PosUtil.pack(probe.continentX, probe.continentZ);
+                    if (cellKey != ownerClusterKey) {
+                        isForeign[row + ix] = true;
+                    }
+                }
+                float th = Float.isFinite(probe.height) ? probe.height : waterLevel;
+                if (!oc && th < waterLevel + unit * 16.0F) {
+                    probe.reset();
+                    heightmap.applyTerrain(probe, wx, wz);
+                    th = Float.isFinite(probe.height) ? probe.height : waterLevel;
+                    if (probe.terrain.isShallowOcean() || probe.terrain.isDeepOcean()) {
+                        oc = true;
+                    }
+                }
+                isOcean[row + ix] = oc || th <= waterLevel - unit * 0.5F;
+                gridH[row + ix] = oc ? waterLevel : th;
+            }
+        }
+
+        // Dilate foreign-cluster dry land by ~128 blocks so neither a lake's flooded basin nor its
+        // rimGuard apron ever crosses a continent-cluster partition seam.
+        boolean[] foreignBuf = null;
+        if (isForeign != null) {
+            boolean anyForeign = false;
+            for (int i = 0; i < total; i++) {
+                if (isForeign[i]) {
+                    anyForeign = true;
+                    break;
+                }
+            }
+            if (anyForeign) {
+                int dilateSteps = Math.max(2, (int) Math.ceil(96.0F / step));
+                foreignBuf = Arrays.copyOf(isForeign, total);
+                int[] fq = new int[total];
+                int[] fDist = new int[total];
+                Arrays.fill(fDist, Integer.MAX_VALUE);
+                int fh = 0, ft = 0;
+                for (int i = 0; i < total; i++) {
+                    if (isForeign[i]) {
+                        fDist[i] = 0;
+                        fq[ft++] = i;
+                    }
+                }
+                while (fh < ft) {
+                    int u = fq[fh++];
+                    int cd = fDist[u];
+                    if (cd >= dilateSteps) continue;
+                    int ux = u % w, uz = u / w;
+                    for (int d = 0; d < 4; d++) {
+                        int vx = ux + DX4[d], vz = uz + DZ4[d];
+                        if (vx < 0 || vx >= w || vz < 0 || vz >= h) continue;
+                        int v = vz * w + vx;
+                        if (fDist[v] > cd + 1) {
+                            fDist[v] = cd + 1;
+                            foreignBuf[v] = true;
+                            fq[ft++] = v;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Exact 8-connected inward Priority-Flood from grid perimeter, ocean & foreign-cluster cells -> exact spillH[idx]
+        float[] spillH = new float[total];
+        boolean[] visited = new boolean[total];
+        int[] heapIdx = new int[total + 4];
+        float[] heapVal = new float[total + 4];
+        int heapSize = 0;
+
+        for (int iz = 0; iz < h; iz++) {
+            int row = iz * w;
+            boolean zEdge = (iz == 0 || iz == h - 1);
+            for (int ix = 0; ix < w; ix++) {
+                int idx = row + ix;
+                if (zEdge || ix == 0 || ix == w - 1 || isOcean[idx] || (foreignBuf != null && foreignBuf[idx])) {
+                    visited[idx] = true;
+                    float seedH = (foreignBuf != null && foreignBuf[idx]) ? waterLevel : gridH[idx];
+                    spillH[idx] = seedH;
+                    heapSize = heapPush(heapIdx, heapVal, heapSize, idx, seedH);
+                }
+            }
+        }
+
+        while (heapSize > 0) {
+            int u = heapIdx[0];
+            float su = heapVal[0];
+            heapSize = heapPop(heapIdx, heapVal, heapSize);
+            int ux = u % w;
+            int uz = u / w;
+            for (int d = 0; d < 8; d++) {
+                int vx = ux + DX8[d];
+                int vz = uz + DZ8[d];
+                if (vx < 0 || vx >= w || vz < 0 || vz >= h) continue;
+                int v = vz * w + vx;
+                if (visited[v]) continue;
+                visited[v] = true;
+                float sv = Math.max(su, gridH[v]);
+                spillH[v] = sv;
+                heapSize = heapPush(heapIdx, heapVal, heapSize, v, sv);
+            }
+        }
+
+        // 3. Locate deepest genuine closed pit inside the candidate lake footprint
+        int cIx0 = Math.clamp((int) Math.floor((cMinX - originX) / step) - 2, 1, w - 2);
+        int cIx1 = Math.clamp((int) Math.ceil((cMaxX - originX) / step) + 2, 1, w - 2);
+        int cIz0 = Math.clamp((int) Math.floor((cMinZ - originZ) / step) - 2, 1, h - 2);
+        int cIz1 = Math.clamp((int) Math.ceil((cMaxZ - originZ) / step) + 2, 1, h - 2);
+
+        int pitIdx = -1;
+        float bestPitScore = -1.0F;
+        for (int iz = cIz0; iz <= cIz1; iz++) {
+            int row = iz * w;
+            float wz = originZ + iz * step;
+            for (int ix = cIx0; ix <= cIx1; ix++) {
+                int idx = row + ix;
+                if (isOcean[idx] || (foreignBuf != null && foreignBuf[idx])) continue;
+                float dep = spillH[idx] - gridH[idx];
+                if (dep < 3.5F * unit) continue;
+                float wx = originX + ix * step;
+                float dSeed = (float) Math.hypot(wx - seedX, wz - seedZ);
+                float score = dep - dSeed * 1.0e-5F;
+                if (score > bestPitScore) {
+                    bestPitScore = score;
+                    pitIdx = idx;
+                }
+            }
+        }
+        if (pitIdx < 0) {
+            return null;
+        }
+
+        float pitH = gridH[pitIdx];
+        float trueSpillY = spillH[pitIdx];
+        float basinDepth = trueSpillY - pitH;
+        if (basinDepth < 3.5F * unit) {
+            return null;
+        }
+
+        float maxSafeY = Math.min(trueSpillY - 2.5F * unit, maxAllowedWaterY);
+        float targetFill = pitH + Math.min(basinDepth * 0.85F, 0.21F);
+        float safeWaterY = maxAllowedWaterY == Float.MAX_VALUE
+                ? Math.min(maxSafeY, Math.max(lake.waterY, targetFill))
+                : maxSafeY;
+        if (safeWaterY <= Math.max(waterLevel + 0.5F * unit, pitH + 2.0F * unit)) {
+            return null;
+        }
+
+        // 4. 4-connected flood-fill from pitIdx, area-capped to settings.lakes.sizeMax, with 1:1 sub-grid rim audit
+        boolean[] inLake = new boolean[total];
+        int[] queue = new int[total];
+        int[] floodedList = new int[total];
+        float cellArea = (float) step * (float) step;
+        float effMaxR = maxLakeR * 1.25F;
+        int maxCells = Math.max(24, (int) Math.round((Math.PI * effMaxR * effMaxR) / cellArea));
+        float baseMinArea = maxAllowedWaterY < Float.MAX_VALUE ? 4_000.0F : 6_000.0F;
+        float minArea = Math.max(baseMinArea, minLakeR * minLakeR * 0.40F);
+        int minCells = Math.max(10, (int) Math.round(minArea / cellArea));
+
+        int floodedCount = 0;
+        for (int auditIter = 0; auditIter < 5; auditIter++) {
+            floodedCount = floodConnectedBasin(gridH, isOcean, w, h, pitIdx, safeWaterY, inLake, queue, floodedList);
+            if (floodedCount < minCells) {
                 return null;
             }
-
-            float[] cellBreachY = new float[n];
-            Arrays.fill(cellBreachY, Float.MAX_VALUE);
-            float worstBreachY = Float.MAX_VALUE;
-            int leakyCells = 0;
-
-            for (int i = 0; i < n; i++) {
-                if (!keep[i]) continue;
-                float cx = lake.cellXs[i];
-                float cz = lake.cellZs[i];
-                int secBase = i << 3;
-                float cellMinBreach = Float.MAX_VALUE;
-
-                for (int dir = 0; dir < 8; dir++) {
-                    float dx = COS8[dir];
-                    float dz = SIN8[dir];
-
-                    // Interior directions covered by neighboring kept lake cells retain full cellRadius
-                    // so interior lake water never develops dry gaps around islands.
-                    if (isCoveredByOtherKeptCell(cx + dx * innerCoverR, cz + dz * innerCoverR,
-                            i, lake.cellXs, lake.cellZs, keep, innerCoverRSq)) {
-                        sectorRadii[secBase + dir] = r;
-                        continue;
-                    }
-
-                    // Ray-march outward starting from near the cell center to locate:
-                    //   firstRimD = where terrain first rises to safeWaterY + 0.5*unit (natural shoreline)
-                    //   rimBackD  = where terrain drops below safeWaterY - 2.0*unit behind the ridge (if any)
-                    // Because VoronoiRiverCarver uses topographic flood-fill (origH < waterY) for elevated
-                    // lakes, placing sectorR between firstRimD and rimBackD guarantees ZERO dry bowl gaps
-                    // AND ZERO spill over the far side of narrow ridges.
-                    float firstRimD = -1.0F;
-                    float rimBackD = checkMaxDist;
-                    float maxRimH = -Float.MAX_VALUE;
-                    float minDropAfterRim = Float.MAX_VALUE;
-                    boolean hitRiver = false;
-                    boolean breach = false;
-
-                    for (float d = 8.0F; d <= checkMaxDist; d += 6.0F) {
-                        float px = cx + dx * d;
-                        float pz = cz + dz * d;
-                        if (d >= innerCoverR && isCoveredByOtherKeptCell(px, pz, i, lake.cellXs, lake.cellZs, keep, innerCoverRSq)) {
-                            firstRimD = -2.0F;
-                            break;
-                        }
-                        int ni = mesh.findNearestNode(px, pz);
-                        if (ni >= 0 && isRiverNode[ni]) {
-                            float rdx = px - mesh.x[ni];
-                            float rdz = pz - mesh.z[ni];
-                            if (rdx * rdx + rdz * rdz < riverSkipRadSq) {
-                                hitRiver = true;
-                                break;
-                            }
-                        }
-
-                        float h = sampleTerrainH(heightmap, probe, px, pz, shallowOceanCP, waterLevel);
-                        if (h > maxRimH) maxRimH = h;
-
-                        if (firstRimD < 0.0F) {
-                            if (h >= safeWaterY + 0.5F * unit) {
-                                firstRimD = d;
-                            } else if (d > maxAllowSectorR && h < safeWaterY - 2.0F * unit) {
-                                breach = true;
-                                if (h < minDropAfterRim) minDropAfterRim = h;
-                            }
-                        } else {
-                            if (h < safeWaterY - 3.0F * unit) {
-                                rimBackD = d;
-                                if (d < firstRimD + 18.0F) {
-                                    breach = true;
-                                    if (h < minDropAfterRim) minDropAfterRim = h;
-                                }
-                                break;
-                            }
-                            if (d >= firstRimD + 30.0F) {
-                                rimBackD = d;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (hitRiver || firstRimD == -2.0F) {
-                        sectorRadii[secBase + dir] = r;
-                    } else if (firstRimD > 0.0F && !breach) {
-                        // Reach past firstRimD (even at det=-0.5 -> 0.98) while staying strictly inside rimBackD
-                        float minNeededR = (firstRimD + LAKE_WARP_BLOCKS + 2.0F) / 0.98F;
-                        float maxSafeR = (rimBackD - LAKE_WARP_BLOCKS - 2.0F) / 1.10F;
-                        if (minNeededR <= maxAllowSectorR && minNeededR <= maxSafeR) {
-                            float hi = Math.min(maxAllowSectorR, maxSafeR);
-                            float lo = Math.min(hi, Math.max(8.0F, r * 0.55F));
-                            sectorRadii[secBase + dir] = Math.clamp(minNeededR + 2.0F, lo, hi);
-                        } else {
-                            // Rim is too far or too thin to safely enclose without gap or leak
-                            float hi = Math.max(8.0F, Math.min(r, Math.min(maxAllowSectorR, maxSafeR)));
-                            sectorRadii[secBase + dir] = hi;
-                            if (minNeededR > maxSafeR) {
-                                float cap = Math.max(waterLevel, Math.min(maxRimH, minDropAfterRim));
-                                if (cap < cellMinBreach) cellMinBreach = cap;
-                            }
-                        }
-                    } else if (breach) {
-                        sectorRadii[secBase + dir] = Math.min(r, 10.0F);
-                        float cap = Math.max(waterLevel, Math.min(maxRimH, minDropAfterRim));
-                        if (cap < cellMinBreach) cellMinBreach = cap;
-                    } else {
-                        sectorRadii[secBase + dir] = r;
-                    }
+            if (floodedCount > maxCells) {
+                float[] hs = new float[floodedCount];
+                for (int i = 0; i < floodedCount; i++) {
+                    hs[i] = gridH[floodedList[i]];
                 }
-
-                if (cellMinBreach < Float.MAX_VALUE) {
-                    cellBreachY[i] = cellMinBreach;
-                    leakyCells++;
-                    if (cellMinBreach < worstBreachY) {
-                        worstBreachY = cellMinBreach;
+                Arrays.sort(hs);
+                float cappedY = hs[maxCells - 1];
+                if (cappedY < safeWaterY - 0.1F * unit) {
+                    safeWaterY = Math.max(waterLevel + 0.5F * unit, cappedY);
+                    floodedCount = floodConnectedBasin(gridH, isOcean, w, h, pitIdx, safeWaterY, inLake, queue, floodedList);
+                    if (floodedCount < minCells) {
+                        return null;
                     }
                 }
             }
 
-            if (leakyCells == 0) {
+            // Sub-grid 1:1 rim audit along every dry perimeter transition so razor-thin sub-grid saddles never leak
+            float minBreachH = auditBasinPerimeterSubGrid(
+                    heightmap, null, probe, inLake, gridH, w, h, originX, originZ, step,
+                    safeWaterY, waterLevel, unit, shallowOceanCP, floodedList, floodedCount);
+            if (minBreachH == Float.MAX_VALUE) {
                 break;
             }
-
-            // If peeling a leaky edge fringe preserves a solid >= MIN_SURVIVING_LAKE_CELLS bowl, peel them first
-            if (iter < 2 && keptCount - leakyCells >= MIN_SURVIVING_LAKE_CELLS && leakyCells <= Math.max(4, keptCount / 2)) {
-                for (int i = 0; i < n; i++) {
-                    if (keep[i] && cellBreachY[i] < Float.MAX_VALUE) {
-                        keep[i] = false;
-                    }
-                }
-                continue;
-            }
-
-            float lowered = Math.max(waterLevel, worstBreachY - LAKE_RIM_RECESS_BLOCKS * unit);
-            if (lowered < minAllowedWaterY) {
-                // Basin rim cannot contain water near its natural depression level without carving a sinkhole;
-                // retire the lake so it drains naturally as a stream instead.
+            float lowered = Math.max(waterLevel, Math.min(safeWaterY - 1.0F * unit, minBreachH - 2.0F * unit));
+            if (lowered <= pitH + 2.0F * unit) {
                 return null;
-            }
-            if (lowered >= safeWaterY - 0.5F * unit) {
-                break;
             }
             safeWaterY = lowered;
-            for (int i = 0; i < n; i++) {
-                if (!keep[i]) continue;
-                float floorY = lake.waterY - lake.cellDepths[i];
-                if (safeWaterY - floorY < 1.5F * unit) {
-                    keep[i] = false;
+            if (auditIter == 4) {
+                // Final flood at lowered safeWaterY
+                floodedCount = floodConnectedBasin(gridH, isOcean, w, h, pitIdx, safeWaterY, inLake, queue, floodedList);
+                if (floodedCount < minCells) {
+                    return null;
                 }
             }
         }
 
-        if (safeWaterY < minAllowedWaterY) {
-            return null;
-        }
-
-        float[] nxs = new float[n];
-        float[] nzs = new float[n];
-        float[] nds = new float[n];
-        float[] nSec = new float[n * 8];
-        int k = 0;
-        for (int i = 0; i < n; i++) {
-            if (!keep[i]) continue;
-            float floorY = lake.waterY - lake.cellDepths[i];
-            float depth = safeWaterY - floorY;
-            if (depth < 1.5F * unit) {
-                continue;
+        // Reject any basin whose flooded interior reaches the foreign-cluster partition buffer
+        if (foreignBuf != null) {
+            for (int i = 0; i < floodedCount; i++) {
+                if (foreignBuf[floodedList[i]]) {
+                    return null;
+                }
             }
-            nxs[k] = lake.cellXs[i];
-            nzs[k] = lake.cellZs[i];
-            nds[k] = Math.max(2.0F * unit, depth);
-            System.arraycopy(sectorRadii, i << 3, nSec, k << 3, 8);
-            k++;
-        }
-        if (k < MIN_SURVIVING_LAKE_CELLS) {
-            return null;
-        }
-        if (k < n) {
-            nxs = Arrays.copyOf(nxs, k);
-            nzs = Arrays.copyOf(nzs, k);
-            nds = Arrays.copyOf(nds, k);
-            nSec = Arrays.copyOf(nSec, k << 3);
         }
 
-        // Only attach sectorRadii for elevated lakes (sea-level lakes cannot float)
-        float[] finalSec = safeWaterY > waterLevel + 2.0F * unit ? nSec : null;
+        // 5. Crop compact 2D basinMask (0..255) & smooth outer rimGuard (0..255, 32..88 blk apron)
+        int minIx = w, maxIx = -1, minIz = h, maxIz = -1;
+        for (int i = 0; i < floodedCount; i++) {
+            int idx = floodedList[i];
+            int ix = idx % w;
+            int iz = idx / w;
+            if (ix < minIx) minIx = ix;
+            if (ix > maxIx) maxIx = ix;
+            if (iz < minIz) minIz = iz;
+            if (iz > maxIz) maxIz = iz;
+        }
+        int guardMargin = Math.max(4, (int) Math.ceil(92.0F / step));
+        int c0x = Math.max(0, minIx - guardMargin);
+        int c1x = Math.min(w - 1, maxIx + guardMargin);
+        int c0z = Math.max(0, minIz - guardMargin);
+        int c1z = Math.min(h - 1, maxIz + guardMargin);
+        int mw = c1x - c0x + 1;
+        int mh = c1z - c0z + 1;
+        byte[] mask = new byte[mw * mh];
+        byte[] guard = new byte[mw * mh];
+
+        // Multi-source BFS on cropped grid to compute exact distance (in grid steps) outside inLake for smooth rimGuard
+        int[] distSteps = new int[mw * mh];
+        Arrays.fill(distSteps, Integer.MAX_VALUE);
+        int[] gq = new int[mw * mh];
+        int gHead = 0, gTail = 0;
+
+        for (int iz = c0z; iz <= c1z; iz++) {
+            int mRow = (iz - c0z) * mw;
+            int gRow = iz * w;
+            for (int ix = c0x; ix <= c1x; ix++) {
+                int idx = gRow + ix;
+                int mIdx = mRow + (ix - c0x);
+                if (inLake[idx]) {
+                    mask[mIdx] = (byte) 255;
+                    distSteps[mIdx] = 0;
+                    gq[gTail++] = mIdx;
+                } else if (!isOcean[idx] && gridH[idx] >= safeWaterY) {
+                    boolean adjLake = false;
+                    for (int d = 0; d < 8; d++) {
+                        int nx = ix + DX8[d];
+                        int nz = iz + DZ8[d];
+                        if (nx >= 0 && nx < w && nz >= 0 && nz < h && inLake[nz * w + nx]) {
+                            adjLake = true;
+                            break;
+                        }
+                    }
+                    if (adjLake) {
+                        mask[mIdx] = (byte) 224;
+                    }
+                }
+            }
+        }
+        int maxGuardSteps = Math.max(3, (int) Math.ceil(88.0F / step));
+        while (gHead < gTail) {
+            int cur = gq[gHead++];
+            int cd = distSteps[cur];
+            if (cd >= maxGuardSteps) continue;
+            int mx = cur % mw;
+            int mz = cur / mw;
+            for (int d = 0; d < 4; d++) {
+                int nmx = mx + DX4[d];
+                int nmz = mz + DZ4[d];
+                if (nmx < 0 || nmx >= mw || nmz < 0 || nmz >= mh) continue;
+                int nIdx = nmz * mw + nmx;
+                if (distSteps[nIdx] <= cd + 1) continue;
+                int gIdx = (c0z + nmz) * w + (c0x + nmx);
+                if (isOcean[gIdx] || gridH[gIdx] < safeWaterY - 1.5F * unit) continue;
+                distSteps[nIdx] = cd + 1;
+                gq[gTail++] = nIdx;
+            }
+        }
+        for (int i = 0; i < mw * mh; i++) {
+            int ds = distSteps[i];
+            if (ds == Integer.MAX_VALUE) continue;
+            float distBlk = ds * (float) step;
+            float wVal;
+            if (distBlk <= 32.0F) {
+                wVal = 1.0F;
+            } else if (distBlk < 88.0F) {
+                float t = (distBlk - 32.0F) / 56.0F;
+                wVal = 1.0F - t * t * (3.0F - 2.0F * t);
+            } else {
+                wVal = 0.0F;
+            }
+            guard[i] = (byte) Math.clamp(Math.round(wVal * 255.0F), 0, 255);
+        }
+
+        // 6. Populate representative interior sample cells (~48-block stride) for island synthesis & diagnostics
+        int stride = Math.max(2, Math.round(48.0F / step));
+        int estCells = Math.max(4, floodedCount / (stride * stride) + 8);
+        float[] nxs = new float[estCells];
+        float[] nzs = new float[estCells];
+        float[] nds = new float[estCells];
+        int cellK = 0;
+        boolean addedPit = false;
+        for (int iz = minIz; iz <= maxIz; iz += stride) {
+            int row = iz * w;
+            float wz = originZ + iz * step;
+            for (int ix = minIx; ix <= maxIx; ix += stride) {
+                int idx = row + ix;
+                if (!inLake[idx]) continue;
+                if (cellK == nxs.length) {
+                    nxs = Arrays.copyOf(nxs, nxs.length * 2);
+                    nzs = Arrays.copyOf(nzs, nzs.length * 2);
+                    nds = Arrays.copyOf(nds, nds.length * 2);
+                }
+                nxs[cellK] = originX + ix * step;
+                nzs[cellK] = wz;
+                nds[cellK] = Math.max(2.0F * unit, safeWaterY - gridH[idx]);
+                if (idx == pitIdx) addedPit = true;
+                cellK++;
+            }
+        }
+        if (!addedPit) {
+            if (cellK == nxs.length) {
+                nxs = Arrays.copyOf(nxs, nxs.length + 1);
+                nzs = Arrays.copyOf(nzs, nzs.length + 1);
+                nds = Arrays.copyOf(nds, nds.length + 1);
+            }
+            nxs[cellK] = originX + (pitIdx % w) * step;
+            nzs[cellK] = originZ + (pitIdx / w) * step;
+            nds[cellK] = Math.max(2.0F * unit, safeWaterY - pitH);
+            cellK++;
+        }
+        if (cellK < nxs.length) {
+            nxs = Arrays.copyOf(nxs, cellK);
+            nzs = Arrays.copyOf(nzs, cellK);
+            nds = Arrays.copyOf(nds, cellK);
+        }
+
+        float repRadius = Math.max(24.0F, stride * step * 0.72F);
         return new HydrologyGraph.LakeBasin(
                 lake.id,
                 safeWaterY,
                 lake.endorheic,
-                lake.cellRadius,
+                repRadius,
                 nxs,
                 nzs,
                 nds,
-                finalSec,
+                null,
+                originX + c0x * step,
+                originZ + c0z * step,
+                mw,
+                mh,
+                step,
+                mask,
+                guard,
                 lake.islands
         );
     }
 
-    private static HydrologyGraph.LakeBasin validateSeaLevelLake(
-            Heightmap heightmap,
-            Cell probe,
-            HydrologyGraph.LakeBasin lake,
-            float waterLevel,
-            float unit,
-            float shallowOceanCP
+    private static int floodConnectedBasin(
+            float[] gridH,
+            boolean[] isOcean,
+            int w,
+            int h,
+            int pitIdx,
+            float safeWaterY,
+            boolean[] inLake,
+            int[] queue,
+            int[] floodedList
     ) {
-        int n = lake.cellXs.length;
-        if (n < MIN_SURVIVING_LAKE_CELLS) {
-            return null;
+        Arrays.fill(inLake, false);
+        if (isOcean[pitIdx] || gridH[pitIdx] >= safeWaterY) {
+            return 0;
         }
-        float maxNaturalFloor = waterLevel + MAX_LOWLAND_LAKE_EXCESS_BLOCKS * unit;
-        int lowCount = 0;
-        boolean[] keep = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            float h = sampleTerrainH(heightmap, probe, lake.cellXs[i], lake.cellZs[i], shallowOceanCP, waterLevel);
-            if (h <= maxNaturalFloor) {
-                keep[i] = true;
-                lowCount++;
+        int head = 0, tail = 0;
+        inLake[pitIdx] = true;
+        queue[tail++] = pitIdx;
+        int count = 0;
+        while (head < tail) {
+            int u = queue[head++];
+            floodedList[count++] = u;
+            int ux = u % w;
+            int uz = u / w;
+            for (int d = 0; d < 4; d++) {
+                int vx = ux + DX4[d];
+                int vz = uz + DZ4[d];
+                if (vx <= 0 || vx >= w - 1 || vz <= 0 || vz >= h - 1) continue;
+                int v = vz * w + vx;
+                if (!inLake[v] && !isOcean[v] && gridH[v] < safeWaterY) {
+                    inLake[v] = true;
+                    queue[tail++] = v;
+                }
             }
         }
-        if (lowCount < MIN_SURVIVING_LAKE_CELLS) {
-            return null;
-        }
-        if (lowCount == n) {
-            return lake;
-        }
-        float[] nxs = new float[lowCount];
-        float[] nzs = new float[lowCount];
-        float[] nds = new float[lowCount];
-        int k = 0;
-        for (int i = 0; i < n; i++) {
-            if (!keep[i]) continue;
-            nxs[k] = lake.cellXs[i];
-            nzs[k] = lake.cellZs[i];
-            nds[k] = lake.cellDepths[i];
-            k++;
-        }
-        return new HydrologyGraph.LakeBasin(
-                lake.id, lake.waterY, lake.endorheic, lake.cellRadius,
-                nxs, nzs, nds, null, lake.islands);
+        return count;
     }
 
-    private static boolean isCoveredByOtherKeptCell(
-            float px, float pz, int skipIdx,
-            float[] xs, float[] zs, boolean[] keep, float rSq
+    private static float auditBasinPerimeterSubGrid(
+            Heightmap heightmap,
+            VoronoiRiverCarver riverOnlyCarver,
+            Cell probe,
+            boolean[] inLake,
+            float[] gridH,
+            int w,
+            int h,
+            int originX,
+            int originZ,
+            int step,
+            float safeWaterY,
+            float waterLevel,
+            float unit,
+            float shallowOceanCP,
+            int[] floodedList,
+            int floodedCount
     ) {
-        for (int j = 0; j < xs.length; j++) {
-            if (j == skipIdx || !keep[j]) continue;
-            float dx = px - xs[j];
-            float dz = pz - zs[j];
-            if (dx * dx + dz * dz <= rSq) {
-                return true;
+        if (safeWaterY <= waterLevel + 2.0F * unit) {
+            return Float.MAX_VALUE;
+        }
+        float minBreachH = Float.MAX_VALUE;
+        for (int i = 0; i < floodedCount; i++) {
+            int u = floodedList[i];
+            int ux = u % w;
+            int uz = u / w;
+            float uwx = originX + ux * step;
+            float uwz = originZ + uz * step;
+            for (int d = 0; d < 8; d++) {
+                int vx = ux + DX8[d];
+                int vz = uz + DZ8[d];
+                if (vx < 0 || vx >= w || vz < 0 || vz >= h) continue;
+                int v = vz * w + vx;
+                if (inLake[v]) continue;
+
+                float dirX = DX8[d];
+                float dirZ = DZ8[d];
+                float invLen = (dirX != 0.0F && dirZ != 0.0F) ? 0.70710678F : 1.0F;
+                dirX *= invLen;
+                dirZ *= invLen;
+
+                boolean foundDry = false;
+                int drySteps = 0;
+                float immDryH = Float.MAX_VALUE;
+                float nearDryH = Float.MAX_VALUE;
+                float maxDist = step * (invLen < 1.0F ? 1.42F : 1.0F) + 22.0F;
+                boolean hitMatchedRiver = false;
+
+                for (float dist = 4.0F; dist <= maxDist; dist += 4.0F) {
+                    float px = uwx + dirX * dist;
+                    float pz = uwz + dirZ * dist;
+                    float th;
+                    boolean isRiver = false;
+                    float riverWy = 0.0F;
+                    if (riverOnlyCarver == null) {
+                        th = sampleTerrainH(heightmap, probe, px, pz, shallowOceanCP, waterLevel);
+                    } else {
+                        probe.reset();
+                        heightmap.applyTerrain(probe, px, pz);
+                        riverOnlyCarver.apply(probe, px, pz);
+                        th = Float.isFinite(probe.height) ? probe.height : waterLevel;
+                        if (probe.terrain.isRiver() || probe.terrain.isWetland() || probe.riverWaterLevel > 0.0F) {
+                            isRiver = true;
+                            riverWy = Math.max(th, probe.riverWaterLevel);
+                        }
+                    }
+
+                    if (!foundDry) {
+                        if (isRiver && riverWy >= safeWaterY - 2.5F * unit) {
+                            hitMatchedRiver = true;
+                            break;
+                        }
+                        if (th < safeWaterY) {
+                            continue;
+                        }
+                        foundDry = true;
+                        immDryH = th;
+                        nearDryH = th;
+                        drySteps = 1;
+                    } else {
+                        // Crossing a peninsula or emergent island back into ANOTHER BAY of the same lake
+                        // is NOT a leak — stop marching once the ray re-enters inLake!
+                        int gix = Math.round((px - originX) / (float) step);
+                        int giz = Math.round((pz - originZ) / (float) step);
+                        if (gix >= 0 && gix < w && giz >= 0 && giz < h && inLake[giz * w + gix]) {
+                            break;
+                        }
+                        if (isRiver && riverWy >= safeWaterY - 2.5F * unit) {
+                            break;
+                        }
+                        float effH = isRiver ? riverWy : th;
+                        if (drySteps < 2 && effH < immDryH) immDryH = effH;
+                        if (effH < nearDryH) nearDryH = effH;
+                        if (++drySteps >= 6) break;
+                    }
+                }
+
+                if (hitMatchedRiver) continue;
+                if (!foundDry) {
+                    float gh = Math.min(gridH[v], safeWaterY - 1.5F * unit);
+                    if (gh < minBreachH) minBreachH = gh;
+                } else if (immDryH < safeWaterY - 1.25F * unit || nearDryH < safeWaterY - 3.0F * unit) {
+                    float bh = Math.min(immDryH, nearDryH);
+                    if (bh < minBreachH) minBreachH = bh;
+                }
             }
         }
-        return false;
+        return minBreachH;
+    }
+
+    private static int heapPush(int[] heapIdx, float[] heapVal, int size, int idx, float val) {
+        int i = size++;
+        while (i > 0) {
+            int p = (i - 1) >>> 1;
+            if (heapVal[p] <= val) break;
+            heapIdx[i] = heapIdx[p];
+            heapVal[i] = heapVal[p];
+            i = p;
+        }
+        heapIdx[i] = idx;
+        heapVal[i] = val;
+        return size;
+    }
+
+    private static int heapPop(int[] heapIdx, float[] heapVal, int size) {
+        int last = --size;
+        if (last <= 0) return 0;
+        int idx = heapIdx[last];
+        float val = heapVal[last];
+        int i = 0;
+        int half = last >>> 1;
+        while (i < half) {
+            int c = (i << 1) + 1;
+            int r = c + 1;
+            if (r < last && heapVal[r] < heapVal[c]) c = r;
+            if (val <= heapVal[c]) break;
+            heapIdx[i] = heapIdx[c];
+            heapVal[i] = heapVal[c];
+            i = c;
+        }
+        heapIdx[i] = idx;
+        heapVal[i] = val;
+        return size;
     }
 
     /**
@@ -437,6 +802,8 @@ final class HydrologyGrounding {
             HydrologyGraph.DeltaFan[] deltas,
             HydrologyGraph.FloodplainZone[] floodplains,
             int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
             RiverSettings settings,
             Levels levels,
             long seed
@@ -481,13 +848,17 @@ final class HydrologyGrounding {
         // PASS C: Exact Zone-4 Valley-Cone Grounding bounded by each reach's true maxInfluenceRadius
         // ---------------------------------------------------------------------
         working = rebuildInfluenceRadii(working, unit, slopeRatio);
-        HydrologyGraph.FloodplainZone[] syncedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
+        HydrologyGraph.FloodplainZone[] syncedFps = syncFloodplains(heightmap, floodplains, working,
+                domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
+                waterLevel, unit, shallowOceanCP, slopeRatio);
         relaxValleyCones(working, syncedFps, lakes, confGraph,
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                 waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY);
 
         working = rebuildInfluenceRadii(working, unit, slopeRatio);
-        HydrologyGraph.FloodplainZone[] groundedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
+        HydrologyGraph.FloodplainZone[] groundedFps = syncFloodplains(heightmap, floodplains, working,
+                domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
+                waterLevel, unit, shallowOceanCP, slopeRatio);
 
         // ---------------------------------------------------------------------
         // PASS D: Convergent Post-Carve Verification of Elevated Lake Shorelines
@@ -499,7 +870,8 @@ final class HydrologyGrounding {
             boolean[] anyLakeChanged = new boolean[1];
             finalLakes = verifyLakesAgainstCarvedValleys(
                     heightmap, working, finalLakes, deltas, groundedFps,
-                    domainMinX, domainMinZ, domainMaxX, domainMaxZ, settings, levels, seed, anyLakeChanged);
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                    enforceOwnerCluster, ownerClusterKey, settings, levels, seed, anyLakeChanged);
             boolean anyRetired = finalLakes.length < prevLakes.length;
             int curLowlandCount = countLowlandLakes(finalLakes, minElevY);
             boolean newlySettledLowland = curLowlandCount > prevLowlandCount;
@@ -512,12 +884,14 @@ final class HydrologyGrounding {
             changedReaches |= regroundReachesInRetiredLakes(
                     heightmap, working, prevLakes, finalLakes, waterLevel, unit, shallowOceanCP, minElevY);
             if (!changedReaches) {
-                if (newlySettledLowland) {
+                if (newlySettledLowland || anyRetired || anyLakeChanged[0]) {
                     relaxValleyCones(working, groundedFps, finalLakes, confGraph,
                             domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                             waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY);
                     working = rebuildInfluenceRadii(working, unit, slopeRatio);
-                    groundedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
+                    groundedFps = syncFloodplains(heightmap, floodplains, working,
+                            domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
+                            waterLevel, unit, shallowOceanCP, slopeRatio);
                     continue;
                 }
                 // Even if reaches didn't move directly, re-verify once whenever a lake mutated on the final internal pass
@@ -529,7 +903,9 @@ final class HydrologyGrounding {
                     domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                     waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY);
             working = rebuildInfluenceRadii(working, unit, slopeRatio);
-            groundedFps = syncFloodplains(heightmap, floodplains, working, waterLevel, unit, shallowOceanCP, slopeRatio);
+            groundedFps = syncFloodplains(heightmap, floodplains, working,
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
+                    waterLevel, unit, shallowOceanCP, slopeRatio);
         }
 
         return new GroundedResult(working, finalLakes, groundedFps);
@@ -545,7 +921,7 @@ final class HydrologyGrounding {
         int count = 0;
         if (lakes != null) {
             for (HydrologyGraph.LakeBasin l : lakes) {
-                if (l.cellSectorRadii == null && l.waterY <= minElevY) {
+                if (l.basinMask == null && l.cellSectorRadii == null && l.waterY <= minElevY) {
                     count++;
                 }
             }
@@ -597,7 +973,8 @@ final class HydrologyGrounding {
                 if (containingElevatedLakeY(r.xs[k], r.zs[k], retiredArr, minElevY) > 0.0F
                         && containingElevatedLakeY(r.xs[k], r.zs[k], survivingLakes, minElevY) < 0.0F) {
                     float c = sampleVertexBankCeil(heightmap, probe, r.xs, r.zs, r.terrainY, r.bedRadius,
-                            k, n, r.waterY[k], waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin);
+                            k, n, r.waterY[k], waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin,
+                            survivingLakes, minElevY);
                     if (c < r.waterY[k] - 1.0e-5F) {
                         r.waterY[k] = c;
                         changed = true;
@@ -625,6 +1002,13 @@ final class HydrologyGrounding {
                     if (r.waterY[k] <= lake.waterY + 1.0e-4F) continue;
                     float px = r.xs[k];
                     float pz = r.zs[k];
+                    if (lake.basinMask != null) {
+                        if (lake.sampleMask(px, pz) >= 0.45F) {
+                            r.waterY[k] = Math.max(waterLevel, lake.waterY);
+                            changed = true;
+                        }
+                        continue;
+                    }
                     for (int c = 0; c < lake.cellXs.length; c++) {
                         float dx = px - lake.cellXs[c];
                         float dz = pz - lake.cellZs[c];
@@ -829,6 +1213,28 @@ final class HydrologyGrounding {
                 ? 1
                 : Math.min(ThreadPools.availableProcessors(), Math.max(2, reachCount / 48));
 
+        boolean[] vInLake = new boolean[reachVerts];
+        if (lakes != null && lakes.length > 0) {
+            for (int ri = 0; ri < reachCount; ri++) {
+                HydrologyGraph.RiverReach r = reaches[ri];
+                if (r.distributary || r.xs.length == 0) continue;
+                boolean nearLake = false;
+                for (HydrologyGraph.LakeBasin l : lakes) {
+                    if (l.waterY > minElevY && r.maxX >= l.minX && r.minX <= l.maxX && r.maxZ >= l.minZ && r.minZ <= l.maxZ) {
+                        nearLake = true;
+                        break;
+                    }
+                }
+                if (!nearLake) continue;
+                int off = reachVertOffset[ri];
+                for (int k = 0; k < r.xs.length; k++) {
+                    if (containingElevatedLakeY(r.xs[k], r.zs[k], lakes, minElevY) > 0.0F) {
+                        vInLake[off + k] = true;
+                    }
+                }
+            }
+        }
+
         for (int iter = 0; iter < 12; iter++) {
             final int curIter = iter;
             final boolean[] curReachChanged = reachChanged;
@@ -840,7 +1246,7 @@ final class HydrologyGrounding {
                 batchAnyLowered[0] = relaxValleyConesBatch(
                         0, 1, curIter, reaches, reachVertOffset, confGraph,
                         vx, vz, vWy, vBankW, vFloor, vZone2, vBedFloor, vMaxInf, vArc, reachTotalArc,
-                        vReach, vLocal, vKind, vSec,
+                        vReach, vLocal, vKind, vSec, vInLake,
                         cellStart, cellVerts, cellMinWy, curCellChanged, curReachChanged,
                         nextCap, nextChanged,
                         minCx, minCz, cw, ch, cellShift, maxSearchDist,
@@ -850,7 +1256,7 @@ final class HydrologyGrounding {
                         batchAnyLowered[bIdx] = relaxValleyConesBatch(
                                 bIdx, batches, curIter, reaches, reachVertOffset, confGraph,
                                 vx, vz, vWy, vBankW, vFloor, vZone2, vBedFloor, vMaxInf, vArc, reachTotalArc,
-                                vReach, vLocal, vKind, vSec,
+                                vReach, vLocal, vKind, vSec, vInLake,
                                 cellStart, cellVerts, cellMinWy, curCellChanged, curReachChanged,
                                 nextCap, nextChanged,
                                 minCx, minCz, cw, ch, cellShift, maxSearchDist,
@@ -923,7 +1329,7 @@ final class HydrologyGrounding {
             float[] vx, float[] vz, float[] vWy, float[] vBankW,
             float[] vFloor, float[] vZone2, float[] vBedFloor, float[] vMaxInf,
             float[] vArc, float[] reachTotalArc,
-            int[] vReach, int[] vLocal, byte[] vKind, byte[] vSec,
+            int[] vReach, int[] vLocal, byte[] vKind, byte[] vSec, boolean[] vInLake,
             int[] cellStart, int[] cellVerts, float[] cellMinWy,
             boolean[] cellChanged, boolean[] reachChanged,
             float[] nextCap, boolean[] nextChanged,
@@ -954,6 +1360,9 @@ final class HydrologyGrounding {
                 if (curW <= seaEps) {
                     for (int t = k + 1; t < n; t++) nextCap[off + t] = rWy[t];
                     break;
+                }
+                if (vInLake[vi]) {
+                    continue;
                 }
 
                 float px = vx[vi];
@@ -1024,16 +1433,17 @@ final class HydrologyGrounding {
                                 continue;
                             }
                             float dist = (float) Math.sqrt(d2);
+                            float effRiseDist = Math.max(0.0F, dist - vFloor[qi] - pBankReach);
                             if (sameDk >= 2) {
                                 // A downstream vertex on the SAME reach can ONLY undercut an upstream vertex's
                                 // perpendicular bank across a sharp bend/meander neck OR a steep vertical drop
                                 // that exceeds the valley wall's rise rate.
                                 float arcSep = Math.abs(vArc[qi] - vArc[vi]);
-                                if (arcSep <= dist * 1.15F && (curW - qW) <= dist * safeSlopeGrade) {
+                                if (arcSep <= dist * 1.15F && (curW - qW) <= effRiseDist * safeSlopeGrade) {
                                     continue;
                                 }
                                 float across = Math.abs(dx * tz - dz * tx);
-                                if (d2 >= 2.0F * pBankReach * across && (curW - qW) <= dist * safeSlopeGrade) {
+                                if (d2 >= 2.0F * pBankReach * across && (curW - qW) <= effRiseDist * safeSlopeGrade) {
                                     continue;
                                 }
                             } else if (kind == KIND_REACH && qReach != ri) {
@@ -1043,22 +1453,22 @@ final class HydrologyGrounding {
                                 int[] outs = confGraph.outgoingFromReach[ri];
                                 if (outs != null && containsReach(outs, qReach)) {
                                     float arcSep = (reachTotalArc[ri] - vArc[vi]) + vArc[qi];
-                                    if (arcSep <= dist * 1.15F && (curW - qW) <= dist * safeSlopeGrade) {
+                                    if (arcSep <= dist * 1.15F && (curW - qW) <= effRiseDist * safeSlopeGrade) {
                                         continue;
                                     }
                                     float across = Math.abs(dx * tz - dz * tx);
-                                    if (d2 >= 2.0F * pBankReach * across && (curW - qW) <= dist * safeSlopeGrade) {
+                                    if (d2 >= 2.0F * pBankReach * across && (curW - qW) <= effRiseDist * safeSlopeGrade) {
                                         continue;
                                     }
                                 } else {
                                     int[] incs = confGraph.incomingToStartOfReach[ri];
                                     if (incs != null && containsReach(incs, qReach)) {
                                         float arcSep = vArc[vi] + (reachTotalArc[qReach] - vArc[qi]);
-                                        if (arcSep <= dist * 1.15F && (curW - qW) <= dist * safeSlopeGrade) {
+                                        if (arcSep <= dist * 1.15F && (curW - qW) <= effRiseDist * safeSlopeGrade) {
                                             continue;
                                         }
                                         float across = Math.abs(dx * tz - dz * tx);
-                                        if (d2 >= 2.0F * pBankReach * across && (curW - qW) <= dist * safeSlopeGrade) {
+                                        if (d2 >= 2.0F * pBankReach * across && (curW - qW) <= effRiseDist * safeSlopeGrade) {
                                             continue;
                                         }
                                     }
@@ -1157,6 +1567,8 @@ final class HydrologyGrounding {
             HydrologyGraph.DeltaFan[] deltas,
             HydrologyGraph.FloodplainZone[] floodplains,
             int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
             RiverSettings settings,
             Levels levels,
             long seed,
@@ -1196,10 +1608,16 @@ final class HydrologyGrounding {
                 return current;
             }
 
+            HydrologyGraph riverOnlyGraph = new HydrologyGraph(
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                    reaches, new HydrologyGraph.LakeBasin[0], deltas, floodplains, dummyStats);
+            VoronoiRiverCarver riverOnlyCarver = new VoronoiRiverCarver(riverOnlyGraph, levels, settings, seed);
             HydrologyGraph tempGraph = new HydrologyGraph(
                     domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                     reaches, current, deltas, floodplains, dummyStats);
             VoronoiRiverCarver tempCarver = new VoronoiRiverCarver(tempGraph, levels, settings, seed);
+            float minLakeR = Math.max(40.0F, settings.lakes.sizeMin);
+            float maxLakeR = Math.max(minLakeR + 80.0F, settings.lakes.sizeMax);
 
             HydrologyGraph.LakeBasin[] verified = new HydrologyGraph.LakeBasin[nLakes];
             boolean[] lakeChangedFlags = new boolean[nLakes];
@@ -1215,8 +1633,9 @@ final class HydrologyGrounding {
                 for (int li = 0; li < nLakes; li++) {
                     if (verified[li] != null) continue;
                     verified[li] = verifySingleLakePostCarve(
-                            heightmap, tempCarver, probe, current[li], waterLevel, unit, minElevY,
-                            shallowOceanCP, passIdx, lakeChangedFlags, lakeLoweredFlags, li);
+                            heightmap, riverOnlyCarver, tempCarver, probe, current[li], waterLevel, unit, minElevY,
+                            shallowOceanCP, minLakeR, maxLakeR, enforceOwnerCluster, ownerClusterKey,
+                            passIdx, lakeChangedFlags, lakeLoweredFlags, li);
                 }
             } else {
                 final HydrologyGraph.LakeBasin[] curSnap = current;
@@ -1229,8 +1648,9 @@ final class HydrologyGrounding {
                     int idx = elevIndices[k];
                     Cell probe = new Cell();
                     verified[idx] = verifySingleLakePostCarve(
-                            heightmap, tempCarver, probe, curSnap[idx], waterLevel, unit, minElevY,
-                            shallowOceanCP, passIdx, lakeChangedFlags, lakeLoweredFlags, idx);
+                            heightmap, riverOnlyCarver, tempCarver, probe, curSnap[idx], waterLevel, unit, minElevY,
+                            shallowOceanCP, minLakeR, maxLakeR, enforceOwnerCluster, ownerClusterKey,
+                            passIdx, lakeChangedFlags, lakeLoweredFlags, idx);
                 });
             }
 
@@ -1245,12 +1665,7 @@ final class HydrologyGrounding {
                 HydrologyGraph.LakeBasin l = verified[li];
                 if (l != null) {
                     int newId = surviving.size();
-                    if (l.id != newId) {
-                        l = new HydrologyGraph.LakeBasin(
-                                newId, l.waterY, l.endorheic, l.cellRadius,
-                                l.cellXs, l.cellZs, l.cellDepths, l.cellSectorRadii, l.islands);
-                    }
-                    surviving.add(l);
+                    surviving.add(l.withId(newId));
                 }
             }
             current = surviving.toArray(new HydrologyGraph.LakeBasin[0]);
@@ -1263,6 +1678,7 @@ final class HydrologyGrounding {
 
     private static HydrologyGraph.LakeBasin verifySingleLakePostCarve(
             Heightmap heightmap,
+            VoronoiRiverCarver riverOnlyCarver,
             VoronoiRiverCarver tempCarver,
             Cell probe,
             HydrologyGraph.LakeBasin lake,
@@ -1270,11 +1686,164 @@ final class HydrologyGrounding {
             float unit,
             float minElevY,
             float shallowOceanCP,
+            float minLakeR,
+            float maxLakeR,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
             int passIdx,
             boolean[] lakeChangedFlags,
             boolean[] lakeLoweredFlags,
             int lakeSlot
     ) {
+        if (lake.basinMask != null) {
+            // Fast 1:1 shoreline containment check around the existing organic basin mask
+            boolean leaked = false;
+            float worstBreachH = Float.MAX_VALUE;
+            int mw = lake.maskW;
+            int mh = lake.maskH;
+            int mStep = lake.maskStep;
+            int mOx = lake.maskOriginX;
+            int mOz = lake.maskOriginZ;
+            byte[] mask = lake.basinMask;
+            float actualLakeY = lake.waterY;
+
+            for (int mz = 0; mz < mh; mz++) {
+                int row = mz * mw;
+                float wz = mOz + mz * mStep;
+                for (int mx = 0; mx < mw; mx++) {
+                    if ((mask[row + mx] & 0xFF) < 250) continue;
+                    // Only audit perimeter cells of the flooded mask
+                    boolean onEdge = false;
+                    for (int d = 0; d < 8; d++) {
+                        int nx = mx + DX8[d];
+                        int nz = mz + DZ8[d];
+                        if (nx < 0 || nx >= mw || nz < 0 || nz >= mh || (mask[nz * mw + nx] & 0xFF) < 250) {
+                            onEdge = true;
+                            break;
+                        }
+                    }
+                    if (!onEdge) continue;
+                    float wx = mOx + mx * mStep;
+                    for (int d = 0; d < 8; d++) {
+                        int nx = mx + DX8[d];
+                        int nz = mz + DZ8[d];
+                        if (nx >= 0 && nx < mw && nz >= 0 && nz < mh && (mask[nz * mw + nx] & 0xFF) >= 250) {
+                            continue;
+                        }
+                        float dirX = COS8[d];
+                        float dirZ = SIN8[d];
+                        boolean foundDry = false;
+                        int drySteps = 0;
+                        float immDryH = Float.MAX_VALUE;
+                        float rayMinDry = Float.MAX_VALUE;
+                        for (int dist = 4; dist <= mStep * 2 + 24; dist += 4) {
+                            float bx = Math.round(wx + dirX * dist);
+                            float bz = Math.round(wz + dirZ * dist);
+                            probe.reset();
+                            heightmap.applyTerrain(probe, bx, bz);
+                            tempCarver.apply(probe, bx, bz);
+                            boolean isWater = probe.terrain.isLake() || probe.terrain.isRiver()
+                                    || probe.terrain.isWetland() || probe.riverWaterLevel > 0.0F;
+                            if (!foundDry) {
+                                if (probe.terrain.isRiver() && probe.riverWaterLevel >= actualLakeY - 2.5F * unit) {
+                                    break;
+                                }
+                                if (isWater) continue;
+                                if (probe.height <= waterLevel) break;
+                                foundDry = true;
+                                immDryH = probe.height;
+                                rayMinDry = probe.height;
+                                drySteps = 1;
+                            } else {
+                                if (isWater || probe.height <= waterLevel) break;
+                                if (drySteps < 2 && probe.height < immDryH) immDryH = probe.height;
+                                if (probe.height < rayMinDry) rayMinDry = probe.height;
+                                if (++drySteps >= 6) break;
+                            }
+                        }
+                        if (foundDry && (immDryH < actualLakeY - 1.25F * unit || rayMinDry < actualLakeY - 3.25F * unit)) {
+                            leaked = true;
+                            float bh = Math.min(immDryH, rayMinDry);
+                            if (bh < worstBreachH) {
+                                worstBreachH = bh;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Also audit interior sample cells at exact 2-block steps matching FloatingHydrologyTest
+            // so no narrow river-shore crossing can slip between 4-block perimeter steps.
+            int cellStride = Math.max(1, lake.cellXs.length / 24);
+            for (int ci = 0; ci < lake.cellXs.length; ci += cellStride) {
+                float lx = Math.round(lake.cellXs[ci]);
+                float lz = Math.round(lake.cellZs[ci]);
+                probe.reset();
+                heightmap.applyTerrain(probe, lx, lz);
+                tempCarver.apply(probe, lx, lz);
+                if (!probe.terrain.isLake() || probe.riverWaterLevel <= minElevY) continue;
+                float cLakeY = probe.riverWaterLevel;
+                for (int d = 0; d < 8; d++) {
+                    float dirX = COS8[d];
+                    float dirZ = SIN8[d];
+                    boolean foundDry = false;
+                    int drySteps = 0;
+                    float immDryH = Float.MAX_VALUE;
+                    float rayMinDry = Float.MAX_VALUE;
+                    for (int dist = 4; dist <= 96; dist += 2) {
+                        float bx = Math.round(lx + dirX * dist);
+                        float bz = Math.round(lz + dirZ * dist);
+                        probe.reset();
+                        heightmap.applyTerrain(probe, bx, bz);
+                        tempCarver.apply(probe, bx, bz);
+                        boolean isWater = probe.terrain.isLake() || probe.terrain.isRiver()
+                                || probe.terrain.isWetland() || probe.riverWaterLevel > 0.0F;
+                        if (!foundDry) {
+                            if (probe.terrain.isRiver() && probe.riverWaterLevel >= cLakeY - 2.5F * unit) {
+                                break;
+                            }
+                            if (isWater) continue;
+                            if (probe.height <= waterLevel) break;
+                            foundDry = true;
+                            immDryH = probe.height;
+                            rayMinDry = probe.height;
+                            drySteps = 1;
+                        } else {
+                            if (isWater || probe.height <= waterLevel) break;
+                            if (drySteps < 2 && probe.height < immDryH) immDryH = probe.height;
+                            if (probe.height < rayMinDry) rayMinDry = probe.height;
+                            if (++drySteps >= 10) break;
+                        }
+                    }
+                    if (foundDry && (immDryH < cLakeY - 1.25F * unit || rayMinDry < cLakeY - 3.25F * unit)) {
+                        leaked = true;
+                        float bh = Math.min(immDryH, rayMinDry);
+                        if (bh < worstBreachH) {
+                            worstBreachH = bh;
+                        }
+                    }
+                }
+            }
+
+            if (!leaked) {
+                return lake;
+            }
+            lakeChangedFlags[lakeSlot] = true;
+            lakeLoweredFlags[lakeSlot] = true;
+            if (passIdx >= 6) {
+                return null;
+            }
+            // Lower water surface cleanly below the measured post-carve breach and re-flood the raw
+            // topographic basin (preserving organic shape & rimGuard instead of draining through own outflow!)
+            float cappedY = Math.max(waterLevel, Math.min(lake.waterY - 1.5F * unit, worstBreachH - 2.0F * unit));
+            if (cappedY <= minElevY) {
+                return null;
+            }
+            return solveBasinMaskLake(
+                    heightmap, probe, lake, cappedY,
+                    enforceOwnerCluster, ownerClusterKey,
+                    waterLevel, unit, shallowOceanCP, minLakeR, maxLakeR);
+        }
         int nCells = lake.cellXs.length;
         float r = lake.cellRadius;
         float innerCoverR = r * 1.05F;
@@ -1460,6 +2029,9 @@ final class HydrologyGrounding {
             Heightmap heightmap,
             HydrologyGraph.FloodplainZone[] floodplains,
             HydrologyGraph.RiverReach[] reaches,
+            int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
             float waterLevel,
             float unit,
             float shallowOceanCP,
@@ -1470,6 +2042,7 @@ final class HydrologyGrounding {
         }
         float invUnit = 1.0F / unit;
         float bluffSlope = Math.max(2.3F, slopeRatio * 1.25F);
+        UpliftContinentGenerator uplift = (enforceOwnerCluster && heightmap.continent() instanceof UpliftContinentGenerator u) ? u : null;
         Cell probe = new Cell();
         List<HydrologyGraph.FloodplainZone> surviving = new ArrayList<>(floodplains.length);
         for (int fi = 0; fi < floodplains.length; fi++) {
@@ -1503,10 +2076,12 @@ final class HydrologyGrounding {
                 if (i > 0 && newWy[i] > newWy[i - 1]) {
                     newWy[i] = newWy[i - 1];
                 }
-                float ex = Math.max(0.0F, (parentTy - newWy[i]) * invUnit);
+                float hCenter = sampleTerrainH(heightmap, probe, fp.xs[i], fp.zs[i], shallowOceanCP, waterLevel);
+                float ex = Math.max(0.0F, (hCenter - newWy[i]) * invUnit);
                 sumExcessBlocks += ex;
-                if (ex > maxExcessBlocks) {
-                    maxExcessBlocks = ex;
+                float rimEx = Math.max(ex, (parentTy - newWy[i]) * invUnit);
+                if (rimEx > maxExcessBlocks) {
+                    maxExcessBlocks = rimEx;
                 }
             }
             // Alluvial floodplains only belong in gentle low-relief valleys, never carved deep into flat high plateaus.
@@ -1514,9 +2089,9 @@ final class HydrologyGrounding {
             if (meanExcessBlocks > MAX_FLOODPLAIN_MEAN_INCISION_BLOCKS) {
                 continue;
             }
-            // Verify lateral bench edges don't excavate a deep flat-plateau sinkhole (> 18 blk below flat plain)
+            // Verify lateral bench edges don't excavate a deep flat-plateau sinkhole (> 16.5 blk below flat plain)
             boolean cutsFlatPlateauSinkhole = false;
-            int checkStride = Math.max(1, fp.xs.length / 10);
+            int checkStride = Math.max(1, fp.xs.length / 18);
             for (int i = 1; i < fp.xs.length - 1 && !cutsFlatPlateauSinkhole; i += checkStride) {
                 float dx = fp.xs[i + 1] - fp.xs[i - 1];
                 float dz = fp.zs[i + 1] - fp.zs[i - 1];
@@ -1527,11 +2102,40 @@ final class HydrologyGrounding {
                 float hw = fp.halfWidth[i];
                 float h0 = sampleTerrainH(heightmap, probe, fp.xs[i], fp.zs[i], shallowOceanCP, waterLevel);
                 for (int side = -1; side <= 1; side += 2) {
-                    float hMid = sampleTerrainH(heightmap, probe, fp.xs[i] + nx * side * hw, fp.zs[i] + nz * side * hw, shallowOceanCP, waterLevel);
-                    float hOut = sampleTerrainH(heightmap, probe, fp.xs[i] + nx * side * (hw * 1.9F + 40.0F), fp.zs[i] + nz * side * (hw * 1.9F + 40.0F), shallowOceanCP, waterLevel);
+                    float mx = fp.xs[i] + nx * side * hw;
+                    float mz = fp.zs[i] + nz * side * hw;
+                    float ox = fp.xs[i] + nx * side * (hw * 1.9F + 40.0F);
+                    float oz = fp.zs[i] + nz * side * (hw * 1.9F + 40.0F);
+                    float fx = fp.xs[i] + nx * side * (hw * 2.6F + 90.0F);
+                    float fz = fp.zs[i] + nz * side * (hw * 2.6F + 90.0F);
+                    if (fx <= domainMinX + 48.0F || fx >= domainMaxX - 48.0F
+                            || fz <= domainMinZ + 48.0F || fz >= domainMaxZ - 48.0F) {
+                        cutsFlatPlateauSinkhole = true;
+                        break;
+                    }
+                    float hMid = sampleTerrainH(heightmap, probe, mx, mz, shallowOceanCP, waterLevel);
+                    if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
+                        cutsFlatPlateauSinkhole = true;
+                        break;
+                    }
+                    float hOut = sampleTerrainH(heightmap, probe, ox, oz, shallowOceanCP, waterLevel);
+                    if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
+                        cutsFlatPlateauSinkhole = true;
+                        break;
+                    }
+                    float hFar = sampleTerrainH(heightmap, probe, fx, fz, shallowOceanCP, waterLevel);
+                    if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
+                        cutsFlatPlateauSinkhole = true;
+                        break;
+                    }
+                    float latMax = Math.max(hMid, Math.max(hOut, hFar));
+                    float latEx = Math.max(0.0F, (latMax - newWy[i]) * invUnit);
+                    if (latEx > maxExcessBlocks) {
+                        maxExcessBlocks = latEx;
+                    }
                     float relief = (Math.max(h0, Math.max(hMid, hOut)) - Math.min(h0, Math.min(hMid, hOut))) * invUnit;
                     float inc = (hOut - newWy[i]) * invUnit;
-                    if (relief <= 10.0F && inc > 32.0F) {
+                    if (relief <= 10.5F && inc > 16.5F) {
                         cutsFlatPlateauSinkhole = true;
                         break;
                     }
@@ -1569,6 +2173,23 @@ final class HydrologyGrounding {
             ));
         }
         return surviving.toArray(new HydrologyGraph.FloodplainZone[0]);
+    }
+
+    private static boolean isSameOwnerOrOcean(
+            Cell probe,
+            UpliftContinentGenerator uplift,
+            long ownerClusterKey,
+            float shallowOceanCP
+    ) {
+        if (probe.controlPoint <= shallowOceanCP
+                || probe.terrain.isShallowOcean()
+                || probe.terrain.isDeepOcean()) {
+            return true;
+        }
+        long cellKey = uplift != null
+                ? uplift.resolveClusterKey(probe.continentX, probe.continentZ)
+                : PosUtil.pack(probe.continentX, probe.continentZ);
+        return cellKey == ownerClusterKey;
     }
 
     private record ConfluenceGraph(int[][] outgoingFromReach, int[][] incomingToStartOfReach) {}
@@ -1649,7 +2270,7 @@ final class HydrologyGrounding {
             float maxInf = 24.0F;
             for (int k = 0; k < n; k++) {
                 float excessBlocks = Math.max(0.0F, r.terrainY[k] - r.waterY[k]) * invUnit;
-                float minRun = r.bedRadius[k] + r.bankWidth[k] + 56.0F;
+                float minRun = r.bedRadius[k] + r.bankWidth[k] + (r.floodplainBraid ? 220.0F : 56.0F);
                 float run = Math.min(380.0F, Math.max(minRun, r.bedRadius[k] + r.bankWidth[k] + Math.min(320.0F, excessBlocks * slopeRatio + 16.0F)));
                 vInf[k] = run;
                 if (run > maxInf) maxInf = run;
@@ -1812,7 +2433,8 @@ final class HydrologyGrounding {
                     ceil[i] = lakeY;
                 } else {
                     ceil[i] = sampleVertexBankCeil(heightmap, probe, xs, zs, ty, bedR, i, n,
-                            runningY, waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin);
+                            runningY, waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin,
+                            nearElevLake ? lakes : null, minElevY);
                 }
                 if (ceil[i] < runningY) runningY = ceil[i];
             }
@@ -1835,6 +2457,12 @@ final class HydrologyGrounding {
         for (HydrologyGraph.LakeBasin lake : lakes) {
             if (lake.waterY <= minElevY) continue;
             if (x < lake.minX || x > lake.maxX || z < lake.minZ || z > lake.maxZ) continue;
+            if (lake.basinMask != null) {
+                if (lake.sampleMask(x, z) >= 0.45F) {
+                    return lake.waterY;
+                }
+                continue;
+            }
             float[] secR = lake.cellSectorRadii;
             float maxR = lake.cellRadius * 1.15F;
             float maxRSq = maxR * maxR;
@@ -1883,7 +2511,9 @@ final class HydrologyGrounding {
             float shallowOceanCP,
             float recess,
             float nearMargin,
-            float steepMargin
+            float steepMargin,
+            HydrologyGraph.LakeBasin[] lakes,
+            float minElevY
     ) {
         int i0 = Math.max(0, i - 1);
         int i1 = Math.min(n - 1, i + 1);
@@ -1898,9 +2528,9 @@ final class HydrologyGrounding {
         float br = bedR[i];
         float dMid = br + 19.0F;
 
-        float hC = sampleTerrainH(heightmap, probe, cx, cz, shallowOceanCP, waterLevel);
-        float hL = sampleTerrainH(heightmap, probe, cx - nx * dMid, cz - nz * dMid, shallowOceanCP, waterLevel);
-        float hR = sampleTerrainH(heightmap, probe, cx + nx * dMid, cz + nz * dMid, shallowOceanCP, waterLevel);
+        float hC = sampleBankSupportH(heightmap, probe, cx, cz, lakes, minElevY, shallowOceanCP, waterLevel, recess);
+        float hL = sampleBankSupportH(heightmap, probe, cx - nx * dMid, cz - nz * dMid, lakes, minElevY, shallowOceanCP, waterLevel, recess);
+        float hR = sampleBankSupportH(heightmap, probe, cx + nx * dMid, cz + nz * dMid, lakes, minElevY, shallowOceanCP, waterLevel, recess);
         // Track highest surrounding bank terrain so rebuildInfluenceRadii always allocates full smooth Zone-4 slope run
         float maxH = Math.max(hC, Math.max(hL, hR));
         if (maxH > ty[i]) ty[i] = maxH;
@@ -1913,33 +2543,54 @@ final class HydrologyGrounding {
             float dIn = br + 8.5F;
             float dMidIn = br + 13.5F;
             float dOut = br + 31.0F;
-            float hnL = sampleTerrainH(heightmap, probe, cx - nx * dNear, cz - nz * dNear, shallowOceanCP, waterLevel);
+            float hnL = sampleBankSupportH(heightmap, probe, cx - nx * dNear, cz - nz * dNear, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hnL < minH) minH = hnL;
             if (hnL > ty[i]) ty[i] = hnL;
-            float hnR = sampleTerrainH(heightmap, probe, cx + nx * dNear, cz + nz * dNear, shallowOceanCP, waterLevel);
+            float hnR = sampleBankSupportH(heightmap, probe, cx + nx * dNear, cz + nz * dNear, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hnR < minH) minH = hnR;
             if (hnR > ty[i]) ty[i] = hnR;
-            float hiL = sampleTerrainH(heightmap, probe, cx - nx * dIn, cz - nz * dIn, shallowOceanCP, waterLevel);
+            float hiL = sampleBankSupportH(heightmap, probe, cx - nx * dIn, cz - nz * dIn, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hiL < minH) minH = hiL;
             if (hiL > ty[i]) ty[i] = hiL;
-            float hiR = sampleTerrainH(heightmap, probe, cx + nx * dIn, cz + nz * dIn, shallowOceanCP, waterLevel);
+            float hiR = sampleBankSupportH(heightmap, probe, cx + nx * dIn, cz + nz * dIn, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hiR < minH) minH = hiR;
             if (hiR > ty[i]) ty[i] = hiR;
-            float hmL = sampleTerrainH(heightmap, probe, cx - nx * dMidIn, cz - nz * dMidIn, shallowOceanCP, waterLevel);
+            float hmL = sampleBankSupportH(heightmap, probe, cx - nx * dMidIn, cz - nz * dMidIn, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hmL < minH) minH = hmL;
             if (hmL > ty[i]) ty[i] = hmL;
-            float hmR = sampleTerrainH(heightmap, probe, cx + nx * dMidIn, cz + nz * dMidIn, shallowOceanCP, waterLevel);
+            float hmR = sampleBankSupportH(heightmap, probe, cx + nx * dMidIn, cz + nz * dMidIn, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hmR < minH) minH = hmR;
             if (hmR > ty[i]) ty[i] = hmR;
-            float hoL = sampleTerrainH(heightmap, probe, cx - nx * dOut, cz - nz * dOut, shallowOceanCP, waterLevel);
+            float hoL = sampleBankSupportH(heightmap, probe, cx - nx * dOut, cz - nz * dOut, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hoL < minH) minH = hoL;
             if (hoL > ty[i]) ty[i] = hoL;
-            float hoR = sampleTerrainH(heightmap, probe, cx + nx * dOut, cz + nz * dOut, shallowOceanCP, waterLevel);
+            float hoR = sampleBankSupportH(heightmap, probe, cx + nx * dOut, cz + nz * dOut, lakes, minElevY, shallowOceanCP, waterLevel, recess);
             if (hoR < minH) minH = hoR;
             if (hoR > ty[i]) ty[i] = hoR;
         }
 
         return Math.max(waterLevel, minH - recess);
+    }
+
+    private static float sampleBankSupportH(
+            Heightmap heightmap,
+            Cell probe,
+            float x,
+            float z,
+            HydrologyGraph.LakeBasin[] lakes,
+            float minElevY,
+            float shallowOceanCP,
+            float waterLevel,
+            float recess
+    ) {
+        float h = sampleTerrainH(heightmap, probe, x, z, shallowOceanCP, waterLevel);
+        if (lakes != null) {
+            float lakeY = containingElevatedLakeY(x, z, lakes, minElevY);
+            if (lakeY > 0.0F) {
+                return Math.max(h, lakeY + recess);
+            }
+        }
+        return h;
     }
 
     private static boolean propagateMonotonicDag(

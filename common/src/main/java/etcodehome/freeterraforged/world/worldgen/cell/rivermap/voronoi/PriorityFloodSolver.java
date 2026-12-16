@@ -314,8 +314,8 @@ public final class PriorityFloodSolver {
             float inflow = basinInflow[b];
             float area = Math.max(1.0F, basinArea[b]);
 
-            boolean hasRealInflow = inflow >= config.streamHeadDischarge * 0.55F;
-            boolean validSize = count >= config.minLakeNodes && count <= config.maxLakeNodes;
+            boolean hasRealInflow = inflow >= config.streamHeadDischarge * 0.20F;
+            boolean minSizeOk = count >= config.minLakeNodes;
             boolean exceedsBreach = config.maxBreachDistance > 0.0F
                     && breachDist > config.maxBreachDistance
                     && meanMoist < 0.42F;
@@ -325,26 +325,27 @@ public final class PriorityFloodSolver {
                     && (inflow / area) < config.aridEvapThreshold;
 
             if (config.allowEndorheic
-                    && count >= config.minLakeNodes
-                    && maxDepth >= config.lakeDepthThreshold * 0.70F
+                    && minSizeOk
+                    && maxDepth >= config.lakeDepthThreshold * 0.65F
                     && hasRealInflow
                     && (exceedsBreach || aridTerminal)) {
-                // Endorheic terminal basin (playa/salt lake sitting in the deepest floor)
+                // Endorheic terminal basin (substantial salt lake/playa filling the interior hollow)
                 basinKind[b] = BASIN_ENDORHEIC_LAKE;
-                float maxPlayaDepth = Math.min(maxDepth * 0.38F, 0.032F);
+                float maxPlayaDepth = Math.min(maxDepth * 0.62F, 0.075F);
                 basinWaterY[b] = Math.max(config.waterLevel + 0.002F,
-                        Math.min(basinSpillElev[b] - 0.004F, basinMinRawH[b] + maxPlayaDepth));
-                basinScore[b] = maxDepth * (float) Math.sqrt(inflow);
+                        Math.min(basinSpillElev[b] - 0.005F, basinMinRawH[b] + maxPlayaDepth));
+                basinScore[b] = maxDepth * (float) Math.sqrt(inflow) * (1.0F + Math.min(1.5F, count / 40.0F));
                 candidateBasins[candidateCount++] = b;
-            } else if (validSize && maxDepth >= config.lakeDepthThreshold && hasRealInflow) {
+            } else if (minSizeOk && maxDepth >= config.lakeDepthThreshold && hasRealInflow) {
                 basinKind[b] = BASIN_EXORHEIC_LAKE;
-                // Cap lake fill depth above the basin floor so lakes sit scenically in hollows
-                // instead of submerging entire mountain valleys up to high passes.
-                float maxFillDepth = Math.min(maxDepth * 0.55F, 0.042F);
+                // Fill drainage basins substantially (up to ~76% of depression depth, leaving a clear
+                // rim below the natural spill saddle) so lakes form prominent continental-scale bodies
+                // of water rather than tiny puddles. Huge basins are capped by submerged surface area
+                // below rather than rejected outright.
+                float maxFillDepth = Math.min(maxDepth * 0.82F, 0.18F);
                 basinWaterY[b] = Math.max(config.waterLevel + 0.002F,
-                        Math.min(basinSpillElev[b], basinMinRawH[b] + maxFillDepth));
-                // Prefer deep, well-fed, compact basins
-                basinScore[b] = maxDepth * (float) Math.sqrt(inflow);
+                        Math.min(basinSpillElev[b] - 0.005F, basinMinRawH[b] + maxFillDepth));
+                basinScore[b] = maxDepth * (float) Math.sqrt(inflow) * (1.0F + Math.min(2.0F, count / 32.0F));
                 candidateBasins[candidateCount++] = b;
             } else {
                 basinKind[b] = BASIN_BREACHED;
@@ -364,6 +365,37 @@ public final class PriorityFloodSolver {
                 int b = idxBox[i];
                 basinKind[b] = BASIN_BREACHED;
                 basinWaterY[b] = basinSpillElev[b];
+            }
+        }
+
+        // Quantile-cap submerged surface area of any oversized basin to config.maxLakeNodes instead
+        // of discarding large drainage valleys outright.
+        if (config.maxLakeNodes > 0) {
+            int[] subCounts = new int[basinCount];
+            boolean anyOver = false;
+            for (int i = 0; i < n; i++) {
+                int b = basinId[i];
+                if (b >= 0 && basinKind[b] != BASIN_BREACHED && rawH[i] < basinWaterY[b]) {
+                    if (++subCounts[b] > config.maxLakeNodes) {
+                        anyOver = true;
+                    }
+                }
+            }
+            if (anyOver) {
+                for (int b = 0; b < basinCount; b++) {
+                    if (subCounts[b] <= config.maxLakeNodes) continue;
+                    float[] hs = new float[subCounts[b]];
+                    int k = 0;
+                    float wy = basinWaterY[b];
+                    for (int i = 0; i < n; i++) {
+                        if (basinId[i] == b && rawH[i] < wy) {
+                            hs[k++] = rawH[i];
+                        }
+                    }
+                    Arrays.sort(hs, 0, k);
+                    int capIdx = Math.min(k - 1, Math.max(config.minLakeNodes, config.maxLakeNodes));
+                    basinWaterY[b] = Math.max(config.waterLevel + 0.002F, hs[capIdx]);
+                }
             }
         }
 

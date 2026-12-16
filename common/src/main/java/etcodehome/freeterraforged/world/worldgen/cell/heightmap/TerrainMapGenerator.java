@@ -656,13 +656,23 @@ public final class TerrainMapGenerator {
                     g = 114;
                     b = 192;
                 } else if (wk == WATER_LAKE) {
-                    r = 96;
-                    g = 182;
-                    b = 228;
+                    boolean lakeShore = (water[row + Math.max(0, x - 1)] != WATER_LAKE
+                            || water[row + Math.min(w - 1, x + 1)] != WATER_LAKE
+                            || water[upRow + x] != WATER_LAKE
+                            || water[downRow + x] != WATER_LAKE);
+                    if (lakeShore) {
+                        r = 56;
+                        g = 128;
+                        b = 182;
+                    } else {
+                        r = 84;
+                        g = 172;
+                        b = 228;
+                    }
                 } else if (wk == WATER_ENDORHEIC) {
-                    r = 122;
-                    g = 200;
-                    b = 226;
+                    r = 112;
+                    g = 196;
+                    b = 224;
                 } else if (wk == WATER_WETLAND) {
                     r = 92;
                     g = 160;
@@ -820,9 +830,9 @@ public final class TerrainMapGenerator {
 
                 if (wk == WATER_RIVER && overlay == null) {
                     pixels[idx] = (24 << 16) | (94 << 8) | 206;
-                } else if (wk == WATER_LAKE && overlay == null) {
+                } else if (wk == WATER_LAKE) {
                     pixels[idx] = (34 << 16) | (124 << 8) | 232;
-                } else if (wk == WATER_ENDORHEIC && overlay == null) {
+                } else if (wk == WATER_ENDORHEIC) {
                     pixels[idx] = (46 << 16) | (202 << 8) | 206;
                 } else if (wk == WATER_WETLAND && overlay == null) {
                     pixels[idx] = (76 << 16) | (168 << 8) | 176;
@@ -859,26 +869,8 @@ public final class TerrainMapGenerator {
             int minX = sample.minX;
             int minZ = sample.minZ;
 
-            // 1. Draw lakes / terminal basins first so rivers cleanly enter and exit them
-            if (overlay.lakes() != null) {
-                for (LakeBlob lake : overlay.lakes()) {
-                    float[] xs = lake.xs();
-                    float[] zs = lake.zs();
-                    if (xs == null || zs == null || xs.length == 0) continue;
-                    float rPx = Math.max(1.5F, lake.cellRadius() * invZoom * 1.15F);
-                    float dPx = rPx * 2.0F;
-                    if (diagnosticStyle) {
-                        g.setColor(lake.endorheic() ? new Color(46, 206, 202) : new Color(36, 118, 232));
-                    } else {
-                        g.setColor(lake.endorheic() ? new Color(118, 196, 220, 215) : new Color(72, 158, 224, 225));
-                    }
-                    for (int i = 0; i < xs.length; i++) {
-                        float px = (xs[i] - minX) * invZoom;
-                        float pz = (zs[i] - minZ) * invZoom;
-                        g.fill(new java.awt.geom.Ellipse2D.Float(px - rPx, pz - rPx, dPx, dPx));
-                    }
-                }
-            }
+            // 1. Lakes are rendered directly from actual carved terrain WATER_LAKE pixels (organic
+            //    basin contours & islands) instead of stamping circular Ellipse2D approximations.
 
             // 2. Draw river polylines sorted or ordered by Strahler order (thin headwaters -> thick trunks)
             if (overlay.rivers() != null && !overlay.rivers().isEmpty()) {
@@ -930,9 +922,30 @@ public final class TerrainMapGenerator {
                     }
 
                     Path2D.Float path = new Path2D.Float(Path2D.WIND_NON_ZERO, xs.length);
-                    path.moveTo((xs[0] - minX) * invZoom, (zs[0] - minZ) * invZoom);
-                    for (int i = 1; i < xs.length; i++) {
-                        path.lineTo((xs[i] - minX) * invZoom, (zs[i] - minZ) * invZoom);
+                    int sw = sample.width;
+                    int sh = sample.height;
+                    byte[] wkArr = sample.waterKind;
+                    boolean penDown = false;
+                    for (int i = 0; i < xs.length; i++) {
+                        float px = (xs[i] - minX) * invZoom;
+                        float pz = (zs[i] - minZ) * invZoom;
+                        boolean inLakePx = false;
+                        if (!diagnosticStyle) {
+                            int ix = Math.round(px);
+                            int iz = Math.round(pz);
+                            if (ix >= 0 && ix < sw && iz >= 0 && iz < sh) {
+                                byte wk = wkArr[iz * sw + ix];
+                                inLakePx = (wk == WATER_LAKE || wk == WATER_ENDORHEIC);
+                            }
+                        }
+                        if (inLakePx) {
+                            penDown = false;
+                        } else if (!penDown) {
+                            path.moveTo(px, pz);
+                            penDown = true;
+                        } else {
+                            path.lineTo(px, pz);
+                        }
                     }
                     g.setColor(color);
                     g.setStroke(new BasicStroke(strokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));

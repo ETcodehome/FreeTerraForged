@@ -134,6 +134,26 @@ public final class VoronoiRiverCarver {
 
         if (reachSlices != null) {
             long tr = perf ? System.nanoTime() : 0L;
+            // Compute smooth lake rim-guard ceiling on dry shoreline pixels so connected outflow/inflow
+            // river Zone-2/3/4 banks never undercut a lake's enclosing rim below its water surface.
+            float rimLakeY = -1.0F;
+            float rimWeight = 0.0F;
+            if (lakePacked != null) {
+                for (int p = 0; p < lakePacked.length; ) {
+                    int lakeIdx = lakePacked[p];
+                    int cellCount = lakePacked[p + 1];
+                    HydrologyGraph.LakeBasin lake = graph.lakes[lakeIdx];
+                    if (lake.rimGuard != null && lake.waterY > waterLevel + levels.unit * 2.0F
+                            && x >= lake.minX && x <= lake.maxX && z >= lake.minZ && z <= lake.maxZ) {
+                        float rw = lake.sampleRimGuard(x, z);
+                        if (rw > 0.001F && lake.waterY > rimLakeY) {
+                            rimLakeY = lake.waterY;
+                            rimWeight = rw;
+                        }
+                    }
+                    p += 2 + cellCount;
+                }
+            }
             int reachEvalCount = 0;
             for (int p = 0; p < reachSlices.length; p += 3) {
                 HydrologyGraph.RiverReach reach = graph.reaches[reachSlices[p]];
@@ -145,7 +165,7 @@ public final class VoronoiRiverCarver {
                         : Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
                 float rwx = x + warpUnitX * warpSpan;
                 float rwz = z + warpUnitZ * warpSpan;
-                carveReach(cell, reach, segStart, segEnd, x, z, rwx, rwz);
+                carveReach(cell, reach, segStart, segEnd, x, z, rwx, rwz, rimLakeY, rimWeight);
                 reachEvalCount++;
             }
             if (perf) {
@@ -378,7 +398,7 @@ public final class VoronoiRiverCarver {
         // vertices). Because min_i(dist_i - R_i) is strictly 1-Lipschitz continuous even across concave bends
         // and tapered ends, floodplain bluffs never jump discontinuously across medial-axis creases.
         float benchMod = 1.0F + macro * 0.28F + warpUnitX * 0.05F;
-        float maxBenchR = fp.maxInfluenceRadius * 0.62F;
+        float maxBenchR = Math.min(fp.peakHalfWidth * 1.32F, fp.maxInfluenceRadius * 0.52F);
         float maxInfSq = fp.maxInfluenceRadius * fp.maxInfluenceRadius;
 
         float bestSd = Float.MAX_VALUE;
@@ -515,7 +535,8 @@ public final class VoronoiRiverCarver {
         }
 
         // Carve any abandoned organic oxbow lakes nestled on this alluvial floodplain bench
-        if (fp.oxbows.length > 0 && dist < benchR * 0.96F) {
+        // (do not gate on benchR * 0.96F, which would slice an oxbow's smooth rim taper abruptly!)
+        if (fp.oxbows.length > 0) {
             float oxWx = rawX + warpUnitX * 13.0F;
             float oxWz = rawZ + warpUnitZ * 13.0F;
             for (HydrologyGraph.OxbowLake ox : fp.oxbows) {
@@ -608,7 +629,9 @@ public final class VoronoiRiverCarver {
             int segStart,
             int segEnd,
             float rawX, float rawZ,
-            float wx, float wz
+            float wx, float wz,
+            float rimLakeY,
+            float rimWeight
     ) {
         if (wx < reach.minX || wx > reach.maxX || wz < reach.minZ || wz > reach.maxZ) {
             return;
@@ -729,8 +752,11 @@ public final class VoronoiRiverCarver {
         float zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, reach.maxInfluenceRadius * 0.45F));
 
         // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio
-        float effSlopeRatio = secondary ? Math.min(this.valleySlopeRatio, 1.8F) : this.valleySlopeRatio;
-        float slopeRun = heightDiffBlocks * effSlopeRatio;
+        float effSlopeRatio = (secondary && heightDiffBlocks <= 10.0F)
+                ? Math.min(this.valleySlopeRatio, 1.8F)
+                : this.valleySlopeRatio;
+        float incisedSpread = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
+        float slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread;
         float fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
         float zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
 
@@ -789,7 +815,8 @@ public final class VoronoiRiverCarver {
                     gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
                     floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
                     zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, reach.maxInfluenceRadius * 0.45F));
-                    slopeRun = heightDiffBlocks * effSlopeRatio;
+                    float incisedSpread2 = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
+                    slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread2;
                     fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
                     zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
                 }
@@ -836,6 +863,20 @@ public final class VoronoiRiverCarver {
             zoneTag = RiverCarverSettings.RiverZone.ValleyFadeout;
         }
 
+        // Smoothly protect lake basins & enclosing rims from being undercut by nearby river Zone-2/3/4
+        // valley cones using a C1-continuous envelope in both distance (dist > zone1Radius) and height
+        // (safeFloor = min(cell.height, rimLakeY + 0.75*unit)) so zero vertical step ever forms.
+        if (rimWeight > 0.001F && rimLakeY > 0.0F && dist > zone1Radius) {
+            float dropBlocks = Math.max(0.0F, (rimLakeY - targetWaterY) / levels.unit);
+            float dSpan = NoiseUtil.clamp(Math.max(4.5F, dropBlocks * 0.90F), 4.5F, 36.0F);
+            float dt = NoiseUtil.clamp((dist - zone1Radius) / dSpan, 0.0F, 1.0F);
+            float distEnv = dt * dt * (3.0F - 2.0F * dt);
+            float safeFloor = Math.min(cell.height, rimLakeY + levels.unit * 0.75F);
+            if (carvedHeight < safeFloor) {
+                carvedHeight = lerp(carvedHeight, safeFloor, rimWeight * distEnv);
+            }
+        }
+
         // At the very seaward mouth tip of a delta distributary where surrounding seabed is already
         // open shallow ocean, keep carving the submerged mouth-bar trough while transitioning terrain
         // naturally into ocean so channels open cleanly instead of terminating as blunt stubs.
@@ -849,24 +890,32 @@ public final class VoronoiRiverCarver {
             cell.riverZone = pickStrongerZone(cell.riverZone, zoneTag);
 
             if (dist < zone1Radius && carvedHeight < targetWaterY && !openSeaMouthTip) {
-                cell.terrain = TerrainType.RIVER;
+                boolean keepLake = cell.terrain.isLake()
+                        && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 4.5F);
+                if (!keepLake) {
+                    cell.terrain = TerrainType.RIVER;
+                    if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
+                        cell.riverWaterLevel = targetWaterY;
+                    }
+                }
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;
-                if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
-                    cell.riverWaterLevel = targetWaterY;
-                }
                 bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0], bestProjX - wx, bestProjZ - wz, dist, zone1Radius);
             }
         } else if (dist < zone1Radius && cell.height < targetWaterY
                 && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
             // Existing valley floor is already below targetWaterY (e.g., entering a lake or confluence)
-            cell.terrain = TerrainType.RIVER;
+            boolean keepLake = cell.terrain.isLake()
+                    && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 4.5F);
+            if (!keepLake) {
+                cell.terrain = TerrainType.RIVER;
+                if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
+                    cell.riverWaterLevel = targetWaterY;
+                }
+            }
             cell.erosionMask = true;
             cell.moisture = 1.0F;
             cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
-            if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
-                cell.riverWaterLevel = targetWaterY;
-            }
             bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0], bestProjX - wx, bestProjZ - wz, dist, zone1Radius);
         }
     }
@@ -882,6 +931,43 @@ public final class VoronoiRiverCarver {
             float warpUnitX, float warpUnitZ
     ) {
         if (wx < lake.minX || wx > lake.maxX || wz < lake.minZ || wz > lake.maxZ) {
+            return;
+        }
+
+        // Fast O(1) exact 2D topographic basin flood-fill: fills the true terrain contour
+        // cell.height < targetWaterY inside the verified drainage basin (zero circles, zero crater walls).
+        if (lake.basinMask != null) {
+            float m = lake.sampleMask(rawX, rawZ);
+            if (m <= 0.12F) {
+                return;
+            }
+            float targetWaterY = Math.max(waterLevel, lake.waterY);
+            if (cell.height < targetWaterY && m >= 0.48F) {
+                float submerge = targetWaterY - cell.height;
+                float shoreT = NoiseUtil.clamp(submerge / (levels.unit * 8.0F), 0.0F, 1.0F);
+                float smoothShore = shoreT * shoreT * (3.0F - 2.0F * shoreT);
+                float maskT = NoiseUtil.clamp((m - 0.48F) / 0.42F, 0.0F, 1.0F);
+                float smoothMask = maskT * maskT * (3.0F - 2.0F * maskT);
+                float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
+                float desiredDepth = Math.min(this.maxLakeDepthNorm, levels.unit * (6.5F + det * 2.0F));
+                float targetBed = targetWaterY - desiredDepth;
+                if (targetBed < cell.height) {
+                    cell.height = lerp(cell.height, targetBed, smoothShore * smoothMask * 0.72F);
+                }
+                cell.terrain = TerrainType.LAKE;
+                cell.erosionMask = true;
+                cell.moisture = 1.0F;
+                cell.riverMask = 0.0F;
+                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                cell.riverWaterLevel = targetWaterY;
+            } else if (cell.height >= targetWaterY && m >= 0.35F) {
+                float above = cell.height - targetWaterY;
+                if (above < levels.unit * 5.0F) {
+                    float t = 1.0F - above / (levels.unit * 5.0F);
+                    cell.moisture = Math.max(cell.moisture, 0.68F * t * m);
+                    cell.riverMask = Math.min(cell.riverMask, 1.0F - 0.65F * t * m);
+                }
+            }
             return;
         }
 

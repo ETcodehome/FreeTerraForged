@@ -201,6 +201,11 @@ public final class HydrologyGraph {
         public final float[] cellDepths;
         /** Optional per-cell 8-sector (45-deg) shoreline radius clamps (length cellXs.length * 8), or null for uniform cellRadius. */
         public final float[] cellSectorRadii;
+        /** Optional exact 2D topographic basin flood-fill mask (0..255 byte grid at maskStep spacing). */
+        public final int maskOriginX, maskOriginZ, maskW, maskH, maskStep;
+        public final byte[] basinMask;
+        /** Optional smooth outer rim-guard apron (0..255 on same grid) preventing connected river banks from undercutting the lake rim. */
+        public final byte[] rimGuard;
         public final LakeIsland[] islands;
         public final float minX, minZ, maxX, maxZ;
 
@@ -213,7 +218,7 @@ public final class HydrologyGraph {
                 float[] cellZs,
                 float[] cellDepths
         ) {
-            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, null, new LakeIsland[0]);
+            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, null, 0, 0, 0, 0, 0, null, null, new LakeIsland[0]);
         }
 
         public LakeBasin(
@@ -226,7 +231,7 @@ public final class HydrologyGraph {
                 float[] cellDepths,
                 LakeIsland[] islands
         ) {
-            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, null, islands);
+            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, null, 0, 0, 0, 0, 0, null, null, islands);
         }
 
         public LakeBasin(
@@ -240,6 +245,27 @@ public final class HydrologyGraph {
                 float[] cellSectorRadii,
                 LakeIsland[] islands
         ) {
+            this(id, waterY, endorheic, cellRadius, cellXs, cellZs, cellDepths, cellSectorRadii, 0, 0, 0, 0, 0, null, null, islands);
+        }
+
+        public LakeBasin(
+                int id,
+                float waterY,
+                boolean endorheic,
+                float cellRadius,
+                float[] cellXs,
+                float[] cellZs,
+                float[] cellDepths,
+                float[] cellSectorRadii,
+                int maskOriginX,
+                int maskOriginZ,
+                int maskW,
+                int maskH,
+                int maskStep,
+                byte[] basinMask,
+                byte[] rimGuard,
+                LakeIsland[] islands
+        ) {
             this.id = id;
             this.waterY = waterY;
             this.endorheic = endorheic;
@@ -248,21 +274,96 @@ public final class HydrologyGraph {
             this.cellZs = cellZs;
             this.cellDepths = cellDepths;
             this.cellSectorRadii = cellSectorRadii;
+            this.maskOriginX = maskOriginX;
+            this.maskOriginZ = maskOriginZ;
+            this.maskW = maskW;
+            this.maskH = maskH;
+            this.maskStep = maskStep;
+            this.basinMask = basinMask;
+            this.rimGuard = rimGuard;
             this.islands = islands != null ? islands : new LakeIsland[0];
 
-            float pad = cellRadius * 2.4F + 16.0F;
-            float x0 = Float.MAX_VALUE, z0 = Float.MAX_VALUE;
-            float x1 = -Float.MAX_VALUE, z1 = -Float.MAX_VALUE;
-            for (int i = 0; i < cellXs.length; i++) {
-                if (cellXs[i] < x0) x0 = cellXs[i];
-                if (cellXs[i] > x1) x1 = cellXs[i];
-                if (cellZs[i] < z0) z0 = cellZs[i];
-                if (cellZs[i] > z1) z1 = cellZs[i];
+            if (basinMask != null && maskW > 0 && maskH > 0 && maskStep > 0) {
+                float pad = maskStep * 1.5F + 16.0F;
+                this.minX = maskOriginX - pad;
+                this.minZ = maskOriginZ - pad;
+                this.maxX = maskOriginX + (maskW - 1) * maskStep + pad;
+                this.maxZ = maskOriginZ + (maskH - 1) * maskStep + pad;
+            } else {
+                float pad = cellRadius * 2.4F + 16.0F;
+                float x0 = Float.MAX_VALUE, z0 = Float.MAX_VALUE;
+                float x1 = -Float.MAX_VALUE, z1 = -Float.MAX_VALUE;
+                for (int i = 0; i < cellXs.length; i++) {
+                    if (cellXs[i] < x0) x0 = cellXs[i];
+                    if (cellXs[i] > x1) x1 = cellXs[i];
+                    if (cellZs[i] < z0) z0 = cellZs[i];
+                    if (cellZs[i] > z1) z1 = cellZs[i];
+                }
+                this.minX = x0 - pad;
+                this.minZ = z0 - pad;
+                this.maxX = x1 + pad;
+                this.maxZ = z1 + pad;
             }
-            this.minX = x0 - pad;
-            this.minZ = z0 - pad;
-            this.maxX = x1 + pad;
-            this.maxZ = z1 + pad;
+        }
+
+        public LakeBasin withId(int newId) {
+            if (this.id == newId) {
+                return this;
+            }
+            return new LakeBasin(
+                    newId, this.waterY, this.endorheic, this.cellRadius,
+                    this.cellXs, this.cellZs, this.cellDepths, this.cellSectorRadii,
+                    this.maskOriginX, this.maskOriginZ, this.maskW, this.maskH, this.maskStep, this.basinMask, this.rimGuard,
+                    this.islands
+            );
+        }
+
+        public LakeBasin withIslands(LakeIsland[] newIslands) {
+            return new LakeBasin(
+                    this.id, this.waterY, this.endorheic, this.cellRadius,
+                    this.cellXs, this.cellZs, this.cellDepths, this.cellSectorRadii,
+                    this.maskOriginX, this.maskOriginZ, this.maskW, this.maskH, this.maskStep, this.basinMask, this.rimGuard,
+                    newIslands
+            );
+        }
+
+        /**
+         * O(1) bilinear lookup into the 2D topographic basin flood-fill mask, returning {@code [0, 1]}.
+         * Returns 0 outside the mask bounds.
+         */
+        public float sampleMask(float wx, float wz) {
+            return sampleByteGrid(this.basinMask, wx, wz);
+        }
+
+        /**
+         * O(1) bilinear lookup into the smooth outer rim-guard apron, returning {@code [0, 1]}.
+         */
+        public float sampleRimGuard(float wx, float wz) {
+            return sampleByteGrid(this.rimGuard, wx, wz);
+        }
+
+        private float sampleByteGrid(byte[] grid, float wx, float wz) {
+            if (grid == null || maskW < 2 || maskH < 2 || maskStep <= 0) {
+                return 0.0F;
+            }
+            float gx = (wx - maskOriginX) / (float) maskStep;
+            float gz = (wz - maskOriginZ) / (float) maskStep;
+            if (gx < 0.0F || gz < 0.0F || gx >= maskW - 1 || gz >= maskH - 1) {
+                return 0.0F;
+            }
+            int ix = (int) gx;
+            int iz = (int) gz;
+            float fx = gx - ix;
+            float fz = gz - iz;
+            int row0 = iz * maskW + ix;
+            int row1 = row0 + maskW;
+            float v00 = grid[row0] & 0xFF;
+            float v10 = grid[row0 + 1] & 0xFF;
+            float v01 = grid[row1] & 0xFF;
+            float v11 = grid[row1 + 1] & 0xFF;
+            float top = v00 + (v10 - v00) * fx;
+            float bot = v01 + (v11 - v01) * fx;
+            return (top + (bot - top) * fz) * (1.0F / 255.0F);
         }
     }
 
@@ -595,12 +696,64 @@ public final class HydrologyGraph {
             }
         }
 
-        // Rasterize each lake's individual Voronoi cells into spatial buckets as packed [lakeIdx, count, c0, ...]
+        // Rasterize each lake into spatial buckets:
+        // - Exact 2D basin-mask lakes pack [lakeIdx, 0] into ONLY the buckets containing active mask cells (O(1) carve!)
+        // - Legacy cell-list lakes pack [lakeIdx, count, c0, ...]
         if (lakes.length > 0) {
             IntBucket[] perLakeCells = new IntBucket[totalBuckets];
             int[] touchedBuckets = new int[Math.min(totalBuckets, 256)];
+            boolean[] maskBucketHit = new boolean[totalBuckets];
             for (int li = 0; li < lakes.length; li++) {
                 LakeBasin lake = lakes[li];
+                if (lake.basinMask != null && lake.maskW > 0 && lake.maskH > 0 && lake.maskStep > 0) {
+                    int touchedCount = 0;
+                    int mw = lake.maskW;
+                    int mh = lake.maskH;
+                    int mStep = lake.maskStep;
+                    int mOx = lake.maskOriginX;
+                    int mOz = lake.maskOriginZ;
+                    byte[] mask = lake.basinMask;
+                    byte[] guard = lake.rimGuard;
+                    int pad = mStep + 16;
+                    for (int mz = 0; mz < mh; mz++) {
+                        int row = mz * mw;
+                        int wz = mOz + mz * mStep;
+                        for (int mx = 0; mx < mw; mx++) {
+                            if (mask[row + mx] == 0 && (guard == null || guard[row + mx] == 0)) continue;
+                            int wx = mOx + mx * mStep;
+                            int bx0 = Math.clamp(((wx - pad) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                            int bx1 = Math.clamp(((wx + pad) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                            int bz0 = Math.clamp(((wz - pad) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                            int bz1 = Math.clamp(((wz + pad) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                            for (int bz = bz0; bz <= bz1; bz++) {
+                                int brow = bz * bucketW;
+                                for (int bx = bx0; bx <= bx1; bx++) {
+                                    int bi = brow + bx;
+                                    if (!maskBucketHit[bi]) {
+                                        maskBucketHit[bi] = true;
+                                        if (touchedCount == touchedBuckets.length) {
+                                            touchedBuckets = Arrays.copyOf(touchedBuckets, touchedBuckets.length * 2);
+                                        }
+                                        touchedBuckets[touchedCount++] = bi;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (int t = 0; t < touchedCount; t++) {
+                        int bi = touchedBuckets[t];
+                        maskBucketHit[bi] = false;
+                        IntBucket dst = lakeBuilders[bi];
+                        if (dst == null) {
+                            dst = new IntBucket(4);
+                            lakeBuilders[bi] = dst;
+                        }
+                        dst.add(li);
+                        dst.add(0);
+                    }
+                    continue;
+                }
+
                 float cellPad = lake.cellRadius * 2.15F + 16.0F;
                 int touchedCount = 0;
                 float[] lxs = lake.cellXs;

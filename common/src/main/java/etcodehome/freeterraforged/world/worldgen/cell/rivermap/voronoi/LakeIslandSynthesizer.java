@@ -207,42 +207,48 @@ final class LakeIslandSynthesizer {
             float maxClearance = 0.0F;
             int bestCand = -1;
             float shoreBias = lake.cellRadius * 0.16F;
+            boolean hasMask = lake.basinMask != null && lake.maskW > 0 && lake.maskH > 0 && lake.maskStep > 0;
 
             for (int i = 0; i < candCount; i++) {
                 float cx = candX[i];
                 float cz = candZ[i];
 
-                float minShoreSq = Float.MAX_VALUE;
-                for (int p = 0; p < perimCount; p++) {
-                    float dx = cx - pxArr[p];
-                    float dz = cz - pzArr[p];
-                    float d2 = dx * dx + dz * dz;
-                    if (d2 < minShoreSq) minShoreSq = d2;
-                }
-                float shoreClear = (float) Math.sqrt(minShoreSq) - shoreBias;
-                // Respect ridge-clamped shoreline sectors ONLY on directions that actually face dry
-                // perimeter (not interior directions covered by neighboring lake cells!).
-                if (lake.cellSectorRadii != null && i < cnt) {
-                    int base = i << 3;
-                    float nbrCoverRSq = (lake.cellRadius * 1.65F) * (lake.cellRadius * 1.65F);
-                    for (int s = 0; s < 8; s++) {
-                        float sr = lake.cellSectorRadii[base + s];
-                        if (sr < lake.cellRadius * 0.95F && sr < shoreClear) {
-                            double ang = s * (Math.PI / 4.0);
-                            float px = cx + (float) Math.cos(ang) * lake.cellRadius;
-                            float pz = cz + (float) Math.sin(ang) * lake.cellRadius;
-                            boolean coveredByLake = false;
-                            for (int j = 0; j < cnt; j++) {
-                                if (j == i) continue;
-                                float ddx = px - lake.cellXs[j];
-                                float ddz = pz - lake.cellZs[j];
-                                if (ddx * ddx + ddz * ddz <= nbrCoverRSq) {
-                                    coveredByLake = true;
-                                    break;
+                float shoreClear;
+                if (hasMask) {
+                    shoreClear = computeMaskShoreClearance(lake, cx, cz);
+                } else {
+                    float minShoreSq = Float.MAX_VALUE;
+                    for (int p = 0; p < perimCount; p++) {
+                        float dx = cx - pxArr[p];
+                        float dz = cz - pzArr[p];
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 < minShoreSq) minShoreSq = d2;
+                    }
+                    shoreClear = (float) Math.sqrt(minShoreSq) - shoreBias;
+                    // Respect ridge-clamped shoreline sectors ONLY on directions that actually face dry
+                    // perimeter (not interior directions covered by neighboring lake cells!).
+                    if (lake.cellSectorRadii != null && i < cnt) {
+                        int base = i << 3;
+                        float nbrCoverRSq = (lake.cellRadius * 1.65F) * (lake.cellRadius * 1.65F);
+                        for (int s = 0; s < 8; s++) {
+                            float sr = lake.cellSectorRadii[base + s];
+                            if (sr < lake.cellRadius * 0.95F && sr < shoreClear) {
+                                double ang = s * (Math.PI / 4.0);
+                                float px = cx + (float) Math.cos(ang) * lake.cellRadius;
+                                float pz = cz + (float) Math.sin(ang) * lake.cellRadius;
+                                boolean coveredByLake = false;
+                                for (int j = 0; j < cnt; j++) {
+                                    if (j == i) continue;
+                                    float ddx = px - lake.cellXs[j];
+                                    float ddz = pz - lake.cellZs[j];
+                                    if (ddx * ddx + ddz * ddz <= nbrCoverRSq) {
+                                        coveredByLake = true;
+                                        break;
+                                    }
                                 }
-                            }
-                            if (!coveredByLake) {
-                                shoreClear = sr;
+                                if (!coveredByLake) {
+                                    shoreClear = sr;
+                                }
                             }
                         }
                     }
@@ -397,17 +403,7 @@ final class LakeIslandSynthesizer {
             if (islands.isEmpty()) {
                 out[li] = lake;
             } else {
-                out[li] = new HydrologyGraph.LakeBasin(
-                        lake.id,
-                        lake.waterY,
-                        lake.endorheic,
-                        lake.cellRadius,
-                        lake.cellXs,
-                        lake.cellZs,
-                        lake.cellDepths,
-                        lake.cellSectorRadii,
-                        islands.toArray(new HydrologyGraph.LakeIsland[0])
-                );
+                out[li] = lake.withIslands(islands.toArray(new HydrologyGraph.LakeIsland[0]));
             }
         }
 
@@ -445,6 +441,27 @@ final class LakeIslandSynthesizer {
         return best;
     }
 
+    private static float computeMaskShoreClearance(HydrologyGraph.LakeBasin lake, float cx, float cz) {
+        if (lake.sampleMask(cx, cz) < 0.85F) {
+            return 0.0F;
+        }
+        float maxCheck = 220.0F;
+        float step = Math.max(8.0F, lake.maskStep * 0.75F);
+        float minClear = maxCheck;
+        for (int k = 0; k < 12; k++) {
+            double ang = (k / 12.0) * (Math.PI * 2.0);
+            float dx = (float) Math.cos(ang);
+            float dz = (float) Math.sin(ang);
+            for (float d = step; d < minClear; d += step) {
+                if (lake.sampleMask(cx + dx * d, cz + dz * d) < 0.85F) {
+                    minClear = d;
+                    break;
+                }
+            }
+        }
+        return minClear;
+    }
+
     private static boolean hasOpenWaterMoat(
             Heightmap heightmap,
             Cell probe,
@@ -457,22 +474,28 @@ final class LakeIslandSynthesizer {
             float shallowOceanCP
     ) {
         float lakeWaterY = lake.waterY;
-        boolean lowland = lake.cellSectorRadii == null && lakeWaterY <= waterLevel + 2.0F * unit;
-        float subThresh = lowland ? (waterLevel + 15.0F * unit) : (lakeWaterY + 1.5F * unit);
+        boolean hasMask = lake.basinMask != null;
+        boolean lowland = !hasMask && lake.cellSectorRadii == null && lakeWaterY <= waterLevel + 2.0F * unit;
+        float subThresh = lowland ? (waterLevel + 15.0F * unit) : (lakeWaterY - (hasMask ? 0.5F * unit : -1.5F * unit));
         float cellRSq = (lake.cellRadius * (lowland ? 0.88F : 1.02F)) * (lake.cellRadius * (lowland ? 0.88F : 1.02F));
         int wet = 0;
         for (int k = 0; k < 12; k++) {
             double ang = (k / 12.0) * (Math.PI * 2.0);
             float px = ix + (float) Math.cos(ang) * ringR;
             float pz = iz + (float) Math.sin(ang) * ringR;
-            // Confirm this ring point falls inside the lake's carved cell footprint
-            boolean inFootprint = false;
-            for (int c = 0; c < lake.cellXs.length; c++) {
-                float dx = px - lake.cellXs[c];
-                float dz = pz - lake.cellZs[c];
-                if (dx * dx + dz * dz <= cellRSq) {
-                    inFootprint = true;
-                    break;
+            // Confirm this ring point falls inside the lake's carved footprint
+            boolean inFootprint;
+            if (hasMask) {
+                inFootprint = lake.sampleMask(px, pz) >= 0.75F;
+            } else {
+                inFootprint = false;
+                for (int c = 0; c < lake.cellXs.length; c++) {
+                    float dx = px - lake.cellXs[c];
+                    float dz = pz - lake.cellZs[c];
+                    if (dx * dx + dz * dz <= cellRSq) {
+                        inFootprint = true;
+                        break;
+                    }
                 }
             }
             if (!inFootprint) {
@@ -484,7 +507,7 @@ final class LakeIslandSynthesizer {
                 wet++;
             }
         }
-        return wet >= 9;
+        return wet >= 10;
     }
 
     private static long mixHash(long seed, int idx, float x, float z) {

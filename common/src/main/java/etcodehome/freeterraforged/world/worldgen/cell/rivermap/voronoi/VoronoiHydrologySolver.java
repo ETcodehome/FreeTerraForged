@@ -137,20 +137,28 @@ public final class VoronoiHydrologySolver {
         float cellArea0 = (float) spacing0 * (float) spacing0;
         float corridorStreamHead0 = (cellArea0 * 2.5F) / drainageDensity;
 
-        // Scale lake budget proportionally to land area and preset lake chance
+        // Scale lake budget proportionally to land area and preset lake chance (~10-20 prominent lakes per continent)
         int landNodes0 = 0;
         for (int i = 0; i < n0; i++) {
             if (!isOcean0[i]) landNodes0++;
         }
         float landAreaKm2 = (landNodes0 * cellArea0) / 1_000_000.0F;
-        int lakeBudget = Math.max(0, Math.round(landAreaKm2 * 0.055F * Math.clamp(settings.lakes.chance * 2.0F, 0.0F, 2.5F)));
+        float effLakeDepthThresh0 = Math.max(0.009F, lakeDepthThresh * 0.45F);
+        float effLakeDepthThresh = Math.max(0.012F, lakeDepthThresh * 0.55F);
+        int lakeBudget = settings.lakes.chance <= 0.001F
+                ? 0
+                : Math.clamp(
+                        Math.round(landAreaKm2 * 0.14F * Math.clamp(settings.lakes.chance * 2.0F, 0.15F, 2.5F)),
+                        landAreaKm2 >= 16.0F ? 14 : 4,
+                        56
+                );
 
         PriorityFloodSolver.Config cfg0 = new PriorityFloodSolver.Config(
                 waterLevel,
                 maxBreachDist,
-                lakeDepthThresh,
+                effLakeDepthThresh0,
                 2,
-                28,
+                160,
                 lakeBudget,
                 corridorStreamHead0,
                 1.05F,
@@ -244,15 +252,17 @@ public final class VoronoiHydrologySolver {
                 waterLevel, shallowOceanCP, false, false, enforceOwnerCluster, ownerClusterKey);
         long t1SampleEnd = System.nanoTime();
 
-        // 2-ring watershed-divide buffer (~140-180 blocks) around foreign-cluster dry land so neither
-        // river channels nor Zone-4 valley slopes ever cross a continent-cluster partition seam.
+        // 4-ring watershed-divide buffer (~200-240 blocks) around foreign-cluster dry land so neither
+        // river channels nor deep Zone-4 valley slopes ever cross a continent-cluster partition seam.
         boolean[] foreignBuf1 = isForeign1;
         if (enforceOwnerCluster) {
-            boolean[] d1 = dilateMask(mesh1, isForeign1);
-            for (int i = 0; i < n1; i++) d1[i] = d1[i] || isForeign1[i];
-            boolean[] d2 = dilateMask(mesh1, d1);
-            for (int i = 0; i < n1; i++) d2[i] = d2[i] || d1[i];
-            foreignBuf1 = d2;
+            boolean[] cur = isForeign1;
+            for (int ring = 0; ring < 4; ring++) {
+                boolean[] next = dilateMask(mesh1, cur);
+                for (int i = 0; i < n1; i++) next[i] = next[i] || cur[i];
+                cur = next;
+            }
+            foreignBuf1 = cur;
         }
 
         for (int i = 0; i < n1; i++) {
@@ -283,22 +293,23 @@ public final class VoronoiHydrologySolver {
         long t1SmoothEnd = System.nanoTime();
 
         // Calibrate Level-1 river headwater threshold and lake basin size bounds from preset settings
+        // (sizeMin / sizeMax are lake radii in blocks -> area = PI * r^2)
         float streamHeadDischarge1 = (32_000.0F) / drainageDensity;
         float cellArea1 = (float) spacing1 * (float) spacing1;
-        float minLakeDiam = Math.max(50.0F, settings.lakes.sizeMin);
-        float maxLakeDiam = Math.max(minLakeDiam + 60.0F, settings.lakes.sizeMax);
-        float minLakeArea = minLakeDiam * minLakeDiam;
-        float maxLakeArea = maxLakeDiam * maxLakeDiam;
+        float minLakeR = Math.max(40.0F, settings.lakes.sizeMin);
+        float maxLakeR = Math.max(minLakeR + 80.0F, settings.lakes.sizeMax);
+        float minLakeArea = minLakeR * minLakeR;
+        float maxLakeArea = (float) (Math.PI * maxLakeR * maxLakeR);
         int minLakeNodes1 = Math.max(6, Math.round(minLakeArea / cellArea1));
-        int maxLakeNodes1 = Math.max(minLakeNodes1 + 12, Math.round(maxLakeArea / cellArea1));
+        int maxLakeNodes1 = Math.max(minLakeNodes1 + 24, Math.round(maxLakeArea / cellArea1));
 
         PriorityFloodSolver.Config cfg1 = new PriorityFloodSolver.Config(
                 waterLevel,
                 maxBreachDist,
-                lakeDepthThresh,
+                effLakeDepthThresh,
                 minLakeNodes1,
                 maxLakeNodes1,
-                settings.lakes.chance <= 0.001F ? 0 : Math.max(2, Math.round(lakeBudget * 1.45F)),
+                settings.lakes.chance <= 0.001F ? 0 : Math.max(10, Math.round(lakeBudget * 1.45F)),
                 streamHeadDischarge1,
                 1.05F,
                 maxBreachDist > 0.0F
@@ -314,7 +325,8 @@ public final class VoronoiHydrologySolver {
         long tExtractStart = System.nanoTime();
         ExtractedNetwork extracted = extractNetwork(
                 heightmap, mesh1, rawH1, isOcean1, foreignBuf1, isSeedExit1, pf1, settings, levels, streamHeadDischarge1, meshSeed, worldSeed,
-                originX0, originZ0, originX0 + gridW0 * spacing0, originZ0 + gridH0 * spacing0);
+                originX0, originZ0, originX0 + gridW0 * spacing0, originZ0 + gridH0 * spacing0,
+                enforceOwnerCluster, ownerClusterKey);
         long tExtractEnd = System.nanoTime();
 
         long tBucketStart = System.nanoTime();
@@ -545,7 +557,9 @@ public final class VoronoiHydrologySolver {
             int domainMinX,
             int domainMinZ,
             int domainMaxX,
-            int domainMaxZ
+            int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey
     ) {
         final int n = mesh.nodeCount;
         final float waterLevel = levels.water;
@@ -568,62 +582,8 @@ public final class VoronoiHydrologySolver {
             }
         }
 
-        // 2. Compute strictly monotonic water surface elevation nodeWaterY[i]
-        // Reuse topological order already computed by PriorityFloodSolver.
-        int[] topo = pf.topoOrder;
-        int qt = pf.topoCount;
-
-        // Downstream-to-upstream lower bound (water surface can never dip below downstream sea or lake)
-        float[] minWaterY = new float[n];
-        for (int ti = qt - 1; ti >= 0; ti--) {
-            int u = topo[ti];
-            float lb = waterLevel;
-            int b = pf.basinId[u];
-            if (b >= 0 && pf.basinKind[b] != PriorityFloodSolver.BASIN_BREACHED && pf.isLakeCell[u]) {
-                lb = Math.max(lb, pf.basinWaterY[b]);
-            }
-            int d = pf.downstream[u];
-            if (d >= 0) {
-                lb = Math.max(lb, minWaterY[d]);
-            }
-            minWaterY[u] = lb;
-        }
-
-        // Upstream-to-downstream strictly non-increasing water surface
-        float[] nodeWaterY = new float[n];
-        Arrays.fill(nodeWaterY, Float.MAX_VALUE);
-        float bankRecess = Math.max(1.5F, settings.channels.bankHeight * 0.55F) * unit;
-
-        for (int ti = 0; ti < qt; ti++) {
-            int u = topo[ti];
-            float w;
-            if (isOcean[u]) {
-                w = waterLevel;
-            } else {
-                int b = pf.basinId[u];
-                if (b >= 0 && pf.basinKind[b] != PriorityFloodSolver.BASIN_BREACHED && pf.isLakeCell[u]) {
-                    w = pf.basinWaterY[b];
-                } else {
-                    float localSurface = Math.max(minWaterY[u], rawH[u] - bankRecess);
-                    w = (nodeWaterY[u] < Float.MAX_VALUE)
-                            ? Math.min(nodeWaterY[u], localSurface)
-                            : localSurface;
-                }
-                w = Math.max(minWaterY[u], w);
-            }
-            nodeWaterY[u] = w;
-
-            int d = pf.downstream[u];
-            if (d >= 0 && isRiverNode[u]) {
-                if (w < nodeWaterY[d]) {
-                    nodeWaterY[d] = w;
-                }
-            }
-        }
-
-        long tProfEnd = System.nanoTime();
-
-        // 3. Extract active lake basins (single O(n) pass instead of O(basinCount * n))
+        // 2. Extract and ground active lake basins FIRST so river water profiles match each
+        //    lake's exact 1:1 grounded basin water surface (inflow meets lake.waterY; outflow exits AT lake.waterY).
         long tLakeStart = System.nanoTime();
         List<HydrologyGraph.LakeBasin> lakeList = new ArrayList<>();
         List<Integer> lakeBasinIds = new ArrayList<>();
@@ -682,10 +642,114 @@ public final class VoronoiHydrologySolver {
                         allLds[li]
                 ));
             }
-            lakeList = HydrologyGrounding.groundLakes(heightmap, mesh, isRiverNode, lakeList, lakeBasinIds, levels);
+            lakeList = HydrologyGrounding.groundLakes(
+                    heightmap, mesh, isRiverNode, lakeList, lakeBasinIds,
+                    enforceOwnerCluster, ownerClusterKey, settings, levels);
+        }
+
+        // Map EVERY L1 node falling inside ANY surviving grounded lake's 2D basin mask (regardless of
+        // coarse PriorityFlood sub-basin ID) to that lake's water surface so no river crossing a
+        // multi-pit drainage valley ever slices a canyon below the lake surface.
+        float[] groundedNodeLakeY = new float[n];
+        Arrays.fill(groundedNodeLakeY, -1.0F);
+        int gLakeCount = lakeList.size();
+        if (gLakeCount > 0) {
+            HydrologyGraph.LakeBasin[] glArr = lakeList.toArray(new HydrologyGraph.LakeBasin[0]);
+            for (int i = 0; i < n; i++) {
+                if (isOcean[i]) continue;
+                float nx = mesh.x[i];
+                float nz = mesh.z[i];
+                float bestY = -1.0F;
+                for (int li = 0; li < gLakeCount; li++) {
+                    HydrologyGraph.LakeBasin gl = glArr[li];
+                    if (nx < gl.minX || nx > gl.maxX || nz < gl.minZ || nz > gl.maxZ) continue;
+                    if (gl.basinMask != null) {
+                        if (gl.sampleMask(nx, nz) >= 0.48F && gl.waterY > bestY) {
+                            bestY = gl.waterY;
+                        }
+                    }
+                }
+                groundedNodeLakeY[i] = bestY;
+            }
         }
 
         long tLakeEnd = System.nanoTime();
+
+        // 3. Compute strictly monotonic water surface elevation nodeWaterY[i]
+        // Reuse topological order already computed by PriorityFloodSolver.
+        tProfStart = System.nanoTime();
+        int[] topo = pf.topoOrder;
+        int qt = pf.topoCount;
+
+        // Downstream-to-upstream lower bound (water surface can never dip below downstream sea or lake)
+        float[] minWaterY = new float[n];
+        for (int ti = qt - 1; ti >= 0; ti--) {
+            int u = topo[ti];
+            float lb = waterLevel;
+            if (groundedNodeLakeY[u] > 0.0F) {
+                lb = Math.max(lb, groundedNodeLakeY[u]);
+            }
+            int d = pf.downstream[u];
+            if (d >= 0) {
+                lb = Math.max(lb, minWaterY[d]);
+            }
+            minWaterY[u] = lb;
+        }
+
+        // Prevent breached low hollows upstream of a grounded elevated lake from routing a sub-lake-level
+        // river tunnel through the lake's rim (water at Y=64 cannot flow downhill into a Y=107 lake).
+        boolean[] subLakePruned = new boolean[n];
+        boolean prunedSubLakeHollow = false;
+        for (int i = 0; i < n; i++) {
+            if (isRiverNode[i] && !isOcean[i] && groundedNodeLakeY[i] <= 0.0F
+                    && minWaterY[i] > waterLevel + unit * 2.0F
+                    && rawH[i] < minWaterY[i] - unit * 2.0F) {
+                subLakePruned[i] = true;
+                isRiverNode[i] = false;
+                prunedSubLakeHollow = true;
+            }
+        }
+        if (prunedSubLakeHollow) {
+            Arrays.fill(riverInDeg, 0);
+            for (int i = 0; i < n; i++) {
+                if (!isRiverNode[i]) continue;
+                int d = pf.downstream[i];
+                if (d >= 0 && isRiverNode[d]) {
+                    riverInDeg[d]++;
+                }
+            }
+        }
+
+        // Upstream-to-downstream strictly non-increasing water surface
+        float[] nodeWaterY = new float[n];
+        Arrays.fill(nodeWaterY, Float.MAX_VALUE);
+        float bankRecess = Math.max(1.5F, settings.channels.bankHeight * 0.55F) * unit;
+
+        for (int ti = 0; ti < qt; ti++) {
+            int u = topo[ti];
+            float w;
+            if (isOcean[u]) {
+                w = waterLevel;
+            } else if (groundedNodeLakeY[u] > 0.0F) {
+                w = Math.max(minWaterY[u], groundedNodeLakeY[u]);
+            } else {
+                float localSurface = Math.max(minWaterY[u], rawH[u] - bankRecess);
+                w = (nodeWaterY[u] < Float.MAX_VALUE)
+                        ? Math.min(nodeWaterY[u], localSurface)
+                        : localSurface;
+                w = Math.max(minWaterY[u], w);
+            }
+            nodeWaterY[u] = w;
+
+            int d = pf.downstream[u];
+            if (d >= 0 && isRiverNode[u]) {
+                if (w < nodeWaterY[d]) {
+                    nodeWaterY[d] = w;
+                }
+            }
+        }
+
+        long tProfEnd = System.nanoTime();
 
         // 4. Extract unbranched river reaches between heads, confluences, lakes, and outlets
         long tReachStart = System.nanoTime();
@@ -726,7 +790,7 @@ public final class VoronoiHydrologySolver {
                 visitedEdge[curr] = true;
 
                 int next = pf.downstream[curr];
-                if (next < 0) {
+                if (next < 0 || subLakePruned[next]) {
                     break;
                 }
                 if (pf.strahler[curr] > reachOrder) {
@@ -840,8 +904,14 @@ public final class VoronoiHydrologySolver {
         long tDeltaEnd = System.nanoTime();
 
         long tFpStart = System.nanoTime();
+        // Pass ONLY surviving grounded lake nodes to FloodplainSynthesizer so lowland valleys whose
+        // candidate depressions retired remain eligible for alluvial floodplains and oxbow lakes.
+        boolean[] activeLakeNodes = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            activeLakeNodes[i] = groundedNodeLakeY[i] > 0.0F;
+        }
         FloodplainSynthesizer.SynthesisResult fpRes = FloodplainSynthesizer.synthesize(
-                mesh, rawH, isOcean, pf.isLakeCell, isRiverNode,
+                mesh, rawH, isOcean, activeLakeNodes, isRiverNode,
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
         long tFpEnd = System.nanoTime();
 
@@ -853,6 +923,7 @@ public final class VoronoiHydrologySolver {
                 deltaRes.deltas(),
                 fpRes.floodplains(),
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                enforceOwnerCluster, ownerClusterKey,
                 settings,
                 levels,
                 worldSeed
