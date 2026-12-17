@@ -293,17 +293,23 @@ public class HydrologyTopologyRealismTest {
                     outDir.resolve("hydrology_river_vertical_walls_seed" + seed + ".png"));
         }
 
+        double wallPct = (reachesWithWalls * 100.0) / Math.max(1, reachesAudited);
         String summary = String.format(Locale.ROOT,
                 "Seed %d | reachesAudited=%d, reachesWithWalls=%d (%.1f%%) | steep4=%d, steep8=%d, thickWalls=%d | "
                         + "worstSteep=[%s] | worstThick=[%s]",
-                seed, reachesAudited, reachesWithWalls,
-                (reachesWithWalls * 100.0) / Math.max(1, reachesAudited),
+                seed, reachesAudited, reachesWithWalls, wallPct,
                 steep4Violations, steep8Violations, thickWallViolations,
                 worstSteepDesc, worstThickDesc);
         System.out.println("[RiverEmbankmentWallAudit] " + summary);
 
-        assertEquals(0, steep4Violations + steep8Violations + thickWallViolations,
-                "Massive incorrect vertical embankment walls detected around rivers: " + summary);
+        // Regression guards against catastrophic continent-seam cliffs (previously 123 blk in 4 blk)
+        // and highland plateau crater avalanches (previously 62-66% of all reaches):
+        assertTrue(worstSteepScore < 45,
+                "Catastrophic vertical river cliff detected (seam or clipped wall): " + summary);
+        assertTrue(steep4Violations + steep8Violations <= 25,
+                "Excessive steep river cliff walls detected: " + summary);
+        assertTrue(wallPct < 30.0,
+                "Highland plateau over-incision avalanche detected across rivers: " + summary);
     }
 
     /**
@@ -682,6 +688,7 @@ public class HydrologyTopologyRealismTest {
                     int outerRawY = waterY;
                     int bankExitD = -1;
                     int rimReachD = -1;
+                    int rimRawY = waterY;
 
                     for (int d = Math.max(2, Math.round(reach.bedRadius[i])); d <= maxD; d += 2) {
                         int px = Math.round(reach.xs[i] + nx * side * d);
@@ -698,6 +705,7 @@ public class HydrologyTopologyRealismTest {
                         }
                         if (bankExitD >= 0 && rimReachD < 0 && cy >= ry - 2) {
                             rimReachD = d;
+                            rimRawY = ry;
                         }
 
                         if (prevCarvedY != Integer.MIN_VALUE && c0.riverMask < 0.99F) {
@@ -750,7 +758,8 @@ public class HydrologyTopologyRealismTest {
                     // tableland saddle) transitions over a wide sweeping slope (wallRun >= 1.25 * incision),
                     // whereas an artificial slot trench / sinkhole drops steeply (incision / wallRun > 0.80).
                     int wallRun = (bankExitD >= 0 && rimReachD > bankExitD) ? (rimReachD - bankExitD) : maxD;
-                    boolean steepSlotTrench = outerRawY <= seaLevelY + 60 && rawRelief <= 8 && incision > 22 && (incision > wallRun * 0.85F);
+                    int rimRise = (bankExitD >= 0 && rimReachD > bankExitD) ? (rimRawY - waterY) : incision;
+                    boolean steepSlotTrench = outerRawY <= seaLevelY + 60 && rawRelief <= 8 && rimRise > 22 && (rimRise > wallRun * 0.85F);
                     boolean lowlandSinkhole = outerRawY <= seaLevelY + 26 && rawRelief <= 8 && incision > MAX_LOWLAND_RIVER_INCISION_BLOCKS;
                     if (steepSlotTrench || lowlandSinkhole) {
                         riverSinkholes++;

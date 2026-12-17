@@ -2877,7 +2877,7 @@ final class HydrologyGrounding {
             float[] vInf = new float[n];
             for (int k = 0; k < n; k++) {
                 float excessBlocks = Math.max(0.0F, r.terrainY[k] - r.waterY[k]) * invUnit;
-                float minRun = r.bedRadius[k] + r.bankWidth[k] + (r.floodplainBraid ? 160.0F : 22.0F);
+                float minRun = r.bedRadius[k] + r.bankWidth[k] + (r.floodplainBraid ? 160.0F : 42.0F);
                 vInf[k] = Math.min(280.0F, Math.max(minRun, r.bedRadius[k] + r.bankWidth[k] + Math.min(240.0F, excessBlocks * slopeRatio + 16.0F)));
             }
             if (n >= 3) {
