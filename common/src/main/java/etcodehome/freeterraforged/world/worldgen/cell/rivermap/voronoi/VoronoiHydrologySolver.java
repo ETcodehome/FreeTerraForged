@@ -254,9 +254,36 @@ public final class VoronoiHydrologySolver {
 
         // 4-ring watershed-divide buffer (~200-240 blocks) around foreign-cluster dry land so neither
         // river channels nor deep Zone-4 valley slopes ever cross a continent-cluster partition seam.
+        // Seed from both direct Level-1 foreign hits and Level-0 foreignBuf0/isForeign0 so undilated
+        // order-1/2 corridors whose mesh1 stops at the activeL0 edge never miss the cluster seam.
         boolean[] foreignBuf1 = isForeign1;
         if (enforceOwnerCluster) {
-            boolean[] cur = isForeign1;
+            boolean[] cur = Arrays.copyOf(isForeign1, n1);
+            for (int i = 0; i < n1; i++) {
+                if (cur[i]) continue;
+                int gi1 = mesh1.nodeToGrid[i];
+                int gx0 = Math.clamp((gi1 % gridW1) / SUBDIV, 0, gridW0 - 1);
+                int gz0 = Math.clamp((gi1 / gridW1) / SUBDIV, 0, gridH0 - 1);
+                int ni0 = mesh0.gridToNode[gz0 * gridW0 + gx0];
+                if (ni0 >= 0 && foreignBuf0[ni0]) {
+                    cur[i] = true;
+                    continue;
+                }
+                for (int dz0 = -1; dz0 <= 1 && !cur[i]; dz0++) {
+                    int nz0 = gz0 + dz0;
+                    if (nz0 < 0 || nz0 >= gridH0) continue;
+                    int row0 = nz0 * gridW0;
+                    for (int dx0 = -1; dx0 <= 1; dx0++) {
+                        int nx0 = gx0 + dx0;
+                        if (nx0 < 0 || nx0 >= gridW0) continue;
+                        int nb0 = mesh0.gridToNode[row0 + nx0];
+                        if (nb0 >= 0 && isForeign0[nb0]) {
+                            cur[i] = true;
+                            break;
+                        }
+                    }
+                }
+            }
             for (int ring = 0; ring < 4; ring++) {
                 boolean[] next = dilateMask(mesh1, cur);
                 for (int i = 0; i < n1; i++) next[i] = next[i] || cur[i];
@@ -606,6 +633,7 @@ public final class VoronoiHydrologySolver {
             }
         }
 
+        HydrologyGrounding.BasinGridCache[] lakeGridCaches = new HydrologyGrounding.BasinGridCache[0];
         if (activeLakeCount > 0) {
             float[][] allLxs = new float[activeLakeCount][];
             float[][] allLzs = new float[activeLakeCount][];
@@ -642,9 +670,11 @@ public final class VoronoiHydrologySolver {
                         allLds[li]
                 ));
             }
-            lakeList = HydrologyGrounding.groundLakes(
+            HydrologyGrounding.GroundedLakesResult glRes = HydrologyGrounding.groundLakes(
                     heightmap, mesh, isRiverNode, lakeList, lakeBasinIds,
                     enforceOwnerCluster, ownerClusterKey, settings, levels);
+            lakeList = glRes.lakes();
+            lakeGridCaches = glRes.gridCaches();
         }
 
         // Map EVERY L1 node falling inside ANY surviving grounded lake's 2D basin mask (regardless of
@@ -790,7 +820,7 @@ public final class VoronoiHydrologySolver {
                 visitedEdge[curr] = true;
 
                 int next = pf.downstream[curr];
-                if (next < 0 || subLakePruned[next]) {
+                if (next < 0 || subLakePruned[next] || isForeignBuffer[next]) {
                     break;
                 }
                 if (pf.strahler[curr] > reachOrder) {
@@ -876,7 +906,7 @@ public final class VoronoiHydrologySolver {
                 smoothedArr[i] = buildSmoothedReach(
                         rr.id, rr.order, rr.endorheic, rr.startsAtConfluence,
                         rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
-                        mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, settings, levels, seed
+                        mesh, rawH, isOcean, pf.isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
                 );
             }
         } else {
@@ -889,7 +919,7 @@ public final class VoronoiHydrologySolver {
                     smoothedArr[i] = buildSmoothedReach(
                             rr.id, rr.order, rr.endorheic, rr.startsAtConfluence,
                             rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
-                            mesh, rawH, isOcean, pf.isLakeCell, isRiverNode, nodeWaterY, settings, levels, seed
+                            mesh, rawH, isOcean, pf.isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
                     );
                 }
             });
@@ -920,6 +950,7 @@ public final class VoronoiHydrologySolver {
                 heightmap,
                 fpRes.reaches(),
                 preIslandLakes,
+                lakeGridCaches,
                 deltaRes.deltas(),
                 fpRes.floodplains(),
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
@@ -977,6 +1008,7 @@ public final class VoronoiHydrologySolver {
             float[] rawH,
             boolean[] isOcean,
             boolean[] isLakeCell,
+            boolean[] isForeignBuffer,
             boolean[] isRiverNode,
             float[] nodeWaterY,
             RiverSettings settings,
@@ -1047,7 +1079,7 @@ public final class VoronoiHydrologySolver {
         if (settings.channels.meanderStrength > 0.001F) {
             MeanderedSpine m = applyLocalizedMeander(
                     id, sxs, szs, swy, sty, sq, sBedR, sBedD, sBankW,
-                    mesh, rawH, isOcean, isLakeCell, isRiverNode, nodeWaterY,
+                    mesh, rawH, isOcean, isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY,
                     settings.channels.meanderStrength, settings.channels.meanderScale, levels, seed
             );
             sxs = m.xs; szs = m.zs; swy = m.wy; sty = m.ty;
@@ -1113,6 +1145,7 @@ public final class VoronoiHydrologySolver {
             float[] rawH,
             boolean[] isOcean,
             boolean[] isLakeCell,
+            boolean[] isForeignBuffer,
             boolean[] isRiverNode,
             float[] nodeWaterY,
             float meanderStrength,
@@ -1215,9 +1248,9 @@ public final class VoronoiHydrologySolver {
             float ampBase = Math.clamp(fullWidth * 3.10F * mStrength, 0.0F, 190.0F);
             phi += (twoPi * actualDs) / wavelength;
 
-            // Skip meandering inside submerged lakes or ocean
+            // Skip meandering inside submerged lakes, ocean, or foreign-cluster buffer
             int centerNode = mesh.findNearestNode(rxs[i], rzs[i]);
-            if (centerNode >= 0 && (isLakeCell[centerNode] || isOcean[centerNode])) {
+            if (centerNode >= 0 && (isLakeCell[centerNode] || isOcean[centerNode] || isForeignBuffer[centerNode])) {
                 delta[i] = 0.0F;
                 continue;
             }
@@ -1258,7 +1291,7 @@ public final class VoronoiHydrologySolver {
             // Valley-wall & lower-neighbor-river confinement using Level-1 mesh heights (O(1), zero extra noise!)
             float wallFactor = evaluateValleyConfinement(
                     rxs[i], rzs[i], nx[i], nz[i], candDelta, rwy[i], unit,
-                    mesh, rawH, isOcean, isLakeCell, isRiverNode, nodeWaterY
+                    mesh, rawH, isOcean, isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY
             );
             delta[i] = candDelta * wallFactor;
         }
@@ -1296,7 +1329,7 @@ public final class VoronoiHydrologySolver {
             float x, float z, float nx, float nz, float candDelta,
             float waterY, float unit,
             JitteredDelaunayMesh mesh, float[] rawH,
-            boolean[] isOcean, boolean[] isLakeCell,
+            boolean[] isOcean, boolean[] isLakeCell, boolean[] isForeignBuffer,
             boolean[] isRiverNode, float[] nodeWaterY
     ) {
         if (Math.abs(candDelta) < 2.0F) {
@@ -1311,7 +1344,10 @@ public final class VoronoiHydrologySolver {
             float px = x + nx * (candDelta * f);
             float pz = z + nz * (candDelta * f);
             int ni = mesh.findNearestNode(px, pz);
-            if (ni < 0 || isOcean[ni] || isLakeCell[ni]) {
+            if (ni < 0 || isForeignBuffer[ni]) {
+                return 0.0F;
+            }
+            if (isOcean[ni] || isLakeCell[ni]) {
                 minFactor = Math.min(minFactor, f * 0.20F);
                 continue;
             }

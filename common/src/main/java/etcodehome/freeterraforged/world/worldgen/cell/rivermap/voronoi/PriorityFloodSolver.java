@@ -305,6 +305,12 @@ public final class PriorityFloodSolver {
         // First score every candidate basin and identify endorheic vs exorheic candidates
         int[] candidateBasins = new int[basinCount];
         int candidateCount = 0;
+        // Maximum vertical relief (normalized height; ~60 blocks at default 256-scale) that a river
+        // may breach through a highland rim. Deeper closed basins are physically trapped behind
+        // mountain/plateau walls and must drain inward as terminal basins rather than tunneling
+        // 150+ blocks through a plateau.
+        final float maxBreachVerticalRelief = 0.24F;
+        boolean[] deepTrappedBasin = new boolean[basinCount];
 
         for (int b = 0; b < basinCount; b++) {
             float maxDepth = basinSpillElev[b] - basinMinRawH[b];
@@ -316,6 +322,10 @@ public final class PriorityFloodSolver {
 
             boolean hasRealInflow = inflow >= config.streamHeadDischarge * 0.20F;
             boolean minSizeOk = count >= config.minLakeNodes;
+            boolean exceedsVerticalBreach = maxDepth > maxBreachVerticalRelief;
+            if (exceedsVerticalBreach) {
+                deepTrappedBasin[b] = true;
+            }
             boolean exceedsBreach = config.maxBreachDistance > 0.0F
                     && breachDist > config.maxBreachDistance
                     && meanMoist < 0.42F;
@@ -328,10 +338,12 @@ public final class PriorityFloodSolver {
                     && minSizeOk
                     && maxDepth >= config.lakeDepthThreshold * 0.65F
                     && hasRealInflow
-                    && (exceedsBreach || aridTerminal)) {
-                // Endorheic terminal basin (substantial salt lake/playa filling the interior hollow)
+                    && (exceedsBreach || aridTerminal || exceedsVerticalBreach)) {
+                // Endorheic terminal basin (substantial lake/playa filling the interior hollow)
                 basinKind[b] = BASIN_ENDORHEIC_LAKE;
-                float maxPlayaDepth = Math.min(maxDepth * 0.62F, 0.075F);
+                float maxPlayaDepth = exceedsVerticalBreach
+                        ? Math.min(maxDepth * 0.72F, 0.16F)
+                        : Math.min(maxDepth * 0.62F, 0.075F);
                 basinWaterY[b] = Math.max(config.waterLevel + 0.002F,
                         Math.min(basinSpillElev[b] - 0.005F, basinMinRawH[b] + maxPlayaDepth));
                 basinScore[b] = maxDepth * (float) Math.sqrt(inflow) * (1.0F + Math.min(1.5F, count / 40.0F));
@@ -354,7 +366,8 @@ public final class PriorityFloodSolver {
         }
 
         // Enforce a realistic lake budget per continent: keep only the top-scoring basins,
-        // breaching the rest cleanly into river gorges.
+        // breaching shallow basins cleanly into river gorges while keeping deeply trapped basins
+        // routed inward (without exceeding the lake count budget).
         int maxLakes = Math.max(0, config.maxLakesPerDomain);
         if (candidateCount > maxLakes) {
             // Simple selection of top maxLakes by descending basinScore (candidateCount is small)
@@ -400,18 +413,18 @@ public final class PriorityFloodSolver {
         }
 
         for (int b = 0; b < basinCount; b++) {
-            if (basinKind[b] == BASIN_ENDORHEIC_LAKE) {
+            if (basinKind[b] == BASIN_ENDORHEIC_LAKE || (config.allowEndorheic && deepTrappedBasin[b])) {
                 anyEndorheic = true;
                 break;
             }
         }
 
-        // Re-route endorheic basins strictly INWARD along valley floors toward their deepest pit node
+        // Re-route endorheic & deeply trapped basins strictly INWARD along valley floors toward their deepest pit node
         if (anyEndorheic) {
             IntFloatMinHeap inwardHeap = new IntFloatMinHeap(Math.max(64, n / 16));
             boolean[] inVisited = new boolean[n];
             for (int b = 0; b < basinCount; b++) {
-                if (basinKind[b] != BASIN_ENDORHEIC_LAKE) continue;
+                if (basinKind[b] != BASIN_ENDORHEIC_LAKE && !(config.allowEndorheic && deepTrappedBasin[b])) continue;
                 int pit = basinDeepestNode[b];
                 if (pit < 0) continue;
 

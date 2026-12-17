@@ -729,6 +729,9 @@ public final class VoronoiRiverCarver {
         float bedRadius = lerp(reach.bedRadius[i0], reach.bedRadius[i1], bestT);
         float bedDepth = lerp(reach.bedDepth[i0], reach.bedDepth[i1], bestT);
         float baseBankW = lerp(reach.bankWidth[i0], reach.bankWidth[i1], bestT);
+        float localMaxInf = (reach.vertexInfluence != null && i1 < reach.vertexInfluence.length)
+                ? lerp(reach.vertexInfluence[i0], reach.vertexInfluence[i1], bestT)
+                : reach.maxInfluenceRadius;
 
         float dist = (float) Math.sqrt(bestDistSq);
 
@@ -749,7 +752,7 @@ public final class VoronoiRiverCarver {
         float gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
         float floodplainMult = secondary ? 0.22F : 0.45F;
         float floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
-        float zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, reach.maxInfluenceRadius * 0.45F));
+        float zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, localMaxInf * 0.45F));
 
         // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio
         float effSlopeRatio = (secondary && heightDiffBlocks <= 10.0F)
@@ -758,13 +761,13 @@ public final class VoronoiRiverCarver {
         float incisedSpread = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
         float slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread;
         float fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
-        float zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
+        float zone4Radius = Math.min(zone3Radius + fadeWidth, localMaxInf);
 
         // On steep cascade slices OR multi-segment curved U-bend slices, smoothly blend waterY,
-        // bedRadius, and bankWidth across nearly-tied segments (exponential softmin on d - bestDist,
-        // vanishing smoothly at dist == zone1Radius). This keeps riverbeds & banks locked to exact
-        // targetWaterY (zero bank undercutting) while melting concave-bend Voronoi medial-axis creases
-        // out on the hillsides into C-infinity smooth slopes.
+        // bedRadius, bankWidth, and localMaxInf across nearly-tied segments (exponential softmin on
+        // d - bestDist, vanishing smoothly at dist == zone1Radius). This keeps riverbeds & banks locked
+        // to exact targetWaterY (zero bank undercutting) while melting concave-bend Voronoi medial-axis
+        // creases out on the hillsides into C-infinity smooth slopes.
         if (dist > zone1Radius && segEnd > segStart
                 && ((reach.waterY[segStart - 1] - reach.waterY[segEnd]) > levels.unit * 2.0F
                 || Math.abs(reach.bankWidth[segEnd] - reach.bankWidth[segStart - 1]) > 2.5F
@@ -776,6 +779,8 @@ public final class VoronoiRiverCarver {
                 float wySum = 0.0F;
                 float bedSum = 0.0F;
                 float bankSum = 0.0F;
+                float infSum = 0.0F;
+                boolean hasVInf = reach.vertexInfluence != null;
                 for (int i = segStart; i <= segEnd; i++) {
                     float ax = xs[i - 1], az = zs[i - 1];
                     float dx = xs[i] - ax, dz = zs[i] - az;
@@ -792,21 +797,25 @@ public final class VoronoiRiverCarver {
                     float sWy = Math.max(waterLevel, lerp(reach.waterY[i - 1], reach.waterY[i], stSeg));
                     float sBed = lerp(reach.bedRadius[i - 1], reach.bedRadius[i], stSeg);
                     float sBank = lerp(reach.bankWidth[i - 1], reach.bankWidth[i], stSeg);
+                    float sInf = hasVInf ? lerp(reach.vertexInfluence[i - 1], reach.vertexInfluence[i], stSeg) : reach.maxInfluenceRadius;
                     wSum += w;
                     wySum += w * sWy;
                     bedSum += w * sBed;
                     bankSum += w * sBank;
+                    infSum += w * sInf;
                 }
                 if (wSum > 0.0F) {
                     float blendedWy = wySum / wSum;
                     float blendedBed = bedSum / wSum;
                     float blendedBank = bankSum / wSum;
+                    float blendedInf = infSum / wSum;
                     // Ramp hillside softmin smoothly outside zone1 so steep creeks and concave U-bends never form cliffs
                     float bankBlend = NoiseUtil.clamp((dist - zone1Radius) / Math.max(8.0F, (zone2Radius - zone1Radius) * 1.6F), 0.0F, 1.0F);
                     float sb = bankBlend * bankBlend * (3.0F - 2.0F * bankBlend);
                     targetWaterY = lerp(targetWaterY, blendedWy, sb);
                     bedRadius = lerp(bedRadius, blendedBed, sb);
                     baseBankW = lerp(baseBankW, blendedBank, sb);
+                    localMaxInf = lerp(localMaxInf, blendedInf, sb);
                     zone1Radius = Math.max(1.8F, bedRadius * widthMult);
                     zone2Radius = zone1Radius + Math.max(3.5F, baseBankW * 0.30F);
                     valleyFloorY = targetWaterY + effBankHeight;
@@ -814,11 +823,11 @@ public final class VoronoiRiverCarver {
                     heightDiffBlocks = heightDiff / levels.unit;
                     gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
                     floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
-                    zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, reach.maxInfluenceRadius * 0.45F));
+                    zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, localMaxInf * 0.45F));
                     float incisedSpread2 = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
                     slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread2;
                     fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
-                    zone4Radius = Math.min(zone3Radius + fadeWidth, reach.maxInfluenceRadius);
+                    zone4Radius = Math.min(zone3Radius + fadeWidth, localMaxInf);
                 }
             }
         }
@@ -854,12 +863,19 @@ public final class VoronoiRiverCarver {
             carvedHeight = valleyFloorY + t * (levels.unit * 1.25F);
             zoneTag = RiverCarverSettings.RiverZone.ValleyFloor;
         } else {
-            // Zone 4: Gusseted organic slope fadeout into surrounding hillsides/mountains
-            float t = (dist - zone3Radius) / Math.max(1.0F, zone4Radius - zone3Radius);
+            // Zone 4: Gusseted organic slope fadeout into surrounding hillsides/mountains.
+            // When a river's outer radius is clamped against a tall mountain flank (availFade < slopeRun),
+            // relax smoothstep's 1.5x midpoint steepening toward linear and damp gully teeth so the
+            // outer fadeout never piles an artificial vertical cliff onto the mountain flank.
+            float availFade = Math.max(1.0F, zone4Radius - zone3Radius);
+            float t = (dist - zone3Radius) / availFade;
             float st = t * t * (3.0F - 2.0F * t);
-            float gully = 1.0F + det * 0.22F * (1.0F - Math.abs(2.0F * t - 1.0F));
+            float compress = NoiseUtil.clamp((slopeRun / availFade) - 1.0F, 0.0F, 1.0F);
+            float profile = lerp(st, t, compress * 0.85F);
+            float gullyAmp = 0.22F * (1.0F - compress);
+            float gully = 1.0F + det * gullyAmp * (1.0F - Math.abs(2.0F * t - 1.0F));
             float baseFloor = valleyFloorY + levels.unit * 1.25F;
-            carvedHeight = lerp(baseFloor, cell.height, NoiseUtil.clamp(st * gully, 0.0F, 1.0F));
+            carvedHeight = lerp(baseFloor, cell.height, NoiseUtil.clamp(profile * gully, 0.0F, 1.0F));
             zoneTag = RiverCarverSettings.RiverZone.ValleyFadeout;
         }
 
