@@ -761,8 +761,7 @@ public final class VoronoiRiverCarver {
         float incisedSpread = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
         float slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread;
         float fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
-        float effMaxInf = Math.min(reach.maxInfluenceRadius, localMaxInf + 48.0F);
-        float zone4Radius = Math.min(zone3Radius + fadeWidth, effMaxInf);
+        float zone4Radius = Math.min(zone3Radius + fadeWidth, localMaxInf);
 
         // On steep cascade slices OR multi-segment curved U-bend slices, smoothly blend waterY,
         // bedRadius, bankWidth, and localMaxInf across nearly-tied segments (exponential softmin on
@@ -828,8 +827,7 @@ public final class VoronoiRiverCarver {
                     float incisedSpread2 = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
                     slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread2;
                     fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
-                    effMaxInf = Math.min(reach.maxInfluenceRadius, localMaxInf + 48.0F);
-                    zone4Radius = Math.min(zone3Radius + fadeWidth, effMaxInf);
+                    zone4Radius = Math.min(zone3Radius + fadeWidth, localMaxInf);
                 }
             }
         }
@@ -886,7 +884,7 @@ public final class VoronoiRiverCarver {
         // (safeFloor = min(cell.height, rimLakeY + 0.75*unit)) so zero vertical step ever forms.
         if (rimWeight > 0.001F && rimLakeY > 0.0F && dist > zone1Radius) {
             float dropBlocks = Math.max(0.0F, (rimLakeY - targetWaterY) / levels.unit);
-            float dSpan = NoiseUtil.clamp(Math.max(4.5F, dropBlocks * 1.35F), 4.5F, 48.0F);
+            float dSpan = NoiseUtil.clamp(Math.max(4.5F, dropBlocks * 1.85F), 4.5F, 72.0F);
             float dt = NoiseUtil.clamp((dist - zone1Radius) / dSpan, 0.0F, 1.0F);
             float distEnv = dt * dt * (3.0F - 2.0F * dt);
             float safeFloor = Math.min(cell.height, rimLakeY + levels.unit * 0.75F);

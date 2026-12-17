@@ -1010,7 +1010,7 @@ final class HydrologyGrounding {
                 waterLevel, unit, shallowOceanCP, slopeRatio);
         relaxValleyCones(working, syncedFps, lakes, confGraph,
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
-                waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 8);
+                waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 12);
 
         working = rebuildInfluenceRadii(working, unit, slopeRatio);
         HydrologyGraph.FloodplainZone[] groundedFps = syncFloodplains(heightmap, floodplains, working,
@@ -1069,7 +1069,7 @@ final class HydrologyGrounding {
                 if (newlySettledLowland) {
                     relaxValleyCones(working, groundedFps, finalLakes, confGraph,
                             domainMinX, domainMinZ, domainMaxX, domainMaxZ,
-                            waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 4);
+                            waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 6);
                     working = rebuildInfluenceRadii(working, unit, slopeRatio);
                     groundedFps = syncFloodplains(heightmap, floodplains, working,
                             domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
@@ -1080,7 +1080,7 @@ final class HydrologyGrounding {
                 working = rebuildInfluenceRadii(working, unit, slopeRatio);
                 relaxValleyCones(working, groundedFps, finalLakes, confGraph,
                         domainMinX, domainMinZ, domainMaxX, domainMaxZ,
-                        waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 4);
+                        waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 6);
                 working = rebuildInfluenceRadii(working, unit, slopeRatio);
                 groundedFps = syncFloodplains(heightmap, floodplains, working,
                         domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
@@ -1456,7 +1456,7 @@ final class HydrologyGrounding {
         float secSlopeRatio = Math.min(valleySlopeRatio, 1.8F);
         // Exact Zone-4 smoothstep valley-cone radius: reaches strictly outside fadeW (t >= 0.99)
         // contribute ZERO lowering so highland plateaus never experience phantom multi-hop avalanches.
-        float maxSearchDist = 275.0F;
+        float maxSearchDist = 325.0F;
 
         boolean[] reachChanged = new boolean[reachCount];
         Arrays.fill(reachChanged, true);

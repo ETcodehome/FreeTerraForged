@@ -50,11 +50,13 @@ public final class PriorityFloodSolver {
         public final int[] basinNodeCount;
         public final int[] topoOrder;
         public final int topoCount;
+        public final int[] exorheicDownstream;
 
         Result(
                 int nodeCount,
                 float[] filledH,
                 int[] downstream,
+                int[] exorheicDownstream,
                 float[] discharge,
                 int[] strahler,
                 int[] basinId,
@@ -73,6 +75,7 @@ public final class PriorityFloodSolver {
             this.nodeCount = nodeCount;
             this.filledH = filledH;
             this.downstream = downstream;
+            this.exorheicDownstream = exorheicDownstream;
             this.discharge = discharge;
             this.strahler = strahler;
             this.basinId = basinId;
@@ -346,7 +349,8 @@ public final class PriorityFloodSolver {
                         : Math.min(maxDepth * 0.62F, 0.075F);
                 basinWaterY[b] = Math.max(config.waterLevel + 0.002F,
                         Math.min(basinSpillElev[b] - 0.005F, basinMinRawH[b] + maxPlayaDepth));
-                basinScore[b] = maxDepth * (float) Math.sqrt(inflow) * (1.0F + Math.min(1.5F, count / 40.0F));
+                basinScore[b] = maxDepth * (float) Math.sqrt(inflow) * (1.0F + Math.min(1.5F, count / 40.0F))
+                        * (exceedsVerticalBreach ? 2.5F : 1.0F);
                 candidateBasins[candidateCount++] = b;
             } else if (minSizeOk && maxDepth >= config.lakeDepthThreshold && hasRealInflow) {
                 basinKind[b] = BASIN_EXORHEIC_LAKE;
@@ -413,18 +417,23 @@ public final class PriorityFloodSolver {
         }
 
         for (int b = 0; b < basinCount; b++) {
-            if (basinKind[b] == BASIN_ENDORHEIC_LAKE || (config.allowEndorheic && deepTrappedBasin[b])) {
+            if (basinKind[b] == BASIN_ENDORHEIC_LAKE) {
                 anyEndorheic = true;
                 break;
             }
         }
 
-        // Re-route endorheic & deeply trapped basins strictly INWARD along valley floors toward their deepest pit node
+        // Re-route ONLY active endorheic lake basins inward toward their deepest pit node
+        // (never route non-lake basins to a dry terminal sink, which would create isolated river fragments).
+        // Keep a snapshot of pre-endorheic downstream so if 1:1 grounding retires an endorheic lake,
+        // its watershed can seamlessly reconnect to its natural spill outlet to the sea.
+        int[] exorheicDownstream = null;
         if (anyEndorheic) {
+            exorheicDownstream = Arrays.copyOf(downstream, n);
             IntFloatMinHeap inwardHeap = new IntFloatMinHeap(Math.max(64, n / 16));
             boolean[] inVisited = new boolean[n];
             for (int b = 0; b < basinCount; b++) {
-                if (basinKind[b] != BASIN_ENDORHEIC_LAKE && !(config.allowEndorheic && deepTrappedBasin[b])) continue;
+                if (basinKind[b] != BASIN_ENDORHEIC_LAKE) continue;
                 int pit = basinDeepestNode[b];
                 if (pit < 0) continue;
 
@@ -505,7 +514,7 @@ public final class PriorityFloodSolver {
         }
 
         return new Result(
-                n, filledH, downstream, discharge, strahler, basinId, isEndorheicFlow, isLakeCell,
+                n, filledH, downstream, exorheicDownstream, discharge, strahler, basinId, isEndorheicFlow, isLakeCell,
                 basinCount,
                 Arrays.copyOf(basinKind, basinCount),
                 Arrays.copyOf(basinWaterY, basinCount),

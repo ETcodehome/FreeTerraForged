@@ -2,7 +2,9 @@ package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
@@ -117,8 +119,14 @@ public final class VoronoiHydrologySolver {
             }
         }
 
+        int oceanCount0 = 0;
         for (int i = 0; i < n0; i++) {
-            isSeedExit0[i] = isOcean0[i] || (mesh0.isBoundary[i] && !foreignBuf0[i]);
+            if (isOcean0[i]) oceanCount0++;
+        }
+        for (int i = 0; i < n0; i++) {
+            isSeedExit0[i] = (oceanCount0 > 0)
+                    ? isOcean0[i]
+                    : (mesh0.isBoundary[i] && !foreignBuf0[i]);
         }
 
         // Gentle 1-pass Laplacian conditioning on land nodes suppresses single-sample Nyquist spikes
@@ -206,6 +214,19 @@ public final class VoronoiHydrologySolver {
         for (int i = 0; i < n0; i++) {
             activeL0[i] = activeL0[i] || dilated[i];
         }
+        // Always include ocean nodes directly adjacent to any activeL0 land cell so every coastal
+        // corridor in the sparse Level-1 mesh has a real ocean mouth (never stranded inland).
+        for (int i = 0; i < n0; i++) {
+            if (!activeL0[i] || isOcean0[i]) continue;
+            int s = mesh0.adjStart[i];
+            int e = mesh0.adjStart[i + 1];
+            for (int k = s; k < e; k++) {
+                int nb = mesh0.adjNode[k];
+                if (isOcean0[nb]) {
+                    activeL0[nb] = true;
+                }
+            }
+        }
         long t0DilateEnd = System.nanoTime();
 
         // =========================================================================
@@ -292,6 +313,10 @@ public final class VoronoiHydrologySolver {
             foreignBuf1 = cur;
         }
 
+        int oceanCount1 = 0;
+        for (int i = 0; i < n1; i++) {
+            if (isOcean1[i]) oceanCount1++;
+        }
         for (int i = 0; i < n1; i++) {
             int gi1 = mesh1.nodeToGrid[i];
             int gx1 = gi1 % gridW1;
@@ -301,10 +326,15 @@ public final class VoronoiHydrologySolver {
             int ni0 = mesh0.gridToNode[gz0 * gridW0 + gx0];
             moisture1[i] = (ni0 >= 0) ? moisture0[ni0] : 0.5F;
 
-            // Exits at Level 1: true ocean nodes OR outermost perimeter of the continent domain
-            // (never foreign dry land).
-            boolean onOuterDomain = (gx1 <= 1 || gx1 >= gridW1 - 2 || gz1 <= 1 || gz1 >= gridH1 - 2);
-            isSeedExit1[i] = isOcean1[i] || (onOuterDomain && !foreignBuf1[i]);
+            // Seed Priority-Flood strictly from true ocean nodes whenever ocean is present so every
+            // watershed on the continent routes via an unbroken path to the real sea (or an active
+            // endorheic lake) instead of terminating at a dry bounding-box edge.
+            if (oceanCount1 > 0) {
+                isSeedExit1[i] = isOcean1[i];
+            } else {
+                boolean onOuterDomain = (gx1 <= 1 || gx1 >= gridW1 - 2 || gz1 <= 1 || gz1 >= gridH1 - 2);
+                isSeedExit1[i] = (onOuterDomain && !foreignBuf1[i]);
+            }
         }
 
         // Light smoothing at Level 1 so channels lock crisply onto real valleys without 1-cell jitter
@@ -705,49 +735,177 @@ public final class VoronoiHydrologySolver {
 
         long tLakeEnd = System.nanoTime();
 
-        // 3. Compute strictly monotonic water surface elevation nodeWaterY[i]
-        // Reuse topological order already computed by PriorityFloodSolver.
-        tProfStart = System.nanoTime();
-        int[] topo = pf.topoOrder;
-        int qt = pf.topoCount;
+        // 3. Compute strictly monotonic water surface elevation nodeWaterY[i] and extract/ground network.
+        // If 1:1 lake grounding (initial or Pass D) retires any endorheic lake basin, restore its
+        // natural exorheic spill routing so the upstream watershed seamlessly reconnects to the sea
+        // instead of dead-ending in dry land or being pruned away.
+        boolean[] baseRiverNode = (pf.exorheicDownstream != null) ? Arrays.copyOf(isRiverNode, n) : isRiverNode;
+        boolean[] retiredEndoBasin = null;
+        if (pf.exorheicDownstream != null) {
+            for (int b = 0; b < pf.basinCount; b++) {
+                if (pf.basinKind[b] != PriorityFloodSolver.BASIN_ENDORHEIC_LAKE) continue;
+                int pit = pf.basinDeepestNode[b];
+                if (pit < 0 || groundedNodeLakeY[pit] <= 0.0F) {
+                    if (retiredEndoBasin == null) {
+                        retiredEndoBasin = new boolean[pf.basinCount];
+                    }
+                    retiredEndoBasin[b] = true;
+                }
+            }
+        }
 
-        // Downstream-to-upstream lower bound (water surface can never dip below downstream sea or lake)
+        long tProfEnd = 0L, tReachStart = 0L, tReachEnd = 0L;
+        long tDeltaStart = 0L, tDeltaEnd = 0L, tFpStart = 0L, tFpEnd = 0L;
+        DeltaSynthesizer.SynthesisResult deltaRes = null;
+        HydrologyGrounding.GroundedResult grounded = null;
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) {
+                System.arraycopy(baseRiverNode, 0, isRiverNode, 0, n);
+                Arrays.fill(riverInDeg, 0);
+                for (int i = 0; i < n; i++) {
+                    if (!isRiverNode[i]) continue;
+                    int d = pf.downstream[i];
+                    if (d >= 0 && isRiverNode[d]) {
+                        riverInDeg[d]++;
+                    }
+                }
+            }
+            tProfStart = System.nanoTime();
+            int[] activeDownstream = pf.downstream;
+            int[] topo = pf.topoOrder;
+            int qt = pf.topoCount;
+            float[] activeDischarge = pf.discharge;
+            int[] activeStrahler = pf.strahler;
+            if (pf.exorheicDownstream != null && retiredEndoBasin != null) {
+                activeDownstream = Arrays.copyOf(pf.downstream, n);
+                for (int i = 0; i < n; i++) {
+                    int b = pf.basinId[i];
+                    if (b >= 0 && retiredEndoBasin[b]) {
+                        activeDownstream[i] = pf.exorheicDownstream[i];
+                    }
+                }
+                // Recompute topological order after restoring exorheic spillways
+                int[] inDegAll = new int[n];
+                for (int i = 0; i < n; i++) {
+                    int d = activeDownstream[i];
+                    if (d >= 0) inDegAll[d]++;
+                }
+                topo = new int[n];
+                qt = 0;
+                for (int i = 0; i < n; i++) {
+                    if (inDegAll[i] == 0) topo[qt++] = i;
+                }
+                for (int qh = 0; qh < qt; qh++) {
+                    int u = topo[qh];
+                    int d = activeDownstream[u];
+                    if (d >= 0 && --inDegAll[d] == 0) {
+                        topo[qt++] = d;
+                    }
+                }
+                // Re-accumulate exact discharge & Strahler order along restored spillways so
+                // reconnected rivers monotonically widen downstream instead of narrowing.
+                activeDischarge = Arrays.copyOf(pf.discharge, n);
+                for (int i = 0; i < n; i++) {
+                    int d = pf.downstream[i];
+                    if (d >= 0) {
+                        activeDischarge[d] -= pf.discharge[i];
+                    }
+                }
+                for (int i = 0; i < n; i++) {
+                    if (activeDischarge[i] < 0.0F) activeDischarge[i] = 0.0F;
+                }
+                for (int ti = 0; ti < qt; ti++) {
+                    int u = topo[ti];
+                    int d = activeDownstream[u];
+                    if (d >= 0) {
+                        activeDischarge[d] += activeDischarge[u];
+                    }
+                }
+                activeStrahler = new int[n];
+                int[] maxChildOrder = new int[n];
+                int[] maxChildCount = new int[n];
+                for (int ti = 0; ti < qt; ti++) {
+                    int u = topo[ti];
+                    if (isSeedExit[u]) continue;
+                    int order;
+                    if (maxChildOrder[u] > 0) {
+                        order = (maxChildCount[u] >= 2) ? (maxChildOrder[u] + 1) : maxChildOrder[u];
+                    } else if (activeDischarge[u] >= streamHeadQ) {
+                        order = 1;
+                    } else {
+                        order = 0;
+                    }
+                    activeStrahler[u] = order;
+                    int d = activeDownstream[u];
+                    if (order > 0 && d >= 0 && !isSeedExit[d]) {
+                        if (order > maxChildOrder[d]) {
+                            maxChildOrder[d] = order;
+                            maxChildCount[d] = 1;
+                        } else if (order == maxChildOrder[d]) {
+                            maxChildCount[d]++;
+                        }
+                    }
+                }
+                // Propagate river connectivity along restored spillway path to the next active river or ocean
+                for (int ti = 0; ti < qt; ti++) {
+                    int u = topo[ti];
+                    if (!isRiverNode[u]) continue;
+                    int d = activeDownstream[u];
+                    if (d >= 0 && !isOcean[d] && !isForeignBuffer[d] && !isRiverNode[d]) {
+                        isRiverNode[d] = true;
+                    }
+                }
+                Arrays.fill(riverInDeg, 0);
+                for (int i = 0; i < n; i++) {
+                    if (!isRiverNode[i]) continue;
+                    int d = activeDownstream[i];
+                    if (d >= 0 && isRiverNode[d]) {
+                        riverInDeg[d]++;
+                    }
+                }
+            }
+
+        // Pre-pass: compute natural raw-terrain upstream->downstream elevation (without bankRecess
+        // bias so normal gentle lake shorelines where rawH ~= lakeY are never misclassified).
+        // Only a genuinely deeper breached valley (rawH < lakeY - 2*unit) can release a blocking lake.
+        float[] naturalY = new float[n];
+        Arrays.fill(naturalY, Float.MAX_VALUE);
+        for (int ti = 0; ti < qt; ti++) {
+            int u = topo[ti];
+            float w;
+            if (isOcean[u]) {
+                w = waterLevel;
+            } else if (groundedNodeLakeY[u] > 0.0F) {
+                w = (naturalY[u] < Float.MAX_VALUE) ? naturalY[u] : groundedNodeLakeY[u];
+            } else {
+                float local = Math.max(waterLevel, rawH[u]);
+                w = (naturalY[u] < local) ? naturalY[u] : local;
+            }
+            naturalY[u] = w;
+            int d = activeDownstream[u];
+            if (d >= 0 && isRiverNode[u] && w < naturalY[d]) {
+                naturalY[d] = w;
+            }
+        }
+
+        // Downstream-to-upstream lower bound (water surface never dips below downstream sea or healthy lake)
         float[] minWaterY = new float[n];
         for (int ti = qt - 1; ti >= 0; ti--) {
             int u = topo[ti];
             float lb = waterLevel;
-            if (groundedNodeLakeY[u] > 0.0F) {
+            if (groundedNodeLakeY[u] > 0.0F && naturalY[u] >= groundedNodeLakeY[u] - unit * 2.0F) {
                 lb = Math.max(lb, groundedNodeLakeY[u]);
             }
-            int d = pf.downstream[u];
+            int d = activeDownstream[u];
             if (d >= 0) {
                 lb = Math.max(lb, minWaterY[d]);
             }
+            // Only release lb if enforcing it would float an upstream river >2 blocks above raw terrain
+            if (!isOcean[u] && groundedNodeLakeY[u] <= 0.0F && lb > rawH[u] + unit * 2.0F) {
+                lb = waterLevel;
+            }
             minWaterY[u] = lb;
-        }
-
-        // Prevent breached low hollows upstream of a grounded elevated lake from routing a sub-lake-level
-        // river tunnel through the lake's rim (water at Y=64 cannot flow downhill into a Y=107 lake).
-        boolean[] subLakePruned = new boolean[n];
-        boolean prunedSubLakeHollow = false;
-        for (int i = 0; i < n; i++) {
-            if (isRiverNode[i] && !isOcean[i] && groundedNodeLakeY[i] <= 0.0F
-                    && minWaterY[i] > waterLevel + unit * 2.0F
-                    && rawH[i] < minWaterY[i] - unit * 2.0F) {
-                subLakePruned[i] = true;
-                isRiverNode[i] = false;
-                prunedSubLakeHollow = true;
-            }
-        }
-        if (prunedSubLakeHollow) {
-            Arrays.fill(riverInDeg, 0);
-            for (int i = 0; i < n; i++) {
-                if (!isRiverNode[i]) continue;
-                int d = pf.downstream[i];
-                if (d >= 0 && isRiverNode[d]) {
-                    riverInDeg[d]++;
-                }
-            }
         }
 
         // Upstream-to-downstream strictly non-increasing water surface
@@ -761,7 +919,11 @@ public final class VoronoiHydrologySolver {
             if (isOcean[u]) {
                 w = waterLevel;
             } else if (groundedNodeLakeY[u] > 0.0F) {
-                w = Math.max(minWaterY[u], groundedNodeLakeY[u]);
+                float targetLakeY = Math.max(minWaterY[u], groundedNodeLakeY[u]);
+                w = (nodeWaterY[u] < Float.MAX_VALUE)
+                        ? Math.min(nodeWaterY[u], targetLakeY)
+                        : targetLakeY;
+                w = Math.max(minWaterY[u], w);
             } else {
                 float localSurface = Math.max(minWaterY[u], rawH[u] - bankRecess);
                 w = (nodeWaterY[u] < Float.MAX_VALUE)
@@ -771,7 +933,7 @@ public final class VoronoiHydrologySolver {
             }
             nodeWaterY[u] = w;
 
-            int d = pf.downstream[u];
+            int d = activeDownstream[u];
             if (d >= 0 && isRiverNode[u]) {
                 if (w < nodeWaterY[d]) {
                     nodeWaterY[d] = w;
@@ -779,18 +941,18 @@ public final class VoronoiHydrologySolver {
             }
         }
 
-        long tProfEnd = System.nanoTime();
+        tProfEnd = System.nanoTime();
 
         // 4. Extract unbranched river reaches between heads, confluences, lakes, and outlets
-        long tReachStart = System.nanoTime();
+        tReachStart = System.nanoTime();
         List<RawReach> rawReaches = new ArrayList<>(256);
         boolean[] visitedEdge = new boolean[n];
         int[] pathBuf = new int[1024];
 
-        float maxBedRadius = Math.max(4.0F, settings.channels.bedWidth * 1.15F);
-        float maxBankWidth = Math.max(12.0F, settings.channels.bankWidth * 1.45F);
+        float maxBedRadius = Math.max(6.0F, settings.channels.bedWidth * 2.15F);
+        float maxBankWidth = Math.max(16.0F, settings.channels.bankWidth * 1.85F);
         float maxBedDepth = Math.max(2.0F, settings.channels.bedDepth) * unit;
-        float baseHeadRadius = Math.clamp(settings.channels.bedWidth * 0.20F, 1.8F, 5.0F);
+        float baseHeadRadius = Math.clamp(settings.channels.bedWidth * 0.17F, 1.6F, 4.2F);
         float invStreamHeadQ = 1.0F / Math.max(1.0e-5F, streamHeadQ);
 
         // Start points: stream heads (riverInDeg == 0) and confluences (riverInDeg >= 2)
@@ -802,8 +964,9 @@ public final class VoronoiHydrologySolver {
             // Trace downstream until next confluence, ocean, domain exit, or endorheic sink
             int len = 0;
             int curr = start;
-            int reachOrder = pf.strahler[start];
-            boolean reachEndorheic = pf.isEndorheicFlow[start];
+            int reachOrder = Math.max(1, activeStrahler[start]);
+            boolean reachEndorheic = pf.isEndorheicFlow[start]
+                    && !(retiredEndoBasin != null && pf.basinId[start] >= 0 && retiredEndoBasin[pf.basinId[start]]);
 
             while (curr >= 0) {
                 if (len == pathBuf.length) {
@@ -819,12 +982,12 @@ public final class VoronoiHydrologySolver {
                 }
                 visitedEdge[curr] = true;
 
-                int next = pf.downstream[curr];
-                if (next < 0 || subLakePruned[next] || isForeignBuffer[next]) {
+                int next = activeDownstream[curr];
+                if (next < 0 || isForeignBuffer[next]) {
                     break;
                 }
-                if (pf.strahler[curr] > reachOrder) {
-                    reachOrder = pf.strahler[curr];
+                if (activeStrahler[curr] > reachOrder) {
+                    reachOrder = activeStrahler[curr];
                 }
                 curr = next;
             }
@@ -846,16 +1009,22 @@ public final class VoronoiHydrologySolver {
             float[] rBedD = new float[len];
             float[] rBankW = new float[len];
 
+            boolean endsAtOcean = isOcean[endNode];
             for (int i = 0; i < len; i++) {
                 int u = pathBuf[i];
                 rxs[i] = mesh.x[u];
                 rzs[i] = mesh.z[u];
                 rty[i] = rawH[u];
                 rwy[i] = nodeWaterY[u];
-                float q = Math.max(streamHeadQ, pf.discharge[u]);
+                float q = Math.max(streamHeadQ, activeDischarge[u]);
+                if (i > 0 && q < rq[i - 1]) {
+                    q = rq[i - 1];
+                }
                 rq[i] = q;
 
-                // Hydraulic geometry scaling: width ~ Q^0.36, depth ~ Q^0.24 (single log for both)
+                // Hydraulic geometry scaling across full continental catchment range:
+                // width ~ Q^0.31, depth ~ Q^0.22 so Order-1 headwaters stay narrow creeks (~4 blk)
+                // while Order-5/6 trunks smoothly swell to grand rivers (~45-52 blk) toward the sea.
                 float qRatio = Math.max(1.0F, q * invStreamHeadQ);
                 float widthFactor, depthFactor;
                 if (qRatio <= 1.0001F) {
@@ -863,18 +1032,28 @@ public final class VoronoiHydrologySolver {
                     depthFactor = 1.0F;
                 } else {
                     double logQ = Math.log(qRatio);
-                    widthFactor = (float) Math.exp(0.36 * logQ);
-                    depthFactor = (float) Math.exp(0.24 * logQ);
+                    widthFactor = (float) Math.exp(0.31 * logQ);
+                    depthFactor = (float) Math.exp(0.22 * logQ);
                 }
 
-                float bedR = Math.clamp(baseHeadRadius * widthFactor, 1.8F, maxBedRadius);
+                float bedR = Math.clamp(baseHeadRadius * widthFactor, 1.6F, maxBedRadius);
                 // Taper gently at the very headwater tip
                 if (i == 0 && riverInDeg[start] == 0) {
                     bedR *= 0.65F;
                 }
-                // Widen subtly into coastal estuaries
-                if (isOcean[u] && i > 0) {
-                    bedR = Math.min(maxBedRadius * 1.35F, bedR * 1.35F);
+                // Progressive estuarine widening over the final 2-3 hops approaching an ocean mouth
+                if (endsAtOcean && i > 0) {
+                    int hopsFromMouth = (len - 1) - i;
+                    if (hopsFromMouth == 0) {
+                        bedR = Math.min(maxBedRadius * 1.38F, bedR * 1.38F);
+                    } else if (hopsFromMouth == 1) {
+                        bedR = Math.min(maxBedRadius * 1.20F, bedR * 1.18F);
+                    } else if (hopsFromMouth == 2) {
+                        bedR = Math.min(maxBedRadius * 1.08F, bedR * 1.07F);
+                    }
+                }
+                if (i > 0 && bedR < rBedR[i - 1]) {
+                    bedR = rBedR[i - 1];
                 }
 
                 rBedR[i] = bedR;
@@ -926,14 +1105,14 @@ public final class VoronoiHydrologySolver {
         }
         List<HydrologyGraph.RiverReach> reachList = Arrays.asList(smoothedArr);
 
-        long tReachEnd = System.nanoTime();
+        tReachEnd = System.nanoTime();
 
-        long tDeltaStart = System.nanoTime();
-        DeltaSynthesizer.SynthesisResult deltaRes = DeltaSynthesizer.synthesize(
+        tDeltaStart = System.nanoTime();
+        deltaRes = DeltaSynthesizer.synthesize(
                 heightmap, mesh, isOcean, reachList, settings, levels, streamHeadQ, seed);
-        long tDeltaEnd = System.nanoTime();
+        tDeltaEnd = System.nanoTime();
 
-        long tFpStart = System.nanoTime();
+        tFpStart = System.nanoTime();
         // Pass ONLY surviving grounded lake nodes to FloodplainSynthesizer so lowland valleys whose
         // candidate depressions retired remain eligible for alluvial floodplains and oxbow lakes.
         boolean[] activeLakeNodes = new boolean[n];
@@ -943,10 +1122,10 @@ public final class VoronoiHydrologySolver {
         FloodplainSynthesizer.SynthesisResult fpRes = FloodplainSynthesizer.synthesize(
                 mesh, rawH, isOcean, activeLakeNodes, isRiverNode,
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
-        long tFpEnd = System.nanoTime();
+        tFpEnd = System.nanoTime();
 
         HydrologyGraph.LakeBasin[] preIslandLakes = lakeList.toArray(new HydrologyGraph.LakeBasin[0]);
-        HydrologyGrounding.GroundedResult grounded = HydrologyGrounding.groundNetwork(
+        grounded = HydrologyGrounding.groundNetwork(
                 heightmap,
                 fpRes.reaches(),
                 preIslandLakes,
@@ -959,6 +1138,56 @@ public final class VoronoiHydrologySolver {
                 levels,
                 worldSeed
         );
+
+        // If Pass D retired or peeled any active endorheic lake off its pit node, reconnect that
+        // basin to its natural exorheic spillway and re-ground once so zero rivers dead-end dry.
+        boolean newlyRetiredEndo = false;
+        if (attempt < 2 && pf.exorheicDownstream != null) {
+            HydrologyGraph.LakeBasin[] postLakes = grounded.lakes();
+            for (int b = 0; b < pf.basinCount; b++) {
+                if (pf.basinKind[b] != PriorityFloodSolver.BASIN_ENDORHEIC_LAKE) continue;
+                if (retiredEndoBasin != null && retiredEndoBasin[b]) continue;
+                int pit = pf.basinDeepestNode[b];
+                if (pit < 0) continue;
+                float px = mesh.x[pit];
+                float pz = mesh.z[pit];
+                boolean stillInLake = false;
+                for (HydrologyGraph.LakeBasin gl : postLakes) {
+                    if (px < gl.minX || px > gl.maxX || pz < gl.minZ || pz > gl.maxZ) continue;
+                    if (gl.basinMask != null) {
+                        if (gl.sampleMask(px, pz) >= 0.35F) {
+                            stillInLake = true;
+                            break;
+                        }
+                    } else {
+                        stillInLake = true;
+                        break;
+                    }
+                }
+                if (!stillInLake) {
+                    if (retiredEndoBasin == null) {
+                        retiredEndoBasin = new boolean[pf.basinCount];
+                    }
+                    retiredEndoBasin[b] = true;
+                    newlyRetiredEndo = true;
+                }
+            }
+            if (newlyRetiredEndo) {
+                for (int i = 0; i < n; i++) {
+                    int b = pf.basinId[i];
+                    if (b >= 0 && retiredEndoBasin[b]) {
+                        groundedNodeLakeY[i] = -1.0F;
+                    }
+                }
+            }
+        }
+        if (!newlyRetiredEndo) {
+            break;
+        }
+        } // end endorheic reconnection loop
+
+        HydrologyGraph.RiverReach[] finalReaches = grounded.reaches();
+        HydrologyGraph.FloodplainZone[] finalFloodplains = grounded.floodplains();
 
         long tIslStart = System.nanoTime();
         List<HydrologyGraph.LakeBasin> groundedLakeList = Arrays.asList(grounded.lakes());
@@ -974,14 +1203,14 @@ public final class VoronoiHydrologySolver {
             }
         }
         HydrologyGraph.LakeBasin[] lakesWithIslands = LakeIslandSynthesizer.synthesize(
-                heightmap, mesh, pf, groundedLakeList, lakeToBasinArr, grounded.reaches(), settings, levels, seed);
+                heightmap, mesh, pf, groundedLakeList, lakeToBasinArr, finalReaches, settings, levels, seed);
         long tIslEnd = System.nanoTime();
 
         return new ExtractedNetwork(
-                grounded.reaches(),
+                finalReaches,
                 lakesWithIslands,
                 deltaRes.deltas(),
-                grounded.floodplains(),
+                finalFloodplains,
                 tProfEnd - tProfStart,
                 tLakeEnd - tLakeStart,
                 tReachEnd - tReachStart,
@@ -1382,5 +1611,168 @@ public final class VoronoiHydrologySolver {
             }
         }
         return minFactor;
+    }
+
+    private record PrunedPostGround(
+            HydrologyGraph.RiverReach[] reaches,
+            HydrologyGraph.FloodplainZone[] floodplains
+    ) {}
+
+    /**
+     * Post-grounding safeguard: if Pass D retired an elevated endorheic lake, prune any river reaches
+     * (and their upstream tributaries) that now terminate in dry land rather than at the ocean or a
+     * surviving lake basin.
+     */
+    private static PrunedPostGround pruneOrphanedDryTerminals(
+            HydrologyGraph.RiverReach[] reaches,
+            HydrologyGraph.LakeBasin[] lakes,
+            HydrologyGraph.FloodplainZone[] floodplains,
+            JitteredDelaunayMesh mesh,
+            boolean[] isOcean,
+            boolean[] isSeedExit,
+            float waterLevel,
+            float unit
+    ) {
+        int n = reaches.length;
+        Map<Long, List<Integer>> startsByKey = new HashMap<>(n * 2);
+        for (int i = 0; i < n; i++) {
+            HydrologyGraph.RiverReach r = reaches[i];
+            if (r.xs.length < 2) continue;
+            long key = (((long) Math.round(r.xs[0] * 2.0F)) << 32) ^ (Math.round(r.zs[0] * 2.0F) & 0xFFFFFFFFL);
+            startsByKey.computeIfAbsent(key, k -> new ArrayList<>(2)).add(i);
+        }
+
+        @SuppressWarnings("unchecked")
+        List<Integer>[] incoming = new List[n];
+        boolean[] hasDownstream = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            HydrologyGraph.RiverReach r = reaches[i];
+            if (r.xs.length < 2) continue;
+            int last = r.xs.length - 1;
+            float ex = r.xs[last];
+            float ez = r.zs[last];
+            long key = (((long) Math.round(ex * 2.0F)) << 32) ^ (Math.round(ez * 2.0F) & 0xFFFFFFFFL);
+            List<Integer> cands = startsByKey.get(key);
+            if (cands == null) continue;
+            for (int j : cands) {
+                if (j == i) continue;
+                float dx = reaches[j].xs[0] - ex;
+                float dz = reaches[j].zs[0] - ez;
+                if (dx * dx + dz * dz <= 1.0F) {
+                    hasDownstream[i] = true;
+                    if (incoming[j] == null) incoming[j] = new ArrayList<>(2);
+                    incoming[j].add(i);
+                }
+            }
+        }
+
+        boolean[] valid = new boolean[n];
+        int[] queue = new int[n];
+        int head = 0, tail = 0;
+
+        for (int i = 0; i < n; i++) {
+            HydrologyGraph.RiverReach r = reaches[i];
+            if (r.xs.length < 2) continue;
+            if (r.isSecondaryChannel()) {
+                valid[i] = true;
+                queue[tail++] = i;
+                continue;
+            }
+            if (hasDownstream[i]) continue;
+
+            // Terminal reach: must end at ocean/sea or inside a surviving lake basin
+            int last = r.xs.length - 1;
+            float ex = r.xs[last];
+            float ez = r.zs[last];
+            boolean endsAtValidSink = false;
+            int ni = mesh.findNearestNode(ex, ez);
+            if (ni >= 0 && isOceanOrCoastal(mesh, isOcean, ni)) {
+                endsAtValidSink = true;
+            } else if (lakes != null) {
+                for (HydrologyGraph.LakeBasin lake : lakes) {
+                    if (ex < lake.minX || ex > lake.maxX || ez < lake.minZ || ez > lake.maxZ) continue;
+                    if (lake.basinMask != null) {
+                        if (lake.sampleMask(ex, ez) >= 0.40F) {
+                            endsAtValidSink = true;
+                            break;
+                        }
+                    } else {
+                        float limSq = (lake.cellRadius * 1.25F) * (lake.cellRadius * 1.25F);
+                        for (int c = 0; c < lake.cellXs.length; c++) {
+                            float dx = ex - lake.cellXs[c];
+                            float dz = ez - lake.cellZs[c];
+                            if (dx * dx + dz * dz <= limSq) {
+                                endsAtValidSink = true;
+                                break;
+                            }
+                        }
+                        if (endsAtValidSink) break;
+                    }
+                }
+            }
+            if (endsAtValidSink) {
+                valid[i] = true;
+                queue[tail++] = i;
+            }
+        }
+
+        // Reverse BFS upstream from all valid terminal reaches
+        while (head < tail) {
+            int cur = queue[head++];
+            List<Integer> incs = incoming[cur];
+            if (incs == null) continue;
+            for (int up : incs) {
+                if (!valid[up]) {
+                    valid[up] = true;
+                    queue[tail++] = up;
+                }
+            }
+        }
+
+        if (tail == n) {
+            return new PrunedPostGround(reaches, floodplains);
+        }
+
+        int[] oldToNew = new int[n];
+        Arrays.fill(oldToNew, -1);
+        List<HydrologyGraph.RiverReach> kept = new ArrayList<>(tail);
+        for (int i = 0; i < n; i++) {
+            if (!valid[i]) continue;
+            HydrologyGraph.RiverReach r = reaches[i];
+            int newId = kept.size();
+            oldToNew[i] = newId;
+            kept.add(new HydrologyGraph.RiverReach(
+                    newId, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                    r.xs, r.zs, r.waterY, r.terrainY, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
+                    r.vertexInfluence, r.maxInfluenceRadius
+            ));
+        }
+
+        HydrologyGraph.FloodplainZone[] keptFps = floodplains;
+        if (floodplains != null && floodplains.length > 0) {
+            List<HydrologyGraph.FloodplainZone> fpList = new ArrayList<>(floodplains.length);
+            for (HydrologyGraph.FloodplainZone fp : floodplains) {
+                if (fp.reachId >= 0 && fp.reachId < n && oldToNew[fp.reachId] >= 0) {
+                    fpList.add(new HydrologyGraph.FloodplainZone(
+                            fpList.size(), oldToNew[fp.reachId],
+                            fp.xs, fp.zs, fp.waterY, fp.halfWidth, fp.bedRadius,
+                            fp.oxbows, fp.braidCount, fp.peakHalfWidth, fp.maxInfluenceRadius
+                    ));
+                }
+            }
+            keptFps = fpList.toArray(new HydrologyGraph.FloodplainZone[0]);
+        }
+
+        return new PrunedPostGround(kept.toArray(new HydrologyGraph.RiverReach[0]), keptFps);
+    }
+
+    private static boolean isOceanOrCoastal(JitteredDelaunayMesh mesh, boolean[] isOcean, int ni) {
+        if (isOcean[ni]) return true;
+        int s = mesh.adjStart[ni];
+        int e = mesh.adjStart[ni + 1];
+        for (int k = s; k < e; k++) {
+            if (isOcean[mesh.adjNode[k]]) return true;
+        }
+        return false;
     }
 }

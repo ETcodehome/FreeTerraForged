@@ -295,6 +295,123 @@ public class RiverDownhillValidationTest {
                         reversedFlowVectors, totalFlowVectorsChecked, reversedFraction * 100.0));
     }
 
+    @Test
+    @DisplayName("Every river system terminates at either the sea or a surviving lake with zero isolated dry fragments")
+    void testEveryRiverSystemEndsAtSeaOrLake() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Presets.makeFTFDefault();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        long[] seeds = { 42L, 1337L };
+        int totalReaches = 0;
+        int totalTerminals = 0;
+        int dryDeadEnds = 0;
+        StringBuilder failures = new StringBuilder();
+
+        for (long seed : seeds) {
+            try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, seed)) {
+                Levels levels = ctx.levels;
+                Cell probe = new Cell();
+                Rivermap rm = findActiveLandRivermap(ctx);
+                assertNotNull(rm, "Expected active land rivermap for seed " + seed);
+                HydrologyGraph graph = rm.getHydrologyGraph();
+                assertNotNull(graph);
+
+                int n = graph.reaches.length;
+                Map<Long, List<Integer>> startsByKey = new HashMap<>(n * 2);
+                for (int i = 0; i < n; i++) {
+                    HydrologyGraph.RiverReach r = graph.reaches[i];
+                    if (r.xs.length < 2) continue;
+                    long key = (((long) Math.round(r.xs[0] * 2.0F)) << 32) ^ (Math.round(r.zs[0] * 2.0F) & 0xFFFFFFFFL);
+                    startsByKey.computeIfAbsent(key, k -> new ArrayList<>(2)).add(i);
+                }
+
+                for (int i = 0; i < n; i++) {
+                    HydrologyGraph.RiverReach r = graph.reaches[i];
+                    if (r.isSecondaryChannel() || r.xs.length < 2) continue;
+                    totalReaches++;
+
+                    int last = r.xs.length - 1;
+                    float ex = r.xs[last];
+                    float ez = r.zs[last];
+                    long key = (((long) Math.round(ex * 2.0F)) << 32) ^ (Math.round(ez * 2.0F) & 0xFFFFFFFFL);
+                    boolean hasDownstream = false;
+                    List<Integer> cands = startsByKey.get(key);
+                    if (cands != null) {
+                        for (int j : cands) {
+                            if (j == i) continue;
+                            float dx = graph.reaches[j].xs[0] - ex;
+                            float dz = graph.reaches[j].zs[0] - ez;
+                            if (dx * dx + dz * dz <= 1.0F) {
+                                hasDownstream = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (hasDownstream) continue;
+
+                    totalTerminals++;
+                    boolean endsAtSea = false;
+                    // Check endpoint and immediate 64-block seaward ring for ocean
+                    ctx.heightmap.applyTerrain(probe.reset(), ex, ez);
+                    if (probe.height <= levels.water + levels.unit * 1.5F
+                            || probe.terrain.isShallowOcean() || probe.terrain.isDeepOcean()) {
+                        endsAtSea = true;
+                    } else {
+                        for (int a = 0; a < 8 && !endsAtSea; a++) {
+                            double ang = a * (Math.PI / 4.0);
+                            float px = ex + (float) Math.cos(ang) * 72.0F;
+                            float pz = ez + (float) Math.sin(ang) * 72.0F;
+                            ctx.heightmap.applyTerrain(probe.reset(), px, pz);
+                            if (probe.height <= levels.water + levels.unit * 1.5F
+                                    || probe.terrain.isShallowOcean() || probe.terrain.isDeepOcean()) {
+                                endsAtSea = true;
+                            }
+                        }
+                    }
+
+                    boolean endsAtLake = false;
+                    if (!endsAtSea) {
+                        for (HydrologyGraph.LakeBasin lake : graph.lakes) {
+                            if (ex < lake.minX || ex > lake.maxX || ez < lake.minZ || ez > lake.maxZ) continue;
+                            if (lake.basinMask != null) {
+                                if (lake.sampleMask(ex, ez) >= 0.40F) {
+                                    endsAtLake = true;
+                                    break;
+                                }
+                            } else {
+                                float limSq = (lake.cellRadius * 1.25F) * (lake.cellRadius * 1.25F);
+                                for (int c = 0; c < lake.cellXs.length; c++) {
+                                    float dx = ex - lake.cellXs[c];
+                                    float dz = ez - lake.cellZs[c];
+                                    if (dx * dx + dz * dz <= limSq) {
+                                        endsAtLake = true;
+                                        break;
+                                    }
+                                }
+                                if (endsAtLake) break;
+                            }
+                        }
+                    }
+
+                    if (!endsAtSea && !endsAtLake) {
+                        dryDeadEnds++;
+                        if (dryDeadEnds <= 10) {
+                            failures.append(String.format(
+                                    "\n  [DRY_DEAD_END] seed=%d reach=%d ord=%d endo=%b pos=(%.0f,%.0f) wy=%d",
+                                    seed, r.id, r.strahlerOrder, r.endorheic, ex, ez, levels.scale(r.waterY[last])));
+                        }
+                    }
+                }
+            }
+        }
+
+        System.out.printf("[RiverNetworkConnectivity] Checked %d reaches (%d terminal mouths) across %d seeds -> dryDeadEnds=%d%n",
+                totalReaches, totalTerminals, seeds.length, dryDeadEnds);
+        assertEquals(0, dryDeadEnds,
+                "Found river systems terminating in dry inland terrain instead of sea or lake:" + failures);
+    }
+
     private static Rivermap findActiveLandRivermap(GeneratorContext ctx) {
         int[] offsets = { 0, 6000, -6000, 12000, -12000, 18000, -18000 };
         for (int oz : offsets) {
