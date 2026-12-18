@@ -561,6 +561,28 @@ final class HydrologyGrounding {
             }
             guard[i] = (byte) Math.clamp(Math.round(wVal * 255.0F), 0, 255);
         }
+        // Single 3x3 box-blur pass (~0.005 ms/lake, zero chunk-gen overhead) softens sharp 255->0
+        // cliff-edge rimGuard cutoffs where gridH drops abruptly below safeWaterY outside the rim.
+        if (mw >= 3 && mh >= 3) {
+            byte[] blurred = Arrays.copyOf(guard, mw * mh);
+            for (int mz = 1; mz < mh - 1; mz++) {
+                int r0 = (mz - 1) * mw;
+                int r1 = mz * mw;
+                int r2 = (mz + 1) * mw;
+                for (int mx = 1; mx < mw - 1; mx++) {
+                    int mIdx = r1 + mx;
+                    if (distSteps[mIdx] == 0) {
+                        blurred[mIdx] = (byte) 255;
+                        continue;
+                    }
+                    int sum = (guard[r0 + mx - 1] & 0xFF) + (guard[r0 + mx] & 0xFF) + (guard[r0 + mx + 1] & 0xFF)
+                            + (guard[r1 + mx - 1] & 0xFF) + (guard[r1 + mx] & 0xFF) + (guard[r1 + mx + 1] & 0xFF)
+                            + (guard[r2 + mx - 1] & 0xFF) + (guard[r2 + mx] & 0xFF) + (guard[r2 + mx + 1] & 0xFF);
+                    blurred[mIdx] = (byte) ((sum + 4) / 9);
+                }
+            }
+            guard = blurred;
+        }
 
         // 6. Populate representative interior sample cells (~48-block stride) for island synthesis & diagnostics
         int stride = Math.max(2, Math.round(48.0F / step));
@@ -1355,8 +1377,8 @@ final class HydrologyGrounding {
                 vBankW[vi] = bankW;
                 vBedFloor[vi] = bedR * 1.15F + warpMargin;
                 vZone2[vi] = vBedFloor[vi] + Math.max(3.5F, bankW * 0.30F);
-                // Zone 1 + Zone 2 + Zone 3 + warp margin
-                vFloor[vi] = vZone2[vi] + bankW * (sec ? 0.22F : 0.45F);
+                // Zone 1 + Zone 2 + Zone 3 (including peak detail modulation) + warp margin
+                vFloor[vi] = vZone2[vi] + bankW * (sec ? 0.25F : 0.52F);
                 float vInf = (r.vertexInfluence != null && k < r.vertexInfluence.length)
                         ? r.vertexInfluence[k]
                         : reachMaxInf;
