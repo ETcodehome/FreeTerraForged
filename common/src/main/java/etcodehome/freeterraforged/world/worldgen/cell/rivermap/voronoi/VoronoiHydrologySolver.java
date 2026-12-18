@@ -678,8 +678,11 @@ public final class VoronoiHydrologySolver {
         int activeLakeCount = 0;
         for (int b = 0; b < pf.basinCount; b++) {
             if (pf.basinKind[b] != PriorityFloodSolver.BASIN_BREACHED && lakeCellCounts[b] >= 6) {
-                basinToLakeIdx[b] = activeLakeCount++;
-                lakeBasinIds.add(b);
+                int pit = pf.basinDeepestNode[b];
+                if (pit >= 0 && pf.basinWaterY[b] - rawH[pit] >= 2.75F * unit) {
+                    basinToLakeIdx[b] = activeLakeCount++;
+                    lakeBasinIds.add(b);
+                }
             }
         }
 
@@ -781,6 +784,9 @@ public final class VoronoiHydrologySolver {
 
         HydrologyGraph.LakeBasin[] activeLakes = lakeList.toArray(new HydrologyGraph.LakeBasin[0]);
         HydrologyGrounding.BasinGridCache[] activeLakeCaches = lakeGridCaches;
+        HydrologyGrounding.PassACache passACache = new HydrologyGrounding.PassACache();
+        HydrologyGrounding.PassDCache passDCache = new HydrologyGrounding.PassDCache(activeLakes.length);
+        float[] prevDischarge = null;
 
         for (int attempt = 0; attempt < 3; attempt++) {
             if (attempt > 0) {
@@ -1156,6 +1162,19 @@ public final class VoronoiHydrologySolver {
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
         tFpEnd = System.nanoTime();
 
+        if (attempt > 0 && prevDischarge != null) {
+            // Invalidate Pass-A and Pass-D caches along every node whose discharge/routing changed
+            // downstream of the newly reconnected endorheic spillway
+            for (int i = 0; i < n; i++) {
+                if (Math.abs(activeDischarge[i] - prevDischarge[i]) > 1.0e-5F) {
+                    float nx = mesh.x[i], nz = mesh.z[i];
+                    passACache.invalidateBox(nx - 160.0F, nz - 160.0F, nx + 160.0F, nz + 160.0F);
+                    passDCache.invalidateNear(activeLakes, nx, nz, 460.0F);
+                }
+            }
+        }
+        prevDischarge = Arrays.copyOf(activeDischarge, n);
+
         grounded = HydrologyGrounding.groundNetwork(
                 heightmap,
                 fpRes.reaches(),
@@ -1167,7 +1186,9 @@ public final class VoronoiHydrologySolver {
                 enforceOwnerCluster, ownerClusterKey,
                 settings,
                 levels,
-                worldSeed
+                worldSeed,
+                passACache,
+                passDCache
         );
 
         // If Pass D retired or peeled any active endorheic lake off its pit node, reconnect that
@@ -1201,6 +1222,19 @@ public final class VoronoiHydrologySolver {
                     }
                     retiredEndoBasin[b] = true;
                     newlyRetiredEndo = true;
+                    // Invalidate cached Pass-A reaches near the newly retired endorheic basin
+                    float bMinX = px, bMaxX = px, bMinZ = pz, bMaxZ = pz;
+                    for (int i = 0; i < n; i++) {
+                        if (pf.basinId[i] == b) {
+                            float nx = mesh.x[i], nz = mesh.z[i];
+                            if (nx < bMinX) bMinX = nx;
+                            if (nx > bMaxX) bMaxX = nx;
+                            if (nz < bMinZ) bMinZ = nz;
+                            if (nz > bMaxZ) bMaxZ = nz;
+                        }
+                    }
+                    passACache.invalidateBox(bMinX - 160.0F, bMinZ - 160.0F, bMaxX + 160.0F, bMaxZ + 160.0F);
+                    passDCache.invalidateBox(activeLakes, bMinX - 460.0F, bMinZ - 460.0F, bMaxX + 460.0F, bMaxZ + 460.0F);
                 }
             }
             if (newlyRetiredEndo) {
@@ -1473,7 +1507,7 @@ public final class VoronoiHydrologySolver {
         }
 
         float meanBedR = sumBedR / srcN;
-        float ds = Math.clamp(meanBedR * 1.15F, 8.5F, 20.0F);
+        float ds = Math.clamp(meanBedR * 1.25F, 10.5F, 22.0F);
         int n = Math.max(5, Math.min(512, (int) Math.ceil(totalLen / ds) + 1));
         float actualDs = totalLen / (n - 1);
 
@@ -1526,8 +1560,13 @@ public final class VoronoiHydrologySolver {
             nz[i] = tx[i];
         }
 
-        // Deterministic per-reach meander phase & asymmetry
-        long h = seed ^ (reachId * 0x9E3779B97F4A7C15L) ^ (Double.doubleToLongBits(xs[0]) * 0xBF58476D1CE4E5B9L);
+        // Coordinate-seeded per-reach meander phase & asymmetry (independent of sequential reachId
+        // so local topology updates never shift meanders or invalidate caches on distant reaches)
+        long coordBits = ((long) Float.floatToRawIntBits(xs[0]) * 0x9E3779B97F4A7C15L)
+                ^ ((long) Float.floatToRawIntBits(zs[0]) * 0xBF58476D1CE4E5B9L)
+                ^ ((long) Float.floatToRawIntBits(xs[srcN - 1]) * 0x94D049BB133111EBL)
+                ^ ((long) Float.floatToRawIntBits(zs[srcN - 1]) * 0x517CC1B727220A95L);
+        long h = seed ^ coordBits;
         h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
         h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
         float phi = ((h & 0xFFFFL) / 65535.0F) * (float) (Math.PI * 2.0);

@@ -67,6 +67,15 @@ public final class VoronoiRiverCarver {
             return;
         }
 
+        if (!graph.isInsideBucketActiveBounds(bi, x, z)) {
+            if (perf) {
+                hm.carverCalls++;
+                hm.carverEmptyBucketSkips++;
+                hm.carverTotalNanos += System.nanoTime() - t0;
+            }
+            return;
+        }
+
         int[] deltaIds = graph.getBucketDeltasByIndex(bi);
         int[] floodplainIds = graph.getBucketFloodplainsByIndex(bi);
         int[] reachSlices = graph.getBucketReachSlicesByIndex(bi);
@@ -154,18 +163,20 @@ public final class VoronoiRiverCarver {
                     p += 2 + cellCount;
                 }
             }
+            float[] sliceBounds = graph.getBucketReachSliceBoundsByIndex(bi);
             int reachEvalCount = 0;
-            for (int p = 0; p < reachSlices.length; p += 3) {
+            for (int p = 0, sb = 0; p < reachSlices.length; p += 3, sb += 5) {
+                if (x < sliceBounds[sb] || x > sliceBounds[sb + 2]
+                        || z < sliceBounds[sb + 1] || z > sliceBounds[sb + 3]) {
+                    continue;
+                }
                 HydrologyGraph.RiverReach reach = graph.reaches[reachSlices[p]];
                 int segStart = reachSlices[p + 1];
                 int segEnd = reachSlices[p + 2];
-                float baseR = reach.bedRadius.length > 0 ? reach.bedRadius[reach.bedRadius.length - 1] : 3.0F;
-                float warpSpan = reach.isSecondaryChannel()
-                        ? Math.min(7.5F, Math.max(2.0F, baseR * 0.72F))
-                        : Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
+                float warpSpan = reach.warpSpan;
                 float rwx = x + warpUnitX * warpSpan;
                 float rwz = z + warpUnitZ * warpSpan;
-                carveReach(cell, reach, segStart, segEnd, x, z, rwx, rwz, rimLakeY, rimWeight);
+                carveReach(cell, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
                 reachEvalCount++;
             }
             if (perf) {
@@ -628,6 +639,7 @@ public final class VoronoiRiverCarver {
             HydrologyGraph.RiverReach reach,
             int segStart,
             int segEnd,
+            float sliceMaxInfSq,
             float rawX, float rawZ,
             float wx, float wz,
             float rimLakeY,
@@ -657,17 +669,21 @@ public final class VoronoiRiverCarver {
             HydrologyPerfMetrics.current().carverReachSegChecks += (segEnd - segStart + 1);
         }
 
+        float[] sDx = reach.segDx;
+        float[] sDz = reach.segDz;
+        float[] sInvLenSq = reach.segInvLenSq;
+
         for (int i = segStart; i <= segEnd; i++) {
             float ax = xs[i - 1];
             float az = zs[i - 1];
-            float dx = xs[i] - ax;
-            float dz = zs[i] - az;
-            float lenSq = dx * dx + dz * dz;
+            float dx = sDx[i];
+            float dz = sDz[i];
+            float invL2 = sInvLenSq[i];
             float t;
-            if (lenSq < 1.0e-6F) {
+            if (invL2 == 0.0F) {
                 t = 0.0F;
             } else {
-                t = ((wx - ax) * dx + (wz - az) * dz) / lenSq;
+                t = ((wx - ax) * dx + (wz - az) * dz) * invL2;
                 if (t < 0.0F) t = 0.0F;
                 else if (t > 1.0F) t = 1.0F;
             }
@@ -686,7 +702,7 @@ public final class VoronoiRiverCarver {
             }
         }
 
-        if (bestSeg < 0 || bestDistSq >= maxInfSq) {
+        if (bestSeg < 0 || bestDistSq >= sliceMaxInfSq) {
             return;
         }
 
@@ -699,14 +715,14 @@ public final class VoronoiRiverCarver {
         for (int i = rStart; i <= rEnd; i++) {
             float ax = xs[i - 1];
             float az = zs[i - 1];
-            float dx = xs[i] - ax;
-            float dz = zs[i] - az;
-            float lenSq = dx * dx + dz * dz;
+            float dx = sDx[i];
+            float dz = sDz[i];
+            float invL2 = sInvLenSq[i];
             float rt;
-            if (lenSq < 1.0e-6F) {
+            if (invL2 == 0.0F) {
                 rt = 0.0F;
             } else {
-                rt = ((rawX - ax) * dx + (rawZ - az) * dz) / lenSq;
+                rt = ((rawX - ax) * dx + (rawZ - az) * dz) * invL2;
                 if (rt < 0.0F) rt = 0.0F;
                 else if (rt > 1.0F) rt = 1.0F;
             }
@@ -811,9 +827,9 @@ public final class VoronoiRiverCarver {
                 boolean hasVInf = reach.vertexInfluence != null;
                 for (int i = segStart; i <= segEnd; i++) {
                     float ax = xs[i - 1], az = zs[i - 1];
-                    float dx = xs[i] - ax, dz = zs[i] - az;
-                    float lenSq = dx * dx + dz * dz;
-                    float stSeg = lenSq < 1.0e-6F ? 0.0F : NoiseUtil.clamp(((wx - ax) * dx + (wz - az) * dz) / lenSq, 0.0F, 1.0F);
+                    float dx = sDx[i], dz = sDz[i];
+                    float invL2 = sInvLenSq[i];
+                    float stSeg = invL2 == 0.0F ? 0.0F : NoiseUtil.clamp(((wx - ax) * dx + (wz - az) * dz) * invL2, 0.0F, 1.0F);
                     float ex = wx - (ax + stSeg * dx);
                     float ez = wz - (az + stSeg * dz);
                     float d2 = ex * ex + ez * ez;

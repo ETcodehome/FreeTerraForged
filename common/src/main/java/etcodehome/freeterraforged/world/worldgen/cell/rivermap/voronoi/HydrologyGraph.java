@@ -36,8 +36,12 @@ public final class HydrologyGraph {
         public final float[] bedDepth;
         public final float[] bankWidth;
         public final float[] vertexInfluence;
+        public final float[] segDx;
+        public final float[] segDz;
+        public final float[] segInvLenSq;
         public final float minX, minZ, maxX, maxZ;
         public final float maxInfluenceRadius;
+        public final float warpSpan;
 
         public RiverReach(
                 int id,
@@ -140,6 +144,24 @@ public final class HydrologyGraph {
             this.minZ = z0 - pad;
             this.maxX = x1 + pad;
             this.maxZ = z1 + pad;
+
+            float baseR = bedRadius.length > 0 ? bedRadius[bedRadius.length - 1] : 3.0F;
+            this.warpSpan = (distributary || floodplainBraid)
+                    ? Math.min(7.5F, Math.max(2.0F, baseR * 0.72F))
+                    : Math.min(11.0F, Math.max(2.0F, baseR * 0.90F));
+
+            int vn = xs.length;
+            this.segDx = new float[vn];
+            this.segDz = new float[vn];
+            this.segInvLenSq = new float[vn];
+            for (int i = 1; i < vn; i++) {
+                float dx = xs[i] - xs[i - 1];
+                float dz = zs[i] - zs[i - 1];
+                float lenSq = dx * dx + dz * dz;
+                this.segDx[i] = dx;
+                this.segDz[i] = dz;
+                this.segInvLenSq[i] = lenSq >= 1.0e-6F ? (1.0F / lenSq) : 0.0F;
+            }
         }
 
         public boolean isSecondaryChannel() {
@@ -583,6 +605,12 @@ public final class HydrologyGraph {
     public final int bucketH;
     /** Packed triplets per bucket: [reachIdx, segStart, segEnd, ...]. */
     private final int[][] bucketReachSlices;
+    /** Packed 5-tuples per reach slice: [sliceMinX, sliceMinZ, sliceMaxX, sliceMaxZ, sliceMaxVInfSq, ...]. */
+    private final float[][] bucketReachSliceBounds;
+    /** Tight active-feature AABB per bucket excluding lakes: [minX, minZ, maxX, maxZ] * totalBuckets. */
+    private final float[] bucketNonLakeBounds;
+    /** Tight active-feature AABB per bucket including lakes: [minX, minZ, maxX, maxZ] * totalBuckets. */
+    private final float[] bucketBounds;
     /** Packed lake cell slices per bucket: [lakeIdx, cellCount, c0, c1, ..., nextLakeIdx, ...]. */
     private final int[][] bucketLakeCells;
     private final int[][] bucketDeltas;
@@ -863,35 +891,110 @@ public final class HydrologyGraph {
         }
 
         this.bucketReachSlices = new int[totalBuckets][];
+        this.bucketReachSliceBounds = new float[totalBuckets][];
+        this.bucketNonLakeBounds = new float[totalBuckets * 4];
+        this.bucketBounds = new float[totalBuckets * 4];
         this.bucketLakeCells = new int[totalBuckets][];
         this.bucketDeltas = new int[totalBuckets][];
         this.bucketFloodplains = new int[totalBuckets][];
         for (int i = 0; i < totalBuckets; i++) {
+            float aMinX = Float.MAX_VALUE;
+            float aMinZ = Float.MAX_VALUE;
+            float aMaxX = -Float.MAX_VALUE;
+            float aMaxZ = -Float.MAX_VALUE;
+
             if (reachBuilders[i] != null) {
                 int[] arr = reachBuilders[i].toArray();
+                float[] sBounds = new float[(arr.length / 3) * 5];
                 // Expand each slice by +/-1 segment (clamped to [1, segCount]) for micro-warp continuity
-                for (int k = 0; k < arr.length; k += 3) {
-                    int segCount = reaches[arr[k]].xs.length - 1;
-                    arr[k + 1] = Math.max(1, arr[k + 1] - 1);
-                    arr[k + 2] = Math.min(segCount, arr[k + 2] + 1);
+                for (int k = 0, sb = 0; k < arr.length; k += 3, sb += 5) {
+                    RiverReach r = reaches[arr[k]];
+                    int segCount = r.xs.length - 1;
+                    int s0 = Math.max(1, arr[k + 1] - 1);
+                    int s1 = Math.min(segCount, arr[k + 2] + 1);
+                    arr[k + 1] = s0;
+                    arr[k + 2] = s1;
+
+                    float sx0 = Float.MAX_VALUE, sz0 = Float.MAX_VALUE;
+                    float sx1 = -Float.MAX_VALUE, sz1 = -Float.MAX_VALUE;
+                    float maxVInf = 0.0F;
+                    float[] vInf = r.vertexInfluence;
+                    for (int v = s0 - 1; v <= s1; v++) {
+                        float vx = r.xs[v];
+                        float vz = r.zs[v];
+                        if (vx < sx0) sx0 = vx;
+                        if (vx > sx1) sx1 = vx;
+                        if (vz < sz0) sz0 = vz;
+                        if (vz > sz1) sz1 = vz;
+                        float vi = (vInf != null && v < vInf.length) ? vInf[v] : r.maxInfluenceRadius;
+                        if (vi > maxVInf) maxVInf = vi;
+                    }
+                    if (maxVInf <= 0.0F) maxVInf = r.maxInfluenceRadius;
+                    float pad = maxVInf + r.warpSpan + 2.0F;
+                    float minX = sx0 - pad;
+                    float minZ = sz0 - pad;
+                    float maxX = sx1 + pad;
+                    float maxZ = sz1 + pad;
+                    sBounds[sb] = minX;
+                    sBounds[sb + 1] = minZ;
+                    sBounds[sb + 2] = maxX;
+                    sBounds[sb + 3] = maxZ;
+                    sBounds[sb + 4] = maxVInf * maxVInf;
+                    if (minX < aMinX) aMinX = minX;
+                    if (minZ < aMinZ) aMinZ = minZ;
+                    if (maxX > aMaxX) aMaxX = maxX;
+                    if (maxZ > aMaxZ) aMaxZ = maxZ;
                 }
                 this.bucketReachSlices[i] = arr;
-            }
-            if (lakeBuilders[i] != null) {
-                this.bucketLakeCells[i] = lakeBuilders[i].toArray();
+                this.bucketReachSliceBounds[i] = sBounds;
             }
             if (deltaBuilders[i] != null) {
-                this.bucketDeltas[i] = deltaBuilders[i].toArray();
+                int[] dArr = deltaBuilders[i].toArray();
+                this.bucketDeltas[i] = dArr;
+                for (int di : dArr) {
+                    DeltaFan df = this.deltas[di];
+                    if (df.minX < aMinX) aMinX = df.minX;
+                    if (df.minZ < aMinZ) aMinZ = df.minZ;
+                    if (df.maxX > aMaxX) aMaxX = df.maxX;
+                    if (df.maxZ > aMaxZ) aMaxZ = df.maxZ;
+                }
             }
             if (floodplainBuilders[i] != null) {
                 int[] arr = floodplainBuilders[i].toArray();
                 for (int k = 0; k < arr.length; k += 3) {
-                    int segCount = this.floodplains[arr[k]].xs.length - 1;
+                    FloodplainZone fp = this.floodplains[arr[k]];
+                    int segCount = fp.xs.length - 1;
                     arr[k + 1] = Math.max(1, arr[k + 1] - 1);
                     arr[k + 2] = Math.min(segCount, arr[k + 2] + 1);
+                    if (fp.minX < aMinX) aMinX = fp.minX;
+                    if (fp.minZ < aMinZ) aMinZ = fp.minZ;
+                    if (fp.maxX > aMaxX) aMaxX = fp.maxX;
+                    if (fp.maxZ > aMaxZ) aMaxZ = fp.maxZ;
                 }
                 this.bucketFloodplains[i] = arr;
             }
+
+            int bo = i << 2;
+            this.bucketNonLakeBounds[bo] = aMinX;
+            this.bucketNonLakeBounds[bo + 1] = aMinZ;
+            this.bucketNonLakeBounds[bo + 2] = aMaxX;
+            this.bucketNonLakeBounds[bo + 3] = aMaxZ;
+
+            if (lakeBuilders[i] != null) {
+                int[] lArr = lakeBuilders[i].toArray();
+                this.bucketLakeCells[i] = lArr;
+                for (int p = 0; p < lArr.length; p += 2 + lArr[p + 1]) {
+                    LakeBasin lk = this.lakes[lArr[p]];
+                    if (lk.minX - 6.0F < aMinX) aMinX = lk.minX - 6.0F;
+                    if (lk.minZ - 6.0F < aMinZ) aMinZ = lk.minZ - 6.0F;
+                    if (lk.maxX + 6.0F > aMaxX) aMaxX = lk.maxX + 6.0F;
+                    if (lk.maxZ + 6.0F > aMaxZ) aMaxZ = lk.maxZ + 6.0F;
+                }
+            }
+            this.bucketBounds[bo] = aMinX;
+            this.bucketBounds[bo + 1] = aMinZ;
+            this.bucketBounds[bo + 2] = aMaxX;
+            this.bucketBounds[bo + 3] = aMaxZ;
         }
     }
 
@@ -914,6 +1017,9 @@ public final class HydrologyGraph {
         this.bucketW = base.bucketW;
         this.bucketH = base.bucketH;
         this.bucketReachSlices = base.bucketReachSlices;
+        this.bucketReachSliceBounds = base.bucketReachSliceBounds;
+        this.bucketNonLakeBounds = base.bucketNonLakeBounds;
+        this.bucketBounds = Arrays.copyOf(base.bucketNonLakeBounds, base.bucketNonLakeBounds.length);
         this.bucketDeltas = base.bucketDeltas;
         this.bucketFloodplains = base.bucketFloodplains;
 
@@ -1016,7 +1122,24 @@ public final class HydrologyGraph {
             }
             for (int i = 0; i < totalBuckets; i++) {
                 if (lakeBuilders[i] != null) {
-                    this.bucketLakeCells[i] = lakeBuilders[i].toArray();
+                    int[] lArr = lakeBuilders[i].toArray();
+                    this.bucketLakeCells[i] = lArr;
+                    int bo = i << 2;
+                    float bMinX = this.bucketBounds[bo];
+                    float bMinZ = this.bucketBounds[bo + 1];
+                    float bMaxX = this.bucketBounds[bo + 2];
+                    float bMaxZ = this.bucketBounds[bo + 3];
+                    for (int p = 0; p < lArr.length; p += 2 + lArr[p + 1]) {
+                        LakeBasin lk = this.lakes[lArr[p]];
+                        if (lk.minX - 6.0F < bMinX) bMinX = lk.minX - 6.0F;
+                        if (lk.minZ - 6.0F < bMinZ) bMinZ = lk.minZ - 6.0F;
+                        if (lk.maxX + 6.0F > bMaxX) bMaxX = lk.maxX + 6.0F;
+                        if (lk.maxZ + 6.0F > bMaxZ) bMaxZ = lk.maxZ + 6.0F;
+                    }
+                    this.bucketBounds[bo] = bMinX;
+                    this.bucketBounds[bo + 1] = bMinZ;
+                    this.bucketBounds[bo + 2] = bMaxX;
+                    this.bucketBounds[bo + 3] = bMaxZ;
                 }
             }
         }
@@ -1088,6 +1211,16 @@ public final class HydrologyGraph {
 
     public int[] getBucketReachSlicesByIndex(int bucketIdx) {
         return bucketReachSlices[bucketIdx];
+    }
+
+    public float[] getBucketReachSliceBoundsByIndex(int bucketIdx) {
+        return bucketReachSliceBounds[bucketIdx];
+    }
+
+    public boolean isInsideBucketActiveBounds(int bucketIdx, float wx, float wz) {
+        int bo = bucketIdx << 2;
+        return wx >= bucketBounds[bo] && wx <= bucketBounds[bo + 2]
+                && wz >= bucketBounds[bo + 1] && wz <= bucketBounds[bo + 3];
     }
 
     public int[] getBucketLakeCellsByIndex(int bucketIdx) {
