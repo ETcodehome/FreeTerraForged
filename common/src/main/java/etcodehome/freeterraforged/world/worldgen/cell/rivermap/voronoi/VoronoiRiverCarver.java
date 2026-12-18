@@ -164,6 +164,10 @@ public final class VoronoiRiverCarver {
                 }
             }
             float[] sliceBounds = graph.getBucketReachSliceBoundsByIndex(bi);
+            // Capture pre-reach terrain height once so overlapping mountain reaches evaluate their
+            // Zone-4 valley slopes against the true hillside and take min(carve_i), preventing
+            // sequential multiplicative over-carving when 4-8 reaches overlap the same ridge.
+            float preReachHeight = cell.height;
             int reachEvalCount = 0;
             for (int p = 0, sb = 0; p < reachSlices.length; p += 3, sb += 5) {
                 if (x < sliceBounds[sb] || x > sliceBounds[sb + 2]
@@ -176,7 +180,7 @@ public final class VoronoiRiverCarver {
                 float warpSpan = reach.warpSpan;
                 float rwx = x + warpUnitX * warpSpan;
                 float rwz = z + warpUnitZ * warpSpan;
-                carveReach(cell, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
+                carveReach(cell, preReachHeight, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
                 reachEvalCount++;
             }
             if (perf) {
@@ -636,6 +640,7 @@ public final class VoronoiRiverCarver {
 
     private void carveReach(
             Cell cell,
+            float preReachHeight,
             HydrologyGraph.RiverReach reach,
             int segStart,
             int segEnd,
@@ -754,16 +759,21 @@ public final class VoronoiRiverCarver {
         boolean secondary = reach.isSecondaryChannel();
 
         // Foreshorten the radial cap behind fine headwater spring tips (C1-continuous at behind=0)
-        // so Order-1 headwaters begin as pointed hillside gullies rather than semicircular bowls.
+        // so shallow Order-1 headwaters begin as pointed hillside gullies rather than semicircular bowls,
+        // while fading out smoothly on deeply incised canyon headwalls (>10 blk) so they never steepen.
         if (!secondary && bestSeg == 0 && bestT <= 1.0e-4F && reach.bedRadius[0] <= 1.25F) {
-            float segDx0 = xs[1] - xs[0];
-            float segDz0 = zs[1] - zs[0];
-            float segLen0 = (float) Math.sqrt(segDx0 * segDx0 + segDz0 * segDz0);
-            if (segLen0 > 1.0e-4F) {
-                float behind = -((wx - xs[0]) * segDx0 + (wz - zs[0]) * segDz0) / segLen0;
-                if (behind > 0.0F) {
-                    float bScaled = behind * 0.80F;
-                    dist = (float) Math.sqrt(bestDistSq + bScaled * bScaled);
+            float rawExcess = Math.max(0.0F, (preReachHeight - targetWaterY) / levels.unit);
+            float tipFade = 1.0F - NoiseUtil.clamp((rawExcess - 10.0F) / 14.0F, 0.0F, 1.0F);
+            if (tipFade > 0.01F) {
+                float segDx0 = xs[1] - xs[0];
+                float segDz0 = zs[1] - zs[0];
+                float segLen0 = (float) Math.sqrt(segDx0 * segDx0 + segDz0 * segDz0);
+                if (segLen0 > 1.0e-4F) {
+                    float behind = -((wx - xs[0]) * segDx0 + (wz - zs[0]) * segDz0) / segLen0;
+                    if (behind > 0.0F) {
+                        float bScaled = behind * (0.80F * tipFade);
+                        dist = (float) Math.sqrt(bestDistSq + bScaled * bScaled);
+                    }
                 }
             }
         }
@@ -777,14 +787,14 @@ public final class VoronoiRiverCarver {
         float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
         float widthMult = 1.0F + det * 0.28F;
         float zone1Radius = Math.max(0.85F, bedRadius * widthMult);
-        float minBankShoulder = lerp(1.2F, 3.5F, streamScale);
-        float zone2Radius = zone1Radius + Math.max(minBankShoulder, baseBankW * lerp(0.18F, 0.34F, streamScale));
+        float minBankShoulder = lerp(1.8F, 3.8F, streamScale);
+        float zone2Radius = zone1Radius + Math.max(minBankShoulder, baseBankW * lerp(0.22F, 0.34F, streamScale));
 
         float effBankHeight = secondary
                 ? Math.min(bankHeightNorm, levels.unit * 1.85F)
                 : bankHeightNorm * lerp(0.42F, 1.05F, streamScale);
         float valleyFloorY = targetWaterY + effBankHeight;
-        float heightDiff = Math.max(0.0F, cell.height - valleyFloorY);
+        float heightDiff = Math.max(0.0F, preReachHeight - valleyFloorY);
         float heightDiffBlocks = heightDiff / levels.unit;
 
         // Floodplain bench widens naturally in lowlands and opens dramatically on large confluences,
@@ -863,13 +873,13 @@ public final class VoronoiRiverCarver {
                     streamScale = NoiseUtil.clamp((bedRadius - 1.4F) / 12.6F, 0.0F, 1.0F);
                     valleyScale = streamScale * streamScale * (3.0F - 2.0F * streamScale);
                     zone1Radius = Math.max(0.85F, bedRadius * widthMult);
-                    minBankShoulder = lerp(1.2F, 3.5F, streamScale);
-                    zone2Radius = zone1Radius + Math.max(minBankShoulder, baseBankW * lerp(0.18F, 0.34F, streamScale));
+                    minBankShoulder = lerp(1.8F, 3.8F, streamScale);
+                    zone2Radius = zone1Radius + Math.max(minBankShoulder, baseBankW * lerp(0.22F, 0.34F, streamScale));
                     effBankHeight = secondary
                             ? Math.min(bankHeightNorm, levels.unit * 1.85F)
                             : bankHeightNorm * lerp(0.42F, 1.05F, streamScale);
                     valleyFloorY = targetWaterY + effBankHeight;
-                    heightDiff = Math.max(0.0F, cell.height - valleyFloorY);
+                    heightDiff = Math.max(0.0F, preReachHeight - valleyFloorY);
                     heightDiffBlocks = heightDiff / levels.unit;
                     gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
                     floodplainMult = secondary ? 0.22F : lerp(0.05F, 0.72F, valleyScale);
@@ -927,23 +937,23 @@ public final class VoronoiRiverCarver {
             float t = (dist - zone3Radius) / availFade;
             float st = t * t * (3.0F - 2.0F * t);
             float compress = NoiseUtil.clamp((slopeRun / availFade) - 1.0F, 0.0F, 1.0F);
-            float profile = lerp(st, t, compress * 0.85F);
+            float profile = lerp(st, t, compress * 0.95F);
             float gullyAmp = 0.22F * (1.0F - compress);
             float gully = 1.0F + det * gullyAmp * (1.0F - Math.abs(2.0F * t - 1.0F));
             float baseFloor = valleyFloorY + levels.unit * 1.25F;
-            carvedHeight = lerp(baseFloor, cell.height, NoiseUtil.clamp(profile * gully, 0.0F, 1.0F));
+            carvedHeight = lerp(baseFloor, preReachHeight, NoiseUtil.clamp(profile * gully, 0.0F, 1.0F));
             zoneTag = RiverCarverSettings.RiverZone.ValleyFadeout;
         }
 
         // Smoothly protect lake basins & enclosing rims from being undercut by nearby river Zone-2/3/4
         // valley cones using a C1-continuous envelope in both distance (dist > zone1Radius) and height
-        // (safeFloor = min(cell.height, rimLakeY + 0.75*unit)) so zero vertical step ever forms.
+        // (safeFloor = min(preReachHeight, rimLakeY + 0.75*unit)) so zero vertical step ever forms.
         if (rimWeight > 0.001F && rimLakeY > 0.0F && dist > zone1Radius) {
             float dropBlocks = Math.max(0.0F, (rimLakeY - targetWaterY) / levels.unit);
             float dSpan = NoiseUtil.clamp(Math.max(4.5F, dropBlocks * 1.85F), 4.5F, 72.0F);
             float dt = NoiseUtil.clamp((dist - zone1Radius) / dSpan, 0.0F, 1.0F);
             float distEnv = dt * dt * (3.0F - 2.0F * dt);
-            float safeFloor = Math.min(cell.height, rimLakeY + levels.unit * 0.75F);
+            float safeFloor = Math.min(preReachHeight, rimLakeY + levels.unit * 0.75F);
             if (carvedHeight < safeFloor) {
                 carvedHeight = lerp(carvedHeight, safeFloor, rimWeight * distEnv);
             }

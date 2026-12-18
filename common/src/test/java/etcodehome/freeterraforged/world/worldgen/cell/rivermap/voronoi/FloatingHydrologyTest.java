@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Locale;
 
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
@@ -409,5 +411,183 @@ public class FloatingHydrologyTest {
 
         assertEquals(0, dryGasketWalls + intakeOutletDrops,
                 "Floating lake rim (gasket wall) or sheer intake/outlet drop detected: " + summary);
+    }
+
+    @Test
+    @DisplayName("High-worldHeight dense mountain rivers (BRISINGR preset) do not float above overlapping canyon walls")
+    void testNoFloatingRiversInHighWorldHeightDenseMountains() {
+        String brisingrJson = """
+                {
+                  "erosionFilters": {
+                    "slopeOnsetRidge": 1.1100193, "slopeOnsetOctave": 1.0205528,
+                    "roundingMin": 14.604416, "roundingMax": 18.731142,
+                    "phacelleOffset": 0.49598637, "phacelleNormalization": 0.3045425,
+                    "slopeOnsetBase": 0.40140894, "flowOctaves": 4, "lacunarity": 3.222902,
+                    "gain": 0.9039183, "phacelleScale": 2.914001, "scale": 0.20054477,
+                    "strengthMultiplier": 9.093523, "gullySharpness": 0.5033617
+                  },
+                  "miscellaneous": {
+                    "vanillaLavaSprings": false, "mountainBiomeUsage": 0.8548003,
+                    "volcanoBiomeUsage": 0.855, "customBiomeFeatures": true,
+                    "vanillaSprings": true, "vanillaLavaLakes": false,
+                    "oreCompatibleStoneOnly": true, "erosionDecorator": true,
+                    "plainStoneErosion": false, "naturalSnowDecorator": true,
+                    "smoothLayerDecorator": true, "strataRegionSize": 850, "strataDecorator": true
+                  },
+                  "presentation": { "presetName": "BRISINGR", "lastModified": "2026-12-18-2215" },
+                  "rivers": {
+                    "channels": {
+                      "bankHeight": 3, "valleySlope": 2.2, "meanderStrength": 1.0,
+                      "meanderScale": 1.0, "bedWidth": 12, "bedDepth": 7, "bankWidth": 24
+                    },
+                    "lakes": {
+                      "sizeMax": 900, "basinDepthThreshold": 0.02, "islandChance": 0.45,
+                      "chance": 1.0, "depth": 20, "sizeMin": 34
+                    },
+                    "deltas": { "chance": 1.0, "fanStrength": 1.0, "abyssalFan": 1.0 },
+                    "floodplains": { "chance": 1.0, "width": 1.0, "bifurcationChance": 0.55 },
+                    "seedOffset": 285451629, "drainageDensity": 2.5, "maxBreachDistance": 0
+                  },
+                  "flow": { "flowParticles": true, "boatFlowDynamics": true, "navigableWaterfalls": true },
+                  "island": {
+                    "islandHorizontalScale": 5.021614, "offshoreDepth": 0.35654882,
+                    "islandVerticalScale": 1.521738, "islandDensity": 0.47420532,
+                    "islandSize": 50.0, "volcanismScale": 0.7000403, "mountainScale": 0.40427673,
+                    "mountainHorizontalScale": 0.71389097, "mountainChance": 0.49598637,
+                    "volcanoChance": 0.4982791, "beachWidth": 0.26184478, "beachCoverage": 1.0
+                  },
+                  "caves": {
+                    "ravineCarverProbability": 0.013364476, "largeOreVeins": true,
+                    "legacyCarverDistribution": false, "caveCarverProbability": 0.019096328,
+                    "deepCaveCarverProbability": 0.011071735, "cheeseCaveProbability": 1.0,
+                    "spaghettiCaveProbability": 0.50515735, "noodleCaveProbability": 0.50515735,
+                    "entranceCaveProbability": 0.711504, "cheeseCaveDepthOffset": 1.5625
+                  },
+                  "climate": {
+                    "biomeEdgeShape": {
+                      "gain": 1.6056285, "lacunarity": 10.5, "strength": 350,
+                      "type": "SIMPLEX", "scale": 137, "octaves": 5
+                    },
+                    "altitudeCoolingStrength": 3.0, "rainShadowStrength": 0.37024808,
+                    "coastalMoistureBoost": 0.4,
+                    "temperature": { "min": 0.0, "max": 1.0, "bias": 0.0, "seedOffset": 0, "scale": 9, "falloff": 3 },
+                    "moisture": { "min": 0.0, "max": 1.0, "bias": 0.0, "seedOffset": 0, "scale": 6, "falloff": 1 },
+                    "erosion": { "min": 0.0, "max": 1.0, "bias": 0.0, "distributionBias": -0.092864044, "seedOffset": 0, "scale": 4, "falloff": 1 },
+                    "biomeShape": {
+                      "macroNoiseSize": 5, "biomeWarpScale": 348, "biomeWarpStrength": 733,
+                      "undergroundBiomeClimateInfluence": 0.7000403, "biomeSize": 2000,
+                      "undergroundBiomeSize": 812, "undergroundBiomeVerticalSize": 296,
+                      "undergroundBiomeCoverage": 0.35039735
+                    }
+                  },
+                  "terrain": {
+                    "torridonian": { "weight": 5.601831, "baseScale": 2.0, "verticalScale": 2.6098046, "horizontalScale": 4.065695 },
+                    "mountains": { "weight": 10.0, "baseScale": 2.0, "verticalScale": 1.6927084, "horizontalScale": 1.6104294 },
+                    "volcano": { "weight": 0.94756764, "baseScale": 1.0, "verticalScale": 2.5410223, "horizontalScale": 2.9881067 },
+                    "plateau": { "weight": 2.9651794, "baseScale": 1.0, "verticalScale": 1.5666076, "horizontalScale": 2.3117483 },
+                    "badlands": { "weight": 2.1397927, "baseScale": 1.0, "verticalScale": 1.1997691, "horizontalScale": 2.1741838 },
+                    "plains": { "weight": 2.9995704, "baseScale": 2.0, "verticalScale": 2.7702963, "horizontalScale": 0.37438253 },
+                    "hills": { "weight": 3.0454252, "baseScale": 1.0, "verticalScale": 2.7015142, "horizontalScale": 4.593025 },
+                    "dales": { "weight": 3.0339615, "baseScale": 1.0, "verticalScale": 2.7588327, "horizontalScale": 5.3496294 },
+                    "general": {
+                      "globalHorizontalScale": 8.0, "fancyMountains": true, "legacyMountainScaling": false,
+                      "mountainVariety": 0.25, "terrainSeedOffset": -2124470582, "terrainRegionSize": 2330,
+                      "globalVerticalScale": 1.0
+                    },
+                    "steppe": { "weight": 2.1397927, "baseScale": 2.0, "verticalScale": 3.0339615, "horizontalScale": 0.6151203 }
+                  },
+                  "world": {
+                    "continent": {
+                      "tectonicPlateUplift": 1.0, "continentNoiseGain": 0.17347911,
+                      "continentNoiseLacunarity": 5.1646748, "continentJitter": 0.9027532,
+                      "continentSkipping": 0.23466258, "continentSizeVariance": 0.75,
+                      "continentType": "UPLIFT", "continentShape": "NATURAL", "continentScale": 5095
+                    },
+                    "controlPoints": {
+                      "shallowOcean": 0.10965958, "beach": 0.14175795, "coast": 0.17500268,
+                      "inland": 0.49942547, "islandInland": 0.0019007731,
+                      "islandCoast": 0.0030471436, "deepOcean": 0.045462843
+                    },
+                    "properties": {
+                      "lavaLevel": -53, "oceanDepth": 117, "spawnX": -208260, "spawnZ": 555436,
+                      "spawnType": "USER_SELECTED", "worldHeight": 2000, "seaLevel": 63
+                    }
+                  },
+                  "surface": {
+                    "erosion": {
+                      "dirtMin": 311, "rockSteepness": 0.958336, "dirtSteepness": 0.40120006,
+                      "screeSteepness": 0.6006685, "rockVariance": 120, "rockMin": 552, "dirtVariance": 60
+                    }
+                  }
+                }
+                """;
+
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(brisingrJson)).getOrThrow();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        long seed = 377185327963139333L;
+        int centerX = -209085;
+        int centerZ = 557690;
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, seed)) {
+            Levels levels = ctx.levels;
+            Cell probe = new Cell();
+            Cell neighbor = new Cell();
+            ctx.heightmap.applyTerrain(probe.reset(), centerX, centerZ);
+            Rivermap rm = Rivermap.get(probe, null, ctx.heightmap);
+
+            int waterSamples = 0;
+            int severeFloats = 0;
+            int maxDrop = 0;
+            String worst = "none";
+            int[][] dirs = { {1,0}, {-1,0}, {0,1}, {0,-1}, {1,1}, {-1,1}, {1,-1}, {-1,-1} };
+            int[] dists = { 1, 2, 4 };
+
+            for (int dz = -512; dz <= 512; dz += 4) {
+                for (int dx = -512; dx <= 512; dx += 4) {
+                    int wx = centerX + dx;
+                    int wz = centerZ + dz;
+                    ctx.heightmap.applyTerrain(probe.reset(), wx, wz);
+                    ctx.heightmap.applyRivers(probe, wx, wz, rm);
+                    int bedY = levels.scale(probe.height);
+                    int wy = levels.scale(probe.riverWaterLevel);
+                    if (probe.riverWaterLevel <= 0.0F || wy <= bedY) continue;
+                    waterSamples++;
+
+                    // Check immediate 1..4 block dry bank neighbors for floating aqueduct drops
+                    for (int dist : dists) {
+                        for (int[] d : dirs) {
+                            int nx = wx + d[0] * dist;
+                            int nz = wz + d[1] * dist;
+                            ctx.heightmap.applyTerrain(neighbor.reset(), nx, nz);
+                            ctx.heightmap.applyRivers(neighbor, nx, nz, rm);
+                            int nH = levels.scale(neighbor.height);
+                            int nWy = levels.scale(neighbor.riverWaterLevel);
+                            boolean nWet = neighbor.riverWaterLevel > 0.0F && nWy > nH;
+                            if (!nWet && nH < wy - MAX_ALLOWED_AQUEDUCT_DROP) {
+                                int drop = wy - nH;
+                                if (drop > maxDrop) {
+                                    maxDrop = drop;
+                                    worst = String.format(Locale.ROOT,
+                                            "(%d,%d wy=%d bed=%d) -> dry(%d,%d h=%d, drop=%d blk at dist=%d)",
+                                            wx, wz, wy, bedY, nx, nz, nH, drop, dist);
+                                }
+                                if (drop >= 6) {
+                                    severeFloats++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            String summary = String.format(Locale.ROOT,
+                    "BRISINGR (%d,%d) | waterSamples=%d | severeFloats(>=6)=%d | maxDrop=%d blk | worst=%s",
+                    centerX, centerZ, waterSamples, severeFloats, maxDrop, worst);
+            System.out.println("[BrisingrFloatAudit] " + summary);
+            assertTrue(waterSamples > 200, "Expected mountain rivers in BRISINGR audit window: " + summary);
+            assertEquals(0, severeFloats, "Severe floating river detected in BRISINGR high-worldHeight mountains: " + summary);
+        }
     }
 }

@@ -2321,25 +2321,31 @@ final class HydrologyGrounding {
                                             : (qW + qEffBankH + 1.25F * unit);
                                     float effTerr = Math.max(pTerrY, qBaseFloor);
                                     float hBlocks = (effTerr - qBaseFloor) * invUnit;
+                                    float qDeepRelax = Math.clamp((hBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
                                     float qSlope = (kind == KIND_LAKE)
                                             ? Math.max(2.8F, valleySlopeRatio * 1.40F)
-                                            : (qSec ? secSlopeRatio : valleySlopeRatio);
+                                            : ((qSec && hBlocks <= 10.0F) ? secSlopeRatio : Math.max(2.4F, valleySlopeRatio));
+                                    float qIncisedSpread = (kind == KIND_LAKE) ? 1.0F : (1.0F + 0.16F * qDeepRelax);
+                                    float qSlopeRun = hBlocks * qSlope * qIncisedSpread;
                                     float minFade = (kind == KIND_LAKE)
                                             ? 22.0F
                                             : ((kind == KIND_FLOODPLAIN)
                                             ? Math.max(36.0F, vBankW[qi] * 0.65F)
                                             : (vBankW[qi] * (qSec ? 0.45F : 0.85F)));
                                     float maxFadeByInf = Math.max(1.0F, vMaxInf[qi] - vFloor[qi]);
-                                    float fadeW = Math.min(maxFadeByInf, Math.max(minFade, hBlocks * qSlope));
+                                    float fadeW = Math.min(maxFadeByInf, Math.max(minFade, qSlopeRun));
                                     if (slopeDist >= fadeW * 0.99F) {
                                         // Strictly outside q's carved Zone-4 valley wall: zero effect!
                                         continue;
                                     }
                                     float t = slopeDist / Math.max(1.0F, fadeW);
                                     float st = t * t * (3.0F - 2.0F * t);
+                                    // Match VoronoiRiverCarver's Zone-4 linear relaxation when clamped against tall canyons
+                                    float compress = (kind == KIND_LAKE) ? 0.0F : Math.clamp((qSlopeRun / Math.max(1.0F, fadeW)) - 1.0F, 0.0F, 1.0F);
+                                    float profile = st + (t - st) * (compress * 0.95F);
                                     // Exact lower envelope of VoronoiRiverCarver's gully factor (1.0 at t=0 and t=1!)
-                                    float minGully = 1.0F - 0.11F * (1.0F - Math.abs(2.0F * t - 1.0F));
-                                    float exactBlend = st * minGully;
+                                    float minGully = 1.0F - 0.11F * (1.0F - compress) * (1.0F - Math.abs(2.0F * t - 1.0F));
+                                    float exactBlend = profile * minGully;
                                     // Vanishing safety margin (0 at t=1 -> zero phantom multi-hop cascade!)
                                     // Never lower a Zone-4 neighbor below qW + half bank height (prevents ping-pong).
                                     float fadeRecess = 2.25F * unit * (1.0F - t);
@@ -3653,7 +3659,7 @@ final class HydrologyGrounding {
                 float baseSlopeMult = 0.85F + 0.27F * valleyScale;
                 float slopeMult = baseSlopeMult + (Math.max(1.0F, baseSlopeMult) - baseSlopeMult) * deepRelax;
                 float localSlopeRatio = Math.max(2.4F, slopeRatio * slopeMult);
-                float basePad = r.floodplainBraid ? 160.0F : (10.0F + 32.0F * valleyScale);
+                float basePad = r.floodplainBraid ? 160.0F : (16.0F + 26.0F * valleyScale);
                 float minRun = r.bedRadius[k] + r.bankWidth[k] + basePad;
                 float maxCap = 240.0F + 60.0F * valleyScale;
                 vInf[k] = Math.min(maxCap, Math.max(minRun,
