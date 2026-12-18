@@ -92,6 +92,171 @@ public class HydrologyTopologyRealismTest {
         }
     }
 
+    @Test
+    @DisplayName("Lake-to-river transitions match water elevations without sheer vertical drops")
+    void testNoSheerWaterDropsAtLakeRiverTransitions() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Presets.makeFTFDefault();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        long[] seeds = { 42L, 1337L };
+        for (long seed : seeds) {
+            try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, seed)) {
+                auditLakeRiverTransitions(ctx, seed);
+            }
+        }
+    }
+
+    private static void auditLakeRiverTransitions(GeneratorContext ctx, long seed) {
+        Levels levels = ctx.levels;
+        int seaLevelY = levels.scale(levels.water);
+        Cell cellA = new Cell();
+        Cell cellB = new Cell();
+
+        long centerPos = ctx.heightmap.continent().getNearestCenter(0, 0);
+        int cx = PosUtil.unpackLeft(centerPos);
+        int cz = PosUtil.unpackRight(centerPos);
+        Rivermap rm = ctx.heightmap.continent().getRivermap(cx, cz);
+        assertNotNull(rm, "Expected rivermap for seed " + seed);
+        HydrologyGraph graph = rm.getHydrologyGraph();
+        assertNotNull(graph, "Expected hydrology graph for seed " + seed);
+
+        // Maximum allowed 1-block water-surface drop where a LAKE cell directly borders a RIVER cell.
+        final int maxAllowedLakeRiverDrop = 1;
+        final int[] dx4 = { 1, -1, 0, 0 };
+        final int[] dz4 = { 0, 0, 1, -1 };
+
+        int lakesWithOverlap = 0;
+        int transitionCellsChecked = 0;
+        int sheerLakeAboveRiverDrops = 0;
+        int maxDrop = 0;
+        String worstDropDesc = "none";
+
+        int insideLakeLowerRiverVerts = 0;
+        int maxGraphDrop = 0;
+        String worstGraphDesc = "none";
+
+        for (HydrologyGraph.LakeBasin lake : graph.lakes) {
+            int lakeGraphY = levels.scale(lake.waterY);
+            float padMinX = lake.minX - 24.0F;
+            float padMaxX = lake.maxX + 24.0F;
+            float padMinZ = lake.minZ - 24.0F;
+            float padMaxZ = lake.maxZ + 24.0F;
+            boolean lakeHadReach = false;
+
+            for (HydrologyGraph.RiverReach reach : graph.reaches) {
+                if (reach.xs.length < 2) continue;
+                if (reach.maxX < padMinX || reach.minX > padMaxX || reach.maxZ < padMinZ || reach.minZ > padMaxZ) {
+                    continue;
+                }
+
+                // 1. Graph-level check: reach vertices inside the flooded lake basin must not sit below lake.waterY
+                for (int k = 0; k < reach.xs.length; k++) {
+                    float vx = reach.xs[k];
+                    float vz = reach.zs[k];
+                    if (vx < lake.minX || vx > lake.maxX || vz < lake.minZ || vz > lake.maxZ) continue;
+                    boolean inLake = lake.basinMask != null
+                            ? lake.sampleMask(vx, vz) >= 0.48F
+                            : false;
+                    if (inLake) {
+                        lakeHadReach = true;
+                        int reachY = levels.scale(Math.max(levels.water, reach.waterY[k]));
+                        int drop = lakeGraphY - reachY;
+                        if (drop > maxAllowedLakeRiverDrop) {
+                            insideLakeLowerRiverVerts++;
+                            if (drop > maxGraphDrop) {
+                                maxGraphDrop = drop;
+                                worstGraphDesc = String.format(Locale.ROOT,
+                                        "lake#%d (Y=%d) vs reach#%d order=%d at (%.0f,%.0f) riverY=%d (drop=%d blk)",
+                                        lake.id, lakeGraphY, reach.id, reach.strahlerOrder, vx, vz, reachY, drop);
+                            }
+                        }
+                    }
+                }
+
+                // 2. 1:1 worldgen cell check along every segment overlapping the lake's padded footprint
+                for (int k = 1; k < reach.xs.length; k++) {
+                    float x0 = reach.xs[k - 1], z0 = reach.zs[k - 1];
+                    float x1 = reach.xs[k], z1 = reach.zs[k];
+                    if (Math.max(x0, x1) < padMinX || Math.min(x0, x1) > padMaxX
+                            || Math.max(z0, z1) < padMinZ || Math.min(z0, z1) > padMaxZ) {
+                        continue;
+                    }
+                    lakeHadReach = true;
+                    float segDx = x1 - x0;
+                    float segDz = z1 - z0;
+                    float segLen = (float) Math.hypot(segDx, segDz);
+                    if (segLen < 1.0e-3F) continue;
+                    float nx = -segDz / segLen;
+                    float nz = segDx / segLen;
+                    float bedR = Math.max(reach.bedRadius[k - 1], reach.bedRadius[k]);
+                    int steps = Math.max(1, (int) Math.ceil(segLen / 3.0F));
+                    int latHalf = Math.min(20, Math.max(3, (int) Math.ceil(bedR + 3.0F)));
+
+                    for (int s = 0; s <= steps; s++) {
+                        float t = (float) s / steps;
+                        float cxPos = x0 + segDx * t;
+                        float czPos = z0 + segDz * t;
+                        for (int lat = -latHalf; lat <= latHalf; lat += 2) {
+                            int px = Math.round(cxPos + nx * lat);
+                            int pz = Math.round(czPos + nz * lat);
+                            ctx.lookup.applyCell(cellA.reset(), px, pz, false, false);
+                            boolean aLake = cellA.terrain.isLake();
+                            boolean aRiver = cellA.terrain.isRiver();
+                            if (!aLake && !aRiver) continue;
+
+                            int aWaterY = cellA.riverWaterLevel > 0.0F ? levels.scale(cellA.riverWaterLevel) : seaLevelY;
+                            for (int d = 0; d < 4; d++) {
+                                int qx = px + dx4[d];
+                                int qz = pz + dz4[d];
+                                ctx.lookup.applyCell(cellB.reset(), qx, qz, false, false);
+                                boolean bLake = cellB.terrain.isLake();
+                                boolean bRiver = cellB.terrain.isRiver();
+                                if (!((aLake && bRiver) || (aRiver && bLake))) continue;
+
+                                transitionCellsChecked++;
+                                int bWaterY = cellB.riverWaterLevel > 0.0F ? levels.scale(cellB.riverWaterLevel) : seaLevelY;
+                                int lakeY = aLake ? aWaterY : bWaterY;
+                                int riverY = aRiver ? aWaterY : bWaterY;
+                                int drop = lakeY - riverY;
+                                if (drop > maxAllowedLakeRiverDrop) {
+                                    sheerLakeAboveRiverDrops++;
+                                    if (drop > maxDrop) {
+                                        maxDrop = drop;
+                                        int lx = aLake ? px : qx;
+                                        int lz = aLake ? pz : qz;
+                                        int rx = aRiver ? px : qx;
+                                        int rz = aRiver ? pz : qz;
+                                        worstDropDesc = String.format(Locale.ROOT,
+                                                "lake#%d (%d,%d lakeY=%d) -> river#%d order=%d (%d,%d riverY=%d) 1-blk water drop=%d blk",
+                                                lake.id, lx, lz, lakeY, reach.id, reach.strahlerOrder, rx, rz, riverY, drop);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (lakeHadReach) {
+                lakesWithOverlap++;
+            }
+        }
+
+        String summary = String.format(Locale.ROOT,
+                "Seed %d | lakes=%d (withOverlappingReaches=%d) | transitionPairs=%d | "
+                        + "sheerLakeAboveRiverDrops=%d (maxDrop=%d blk, worst=%s) | "
+                        + "graphLowerRiverInsideLake=%d (maxGraphDrop=%d blk, worstGraph=%s)",
+                seed, graph.lakes.length, lakesWithOverlap, transitionCellsChecked,
+                sheerLakeAboveRiverDrops, maxDrop, worstDropDesc,
+                insideLakeLowerRiverVerts, maxGraphDrop, worstGraphDesc);
+        System.out.println("[LakeRiverTransitionAudit] " + summary);
+
+        assertEquals(0, sheerLakeAboveRiverDrops,
+                "Sheer water-surface drop detected where lake water is higher than an adjoining river: " + summary);
+        assertEquals(0, insideLakeLowerRiverVerts,
+                "River reach vertices inside a lake basin sit below the lake surface: " + summary);
+    }
+
     private static void auditRiverEmbankmentWalls(GeneratorContext ctx, long seed) throws IOException {
         Levels levels = ctx.levels;
         Cell c0 = new Cell();

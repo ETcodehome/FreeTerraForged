@@ -292,4 +292,122 @@ public class FloatingHydrologyTest {
         assertTrue(maxRiverGasket <= 3 && riverGasketViolations <= maxAllowedMinorGasket
                         && riverAqueductViolations <= maxAllowedMinorAqueduct, msg);
     }
+
+    @Test
+    @DisplayName("Elevated lakes never float above their full perimeter rim or above river intakes and outlets")
+    void testNoFloatingLakesAbovePerimeterOrInletsOutlets() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Presets.makeFTFDefault();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        long[] seeds = { 42L, 1337L };
+        for (long seed : seeds) {
+            try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, seed)) {
+                auditLakePerimetersAndIntakesOutlets(ctx, seed);
+            }
+        }
+    }
+
+    private static void auditLakePerimetersAndIntakesOutlets(GeneratorContext ctx, long seed) {
+        Heightmap hm = ctx.heightmap;
+        Levels levels = hm.levels();
+        int seaLevelY = levels.scale(levels.water);
+
+        long centerPos = hm.continent().getNearestCenter(0, 0);
+        int cx = PosUtil.unpackLeft(centerPos);
+        int cz = PosUtil.unpackRight(centerPos);
+        Rivermap rm = hm.continent().getRivermap(cx, cz);
+        assertNotNull(rm, "Expected rivermap for seed " + seed);
+        HydrologyGraph graph = rm.getHydrologyGraph();
+        assertNotNull(graph, "Expected hydrology graph for seed " + seed);
+
+        final int[] dx4 = { 1, -1, 0, 0 };
+        final int[] dz4 = { 0, 0, 1, -1 };
+
+        Cell probe = new Cell();
+        Cell nProbe = new Cell();
+        int elevLakes = 0;
+        int lakeShoreEdges = 0;
+        int dryGasketWalls = 0;
+        int maxDryWall = 0;
+        String worstDry = "none";
+
+        int intakeOutletDrops = 0;
+        int maxIntakeOutletDrop = 0;
+        String worstIntakeOutlet = "none";
+
+        for (HydrologyGraph.LakeBasin lake : graph.lakes) {
+            int lakeGraphY = levels.scale(lake.waterY);
+            if (lakeGraphY < seaLevelY + 3 || lake.basinMask == null) continue;
+            elevLakes++;
+
+            // Scan the ENTIRE lake footprint (including the 224 outer bilinear ring out to mask == 0)
+            // using real filtered chunk cells (load = true: CliffRelaxation + Erosion + CliffRelaxation2),
+            // matching MixinSurfaceSystem and RiverGasketFeature in-game.
+            int x0 = (int) Math.floor(lake.minX);
+            int x1 = (int) Math.ceil(lake.maxX);
+            int z0 = (int) Math.floor(lake.minZ);
+            int z1 = (int) Math.ceil(lake.maxZ);
+
+            for (int pz = z0; pz <= z1; pz += 4) {
+                for (int px = x0; px <= x1; px += 4) {
+                    // Quick mask pre-check: lake cells only exist where sampleMask >= 0.48F
+                    if (lake.sampleMask(px, pz) < 0.42F) continue;
+                    ctx.lookup.applyCell(probe.reset(), px, pz, true, false);
+                    if (!probe.terrain.isLake() || probe.riverWaterLevel <= 0.0F) continue;
+                    int lakeY = levels.scale(probe.riverWaterLevel);
+                    if (lakeY < seaLevelY + 3) continue;
+                    int bedY = levels.scale(probe.height);
+                    if (lakeY <= bedY) continue;
+
+                    for (int d = 0; d < 4; d++) {
+                        int nx = px + dx4[d];
+                        int nz = pz + dz4[d];
+                        ctx.lookup.applyCell(nProbe.reset(), nx, nz, true, false);
+                        if (nProbe.terrain.isLake()) continue;
+
+                        lakeShoreEdges++;
+                        int nHeightY = levels.scale(nProbe.height);
+                        boolean nIsRiver = nProbe.terrain.isRiver() && nProbe.riverWaterLevel > 0.0F;
+                        boolean nIsWater = nIsRiver || nProbe.terrain.isWetland() || nProbe.riverWaterLevel > 0.0F;
+
+                        if (nIsRiver) {
+                            int nWaterY = levels.scale(nProbe.riverWaterLevel);
+                            int drop = lakeY - nWaterY;
+                            if (drop > 1) {
+                                intakeOutletDrops++;
+                                if (drop > maxIntakeOutletDrop) {
+                                    maxIntakeOutletDrop = drop;
+                                    worstIntakeOutlet = String.format(Locale.ROOT,
+                                            "lake#%d (%d,%d lakeY=%d) -> river(%d,%d riverY=%d, bedY=%d, drop=%d blk)",
+                                            lake.id, px, pz, lakeY, nx, nz, nWaterY, nHeightY, drop);
+                                }
+                            }
+                        } else if (!nIsWater) {
+                            int wall = lakeY - nHeightY;
+                            if (wall > MAX_ALLOWED_GASKET_WALL) {
+                                dryGasketWalls++;
+                                if (wall > maxDryWall) {
+                                    maxDryWall = wall;
+                                    worstDry = String.format(Locale.ROOT,
+                                            "lake#%d (%d,%d lakeY=%d) -> dry(%d,%d dryY=%d, gasketWall=%d blk)",
+                                            lake.id, px, pz, lakeY, nx, nz, nHeightY, wall);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        String summary = String.format(Locale.ROOT,
+                "Seed %d | elevLakes=%d | shoreEdges=%d | dryGasketWalls=%d (maxWall=%d blk, worstDry=%s) | "
+                        + "intakeOutletDrops=%d (maxDrop=%d blk, worstRiver=%s)",
+                seed, elevLakes, lakeShoreEdges, dryGasketWalls, maxDryWall, worstDry,
+                intakeOutletDrops, maxIntakeOutletDrop, worstIntakeOutlet);
+        System.out.println("[LakePerimeterFloatAudit] " + summary);
+
+        assertEquals(0, dryGasketWalls + intakeOutletDrops,
+                "Floating lake rim (gasket wall) or sheer intake/outlet drop detected: " + summary);
+    }
 }

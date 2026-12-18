@@ -963,7 +963,7 @@ public final class VoronoiRiverCarver {
 
             if (dist < zone1Radius && carvedHeight < targetWaterY && !openSeaMouthTip) {
                 boolean keepLake = cell.terrain.isLake()
-                        && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 4.5F);
+                        && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 1.5F);
                 if (!keepLake) {
                     cell.terrain = TerrainType.RIVER;
                     if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
@@ -978,7 +978,7 @@ public final class VoronoiRiverCarver {
                 && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
             // Existing valley floor is already below targetWaterY (e.g., entering a lake or confluence)
             boolean keepLake = cell.terrain.isLake()
-                    && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 4.5F);
+                    && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 1.5F);
             if (!keepLake) {
                 cell.terrain = TerrainType.RIVER;
                 if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
@@ -1010,7 +1010,8 @@ public final class VoronoiRiverCarver {
         // cell.height < targetWaterY inside the verified drainage basin (zero circles, zero crater walls).
         if (lake.basinMask != null) {
             float m = lake.sampleMask(rawX, rawZ);
-            if (m <= 0.12F) {
+            float rw = lake.rimGuard != null ? lake.sampleRimGuard(rawX, rawZ) : 0.0F;
+            if (m <= 0.12F && rw <= 0.01F) {
                 return;
             }
             float targetWaterY = Math.max(waterLevel, lake.waterY);
@@ -1032,12 +1033,30 @@ public final class VoronoiRiverCarver {
                 cell.riverMask = 0.0F;
                 cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
                 cell.riverWaterLevel = targetWaterY;
-            } else if (cell.height >= targetWaterY && m >= 0.35F) {
-                float above = cell.height - targetWaterY;
-                if (above < levels.unit * 5.0F) {
-                    float t = 1.0F - above / (levels.unit * 5.0F);
-                    cell.moisture = Math.max(cell.moisture, 0.68F * t * m);
-                    cell.riverMask = Math.min(cell.riverMask, 1.0F - 0.65F * t * m);
+            } else if (cell.height >= targetWaterY) {
+                if (m >= 0.35F) {
+                    float above = cell.height - targetWaterY;
+                    if (above < levels.unit * 5.0F) {
+                        float t = 1.0F - above / (levels.unit * 5.0F);
+                        cell.moisture = Math.max(cell.moisture, 0.68F * t * m);
+                    }
+                }
+                // Protect the lake's enclosing rim (rimGuard apron) from TerrainFilters (CliffRelaxation
+                // and Phacelle Erosion) eroding the dry shoreline below targetWaterY and leaving the lake
+                // floating behind stone gasket walls.
+                float rimProtect = Math.max(rw, m >= 0.35F ? NoiseUtil.clamp((m - 0.35F) / 0.45F, 0.0F, 1.0F) : 0.0F);
+                if (rimProtect > 0.01F && cell.height < targetWaterY + levels.unit * 28.0F) {
+                    float hFade = 1.0F - NoiseUtil.clamp(
+                            (cell.height - (targetWaterY + levels.unit * 12.0F)) / (levels.unit * 16.0F), 0.0F, 1.0F);
+                    float effProtect = rimProtect * hFade;
+                    float lakeRimMask;
+                    if (effProtect >= 0.70F) {
+                        lakeRimMask = 0.002F;
+                    } else {
+                        float u = 1.0F - effProtect / 0.70F;
+                        lakeRimMask = 0.002F + (u * u) * 0.15F;
+                    }
+                    cell.riverMask = Math.min(cell.riverMask, lakeRimMask);
                 }
             }
             return;

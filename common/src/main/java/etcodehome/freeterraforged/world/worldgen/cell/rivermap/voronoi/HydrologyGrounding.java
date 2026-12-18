@@ -2865,6 +2865,64 @@ final class HydrologyGrounding {
     ) {
         if (lake.basinMask != null) {
             float actualLakeY = lake.waterY;
+
+            // 0. Ensure no river flowing through this lake sits below the lake's water surface
+            //    (prevents sheer vertical water drops at lake-to-river transitions).
+            float minThroughRiverY = Float.MAX_VALUE;
+            float lakePadMinX = lake.minX - 12.0F;
+            float lakePadMaxX = lake.maxX + 12.0F;
+            float lakePadMinZ = lake.minZ - 12.0F;
+            float lakePadMaxZ = lake.maxZ + 12.0F;
+            float syncThreshY = actualLakeY - 1.0F * unit;
+            for (HydrologyGraph.RiverReach r : tempGraph.reaches) {
+                int rn = r.xs.length;
+                if (rn < 2 || r.waterY[rn - 1] >= syncThreshY) continue;
+                if (r.maxX < lakePadMinX || r.minX > lakePadMaxX || r.maxZ < lakePadMinZ || r.minZ > lakePadMaxZ) {
+                    continue;
+                }
+                for (int k = 0; k < rn; k++) {
+                    float rwy = r.waterY[k];
+                    if (rwy >= syncThreshY) continue;
+                    float rx = r.xs[k];
+                    float rz = r.zs[k];
+                    if (rx >= lake.minX && rx <= lake.maxX && rz >= lake.minZ && rz <= lake.maxZ
+                            && lake.sampleMask(rx, rz) >= 0.45F) {
+                        if (rwy < minThroughRiverY) {
+                            minThroughRiverY = rwy;
+                        }
+                    }
+                    if (k > 0) {
+                        float mx = 0.5F * (r.xs[k - 1] + rx);
+                        float mz = 0.5F * (r.zs[k - 1] + rz);
+                        float mwy = 0.5F * (r.waterY[k - 1] + rwy);
+                        if (mwy < syncThreshY && mx >= lake.minX && mx <= lake.maxX && mz >= lake.minZ && mz <= lake.maxZ
+                                && lake.sampleMask(mx, mz) >= 0.45F) {
+                            if (mwy < minThroughRiverY) {
+                                minThroughRiverY = mwy;
+                            }
+                        }
+                    }
+                }
+            }
+            if (minThroughRiverY < syncThreshY) {
+                lakeChangedFlags[lakeSlot] = true;
+                lakeLoweredFlags[lakeSlot] = true;
+                if (passIdx >= 6 || minThroughRiverY <= minElevY) {
+                    return null;
+                }
+                BasinGridCache cache = gridCache != null
+                        ? gridCache
+                        : buildBasinGridCache(heightmap, probe, lake, enforceOwnerCluster, ownerClusterKey,
+                        waterLevel, unit, shallowOceanCP);
+                if (cache == null) {
+                    return null;
+                }
+                return buildBasinMaskFromCache(
+                        heightmap, probe, cache, lake.waterY, Math.max(waterLevel, minThroughRiverY),
+                        lake.id, lake.endorheic, lake.islands,
+                        waterLevel, unit, shallowOceanCP, minLakeR, maxLakeR);
+            }
+
             float riverThreshY = actualLakeY - 1.25F * unit;
             LowerCarverMask lowerMask = buildLowerCarverMask(tempGraph, lake, waterLevel, riverThreshY);
             if (lowerMask.isEmpty()) {
@@ -4077,6 +4135,24 @@ final class HydrologyGrounding {
         return Math.max(waterLevel, minH - recess);
     }
 
+    private static float immediateLakeShoreY(
+            float x,
+            float z,
+            float rawH,
+            HydrologyGraph.LakeBasin[] lakes,
+            float minElevY,
+            float recess
+    ) {
+        for (HydrologyGraph.LakeBasin lake : lakes) {
+            if (lake.waterY <= minElevY || lake.basinMask == null) continue;
+            if (x < lake.minX || x > lake.maxX || z < lake.minZ || z > lake.maxZ) continue;
+            if (rawH >= lake.waterY - recess * 0.5F && lake.sampleMask(x, z) >= 0.15F) {
+                return lake.waterY;
+            }
+        }
+        return -1.0F;
+    }
+
     private static float sampleBankSupportH(
             Heightmap heightmap,
             Cell probe,
@@ -4093,6 +4169,10 @@ final class HydrologyGrounding {
             float lakeY = containingElevatedLakeY(x, z, lakes, minElevY);
             if (lakeY > 0.0F) {
                 return Math.max(h, lakeY + recess);
+            }
+            float shoreY = immediateLakeShoreY(x, z, h, lakes, minElevY, recess);
+            if (shoreY > 0.0F) {
+                return Math.max(h, shoreY + recess);
             }
         }
         return h;
