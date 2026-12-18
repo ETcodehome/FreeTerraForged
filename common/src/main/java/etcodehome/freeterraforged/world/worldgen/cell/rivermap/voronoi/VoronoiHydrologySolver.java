@@ -1106,12 +1106,28 @@ public final class VoronoiHydrologySolver {
                 }
             }
 
+            long origCoordBits = ((long) Float.floatToRawIntBits(rxs[0]) * 0x9E3779B97F4A7C15L)
+                    ^ ((long) Float.floatToRawIntBits(rzs[0]) * 0xBF58476D1CE4E5B9L)
+                    ^ ((long) Float.floatToRawIntBits(rxs[len - 1]) * 0x94D049BB133111EBL)
+                    ^ ((long) Float.floatToRawIntBits(rzs[len - 1]) * 0x517CC1B727220A95L);
+
             rawReaches.add(new RawReach(
                     rawReaches.size(), reachOrder, reachEndorheic, riverInDeg[start] >= 2,
-                    start, endNode,
+                    start, endNode, origCoordBits,
                     rxs, rzs, rwy, rty, rq, rBedR, rBedD, rBankW
             ));
         }
+
+        // Pass ONLY surviving grounded lake nodes (not retired Priority-Flood lowland depressions!)
+        boolean[] activeLakeNodes = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            activeLakeNodes[i] = groundedNodeLakeY[i] > 0.0F;
+        }
+
+        // Convert blunt T / |- junctions into acute Y junctions and separate 3+ input (+) or
+        // close twin-tributary crossroads into distinct binary Y junctions WITHOUT splitting trunks
+        // or altering meander phase seeds.
+        ConfluencePlan confPlan = convertConfluencesToY(rawReaches, isOcean, activeLakeNodes, isForeignBuffer, n);
 
         // Smooth valley axes and synthesize width-scaled Kinoshita meanders in parallel across ThreadPools.HYDROLOGY
         int totalReaches = rawReaches.size();
@@ -1121,7 +1137,7 @@ public final class VoronoiHydrologySolver {
             for (int i = 0; i < totalReaches; i++) {
                 RawReach rr = rawReaches.get(i);
                 smoothedArr[i] = buildSmoothedReach(
-                        rr.id, rr.order, rr.endorheic, rr.startsAtConfluence,
+                        rr.id, rr.order, rr.endorheic, rr.startsAtConfluence, rr.meanderSeedHash,
                         rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
                         mesh, rawH, isOcean, pf.isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
                 );
@@ -1134,14 +1150,17 @@ public final class VoronoiHydrologySolver {
                 for (int i = bStart; i < bEnd; i++) {
                     RawReach rr = rawReaches.get(i);
                     smoothedArr[i] = buildSmoothedReach(
-                            rr.id, rr.order, rr.endorheic, rr.startsAtConfluence,
+                            rr.id, rr.order, rr.endorheic, rr.startsAtConfluence, rr.meanderSeedHash,
                             rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
                             mesh, rawH, isOcean, pf.isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
                     );
                 }
             });
         }
-        List<HydrologyGraph.RiverReach> reachList = Arrays.asList(smoothedArr);
+        // Watertight post-meander reattachment for staggered (+) arms, post-meander trunk splits
+        // to preserve exact end->start reach DAG connectivity, and short-tip Y alignment strictly
+        // inside the zero-meander endpoint pin zone so Kinoshita meanders remain 100% intact.
+        List<HydrologyGraph.RiverReach> reachList = finalizeConfluenceTips(smoothedArr, rawReaches, confPlan);
 
         tReachEnd = System.nanoTime();
 
@@ -1151,12 +1170,8 @@ public final class VoronoiHydrologySolver {
         tDeltaEnd = System.nanoTime();
 
         tFpStart = System.nanoTime();
-        // Pass ONLY surviving grounded lake nodes to FloodplainSynthesizer so lowland valleys whose
+        // Reuse activeLakeNodes (surviving grounded lake nodes) so lowland valleys whose
         // candidate depressions retired remain eligible for alluvial floodplains and oxbow lakes.
-        boolean[] activeLakeNodes = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            activeLakeNodes[i] = groundedNodeLakeY[i] > 0.0F;
-        }
         FloodplainSynthesizer.SynthesisResult fpRes = FloodplainSynthesizer.synthesize(
                 mesh, rawH, isOcean, activeLakeNodes, isRiverNode,
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
@@ -1296,6 +1311,7 @@ public final class VoronoiHydrologySolver {
             int strahlerOrder,
             boolean endorheic,
             boolean startsAtConfluence,
+            long meanderSeedHash,
             float[] xs, float[] zs, float[] wy, float[] ty, float[] q,
             float[] bedR, float[] bedD, float[] bankW,
             JitteredDelaunayMesh mesh,
@@ -1372,7 +1388,7 @@ public final class VoronoiHydrologySolver {
         // 2. Width-scaled, valley-confined Kinoshita meandering along resampled arc-length
         if (settings.channels.meanderStrength > 0.001F) {
             MeanderedSpine m = applyLocalizedMeander(
-                    id, sxs, szs, swy, sty, sq, sBedR, sBedD, sBankW,
+                    id, meanderSeedHash, sxs, szs, swy, sty, sq, sBedR, sBedD, sBankW,
                     mesh, rawH, isOcean, isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY,
                     settings.channels.meanderStrength, settings.channels.meanderScale, levels, seed
             );
@@ -1459,9 +1475,705 @@ public final class VoronoiHydrologySolver {
         );
     }
 
+    private record ReattachTarget(int targetOutIdx, float targetArcDist) {}
+
+    private record ConfluencePlan(
+            ReattachTarget[] reattachTargets,
+            int[] primaryOutForReach
+    ) {}
+
+    private record RawSample(float x, float z, float wy, float ty, float tx, float tz) {}
+
+    private static float rawArcLength(float[] xs, float[] zs) {
+        float total = 0.0F;
+        for (int i = 1; i < xs.length; i++) {
+            float dx = xs[i] - xs[i - 1];
+            float dz = zs[i] - zs[i - 1];
+            total += (float) Math.sqrt(dx * dx + dz * dz);
+        }
+        return total;
+    }
+
+    private static RawSample sampleRawAtArc(RawReach r, float targetDist) {
+        int n = r.xs.length;
+        if (n < 2) {
+            return new RawSample(r.xs[0], r.zs[0], r.wy[0], r.ty[0], 1.0F, 0.0F);
+        }
+        float acc = 0.0F;
+        for (int i = 0; i < n - 1; i++) {
+            float dx = r.xs[i + 1] - r.xs[i];
+            float dz = r.zs[i + 1] - r.zs[i];
+            float seg = (float) Math.sqrt(dx * dx + dz * dz);
+            if (acc + seg >= targetDist || i == n - 2) {
+                float t = seg > 1.0e-4F ? Math.clamp((targetDist - acc) / seg, 0.0F, 1.0F) : 0.0F;
+                float tx = seg > 1.0e-4F ? dx / seg : 1.0F;
+                float tz = seg > 1.0e-4F ? dz / seg : 0.0F;
+                return new RawSample(
+                        r.xs[i] + dx * t,
+                        r.zs[i] + dz * t,
+                        Math.min(r.wy[i], r.wy[i] + (r.wy[i + 1] - r.wy[i]) * t),
+                        r.ty[i] + (r.ty[i + 1] - r.ty[i]) * t,
+                        tx, tz
+                );
+            }
+            acc += seg;
+        }
+        return new RawSample(r.xs[n - 1], r.zs[n - 1], r.wy[n - 1], r.ty[n - 1], 1.0F, 0.0F);
+    }
+
+    private static RawReach trimRawReachStart(RawReach r, float trimDist) {
+        int n = r.xs.length;
+        if (n < 2 || trimDist <= 1.0e-3F) {
+            return r;
+        }
+        float acc = 0.0F;
+        for (int i = 0; i < n - 1; i++) {
+            float dx = r.xs[i + 1] - r.xs[i];
+            float dz = r.zs[i + 1] - r.zs[i];
+            float seg = (float) Math.sqrt(dx * dx + dz * dz);
+            if (acc + seg > trimDist || i == n - 2) {
+                float t = seg > 1.0e-4F ? Math.clamp((trimDist - acc) / seg, 0.0F, 0.92F) : 0.0F;
+                int keepTail = n - (i + 1);
+                int newLen = keepTail + 1;
+                float[] nxs = new float[newLen];
+                float[] nzs = new float[newLen];
+                float[] nwy = new float[newLen];
+                float[] nty = new float[newLen];
+                float[] nq = new float[newLen];
+                float[] nBedR = new float[newLen];
+                float[] nBedD = new float[newLen];
+                float[] nBankW = new float[newLen];
+
+                nxs[0] = r.xs[i] + dx * t;
+                nzs[0] = r.zs[i] + dz * t;
+                nwy[0] = Math.min(r.wy[i], r.wy[i] + (r.wy[i + 1] - r.wy[i]) * t);
+                nty[0] = r.ty[i] + (r.ty[i + 1] - r.ty[i]) * t;
+                nq[0] = r.q[i] + (r.q[i + 1] - r.q[i]) * t;
+                nBedR[0] = r.bedR[i] + (r.bedR[i + 1] - r.bedR[i]) * t;
+                nBedD[0] = r.bedD[i] + (r.bedD[i + 1] - r.bedD[i]) * t;
+                nBankW[0] = r.bankW[i] + (r.bankW[i + 1] - r.bankW[i]) * t;
+
+                System.arraycopy(r.xs, i + 1, nxs, 1, keepTail);
+                System.arraycopy(r.zs, i + 1, nzs, 1, keepTail);
+                System.arraycopy(r.wy, i + 1, nwy, 1, keepTail);
+                System.arraycopy(r.ty, i + 1, nty, 1, keepTail);
+                System.arraycopy(r.q, i + 1, nq, 1, keepTail);
+                System.arraycopy(r.bedR, i + 1, nBedR, 1, keepTail);
+                System.arraycopy(r.bedD, i + 1, nBedD, 1, keepTail);
+                System.arraycopy(r.bankW, i + 1, nBankW, 1, keepTail);
+
+                for (int k = 1; k < newLen; k++) {
+                    if (nwy[k] > nwy[k - 1]) nwy[k] = nwy[k - 1];
+                }
+                return new RawReach(
+                        r.id, r.order, r.endorheic, r.startsAtConfluence,
+                        r.startNode, r.endNode, r.meanderSeedHash,
+                        nxs, nzs, nwy, nty, nq, nBedR, nBedD, nBankW
+                );
+            }
+            acc += seg;
+        }
+        return r;
+    }
+
+    /**
+     * Converts blunt T / |- junctions into acute binary Y junctions and separates 3+ input (+)
+     * crossroads and close twin-tributary pseudo-(+) junctions into staggered binary Y junctions
+     * WITHOUT splitting trunk reaches or altering meander phase seeds.
+     */
+    private static ConfluencePlan convertConfluencesToY(
+            List<RawReach> rawReaches,
+            boolean[] isOcean,
+            boolean[] isLakeCell,
+            boolean[] isForeignBuffer,
+            int nodeCount
+    ) {
+        int count = rawReaches.size();
+        ReattachTarget[] reattachTargets = new ReattachTarget[count];
+        int[] primaryOutForReach = new int[count];
+        Arrays.fill(primaryOutForReach, -1);
+        if (count < 2) {
+            return new ConfluencePlan(reattachTargets, primaryOutForReach);
+        }
+
+        @SuppressWarnings("unchecked")
+        List<Integer>[] incomingByNode = new List[nodeCount];
+        int[] outgoingByNode = new int[nodeCount];
+        Arrays.fill(outgoingByNode, -1);
+
+        for (int i = 0; i < count; i++) {
+            RawReach rr = rawReaches.get(i);
+            if (rr.startNode >= 0 && rr.startNode < nodeCount && outgoingByNode[rr.startNode] < 0) {
+                outgoingByNode[rr.startNode] = i;
+            }
+            if (rr.endNode >= 0 && rr.endNode < nodeCount) {
+                List<Integer> list = incomingByNode[rr.endNode];
+                if (list == null) {
+                    list = new ArrayList<>(3);
+                    incomingByNode[rr.endNode] = list;
+                }
+                list.add(i);
+            }
+        }
+
+        for (int c = 0; c < nodeCount; c++) {
+            List<Integer> incs = incomingByNode[c];
+            if (incs == null || incs.size() < 2) continue;
+            int outIdx = outgoingByNode[c];
+            if (outIdx < 0) continue;
+            if (isOcean[c] || isLakeCell[c] || isForeignBuffer[c]) continue;
+
+            RawReach out = rawReaches.get(outIdx);
+            if (out.xs.length < 2) continue;
+            float outLen = rawArcLength(out.xs, out.zs);
+            if (outLen < 18.0F) continue;
+
+            // Sort incoming arms by descending discharge so inc0 is always the main trunk.
+            incs.sort((a, b) -> {
+                RawReach ra = rawReaches.get(a);
+                RawReach rb = rawReaches.get(b);
+                return Float.compare(rb.q[rb.q.length - 1], ra.q[ra.q.length - 1]);
+            });
+
+            // Compute outgoing departure tangent averaged over the first ~65 blocks of out
+            RawSample depSample = sampleRawAtArc(out, Math.min(65.0F, outLen * 0.65F));
+            float depDx = depSample.x - out.xs[0];
+            float depDz = depSample.z - out.zs[0];
+            float depLen = (float) Math.sqrt(depDx * depDx + depDz * depDz);
+            if (depLen < 1.0e-3F) continue;
+            float outTx = depDx / depLen;
+            float outTz = depDz / depLen;
+
+            // For 3+ input (+) crossroads, order the side tributaries (indices 1..end) from most
+            // UPSTREAM to most DOWNSTREAM along outT so the upstream-most tributary forms the first Y
+            // at C1 and the downstream-most tributary slides cleanly downstream onto out without
+            // ever crossing or skimming past C1.
+            if (incs.size() >= 3) {
+                float c0x = out.xs[0], c0z = out.zs[0];
+                List<Integer> tribs = incs.subList(1, incs.size());
+                tribs.sort((a, b) -> {
+                    RawReach ra = rawReaches.get(a);
+                    RawReach rb = rawReaches.get(b);
+                    int pa = Math.max(0, ra.xs.length - 2);
+                    int pb = Math.max(0, rb.xs.length - 2);
+                    float projA = (ra.xs[pa] - c0x) * outTx + (ra.zs[pa] - c0z) * outTz;
+                    float projB = (rb.xs[pb] - c0x) * outTx + (rb.zs[pb] - c0z) * outTz;
+                    return Float.compare(projA, projB);
+                });
+            }
+
+            // Check if this 2-input confluence sits immediately downstream of another confluence
+            // (a short inter-confluence stem < max(52, 4.2*bedR) looks like a 4-way (+) crossroads).
+            RawReach inc0 = rawReaches.get(incs.get(0));
+            float minSep = Math.max(56.0F, out.bedR[0] * 4.5F);
+            boolean closePseudoCross = incs.size() == 2
+                    && inc0.startsAtConfluence
+                    && rawArcLength(inc0.xs, inc0.zs) < Math.max(48.0F, out.bedR[0] * 4.0F);
+
+            if (closePseudoCross) {
+                // Slide the side tributary downstream along out so the two Y junctions are cleanly separated
+                int tribIdx = incs.get(1);
+                RawReach trib = rawReaches.get(tribIdx);
+                float neededSep = Math.max(36.0F, minSep - rawArcLength(inc0.xs, inc0.zs));
+                int targetOutIdx = outIdx;
+                float targetDist = neededSep;
+                RawReach targetOut = out;
+                float targetOutLen = outLen;
+                if (targetDist > targetOutLen * 0.72F && out.endNode >= 0 && out.endNode < nodeCount
+                        && !isOcean[out.endNode] && !isLakeCell[out.endNode] && !isForeignBuffer[out.endNode]) {
+                    int nextIdx = outgoingByNode[out.endNode];
+                    if (nextIdx >= 0) {
+                        RawReach nextOut = rawReaches.get(nextIdx);
+                        float nextLen = rawArcLength(nextOut.xs, nextOut.zs);
+                        if (nextLen >= 45.0F) {
+                            targetOutIdx = nextIdx;
+                            targetOut = nextOut;
+                            targetOutLen = nextLen;
+                            targetDist = Math.min(Math.max(30.0F, neededSep - outLen * 0.5F), nextLen * 0.55F);
+                        }
+                    }
+                }
+                if (targetDist <= targetOutLen * 0.75F && targetDist >= 24.0F) {
+                    RawSample s = sampleRawAtArc(targetOut, targetDist);
+                    int tLast = trib.xs.length - 1;
+                    float shiftX = s.x - trib.xs[tLast];
+                    float shiftZ = s.z - trib.zs[tLast];
+                    trib.xs[tLast] = s.x;
+                    trib.zs[tLast] = s.z;
+                    trib.wy[tLast] = Math.min(trib.wy[tLast], s.wy);
+                    trib.ty[tLast] = s.ty;
+                    if (trib.xs.length >= 3) {
+                        trib.xs[tLast - 1] += shiftX * 0.28F;
+                        trib.zs[tLast - 1] += shiftZ * 0.28F;
+                    }
+                    reattachTargets[tribIdx] = new ReattachTarget(targetOutIdx, targetDist);
+                    primaryOutForReach[incs.get(0)] = outIdx;
+                    continue;
+                }
+            }
+
+            // 1. Pull primary 2-arm confluence downstream along out to convert blunt T/|- into acute Y
+            float neededPull = 0.0F;
+            float[] incThetas = new float[Math.min(2, incs.size())];
+            for (int k = 0; k < incThetas.length; k++) {
+                RawReach inc = rawReaches.get(incs.get(k));
+                int ln = inc.xs.length;
+                if (ln < 2) continue;
+                float idx = inc.xs[ln - 1] - inc.xs[ln - 2];
+                float idz = inc.zs[ln - 1] - inc.zs[ln - 2];
+                float ilen = (float) Math.sqrt(idx * idx + idz * idz);
+                if (ilen > 1.0e-3F) {
+                    float fwd = idx * outTx + idz * outTz;
+                    float lat = Math.abs(idx * (-outTz) + idz * outTx);
+                    float dot = Math.clamp(fwd / ilen, -1.0F, 1.0F);
+                    incThetas[k] = (float) Math.acos(dot);
+                    // To achieve arrival angle <= ~42 deg (tan(42) ~= 0.90), require fwd + pull >= lat / 0.90
+                    if (incThetas[k] > 0.78F) {
+                        float req = Math.max(0.0F, lat / 0.90F - fwd);
+                        if (req > neededPull) neededPull = req;
+                    }
+                }
+            }
+
+            boolean outEndsAtConf = out.endNode >= 0 && out.endNode < nodeCount
+                    && incomingByNode[out.endNode] != null && incomingByNode[out.endNode].size() >= 2;
+            float maxPull = Math.min(72.0F, outLen * (outEndsAtConf ? 0.36F : 0.44F));
+            float pullDist = Math.clamp(neededPull, 0.0F, maxPull);
+
+            if (pullDist > 6.0F) {
+                float origX0 = out.xs[0];
+                float origZ0 = out.zs[0];
+
+                out = trimRawReachStart(out, pullDist);
+                rawReaches.set(outIdx, out);
+                outLen = rawArcLength(out.xs, out.zs);
+
+                // Use the exact trimmed start vertex so inc0/inc1 end BIT-EXACTLY at out.xs[0], out.zs[0]
+                float px = out.xs[0];
+                float pz = out.zs[0];
+                float pwy = out.wy[0];
+                float pty = out.ty[0];
+                float shiftX = px - origX0;
+                float shiftZ = pz - origZ0;
+
+                for (int k = 0; k < incThetas.length; k++) {
+                    RawReach inc = rawReaches.get(incs.get(k));
+                    int last = inc.xs.length - 1;
+                    inc.xs[last] = px;
+                    inc.zs[last] = pz;
+                    inc.wy[last] = Math.min(inc.wy[last], pwy);
+                    inc.ty[last] = pty;
+                    if (inc.xs.length >= 3 && incThetas[k] > 1.00F) {
+                        float ease = Math.clamp((incThetas[k] - 1.00F) / 1.1F, 0.0F, 1.0F) * 0.30F;
+                        inc.xs[last - 1] += shiftX * ease;
+                        inc.zs[last - 1] += shiftZ * ease;
+                    }
+                }
+            }
+
+            for (int k = 0; k < Math.min(2, incs.size()); k++) {
+                primaryOutForReach[incs.get(k)] = outIdx;
+            }
+
+            // 2. Break 3+ input (+) crossroads WITHOUT splitting out: re-target each extra tributary
+            // downstream onto out's continuous spine at >= max(56, 4.5*bedR) blocks past C1.
+            if (incs.size() >= 3) {
+                for (int k = 2; k < incs.size(); k++) {
+                    int extraIdx = incs.get(k);
+                    RawReach extra = rawReaches.get(extraIdx);
+                    float desiredDist = minSep * (k - 1);
+
+                    int targetOutIdx = outIdx;
+                    RawReach targetOut = out;
+                    float targetOutLen = outLen;
+                    float targetDist = desiredDist;
+
+                    // If out is too short to accommodate the full separation, continue onto the next trunk reach
+                    if (targetDist > targetOutLen * 0.72F && out.endNode >= 0 && out.endNode < nodeCount
+                            && !isOcean[out.endNode] && !isLakeCell[out.endNode] && !isForeignBuffer[out.endNode]) {
+                        int nextIdx = outgoingByNode[out.endNode];
+                        if (nextIdx >= 0) {
+                            RawReach nextOut = rawReaches.get(nextIdx);
+                            float nextLen = rawArcLength(nextOut.xs, nextOut.zs);
+                            if (nextLen >= 42.0F) {
+                                targetOutIdx = nextIdx;
+                                targetOut = nextOut;
+                                targetOutLen = nextLen;
+                                targetDist = Math.min(Math.max(34.0F, desiredDist - outLen), nextLen * 0.60F);
+                            }
+                        }
+                    }
+
+                    targetDist = Math.min(targetDist, targetOutLen * 0.72F);
+                    if (targetDist >= Math.max(32.0F, targetOut.bedR[0] * 2.8F)) {
+                        RawSample s = sampleRawAtArc(targetOut, targetDist);
+                        int eLast = extra.xs.length - 1;
+                        float shiftX = s.x - extra.xs[eLast];
+                        float shiftZ = s.z - extra.zs[eLast];
+                        extra.xs[eLast] = s.x;
+                        extra.zs[eLast] = s.z;
+                        extra.wy[eLast] = Math.min(extra.wy[eLast], s.wy);
+                        extra.ty[eLast] = s.ty;
+                        if (extra.xs.length >= 3) {
+                            extra.xs[eLast - 1] += shiftX * 0.30F;
+                            extra.zs[eLast - 1] += shiftZ * 0.30F;
+                        }
+                        reattachTargets[extraIdx] = new ReattachTarget(targetOutIdx, targetDist);
+                    } else {
+                        // Fallback if out is tiny and ends at ocean/lake: still align to primary junction
+                        int eLast = extra.xs.length - 1;
+                        extra.xs[eLast] = out.xs[0];
+                        extra.zs[eLast] = out.zs[0];
+                        extra.wy[eLast] = Math.min(extra.wy[eLast], out.wy[0]);
+                        extra.ty[eLast] = out.ty[0];
+                        primaryOutForReach[extraIdx] = outIdx;
+                    }
+                }
+            }
+        }
+
+        return new ConfluencePlan(reattachTargets, primaryOutForReach);
+    }
+
+    /**
+     * Post-meander watertight snap for staggered (+) arms, post-meander trunk splits at
+     * reattachment vertices so the reach DAG keeps exact end->start connectivity without ever
+     * flattening trunk meanders, and surgical short-tip Y alignment strictly inside the endpoint
+     * pin zone (<= 40 blocks) where meanders already taper to zero.
+     */
+    private static List<HydrologyGraph.RiverReach> finalizeConfluenceTips(
+            HydrologyGraph.RiverReach[] reaches,
+            List<RawReach> rawReaches,
+            ConfluencePlan plan
+    ) {
+        int count = reaches.length;
+        // Collect post-meander split arc distances per target trunk reach so we slice each trunk
+        // cleanly AFTER meandering (preserving 100% of its meandered spine AND exact end->start DAG edges).
+        @SuppressWarnings("unchecked")
+        List<Float>[] splitsByTarget = new List[count];
+
+        for (int i = 0; i < count; i++) {
+            HydrologyGraph.RiverReach inc = reaches[i];
+            if (inc == null || inc.xs.length < 2) continue;
+
+            ReattachTarget rt = plan.reattachTargets[i];
+            int primaryOutIdx = plan.primaryOutForReach[i];
+
+            float targetX, targetZ, targetWy, outTx, outTz;
+            boolean forceSnap;
+
+            if (rt != null) {
+                HydrologyGraph.RiverReach targetOut = reaches[rt.targetOutIdx];
+                if (targetOut == null || targetOut.xs.length < 2) continue;
+                float[] sampled = sampleSmoothedAtArc(targetOut, rt.targetArcDist);
+                targetX = sampled[0];
+                targetZ = sampled[1];
+                targetWy = sampled[2];
+                outTx = sampled[3];
+                outTz = sampled[4];
+                forceSnap = true;
+                List<Float> sp = splitsByTarget[rt.targetOutIdx];
+                if (sp == null) {
+                    sp = new ArrayList<>(2);
+                    splitsByTarget[rt.targetOutIdx] = sp;
+                }
+                sp.add(rt.targetArcDist);
+            } else if (primaryOutIdx >= 0) {
+                HydrologyGraph.RiverReach out = reaches[primaryOutIdx];
+                if (out == null || out.xs.length < 2) continue;
+                // Measure actual post-meander departure tangent over the first ~36 blocks of out
+                float[] dep = sampleSmoothedAtArc(out, 36.0F);
+                float ddx = dep[0] - out.xs[0];
+                float ddz = dep[1] - out.zs[0];
+                float dlen = (float) Math.sqrt(ddx * ddx + ddz * ddz);
+                if (dlen < 1.0e-3F) continue;
+                targetX = out.xs[0];
+                targetZ = out.zs[0];
+                targetWy = out.waterY[0];
+                outTx = ddx / dlen;
+                outTz = ddz / dlen;
+                forceSnap = false;
+            } else {
+                continue;
+            }
+
+            // Compute cumulative arc length of inc
+            int n = inc.xs.length;
+            float[] arc = new float[n];
+            for (int k = 1; k < n; k++) {
+                float dx = inc.xs[k] - inc.xs[k - 1];
+                float dz = inc.zs[k] - inc.zs[k - 1];
+                arc[k] = arc[k - 1] + (float) Math.sqrt(dx * dx + dz * dz);
+            }
+            float totalLen = arc[n - 1];
+
+            // For very short reaches (n == 2 or totalLen < 16), still enforce exact endpoint snap when forceSnap
+            if (n < 3 || totalLen < 16.0F) {
+                if (forceSnap) {
+                    float[] nxs = Arrays.copyOf(inc.xs, n);
+                    float[] nzs = Arrays.copyOf(inc.zs, n);
+                    float[] nwy = Arrays.copyOf(inc.waterY, n);
+                    nxs[n - 1] = targetX;
+                    nzs[n - 1] = targetZ;
+                    if (nwy[n - 1] > targetWy) nwy[n - 1] = targetWy;
+                    reaches[i] = new HydrologyGraph.RiverReach(
+                            inc.id, inc.strahlerOrder, inc.endorheic, inc.distributary, inc.floodplainBraid,
+                            nxs, nzs, nwy, inc.terrainY, inc.discharge,
+                            inc.bedRadius, inc.bedDepth, inc.bankWidth,
+                            inc.vertexInfluence, inc.maxInfluenceRadius
+                    );
+                }
+                continue;
+            }
+
+            // Measure actual post-meander arrival angle over the last ~32 blocks
+            float probeArc = Math.max(0.0F, totalLen - Math.min(34.0F, totalLen * 0.35F));
+            int pIdx = 0;
+            while (pIdx < n - 2 && arc[pIdx + 1] < probeArc) pIdx++;
+            float adx = targetX - inc.xs[pIdx];
+            float adz = targetZ - inc.zs[pIdx];
+            float alen = (float) Math.sqrt(adx * adx + adz * adz);
+            if (alen < 1.0e-3F) continue;
+            float dot = Math.clamp((adx * outTx + adz * outTz) / alen, -1.0F, 1.0F);
+            float theta = (float) Math.acos(dot);
+
+            // Skip primary arms that already arrive at a crisp acute Y angle (<= 50 deg)
+            if (!forceSnap && theta <= 0.87F) {
+                continue;
+            }
+
+            // Confine the tip blend strictly inside the endpoint pin zone so Kinoshita meanders stay 100% untouched
+            float blendDist = Math.min(forceSnap ? 48.0F : 38.0F, totalLen * 0.28F);
+            float startArc = totalLen - blendDist;
+            int sIdx = 0;
+            while (sIdx < n - 2 && arc[sIdx + 1] < startArc) sIdx++;
+            if (sIdx >= n - 1) continue;
+
+            float sx = inc.xs[sIdx];
+            float sz = inc.zs[sIdx];
+            float span = Math.max(1.0F, totalLen - arc[sIdx]);
+
+            // Start tangent from existing spine at sIdx (smooth C1 entry from meandered body)
+            int prevIdx = Math.max(0, sIdx - 1);
+            float stx = inc.xs[sIdx] - inc.xs[prevIdx];
+            float stz = inc.zs[sIdx] - inc.zs[prevIdx];
+            float stLen = (float) Math.sqrt(stx * stx + stz * stz);
+            if (stLen < 1.0e-3F) {
+                stx = (targetX - sx) / span;
+                stz = (targetZ - sz) / span;
+            } else {
+                stx /= stLen;
+                stz /= stLen;
+            }
+
+            // Desired acute Y arrival tangent (~36 deg from outT, on the same side the arm came from)
+            float cross = (sx - targetX) * outTz - (sz - targetZ) * outTx;
+            float sideSign = cross >= 0.0F ? 1.0F : -1.0F;
+            float targetAngle = 0.62F; // ~35.5 deg
+            float cosA = (float) Math.cos(targetAngle);
+            float sinA = (float) Math.sin(targetAngle) * sideSign;
+            // Unit vector pointing downstream into target at targetAngle from outT
+            float etx = outTx * cosA - outTz * sinA;
+            float etz = outTx * sinA + outTz * cosA;
+            // Ensure et points generally from start toward target (never loops backward)
+            float toTargetX = targetX - sx;
+            float toTargetZ = targetZ - sz;
+            float chordLen = (float) Math.sqrt(toTargetX * toTargetX + toTargetZ * toTargetZ);
+            if (chordLen < 4.0F) {
+                if (forceSnap) {
+                    float[] nxs = Arrays.copyOf(inc.xs, n);
+                    float[] nzs = Arrays.copyOf(inc.zs, n);
+                    float[] nwy = Arrays.copyOf(inc.waterY, n);
+                    nxs[n - 1] = targetX;
+                    nzs[n - 1] = targetZ;
+                    if (nwy[n - 1] > targetWy) nwy[n - 1] = targetWy;
+                    reaches[i] = new HydrologyGraph.RiverReach(
+                            inc.id, inc.strahlerOrder, inc.endorheic, inc.distributary, inc.floodplainBraid,
+                            nxs, nzs, nwy, inc.terrainY, inc.discharge,
+                            inc.bedRadius, inc.bedDepth, inc.bankWidth,
+                            inc.vertexInfluence, inc.maxInfluenceRadius
+                    );
+                }
+                continue;
+            }
+            if (etx * toTargetX + etz * toTargetZ < 0.15F * chordLen) {
+                etx = outTx;
+                etz = outTz;
+            }
+
+            float tanScale = Math.min(chordLen * 0.62F, span * 0.62F);
+            float m0x = stx * tanScale;
+            float m0z = stz * tanScale;
+            float m1x = etx * tanScale;
+            float m1z = etz * tanScale;
+
+            float[] nxs = Arrays.copyOf(inc.xs, n);
+            float[] nzs = Arrays.copyOf(inc.zs, n);
+            float[] nwy = Arrays.copyOf(inc.waterY, n);
+
+            for (int k = sIdx + 1; k < n; k++) {
+                float u = Math.clamp((arc[k] - arc[sIdx]) / span, 0.0F, 1.0F);
+                float u2 = u * u;
+                float u3 = u2 * u;
+                float h00 = 2.0F * u3 - 3.0F * u2 + 1.0F;
+                float h10 = u3 - 2.0F * u2 + u;
+                float h01 = -2.0F * u3 + 3.0F * u2;
+                float h11 = u3 - u2;
+                nxs[k] = h00 * sx + h10 * m0x + h01 * targetX + h11 * m1x;
+                nzs[k] = h00 * sz + h10 * m0z + h01 * targetZ + h11 * m1z;
+            }
+            nxs[n - 1] = targetX;
+            nzs[n - 1] = targetZ;
+
+            // Smoothly grade waterY monotonically down to targetWy over the blended tip if needed
+            if (nwy[n - 1] > targetWy) {
+                float startWy = nwy[sIdx];
+                for (int k = sIdx + 1; k < n; k++) {
+                    float u = Math.clamp((arc[k] - arc[sIdx]) / span, 0.0F, 1.0F);
+                    float graded = startWy + (targetWy - startWy) * u;
+                    if (graded < nwy[k]) nwy[k] = graded;
+                    if (nwy[k] > nwy[k - 1]) nwy[k] = nwy[k - 1];
+                }
+            }
+
+            reaches[i] = new HydrologyGraph.RiverReach(
+                    inc.id, inc.strahlerOrder, inc.endorheic, inc.distributary, inc.floodplainBraid,
+                    nxs, nzs, nwy, inc.terrainY, inc.discharge,
+                    inc.bedRadius, inc.bedDepth, inc.bankWidth,
+                    inc.vertexInfluence, inc.maxInfluenceRadius
+            );
+        }
+
+        // Now split any target trunk reach that received staggered (+) attachments at their exact
+        // post-meander split arc distances, preserving 100% of the meandered coordinates AND exact
+        // end->start reach DAG connectivity.
+        List<HydrologyGraph.RiverReach> result = new ArrayList<>(count + 32);
+        int nextId = count;
+        for (int i = 0; i < count; i++) {
+            HydrologyGraph.RiverReach r = reaches[i];
+            if (r == null) continue;
+            List<Float> splits = splitsByTarget[i];
+            if (splits == null || splits.isEmpty() || r.xs.length < 2) {
+                result.add(r);
+                continue;
+            }
+            splits.sort(Float::compare);
+            HydrologyGraph.RiverReach cur = r;
+            float consumedArc = 0.0F;
+            for (float sAbs : splits) {
+                float sRel = sAbs - consumedArc;
+                if (sRel <= 1.0e-3F) continue;
+                HydrologyGraph.RiverReach[] parts = splitSmoothedReachAtArc(cur, sRel, nextId);
+                if (parts != null) {
+                    result.add(parts[0]);
+                    cur = parts[1];
+                    nextId++;
+                    consumedArc = sAbs;
+                }
+            }
+            result.add(cur);
+        }
+        return result;
+    }
+
+    private static HydrologyGraph.RiverReach[] splitSmoothedReachAtArc(
+            HydrologyGraph.RiverReach r,
+            float targetDist,
+            int tailId
+    ) {
+        int n = r.xs.length;
+        if (n < 2) return null;
+        float acc = 0.0F;
+        for (int i = 0; i < n - 1; i++) {
+            float dx = r.xs[i + 1] - r.xs[i];
+            float dz = r.zs[i + 1] - r.zs[i];
+            float seg = (float) Math.sqrt(dx * dx + dz * dz);
+            if (acc + seg >= targetDist || i == n - 2) {
+                float t = seg > 1.0e-4F ? Math.clamp((targetDist - acc) / seg, 0.0F, 1.0F) : 0.0F;
+                float mx = r.xs[i] + dx * t;
+                float mz = r.zs[i] + dz * t;
+                float mwy = Math.min(r.waterY[i], r.waterY[i] + (r.waterY[i + 1] - r.waterY[i]) * t);
+                float mty = r.terrainY[i] + (r.terrainY[i + 1] - r.terrainY[i]) * t;
+                float mq = r.discharge[i] + (r.discharge[i + 1] - r.discharge[i]) * t;
+                float mBedR = r.bedRadius[i] + (r.bedRadius[i + 1] - r.bedRadius[i]) * t;
+                float mBedD = r.bedDepth[i] + (r.bedDepth[i + 1] - r.bedDepth[i]) * t;
+                float mBankW = r.bankWidth[i] + (r.bankWidth[i + 1] - r.bankWidth[i]) * t;
+                float mInf = r.vertexInfluence[i] + (r.vertexInfluence[i + 1] - r.vertexInfluence[i]) * t;
+
+                int headLen = i + 2;
+                int tailLen = (n - (i + 1)) + 1;
+                if (headLen < 2 || tailLen < 2) return null;
+
+                float[] hxs = new float[headLen], hzs = new float[headLen], hwy = new float[headLen], hty = new float[headLen];
+                float[] hq = new float[headLen], hBedR = new float[headLen], hBedD = new float[headLen], hBankW = new float[headLen], hInf = new float[headLen];
+                System.arraycopy(r.xs, 0, hxs, 0, i + 1);
+                System.arraycopy(r.zs, 0, hzs, 0, i + 1);
+                System.arraycopy(r.waterY, 0, hwy, 0, i + 1);
+                System.arraycopy(r.terrainY, 0, hty, 0, i + 1);
+                System.arraycopy(r.discharge, 0, hq, 0, i + 1);
+                System.arraycopy(r.bedRadius, 0, hBedR, 0, i + 1);
+                System.arraycopy(r.bedDepth, 0, hBedD, 0, i + 1);
+                System.arraycopy(r.bankWidth, 0, hBankW, 0, i + 1);
+                System.arraycopy(r.vertexInfluence, 0, hInf, 0, i + 1);
+                hxs[i + 1] = mx; hzs[i + 1] = mz; hwy[i + 1] = mwy; hty[i + 1] = mty;
+                hq[i + 1] = mq; hBedR[i + 1] = mBedR; hBedD[i + 1] = mBedD; hBankW[i + 1] = mBankW; hInf[i + 1] = mInf;
+
+                float[] txs = new float[tailLen], tzs = new float[tailLen], twy = new float[tailLen], tty = new float[tailLen];
+                float[] tq = new float[tailLen], tBedR = new float[tailLen], tBedD = new float[tailLen], tBankW = new float[tailLen], tInf = new float[tailLen];
+                txs[0] = mx; tzs[0] = mz; twy[0] = mwy; tty[0] = mty;
+                tq[0] = mq; tBedR[0] = mBedR; tBedD[0] = mBedD; tBankW[0] = mBankW; tInf[0] = mInf;
+                int tailCopy = n - (i + 1);
+                System.arraycopy(r.xs, i + 1, txs, 1, tailCopy);
+                System.arraycopy(r.zs, i + 1, tzs, 1, tailCopy);
+                System.arraycopy(r.waterY, i + 1, twy, 1, tailCopy);
+                System.arraycopy(r.terrainY, i + 1, tty, 1, tailCopy);
+                System.arraycopy(r.discharge, i + 1, tq, 1, tailCopy);
+                System.arraycopy(r.bedRadius, i + 1, tBedR, 1, tailCopy);
+                System.arraycopy(r.bedDepth, i + 1, tBedD, 1, tailCopy);
+                System.arraycopy(r.bankWidth, i + 1, tBankW, 1, tailCopy);
+                System.arraycopy(r.vertexInfluence, i + 1, tInf, 1, tailCopy);
+
+                HydrologyGraph.RiverReach head = new HydrologyGraph.RiverReach(
+                        r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                        hxs, hzs, hwy, hty, hq, hBedR, hBedD, hBankW, hInf, r.maxInfluenceRadius
+                );
+                HydrologyGraph.RiverReach tail = new HydrologyGraph.RiverReach(
+                        tailId, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                        txs, tzs, twy, tty, tq, tBedR, tBedD, tBankW, tInf, r.maxInfluenceRadius
+                );
+                return new HydrologyGraph.RiverReach[] { head, tail };
+            }
+            acc += seg;
+        }
+        return null;
+    }
+
+    private static float[] sampleSmoothedAtArc(HydrologyGraph.RiverReach r, float targetDist) {
+        int n = r.xs.length;
+        float acc = 0.0F;
+        for (int i = 0; i < n - 1; i++) {
+            float dx = r.xs[i + 1] - r.xs[i];
+            float dz = r.zs[i + 1] - r.zs[i];
+            float seg = (float) Math.sqrt(dx * dx + dz * dz);
+            if (acc + seg >= targetDist || i == n - 2) {
+                float t = seg > 1.0e-4F ? Math.clamp((targetDist - acc) / seg, 0.0F, 1.0F) : 0.0F;
+                float tx = seg > 1.0e-4F ? dx / seg : 1.0F;
+                float tz = seg > 1.0e-4F ? dz / seg : 0.0F;
+                return new float[] {
+                        r.xs[i] + dx * t,
+                        r.zs[i] + dz * t,
+                        Math.min(r.waterY[i], r.waterY[i] + (r.waterY[i + 1] - r.waterY[i]) * t),
+                        tx, tz
+                };
+            }
+            acc += seg;
+        }
+        return new float[] { r.xs[n - 1], r.zs[n - 1], r.waterY[n - 1], 1.0F, 0.0F };
+    }
+
     private record RawReach(
             int id, int order, boolean endorheic, boolean startsAtConfluence,
-            int startNode, int endNode,
+            int startNode, int endNode, long meanderSeedHash,
             float[] xs, float[] zs, float[] wy, float[] ty,
             float[] q, float[] bedR, float[] bedD, float[] bankW
     ) {}
@@ -1473,6 +2185,7 @@ public final class VoronoiHydrologySolver {
 
     private static MeanderedSpine applyLocalizedMeander(
             int reachId,
+            long meanderSeedHash,
             float[] xs, float[] zs, float[] wy, float[] ty, float[] q,
             float[] bedR, float[] bedD, float[] bankW,
             JitteredDelaunayMesh mesh,
@@ -1560,13 +2273,9 @@ public final class VoronoiHydrologySolver {
             nz[i] = tx[i];
         }
 
-        // Coordinate-seeded per-reach meander phase & asymmetry (independent of sequential reachId
-        // so local topology updates never shift meanders or invalidate caches on distant reaches)
-        long coordBits = ((long) Float.floatToRawIntBits(xs[0]) * 0x9E3779B97F4A7C15L)
-                ^ ((long) Float.floatToRawIntBits(zs[0]) * 0xBF58476D1CE4E5B9L)
-                ^ ((long) Float.floatToRawIntBits(xs[srcN - 1]) * 0x94D049BB133111EBL)
-                ^ ((long) Float.floatToRawIntBits(zs[srcN - 1]) * 0x517CC1B727220A95L);
-        long h = seed ^ coordBits;
+        // Coordinate-seeded per-reach meander phase & asymmetry preserved from original unshifted
+        // reach endpoints so confluence Y-shaping never alters or flattens Kinoshita meanders
+        long h = seed ^ meanderSeedHash;
         h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
         h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
         float phi = ((h & 0xFFFFL) / 65535.0F) * (float) (Math.PI * 2.0);
