@@ -1,10 +1,9 @@
 package etcodehome.freeterraforged.world.worldgen.cell.rivermap;
 
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.concurrent.cache.Cache;
@@ -21,8 +20,7 @@ public class RiverCache implements AutoCloseable {
     protected RiverGenerator generator;
     protected Cache<Rivermap> cache;
     private final ConcurrentHashMap<Long, InFlightSlot> inFlight = new ConcurrentHashMap<>();
-    private final ConcurrentLinkedQueue<Long> evictionOrder = new ConcurrentLinkedQueue<>();
-    private final AtomicInteger trackedCount = new AtomicInteger();
+    private final Set<Long> trackedKeys = ConcurrentHashMap.newKeySet(MAX_ENTRIES * 2);
 
     private static final class InFlightSlot {
         private final CountDownLatch done = new CountDownLatch(1);
@@ -151,21 +149,9 @@ public class RiverCache implements AutoCloseable {
                         return generated;
                     });
                     if (inserted[0] && !generated.isEmpty()) {
-                        this.evictionOrder.offer(key);
-                        if (this.trackedCount.incrementAndGet() > MAX_ENTRIES) {
-                            Long oldest = this.evictionOrder.poll();
-                            if (oldest != null) {
-                                this.trackedCount.decrementAndGet();
-                                if (oldest.longValue() != key) {
-                                    Rivermap evicted = this.cache.getIfOpen(oldest.longValue());
-                                    if (evicted != null) {
-                                        this.cache.removeIfOpen(oldest.longValue(), evicted);
-                                        if (perf) {
-                                            HydrologyPerfMetrics.current().riverCacheEvictions++;
-                                        }
-                                    }
-                                }
-                            }
+                        this.trackedKeys.add(key);
+                        if (this.trackedKeys.size() > MAX_ENTRIES) {
+                            evictLeastRecentlyUsed(key, perf);
                         }
                     }
                     rivermap = (cached != null) ? cached : generated;
@@ -195,6 +181,33 @@ public class RiverCache implements AutoCloseable {
         }
     }
 
+    private void evictLeastRecentlyUsed(long protectKey, boolean perf) {
+        long victimKey = 0L;
+        Rivermap victimMap = null;
+        long oldestTs = Long.MAX_VALUE;
+        for (Long k : this.trackedKeys) {
+            long kv = k.longValue();
+            if (kv == protectKey) continue;
+            Rivermap rm = this.cache.getIfOpen(kv);
+            if (rm == null) {
+                this.trackedKeys.remove(k);
+                continue;
+            }
+            long ts = rm.getTimestamp();
+            if (ts < oldestTs) {
+                oldestTs = ts;
+                victimKey = kv;
+                victimMap = rm;
+            }
+        }
+        if (victimMap != null && this.trackedKeys.remove(victimKey)) {
+            this.cache.removeIfOpen(victimKey, victimMap);
+            if (perf) {
+                HydrologyPerfMetrics.current().riverCacheEvictions++;
+            }
+        }
+    }
+
     protected Rivermap generateRivers(int x, int z, long key) {
         return this.generator.generateRivers(x, z, key);
     }
@@ -202,8 +215,7 @@ public class RiverCache implements AutoCloseable {
 	@Override
 	public void close() {
         this.inFlight.clear();
-        this.evictionOrder.clear();
-        this.trackedCount.set(0);
+        this.trackedKeys.clear();
 		this.cache.close();
         this.generation.invalidate();
 	}

@@ -37,7 +37,7 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
     private final int bridgeSeed;
     private final java.util.concurrent.ConcurrentHashMap<Long, HydrologyCluster> clusterCache =
             new java.util.concurrent.ConcurrentHashMap<>(64);
-    private static final int MAX_CLUSTER_CACHE_ENTRIES = 512;
+    private static final int MAX_CLUSTER_CACHE_ENTRIES = 2048;
 
     // Constant 8-neighbor lookup tables for flat 1D traversal and bitmask indexing
     private static final int[] NBR_DX = { -1, 0, 1, -1, 1, -1, 0, 1 };
@@ -591,11 +591,21 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
         if (cluster == null) {
             cluster = this.resolveHydrologyCluster(worldCx, worldCz);
             if (this.clusterCache.size() > MAX_CLUSTER_CACHE_ENTRIES) {
-                this.clusterCache.clear();
+                trimClusterCache();
             }
             this.clusterCache.put(rawKey, cluster);
         }
         return PosUtil.pack(cluster.canonicalX(), cluster.canonicalZ());
+    }
+
+    private void trimClusterCache() {
+        int removed = 0;
+        for (Long k : this.clusterCache.keySet()) {
+            this.clusterCache.remove(k);
+            if (++removed >= 512) {
+                break;
+            }
+        }
     }
 
     @Override
@@ -617,7 +627,7 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
                     hm.clusterResolveNanos += System.nanoTime() - t0;
                 }
                 if (this.clusterCache.size() > MAX_CLUSTER_CACHE_ENTRIES) {
-                    this.clusterCache.clear();
+                    trimClusterCache();
                 }
                 this.clusterCache.put(rawKey, cluster);
             }

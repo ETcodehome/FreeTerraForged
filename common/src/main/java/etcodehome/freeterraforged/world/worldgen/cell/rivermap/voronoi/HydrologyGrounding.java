@@ -993,7 +993,7 @@ final class HydrologyGrounding {
     ) {
         int count = reaches.length;
         if (count == 0) {
-            return new GroundedResult(reaches, lakes, floodplains);
+            return new GroundedResult(reaches, lakes, lakeGridCaches, floodplains);
         }
 
         float waterLevel = levels.water;
@@ -1185,12 +1185,13 @@ final class HydrologyGrounding {
             dirtyLakes = nextRoundDirty;
         }
 
-        return new GroundedResult(working, finalLakes, groundedFps);
+        return new GroundedResult(working, finalLakes, finalCaches, groundedFps);
     }
 
     record GroundedResult(
             HydrologyGraph.RiverReach[] reaches,
             HydrologyGraph.LakeBasin[] lakes,
+            BasinGridCache[] lakeCaches,
             HydrologyGraph.FloodplainZone[] floodplains
     ) {}
 
@@ -1908,13 +1909,13 @@ final class HydrologyGrounding {
         boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
         HydrologyGraph.SolveStats dummyStats = new HydrologyGraph.SolveStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
-        VoronoiRiverCarver riverOnlyCarver = null;
-        if (anyLegacyElevated) {
-            HydrologyGraph riverOnlyGraph = new HydrologyGraph(
-                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
-                    reaches, new HydrologyGraph.LakeBasin[0], deltas, floodplains, dummyStats);
-            riverOnlyCarver = new VoronoiRiverCarver(riverOnlyGraph, levels, settings, seed);
-        }
+        // Build immutable reach/delta/floodplain spatial buckets ONCE and reuse across all Pass-D passes
+        HydrologyGraph baseRiverGraph = new HydrologyGraph(
+                domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                reaches, new HydrologyGraph.LakeBasin[0], deltas, floodplains, dummyStats);
+        VoronoiRiverCarver riverOnlyCarver = anyLegacyElevated
+                ? new VoronoiRiverCarver(baseRiverGraph, levels, settings, seed)
+                : null;
 
         for (int pass = 0; pass < 10; pass++) {
             final int passIdx = pass;
@@ -1929,9 +1930,7 @@ final class HydrologyGrounding {
                 return new VerifiedLakesResult(current, curCaches);
             }
 
-            HydrologyGraph tempGraph = new HydrologyGraph(
-                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
-                    reaches, current, deltas, floodplains, dummyStats);
+            HydrologyGraph tempGraph = baseRiverGraph.withUpdatedLakes(current);
             VoronoiRiverCarver tempCarver = new VoronoiRiverCarver(tempGraph, levels, settings, seed);
             float minLakeR = Math.max(40.0F, settings.lakes.sizeMin);
             float maxLakeR = Math.max(minLakeR + 80.0F, settings.lakes.sizeMax);
@@ -2342,10 +2341,10 @@ final class HydrologyGrounding {
             byte[] mask = lake.basinMask;
             int maxPerimDist = mStep * 2 + 24;
 
-            for (int mz = 0; mz < mh; mz++) {
+            for (int mz = 0; mz < mh && !(leaked && worstBreachH <= minElevY); mz++) {
                 int row = mz * mw;
                 float wz = mOz + mz * mStep;
-                for (int mx = 0; mx < mw; mx++) {
+                for (int mx = 0; mx < mw && !(leaked && worstBreachH <= minElevY); mx++) {
                     if ((mask[row + mx] & 0xFF) < 250) continue;
                     // Only audit perimeter cells of the flooded mask
                     boolean onEdge = false;
@@ -2377,6 +2376,9 @@ final class HydrologyGrounding {
                         for (int dist = 4; dist <= maxPerimDist; dist += 4) {
                             float bx = Math.round(wx + dirX * dist);
                             float bz = Math.round(wz + dirZ * dist);
+                            if (!foundDry && lake.sampleMask(bx, bz) >= 0.99F) {
+                                continue;
+                            }
                             sampleTerrainForCarver(heightmap, probe, bx, bz, shallowOceanCP, waterLevel, unit);
                             tempCarver.apply(probe, bx, bz);
                             boolean isWater = probe.terrain.isLake() || probe.terrain.isRiver()
@@ -2404,6 +2406,9 @@ final class HydrologyGrounding {
                             if (bh < worstBreachH) {
                                 worstBreachH = bh;
                             }
+                            if (worstBreachH <= minElevY) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -2412,7 +2417,7 @@ final class HydrologyGrounding {
             // Also audit interior sample cells at exact 2-block steps matching FloatingHydrologyTest
             // so no narrow river-shore crossing can slip between 4-block perimeter steps.
             int cellStride = Math.max(1, lake.cellXs.length / 24);
-            for (int ci = 0; ci < lake.cellXs.length; ci += cellStride) {
+            for (int ci = 0; ci < lake.cellXs.length && !(leaked && worstBreachH <= minElevY); ci += cellStride) {
                 float lx = Math.round(lake.cellXs[ci]);
                 float lz = Math.round(lake.cellZs[ci]);
                 boolean anyNearRiver = false;

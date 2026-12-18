@@ -79,9 +79,16 @@ public final class VoronoiHydrologySolver {
         int spanZ = Math.max(1024, maxZ - minZ);
         int maxSpan = Math.max(spanX, spanZ);
 
-        // Choose Level-0 spacing as a multiple of SUBDIV so Level-1 divides evenly
-        int rawSpacing0 = Math.clamp(maxSpan / TARGET_L0_GRID, MIN_L0_SPACING, MAX_L0_SPACING);
-        int spacing0 = Math.max(SUBDIV * 16, (rawSpacing0 / SUBDIV) * SUBDIV);
+        // Choose Level-0 spacing as a multiple of SUBDIV so Level-1 divides evenly, while enforcing
+        // a strict O(1) node-count budget (~22k L0 nodes max) so giant custom continentScale presets
+        // cannot explode RAM or solve latency.
+        int budgetSpacing0 = (int) Math.ceil(Math.sqrt((double) spanX * (double) spanZ / 22_000.0));
+        int effMaxSpacing0 = Math.max(MAX_L0_SPACING, budgetSpacing0);
+        int rawSpacing0 = Math.clamp(maxSpan / TARGET_L0_GRID, MIN_L0_SPACING, effMaxSpacing0);
+        int snapped0 = (rawSpacing0 > MAX_L0_SPACING)
+                ? ((rawSpacing0 + SUBDIV - 1) / SUBDIV) * SUBDIV
+                : (rawSpacing0 / SUBDIV) * SUBDIV;
+        int spacing0 = Math.max(SUBDIV * 16, snapped0);
         int spacing1 = spacing0 / SUBDIV;
 
         int originX0 = Math.floorDiv(minX, spacing0) * spacing0;
@@ -123,10 +130,18 @@ public final class VoronoiHydrologySolver {
         for (int i = 0; i < n0; i++) {
             if (isOcean0[i]) oceanCount0++;
         }
+        int seedExitCount0 = 0;
         for (int i = 0; i < n0; i++) {
             isSeedExit0[i] = (oceanCount0 > 0)
                     ? isOcean0[i]
                     : (mesh0.isBoundary[i] && !foreignBuf0[i]);
+            if (isSeedExit0[i]) seedExitCount0++;
+        }
+        // Hardening for 100% landlocked Pangea interior super-blocks (oceanCount0 == 0 and all outer
+        // edges bordered by foreignBuf0): seed from the lowest non-foreign interior depression(s) so
+        // Priority-Flood builds realistic inland drainage instead of returning an empty graph.
+        if (seedExitCount0 == 0) {
+            seedLandlockedFallbackExits(mesh0, rawH0, foreignBuf0, isSeedExit0, maxSpan);
         }
 
         // Gentle 1-pass Laplacian conditioning on land nodes suppresses single-sample Nyquist spikes
@@ -317,6 +332,7 @@ public final class VoronoiHydrologySolver {
         for (int i = 0; i < n1; i++) {
             if (isOcean1[i]) oceanCount1++;
         }
+        int seedExitCount1 = 0;
         for (int i = 0; i < n1; i++) {
             int gi1 = mesh1.nodeToGrid[i];
             int gx1 = gi1 % gridW1;
@@ -335,6 +351,10 @@ public final class VoronoiHydrologySolver {
                 boolean onOuterDomain = (gx1 <= 1 || gx1 >= gridW1 - 2 || gz1 <= 1 || gz1 >= gridH1 - 2);
                 isSeedExit1[i] = (onOuterDomain && !foreignBuf1[i]);
             }
+            if (isSeedExit1[i]) seedExitCount1++;
+        }
+        if (seedExitCount1 == 0) {
+            seedLandlockedFallbackExits(mesh1, rawH1, foreignBuf1, isSeedExit1, maxSpan);
         }
 
         // Light smoothing at Level 1 so channels lock crisply onto real valleys without 1-cell jitter
@@ -759,6 +779,9 @@ public final class VoronoiHydrologySolver {
         DeltaSynthesizer.SynthesisResult deltaRes = null;
         HydrologyGrounding.GroundedResult grounded = null;
 
+        HydrologyGraph.LakeBasin[] activeLakes = lakeList.toArray(new HydrologyGraph.LakeBasin[0]);
+        HydrologyGrounding.BasinGridCache[] activeLakeCaches = lakeGridCaches;
+
         for (int attempt = 0; attempt < 3; attempt++) {
             if (attempt > 0) {
                 System.arraycopy(baseRiverNode, 0, isRiverNode, 0, n);
@@ -1133,12 +1156,11 @@ public final class VoronoiHydrologySolver {
                 deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
         tFpEnd = System.nanoTime();
 
-        HydrologyGraph.LakeBasin[] preIslandLakes = lakeList.toArray(new HydrologyGraph.LakeBasin[0]);
         grounded = HydrologyGrounding.groundNetwork(
                 heightmap,
                 fpRes.reaches(),
-                preIslandLakes,
-                lakeGridCaches,
+                activeLakes,
+                activeLakeCaches,
                 deltaRes.deltas(),
                 fpRes.floodplains(),
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
@@ -1149,7 +1171,7 @@ public final class VoronoiHydrologySolver {
         );
 
         // If Pass D retired or peeled any active endorheic lake off its pit node, reconnect that
-        // basin to its natural exorheic spillway and re-ground once so zero rivers dead-end dry.
+        // basin to its natural exorheic spillway and re-ground reusing already-verified surviving lakes.
         boolean newlyRetiredEndo = false;
         if (attempt < 2 && pf.exorheicDownstream != null) {
             HydrologyGraph.LakeBasin[] postLakes = grounded.lakes();
@@ -1813,6 +1835,59 @@ public final class VoronoiHydrologySolver {
         }
 
         return new PrunedPostGround(kept.toArray(new HydrologyGraph.RiverReach[0]), keptFps);
+    }
+
+    /**
+     * Fallback Priority-Flood seeding for 100% landlocked Pangea super-blocks whose entire outer
+     * perimeter is bounded by foreign clusters. Seeds up to 3 well-separated lowest non-foreign
+     * interior depressions so the super-block drains into natural inland basins instead of producing
+     * zero rivers.
+     */
+    private static void seedLandlockedFallbackExits(
+            JitteredDelaunayMesh mesh,
+            float[] rawH,
+            boolean[] foreignBuf,
+            boolean[] isSeedExit,
+            int maxSpan
+    ) {
+        int n = mesh.nodeCount;
+        float minSep = Math.max(1024.0F, maxSpan * 0.25F);
+        float minSepSq = minSep * minSep;
+        int[] chosen = new int[3];
+        int chosenCount = 0;
+        for (int k = 0; k < 3; k++) {
+            int best = -1;
+            float bestH = Float.MAX_VALUE;
+            for (int i = 0; i < n; i++) {
+                if (foreignBuf[i] || isSeedExit[i]) continue;
+                float h = rawH[i];
+                if (h >= bestH) continue;
+                boolean tooClose = false;
+                for (int c = 0; c < chosenCount; c++) {
+                    float dx = mesh.x[i] - mesh.x[chosen[c]];
+                    float dz = mesh.z[i] - mesh.z[chosen[c]];
+                    if (dx * dx + dz * dz < minSepSq) {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (!tooClose) {
+                    bestH = h;
+                    best = i;
+                }
+            }
+            if (best < 0) break;
+            isSeedExit[best] = true;
+            chosen[chosenCount++] = best;
+        }
+        // Absolute last resort if every single node was flagged foreign: seed lowest overall node
+        if (chosenCount == 0 && n > 0) {
+            int best = 0;
+            for (int i = 1; i < n; i++) {
+                if (rawH[i] < rawH[best]) best = i;
+            }
+            isSeedExit[best] = true;
+        }
     }
 
     private static boolean isOceanOrCoastal(JitteredDelaunayMesh mesh, boolean[] isOcean, int ni) {

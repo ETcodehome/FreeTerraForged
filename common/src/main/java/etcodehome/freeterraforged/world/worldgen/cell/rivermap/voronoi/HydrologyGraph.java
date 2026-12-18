@@ -895,6 +895,141 @@ public final class HydrologyGraph {
         }
     }
 
+    /**
+     * Private fast-copy constructor reusing immutable reach/delta/floodplain spatial buckets
+     * and only re-rasterizing updated lake basins (used inside Pass-D lake verification loops).
+     */
+    private HydrologyGraph(HydrologyGraph base, LakeBasin[] updatedLakes) {
+        this.domainMinX = base.domainMinX;
+        this.domainMinZ = base.domainMinZ;
+        this.domainMaxX = base.domainMaxX;
+        this.domainMaxZ = base.domainMaxZ;
+        this.reaches = base.reaches;
+        this.lakes = updatedLakes != null ? updatedLakes : new LakeBasin[0];
+        this.deltas = base.deltas;
+        this.floodplains = base.floodplains;
+        this.stats = base.stats;
+        this.bucketMinX = base.bucketMinX;
+        this.bucketMinZ = base.bucketMinZ;
+        this.bucketW = base.bucketW;
+        this.bucketH = base.bucketH;
+        this.bucketReachSlices = base.bucketReachSlices;
+        this.bucketDeltas = base.bucketDeltas;
+        this.bucketFloodplains = base.bucketFloodplains;
+
+        int totalBuckets = this.bucketW * this.bucketH;
+        this.bucketLakeCells = new int[totalBuckets][];
+        if (this.lakes.length > 0) {
+            IntBucket[] lakeBuilders = new IntBucket[totalBuckets];
+            IntBucket[] perLakeCells = new IntBucket[totalBuckets];
+            int[] touchedBuckets = new int[Math.min(totalBuckets, 256)];
+            boolean[] maskBucketHit = new boolean[totalBuckets];
+            for (int li = 0; li < this.lakes.length; li++) {
+                LakeBasin lake = this.lakes[li];
+                if (lake.basinMask != null && lake.maskW > 0 && lake.maskH > 0 && lake.maskStep > 0) {
+                    int touchedCount = 0;
+                    int mw = lake.maskW;
+                    int mh = lake.maskH;
+                    int mStep = lake.maskStep;
+                    int mOx = lake.maskOriginX;
+                    int mOz = lake.maskOriginZ;
+                    byte[] mask = lake.basinMask;
+                    byte[] guard = lake.rimGuard;
+                    int pad = mStep + 16;
+                    for (int mz = 0; mz < mh; mz++) {
+                        int row = mz * mw;
+                        int wz = mOz + mz * mStep;
+                        for (int mx = 0; mx < mw; mx++) {
+                            if (mask[row + mx] == 0 && (guard == null || guard[row + mx] == 0)) continue;
+                            int wx = mOx + mx * mStep;
+                            int bx0 = Math.clamp(((wx - pad) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                            int bx1 = Math.clamp(((wx + pad) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                            int bz0 = Math.clamp(((wz - pad) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                            int bz1 = Math.clamp(((wz + pad) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                            for (int bz = bz0; bz <= bz1; bz++) {
+                                int brow = bz * bucketW;
+                                for (int bx = bx0; bx <= bx1; bx++) {
+                                    int bi = brow + bx;
+                                    if (!maskBucketHit[bi]) {
+                                        maskBucketHit[bi] = true;
+                                        if (touchedCount == touchedBuckets.length) {
+                                            touchedBuckets = Arrays.copyOf(touchedBuckets, touchedBuckets.length * 2);
+                                        }
+                                        touchedBuckets[touchedCount++] = bi;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (int t = 0; t < touchedCount; t++) {
+                        int bi = touchedBuckets[t];
+                        maskBucketHit[bi] = false;
+                        IntBucket dst = lakeBuilders[bi];
+                        if (dst == null) {
+                            dst = new IntBucket(4);
+                            lakeBuilders[bi] = dst;
+                        }
+                        dst.add(li);
+                        dst.add(0);
+                    }
+                    continue;
+                }
+                int touchedCount = 0;
+                float cellInf = lake.cellRadius * 2.25F + 24.0F;
+                for (int ci = 0; ci < lake.cellXs.length; ci++) {
+                    float cx = lake.cellXs[ci];
+                    float cz = lake.cellZs[ci];
+                    int bx0 = Math.clamp((NoiseUtil.floor(cx - cellInf) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                    int bx1 = Math.clamp((NoiseUtil.floor(cx + cellInf) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
+                    int bz0 = Math.clamp((NoiseUtil.floor(cz - cellInf) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                    int bz1 = Math.clamp((NoiseUtil.floor(cz + cellInf) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
+                    for (int bz = bz0; bz <= bz1; bz++) {
+                        int row = bz * bucketW;
+                        for (int bx = bx0; bx <= bx1; bx++) {
+                            int bi = row + bx;
+                            IntBucket cellList = perLakeCells[bi];
+                            if (cellList == null) {
+                                cellList = new IntBucket(4);
+                                perLakeCells[bi] = cellList;
+                                if (touchedCount == touchedBuckets.length) {
+                                    touchedBuckets = Arrays.copyOf(touchedBuckets, touchedBuckets.length * 2);
+                                }
+                                touchedBuckets[touchedCount++] = bi;
+                            }
+                            cellList.add(ci);
+                        }
+                    }
+                }
+                for (int t = 0; t < touchedCount; t++) {
+                    int bi = touchedBuckets[t];
+                    IntBucket cellList = perLakeCells[bi];
+                    perLakeCells[bi] = null;
+                    IntBucket dst = lakeBuilders[bi];
+                    if (dst == null) {
+                        dst = new IntBucket(cellList.size + 2);
+                        lakeBuilders[bi] = dst;
+                    }
+                    dst.add(li);
+                    dst.add(cellList.size);
+                    dst.addAll(cellList.data, cellList.size);
+                }
+            }
+            for (int i = 0; i < totalBuckets; i++) {
+                if (lakeBuilders[i] != null) {
+                    this.bucketLakeCells[i] = lakeBuilders[i].toArray();
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns a new {@link HydrologyGraph} sharing all immutable reach, delta, and floodplain
+     * spatial buckets while re-indexing only {@code updatedLakes}.
+     */
+    public HydrologyGraph withUpdatedLakes(LakeBasin[] updatedLakes) {
+        return new HydrologyGraph(this, updatedLakes);
+    }
+
     private static final class IntBucket {
         int[] data;
         int size;
