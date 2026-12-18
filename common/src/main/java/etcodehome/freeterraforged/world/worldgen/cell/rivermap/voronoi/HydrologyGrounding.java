@@ -561,27 +561,31 @@ final class HydrologyGrounding {
             }
             guard[i] = (byte) Math.clamp(Math.round(wVal * 255.0F), 0, 255);
         }
-        // Single 3x3 box-blur pass (~0.005 ms/lake, zero chunk-gen overhead) softens sharp 255->0
+        // Two 3x3 box-blur passes (~0.01 ms/lake, zero chunk-gen overhead) soften sharp 255->0
         // cliff-edge rimGuard cutoffs where gridH drops abruptly below safeWaterY outside the rim.
         if (mw >= 3 && mh >= 3) {
             byte[] blurred = Arrays.copyOf(guard, mw * mh);
-            for (int mz = 1; mz < mh - 1; mz++) {
-                int r0 = (mz - 1) * mw;
-                int r1 = mz * mw;
-                int r2 = (mz + 1) * mw;
-                for (int mx = 1; mx < mw - 1; mx++) {
-                    int mIdx = r1 + mx;
-                    if (distSteps[mIdx] == 0) {
-                        blurred[mIdx] = (byte) 255;
-                        continue;
+            for (int pass = 0; pass < 2; pass++) {
+                for (int mz = 1; mz < mh - 1; mz++) {
+                    int r0 = (mz - 1) * mw;
+                    int r1 = mz * mw;
+                    int r2 = (mz + 1) * mw;
+                    for (int mx = 1; mx < mw - 1; mx++) {
+                        int mIdx = r1 + mx;
+                        if (distSteps[mIdx] == 0) {
+                            blurred[mIdx] = (byte) 255;
+                            continue;
+                        }
+                        int sum = (guard[r0 + mx - 1] & 0xFF) + (guard[r0 + mx] & 0xFF) + (guard[r0 + mx + 1] & 0xFF)
+                                + (guard[r1 + mx - 1] & 0xFF) + (guard[r1 + mx] & 0xFF) + (guard[r1 + mx + 1] & 0xFF)
+                                + (guard[r2 + mx - 1] & 0xFF) + (guard[r2 + mx] & 0xFF) + (guard[r2 + mx + 1] & 0xFF);
+                        blurred[mIdx] = (byte) ((sum + 4) / 9);
                     }
-                    int sum = (guard[r0 + mx - 1] & 0xFF) + (guard[r0 + mx] & 0xFF) + (guard[r0 + mx + 1] & 0xFF)
-                            + (guard[r1 + mx - 1] & 0xFF) + (guard[r1 + mx] & 0xFF) + (guard[r1 + mx + 1] & 0xFF)
-                            + (guard[r2 + mx - 1] & 0xFF) + (guard[r2 + mx] & 0xFF) + (guard[r2 + mx + 1] & 0xFF);
-                    blurred[mIdx] = (byte) ((sum + 4) / 9);
                 }
+                byte[] swap = guard;
+                guard = blurred;
+                blurred = swap;
             }
-            guard = blurred;
         }
 
         // 6. Populate representative interior sample cells (~48-block stride) for island synthesis & diagnostics
@@ -1374,11 +1378,15 @@ final class HydrologyGrounding {
                 vWy[vi] = r.waterY[k];
                 float bedR = r.bedRadius[k];
                 float bankW = r.bankWidth[k];
+                float streamScale = Math.clamp((bedR - 1.4F) / 12.6F, 0.0F, 1.0F);
+                float valleyScale = streamScale * streamScale * (3.0F - 2.0F * streamScale);
                 vBankW[vi] = bankW;
-                vBedFloor[vi] = bedR * 1.15F + warpMargin;
-                vZone2[vi] = vBedFloor[vi] + Math.max(3.5F, bankW * 0.30F);
+                vBedFloor[vi] = Math.max(0.85F, bedR * 1.15F) + warpMargin;
+                float minShoulder = 1.2F + 2.3F * streamScale;
+                vZone2[vi] = vBedFloor[vi] + Math.max(minShoulder, bankW * (0.18F + 0.16F * streamScale));
                 // Zone 1 + Zone 2 + Zone 3 (including peak detail modulation) + warp margin
-                vFloor[vi] = vZone2[vi] + bankW * (sec ? 0.25F : 0.52F);
+                float fpMult = sec ? 0.25F : (0.06F + 0.76F * valleyScale);
+                vFloor[vi] = vZone2[vi] + bankW * fpMult;
                 float vInf = (r.vertexInfluence != null && k < r.vertexInfluence.length)
                         ? r.vertexInfluence[k]
                         : reachMaxInf;
@@ -1706,10 +1714,25 @@ final class HydrologyGrounding {
                             float effRiseDist = Math.max(0.0F, dist - vFloor[qi] - pBankReach);
                             if (sameDk >= 2) {
                                 // A downstream vertex on the SAME reach can ONLY undercut an upstream vertex's
-                                // perpendicular bank across a sharp bend/meander neck OR a steep vertical drop
-                                // that exceeds the valley wall's rise rate.
+                                // perpendicular bank across a sharp bend/meander neck OR a sheer waterfall drop
+                                // steeper than the reach's own valley wall slope. Along a straight/gentle reach
+                                // (arcSep <= dist * 1.15), qi lies longitudinally ahead of vi (not laterally across
+                                // a meander neck), so its run is `dist` rather than `dist - vFloor - pBankReach`.
+                                float pStreamScale = Math.clamp((pBedR - 1.4F) / 12.6F, 0.0F, 1.0F);
+                                float pValleyScale = pStreamScale * pStreamScale * (3.0F - 2.0F * pStreamScale);
+                                float pLocalSlope = Math.max(2.4F, valleySlopeRatio * (0.85F + 0.27F * pValleyScale));
+                                float localSafeGrade = (1.0F / pLocalSlope) * 0.92F * unit;
                                 float arcSep = Math.abs(vArc[qi] - vArc[vi]);
-                                if (arcSep <= dist * 1.15F && (curW - qW) <= effRiseDist * safeSlopeGrade) {
+                                if (arcSep <= dist * 1.15F) {
+                                    if ((curW - qW) <= dist * localSafeGrade) {
+                                        continue;
+                                    }
+                                    // Sheer cascade along straight reach: clamp only to natural cascade grade,
+                                    // never zippering qW straight up the mountain.
+                                    float cascadeCap = Math.max(waterLevel, qW + dist * localSafeGrade);
+                                    if (cascadeCap < bestCap) {
+                                        bestCap = cascadeCap;
+                                    }
                                     continue;
                                 }
                                 float across = Math.abs(dx * tz - dz * tx);
@@ -1723,7 +1746,8 @@ final class HydrologyGrounding {
                                 int[] outs = confGraph.outgoingFromReach[ri];
                                 if (outs != null && containsReach(outs, qReach)) {
                                     float arcSep = (reachTotalArc[ri] - vArc[vi]) + vArc[qi];
-                                    if (arcSep <= dist * 1.15F && (curW - qW) <= effRiseDist * safeSlopeGrade) {
+                                    float confRiseDist = Math.max(0.0F, dist - vFloor[qi]);
+                                    if (arcSep <= dist * 1.15F && (curW - qW) <= confRiseDist * safeSlopeGrade) {
                                         continue;
                                     }
                                     float across = Math.abs(dx * tz - dz * tx);
@@ -1734,7 +1758,8 @@ final class HydrologyGrounding {
                                     int[] incs = confGraph.incomingToStartOfReach[ri];
                                     if (incs != null && containsReach(incs, qReach)) {
                                         float arcSep = vArc[vi] + (reachTotalArc[qReach] - vArc[qi]);
-                                        if (arcSep <= dist * 1.15F && (curW - qW) <= effRiseDist * safeSlopeGrade) {
+                                        float confRiseDist = Math.max(0.0F, dist - vFloor[qi]);
+                                        if (arcSep <= dist * 1.15F && (curW - qW) <= confRiseDist * safeSlopeGrade) {
                                             continue;
                                         }
                                         float across = Math.abs(dx * tz - dz * tx);
@@ -2899,8 +2924,18 @@ final class HydrologyGrounding {
             float[] vInf = new float[n];
             for (int k = 0; k < n; k++) {
                 float excessBlocks = Math.max(0.0F, r.terrainY[k] - r.waterY[k]) * invUnit;
-                float minRun = r.bedRadius[k] + r.bankWidth[k] + (r.floodplainBraid ? 160.0F : 42.0F);
-                vInf[k] = Math.min(280.0F, Math.max(minRun, r.bedRadius[k] + r.bankWidth[k] + Math.min(240.0F, excessBlocks * slopeRatio + 16.0F)));
+                float streamScale = Math.clamp((r.bedRadius[k] - 1.4F) / 12.6F, 0.0F, 1.0F);
+                float valleyScale = streamScale * streamScale * (3.0F - 2.0F * streamScale);
+                float deepRelax = Math.clamp((excessBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
+                float baseSlopeMult = 0.85F + 0.27F * valleyScale;
+                float slopeMult = baseSlopeMult + (Math.max(1.0F, baseSlopeMult) - baseSlopeMult) * deepRelax;
+                float localSlopeRatio = Math.max(2.4F, slopeRatio * slopeMult);
+                float basePad = r.floodplainBraid ? 160.0F : (10.0F + 32.0F * valleyScale);
+                float minRun = r.bedRadius[k] + r.bankWidth[k] + basePad;
+                float maxCap = 240.0F + 60.0F * valleyScale;
+                vInf[k] = Math.min(maxCap, Math.max(minRun,
+                        r.bedRadius[k] + r.bankWidth[k] * (0.85F + 0.55F * valleyScale)
+                                + Math.min(240.0F, excessBlocks * localSlopeRatio + (6.0F + 12.0F * valleyScale))));
             }
             if (n >= 3) {
                 float[] tmp = new float[n];

@@ -136,7 +136,7 @@ public final class VoronoiHydrologySolver {
         if (enforceOwnerCluster) {
             for (int i = 0; i < n0; i++) {
                 if (foreignBuf0[i] && !isOcean0[i]) {
-                    guideH0[i] += 1.0F;
+                    guideH0[i] += 100.0F;
                 }
             }
         }
@@ -343,7 +343,7 @@ public final class VoronoiHydrologySolver {
         if (enforceOwnerCluster) {
             for (int i = 0; i < n1; i++) {
                 if (foreignBuf1[i] && !isOcean1[i]) {
-                    guideH1[i] += 1.0F;
+                    guideH1[i] += 100.0F;
                 }
             }
         }
@@ -950,9 +950,9 @@ public final class VoronoiHydrologySolver {
         int[] pathBuf = new int[1024];
 
         float maxBedRadius = Math.max(6.0F, settings.channels.bedWidth * 2.15F);
-        float maxBankWidth = Math.max(16.0F, settings.channels.bankWidth * 1.85F);
+        float maxBankWidth = Math.max(22.0F, settings.channels.bankWidth * 2.35F);
         float maxBedDepth = Math.max(2.0F, settings.channels.bedDepth) * unit;
-        float baseHeadRadius = Math.clamp(settings.channels.bedWidth * 0.17F, 1.6F, 4.2F);
+        float baseHeadRadius = Math.clamp(settings.channels.bedWidth * 0.14F, 1.35F, 3.6F);
         float invStreamHeadQ = 1.0F / Math.max(1.0e-5F, streamHeadQ);
 
         // Start points: stream heads (riverInDeg == 0) and confluences (riverInDeg >= 2)
@@ -968,6 +968,7 @@ public final class VoronoiHydrologySolver {
             boolean reachEndorheic = pf.isEndorheicFlow[start]
                     && !(retiredEndoBasin != null && pf.basinId[start] >= 0 && retiredEndoBasin[pf.basinId[start]]);
 
+            boolean hitForeignBoundary = false;
             while (curr >= 0) {
                 if (len == pathBuf.length) {
                     pathBuf = Arrays.copyOf(pathBuf, pathBuf.length * 2);
@@ -983,7 +984,11 @@ public final class VoronoiHydrologySolver {
                 visitedEdge[curr] = true;
 
                 int next = activeDownstream[curr];
-                if (next < 0 || isForeignBuffer[next]) {
+                if (next < 0) {
+                    break;
+                }
+                if (isForeignBuffer[next]) {
+                    hitForeignBoundary = true;
                     break;
                 }
                 if (activeStrahler[curr] > reachOrder) {
@@ -992,7 +997,7 @@ public final class VoronoiHydrologySolver {
                 curr = next;
             }
 
-            if (len < 2) continue;
+            if (len < 2 || hitForeignBoundary) continue;
             // Filter out tiny isolated 1-hop noise twigs that don't connect to a higher-order stem
             int endNode = pathBuf[len - 1];
             if (len == 2 && reachOrder == 1 && !isOcean[endNode] && riverInDeg[endNode] < 2) {
@@ -1036,10 +1041,10 @@ public final class VoronoiHydrologySolver {
                     depthFactor = (float) Math.exp(0.22 * logQ);
                 }
 
-                float bedR = Math.clamp(baseHeadRadius * widthFactor, 1.6F, maxBedRadius);
-                // Taper gently at the very headwater tip
+                float bedR = Math.clamp(baseHeadRadius * widthFactor, 1.35F, maxBedRadius);
+                // Taper gently at the very headwater tip (refined smoothly along arc length in buildSmoothedReach)
                 if (i == 0 && riverInDeg[start] == 0) {
-                    bedR *= 0.65F;
+                    bedR = Math.min(bedR, 0.90F);
                 }
                 // Progressive estuarine widening over the final 2-3 hops approaching an ocean mouth
                 if (endsAtOcean && i > 0) {
@@ -1057,8 +1062,12 @@ public final class VoronoiHydrologySolver {
                 }
 
                 rBedR[i] = bedR;
-                rBedD[i] = Math.clamp(2.2F * unit * depthFactor, 2.0F * unit, maxBedDepth * 1.25F);
-                rBankW[i] = Math.clamp(bedR * 2.1F + 6.0F, 8.0F, maxBankWidth);
+                rBedD[i] = Math.clamp(2.2F * unit * depthFactor, 1.8F * unit, maxBedDepth * 1.25F);
+                // Compact banks on fine headwaters, opening into broad valleys as discharge swells
+                float sizeT = Math.clamp((bedR - 1.4F) / 12.6F, 0.0F, 1.0F);
+                float bankMult = 1.35F + 1.30F * sizeT;
+                float bankBase = 1.6F + 3.4F * sizeT;
+                rBankW[i] = Math.clamp(bedR * bankMult + bankBase, 2.2F, maxBankWidth);
             }
 
             // Enforce strict non-increasing waterY along raw reach
@@ -1330,23 +1339,63 @@ public final class VoronoiHydrologySolver {
             }
         }
 
+        // Smooth arc-length headwater tendril taper for source reaches (no upstream confluence):
+        // fine 1-2 block tendrils at the spring tip that gradually open into full creek cross-sections,
+        // avoiding stubby blunt endpoints and oversized headwater bowls.
+        if (!startsAtConfluence && sxs.length >= 2) {
+            float totalArc = 0.0F;
+            float[] arcPos = new float[sxs.length];
+            for (int i = 1; i < sxs.length; i++) {
+                float ddx = sxs[i] - sxs[i - 1];
+                float ddz = szs[i] - szs[i - 1];
+                totalArc += (float) Math.sqrt(ddx * ddx + ddz * ddz);
+                arcPos[i] = totalArc;
+            }
+            float taperLen = Math.min(totalArc * 0.55F, 150.0F);
+            if (taperLen > 1.0F) {
+                float tipBedR = 0.88F;
+                float tipBedD = 1.25F * levels.unit;
+                float tipBankW = 2.0F;
+                for (int i = 0; i < sxs.length; i++) {
+                    if (arcPos[i] >= taperLen) break;
+                    float t = Math.clamp(arcPos[i] / taperLen, 0.0F, 1.0F);
+                    float st = t * t * (3.0F - 2.0F * t);
+                    sBedR[i] = Math.min(sBedR[i], tipBedR + (sBedR[i] - tipBedR) * st);
+                    sBedD[i] = Math.min(sBedD[i], tipBedD + (sBedD[i] - tipBedD) * st);
+                    sBankW[i] = Math.min(sBankW[i], tipBankW + (sBankW[i] - tipBankW) * st);
+                    if (i > 0 && sBedR[i] < sBedR[i - 1]) {
+                        sBedR[i] = sBedR[i - 1];
+                    }
+                }
+            }
+        }
+
         // Re-enforce monotonic waterY and compute per-vertex + maximum valley influence radius
         float slopeRatio = Math.clamp(settings.channels.valleySlope, 1.0F, 5.0F);
         float invUnit = 1.0F / levels.unit;
         float[] vertexInf = new float[sxs.length];
-        float maxInfluence = 24.0F;
+        float maxInfluence = 10.0F;
         for (int i = 0; i < sxs.length; i++) {
             if (i > 0 && swy[i] > swy[i - 1]) {
                 swy[i] = swy[i - 1];
             }
             float excessBlocks = Math.max(0.0F, sty[i] - swy[i]) * invUnit;
-            float valleyRun = Math.min(280.0F, Math.max(24.0F, sBedR[i] + sBankW[i] + Math.min(200.0F, excessBlocks * slopeRatio)));
+            float streamScale = Math.clamp((sBedR[i] - 1.4F) / 12.6F, 0.0F, 1.0F);
+            float valleyScale = streamScale * streamScale * (3.0F - 2.0F * streamScale);
+            float deepRelax = Math.clamp((excessBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
+            float baseSlopeMult = 0.85F + 0.27F * valleyScale;
+            float slopeMult = baseSlopeMult + (Math.max(1.0F, baseSlopeMult) - baseSlopeMult) * deepRelax;
+            float localSlopeRatio = Math.max(2.4F, slopeRatio * slopeMult);
+            float minRun = 9.0F + 17.0F * valleyScale;
+            float maxCap = 240.0F + 60.0F * valleyScale;
+            float valleyRun = Math.min(maxCap, Math.max(minRun,
+                    sBedR[i] + sBankW[i] * (0.85F + 0.55F * valleyScale) + Math.min(210.0F, excessBlocks * localSlopeRatio)));
             vertexInf[i] = valleyRun;
             if (valleyRun > maxInfluence) {
                 maxInfluence = valleyRun;
             }
         }
-        maxInfluence = Math.min(maxInfluence, 280.0F);
+        maxInfluence = Math.min(maxInfluence, 300.0F);
 
         return new HydrologyGraph.RiverReach(
                 id, strahlerOrder, endorheic, false, false,

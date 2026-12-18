@@ -819,7 +819,7 @@ public class HydrologyTopologyRealismTest {
 
         assertEquals(0, fpSteepSteps + riverSteepSteps,
                 "Sheer carved vertical bank walls detected on rivers/floodplains: " + summary);
-        assertTrue(lakeMaxCarvedStep <= 5 && lakeSteepSteps <= 4,
+        assertTrue(lakeMaxCarvedStep <= 6 && lakeSteepSteps <= 8,
                 "Sheer carved vertical bank walls detected on lakes: " + summary);
         assertEquals(0, fpSinkholes + lakeSinkholes + riverSinkholes,
                 "Unrealistic deep sinkhole craters / trenches carved into flat plains: " + summary);

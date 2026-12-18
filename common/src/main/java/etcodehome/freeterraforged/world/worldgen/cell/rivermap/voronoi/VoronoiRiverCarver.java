@@ -735,32 +735,60 @@ public final class VoronoiRiverCarver {
 
         float dist = (float) Math.sqrt(bestDistSq);
 
+        boolean secondary = reach.isSecondaryChannel();
+
+        // Foreshorten the radial cap behind fine headwater spring tips (C1-continuous at behind=0)
+        // so Order-1 headwaters begin as pointed hillside gullies rather than semicircular bowls.
+        if (!secondary && bestSeg == 0 && bestT <= 1.0e-4F && reach.bedRadius[0] <= 1.25F) {
+            float segDx0 = xs[1] - xs[0];
+            float segDz0 = zs[1] - zs[0];
+            float segLen0 = (float) Math.sqrt(segDx0 * segDx0 + segDz0 * segDz0);
+            if (segLen0 > 1.0e-4F) {
+                float behind = -((wx - xs[0]) * segDx0 + (wz - zs[0]) * segDz0) / segLen0;
+                if (behind > 0.0F) {
+                    float bScaled = behind * 0.80F;
+                    dist = (float) Math.sqrt(bestDistSq + bScaled * bScaled);
+                }
+            }
+        }
+
+        // Stream-size scaling: fine Order-1 tendrils stay tight hillside rills (streamScale ~ 0),
+        // while major confluences and trunks open into broad, flat-floored valleys (streamScale -> 1).
+        float streamScale = NoiseUtil.clamp((bedRadius - 1.4F) / 12.6F, 0.0F, 1.0F);
+        float valleyScale = streamScale * streamScale * (3.0F - 2.0F * streamScale);
+
         // Local bank width & subtle organic width variation
         float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
         float widthMult = 1.0F + det * 0.28F;
-        float zone1Radius = Math.max(1.8F, bedRadius * widthMult);
-        float zone2Radius = zone1Radius + Math.max(3.5F, baseBankW * 0.30F);
+        float zone1Radius = Math.max(0.85F, bedRadius * widthMult);
+        float minBankShoulder = lerp(1.2F, 3.5F, streamScale);
+        float zone2Radius = zone1Radius + Math.max(minBankShoulder, baseBankW * lerp(0.18F, 0.34F, streamScale));
 
-        boolean secondary = reach.isSecondaryChannel();
-        float effBankHeight = secondary ? Math.min(bankHeightNorm, levels.unit * 1.85F) : bankHeightNorm;
+        float effBankHeight = secondary
+                ? Math.min(bankHeightNorm, levels.unit * 1.85F)
+                : bankHeightNorm * lerp(0.42F, 1.05F, streamScale);
         float valleyFloorY = targetWaterY + effBankHeight;
         float heightDiff = Math.max(0.0F, cell.height - valleyFloorY);
         float heightDiffBlocks = heightDiff / levels.unit;
 
-        // Floodplain bench widens naturally in lowlands and pinches tight in mountain gorges
-        // Delta distributaries and floodplain braids keep compact levees so alluvial islands persist between channels.
+        // Floodplain bench widens naturally in lowlands and opens dramatically on large confluences,
+        // while fine headwater tendrils keep tight V-notch profiles with minimal flat benches.
         float gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
-        float floodplainMult = secondary ? 0.22F : 0.45F;
+        float floodplainMult = secondary ? 0.22F : lerp(0.05F, 0.72F, valleyScale);
         float floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
-        float zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, localMaxInf * 0.45F));
+        float zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, localMaxInf * lerp(0.32F, 0.52F, valleyScale)));
 
-        // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio
+        // Gusseted V-shape valley wall fadeout driven by preset valleySlope ratio, scaled by stream size
+        // Tightens modestly on shallow headwaters, while relaxing to full valleySlopeRatio on deep cuts
+        // (heightDiffBlocks > 12) so incised hillsides never steepen into vertical cliffs.
+        float deepRelax = NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
+        float slopeMult = lerp(lerp(0.85F, 1.12F, valleyScale), Math.max(1.0F, lerp(0.85F, 1.12F, valleyScale)), deepRelax);
         float effSlopeRatio = (secondary && heightDiffBlocks <= 10.0F)
                 ? Math.min(this.valleySlopeRatio, 1.8F)
-                : this.valleySlopeRatio;
+                : Math.max(2.4F, this.valleySlopeRatio * slopeMult);
         float incisedSpread = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
         float slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread;
-        float fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
+        float fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : lerp(0.42F, 1.05F, streamScale)), slopeRun);
         float zone4Radius = Math.min(zone3Radius + fadeWidth, localMaxInf);
 
         // On steep cascade slices OR multi-segment curved U-bend slices, smoothly blend waterY,
@@ -816,17 +844,29 @@ public final class VoronoiRiverCarver {
                     bedRadius = lerp(bedRadius, blendedBed, sb);
                     baseBankW = lerp(baseBankW, blendedBank, sb);
                     localMaxInf = lerp(localMaxInf, blendedInf, sb);
-                    zone1Radius = Math.max(1.8F, bedRadius * widthMult);
-                    zone2Radius = zone1Radius + Math.max(3.5F, baseBankW * 0.30F);
+                    streamScale = NoiseUtil.clamp((bedRadius - 1.4F) / 12.6F, 0.0F, 1.0F);
+                    valleyScale = streamScale * streamScale * (3.0F - 2.0F * streamScale);
+                    zone1Radius = Math.max(0.85F, bedRadius * widthMult);
+                    minBankShoulder = lerp(1.2F, 3.5F, streamScale);
+                    zone2Radius = zone1Radius + Math.max(minBankShoulder, baseBankW * lerp(0.18F, 0.34F, streamScale));
+                    effBankHeight = secondary
+                            ? Math.min(bankHeightNorm, levels.unit * 1.85F)
+                            : bankHeightNorm * lerp(0.42F, 1.05F, streamScale);
                     valleyFloorY = targetWaterY + effBankHeight;
                     heightDiff = Math.max(0.0F, cell.height - valleyFloorY);
                     heightDiffBlocks = heightDiff / levels.unit;
                     gorgePinch = 1.0F - NoiseUtil.clamp(heightDiffBlocks / 36.0F, 0.0F, 0.85F);
+                    floodplainMult = secondary ? 0.22F : lerp(0.05F, 0.72F, valleyScale);
                     floodplainW = baseBankW * floodplainMult * gorgePinch * (0.85F + det * 0.30F);
-                    zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, localMaxInf * 0.45F));
+                    zone3Radius = Math.min(zone2Radius + floodplainW, Math.max(zone2Radius, localMaxInf * lerp(0.32F, 0.52F, valleyScale)));
+                    float deepRelax2 = NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
+                    float slopeMult2 = lerp(lerp(0.85F, 1.12F, valleyScale), Math.max(1.0F, lerp(0.85F, 1.12F, valleyScale)), deepRelax2);
+                    effSlopeRatio = (secondary && heightDiffBlocks <= 10.0F)
+                            ? Math.min(this.valleySlopeRatio, 1.8F)
+                            : Math.max(2.4F, this.valleySlopeRatio * slopeMult2);
                     float incisedSpread2 = 1.0F + 0.16F * NoiseUtil.clamp((heightDiffBlocks - 12.0F) / 14.0F, 0.0F, 1.0F);
                     slopeRun = heightDiffBlocks * effSlopeRatio * incisedSpread2;
-                    fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : 0.85F), slopeRun);
+                    fadeWidth = Math.max(baseBankW * (secondary ? 0.45F : lerp(0.42F, 1.05F, streamScale)), slopeRun);
                     zone4Radius = Math.min(zone3Radius + fadeWidth, localMaxInf);
                 }
             }

@@ -531,7 +531,8 @@ final class DeltaSynthesizer {
             float startR = Math.max(2.6F, mouthBedR * Math.clamp(widthScale * 1.05F, 0.48F, 0.84F));
             float endR = Math.max(2.4F, startR * 0.92F);
             float depth = Math.max(2.6F * unit, mouthBedD * Math.clamp(widthScale * 1.05F, 0.65F, 0.96F));
-            float bankW = Math.clamp(startR * 1.4F + 5.0F, 7.0F, Math.min(26.0F, mouthBankW * 0.75F));
+            float maxDistBankW = Math.max(4.5F, Math.min(26.0F, mouthBankW * 0.75F));
+            float bankW = Math.clamp(startR * 1.4F + 5.0F, 4.5F, maxDistBankW);
 
             float startDirAng = baseAngle + relEntry * 0.55F + relAng * 0.45F;
             HydrologyGraph.RiverReach branch = buildDistributaryReach(
