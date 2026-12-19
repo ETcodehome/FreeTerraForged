@@ -123,13 +123,17 @@ public record Heightmap(
         }
         cell.terrainErosion = cell.erosion;
         float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
+        boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
         boolean isWater = cell.erosionMask || cell.height <= this.levels.ground
-                || (cell.terrain.isRiver() && cell.height <= waterLevel)
-                || (cell.terrain.isLake() && cell.height <= waterLevel)
-                || (cell.terrain.isWetland() && cell.height <= waterLevel);
+                || (isHydrology && cell.height <= waterLevel);
         if (isWater) {
             cell.sediment = -0.5F;
             cell.weirdness = 0.0F;
+            // In vanilla OverworldBiomeBuilder, Mid/Far-Inland valleys (W in [-0.05, 0.05]) only map to
+            // river/frozen_river when erosion >= -0.375 (E2..E6); E0/E1 valleys resolve to inland biomes.
+            if (isHydrology && cell.erosion < -0.37F) {
+                cell.erosion = -0.37F;
+            }
         } else {
             cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
         }

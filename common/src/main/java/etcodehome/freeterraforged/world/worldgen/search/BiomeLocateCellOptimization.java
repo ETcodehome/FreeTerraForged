@@ -110,6 +110,14 @@ final class BiomeLocateCellOptimization {
 
 		if (allMatchingAreRivers && hasNonRiverSurfaceCandidatesInAllDomains(providers)
 			&& !anyNonRiverReplacedByTarget(providers, replacement, deferredPlaceholder, target)) {
+			if (hasFullSurfaceGridCoverage(providers)) {
+				List<Climate.ParameterPoint> targetPoints = collectTargetSurfacePoints(
+					providers, replacement, deferredPlaceholder, target
+				);
+				if (!targetPoints.isEmpty()) {
+					return TargetFilter.riverOnly(this.context, targetPoints);
+				}
+			}
 			return TargetFilter.riverOnly(this.context);
 		}
 
@@ -295,6 +303,7 @@ final class BiomeLocateCellOptimization {
 
 		private final GeneratorContext context;
 		private final boolean riverOnly;
+		private final boolean hasRiverClimateBounds;
 		private final long envMinT;
 		private final long envMaxT;
 		private final long envMinH;
@@ -321,6 +330,7 @@ final class BiomeLocateCellOptimization {
 		private TargetFilter(
 			GeneratorContext context,
 			boolean riverOnly,
+			boolean hasRiverClimateBounds,
 			long envMinT,
 			long envMaxT,
 			long envMinH,
@@ -346,6 +356,7 @@ final class BiomeLocateCellOptimization {
 		) {
 			this.context = context;
 			this.riverOnly = riverOnly;
+			this.hasRiverClimateBounds = hasRiverClimateBounds;
 			this.envMinT = envMinT;
 			this.envMaxT = envMaxT;
 			this.envMinH = envMinH;
@@ -373,8 +384,26 @@ final class BiomeLocateCellOptimization {
 		static TargetFilter riverOnly(GeneratorContext context) {
 			long[] empty = new long[0];
 			return new TargetFilter(
-				context, true,
+				context, true, false,
 				0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L,
+				empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty
+			);
+		}
+
+		static TargetFilter riverOnly(GeneratorContext context, List<Climate.ParameterPoint> points) {
+			long envMinT = Long.MAX_VALUE;
+			long envMaxT = Long.MIN_VALUE;
+			long minOffsetSq = Long.MAX_VALUE;
+			for (Climate.ParameterPoint p : points) {
+				if (p.temperature().min() < envMinT) envMinT = p.temperature().min();
+				if (p.temperature().max() > envMaxT) envMaxT = p.temperature().max();
+				long offSq = Mth.square(p.offset());
+				if (offSq < minOffsetSq) minOffsetSq = offSq;
+			}
+			long[] empty = new long[0];
+			return new TargetFilter(
+				context, true, true,
+				envMinT, envMaxT, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, minOffsetSq,
 				empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty
 			);
 		}
@@ -428,7 +457,7 @@ final class BiomeLocateCellOptimization {
 			}
 
 			return new TargetFilter(
-				context, false,
+				context, false, false,
 				envMinT, envMaxT, envMinH, envMaxH, envMinC, envMaxC, envMinE, envMaxE, envMinW, envMaxW, minOffsetSq,
 				pMinT, pMaxT, pMinH, pMaxH, pMinC, pMaxC, pMinE, pMaxE, pMinW, pMaxW, pOffsetSq
 			);
@@ -475,6 +504,18 @@ final class BiomeLocateCellOptimization {
 				}
 			}
 			return true;
+		}
+
+		boolean canMatchAfterClimate(Cell raw) {
+			if (!this.riverOnly || !this.hasRiverClimateBounds) {
+				return true;
+			}
+			// cell.temperature is never modified by erosion or post-heightmap filters, so checking
+			// the target river's temperature envelope here avoids opening 64x64 filtered regions
+			// on warm rivers when locating frozen_river (and vice versa).
+			long qT = Climate.quantizeCoord(raw.temperature);
+			long distSq = Mth.square(intervalDist(this.envMinT, this.envMaxT, qT, qT)) + this.minOffsetSq;
+			return distSq <= MAX_GRID_ROUNDING_DIST_SQ;
 		}
 
 		boolean canMatchRaw(Cell raw) {
