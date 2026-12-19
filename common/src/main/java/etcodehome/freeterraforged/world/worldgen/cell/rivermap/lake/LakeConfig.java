@@ -34,10 +34,10 @@ public class LakeConfig {
         builder.sizeMin = settings.sizeMin;
         builder.sizeMax = settings.sizeMax;
         builder.depth = levels.water(-settings.depth);
-        builder.distanceMin = settings.minStartDistance;
-        builder.distanceMax = settings.maxStartDistance;
-        builder.bankMin = levels.water(settings.minBankHeight);
-        builder.bankMax = levels.water(settings.maxBankHeight);
+        builder.distanceMin = 0.0F;
+        builder.distanceMax = 1.0F;
+        builder.bankMin = levels.water(1);
+        builder.bankMax = levels.water(6);
         builder.oceanLevel = levels.water;
         return new LakeConfig(builder);
     }

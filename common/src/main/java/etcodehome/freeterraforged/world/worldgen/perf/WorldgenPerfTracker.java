@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyPerfMetrics;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 
 /**
@@ -249,6 +250,7 @@ public final class WorldgenPerfTracker {
 		for (ThreadStats s : ALL_STATS) {
 			s.reset();
 		}
+		HydrologyPerfMetrics.reset();
 		CHUNK_TIMINGS.clear();
 		activeContextLabel = contextLabel != null ? contextLabel : "manual";
 		startWallNanos = System.nanoTime();
@@ -293,6 +295,7 @@ public final class WorldgenPerfTracker {
 		for (ThreadStats s : ALL_STATS) {
 			s.reset();
 		}
+		HydrologyPerfMetrics.reset();
 		CHUNK_TIMINGS.clear();
 		startWallNanos = 0L;
 		stopWallNanos = 0L;
@@ -660,6 +663,13 @@ public final class WorldgenPerfTracker {
 						callerNanos[idx] / 1_000_000.0, pct(callerNanos[idx], standaloneApplyNanos)));
 				}
 			}
+		}
+
+		HydrologyPerfMetrics.Snapshot hydroSnap = HydrologyPerfMetrics.snapshot();
+		if (hydroSnap.hasData()) {
+			lines.add("--------------------------------------------------------------------------------");
+			lines.add("4B. VORONOI HYDROLOGY, CACHE & CARVER BREAKDOWN:");
+			lines.addAll(hydroSnap.formatReportLines());
 		}
 
 		lines.add("--------------------------------------------------------------------------------");

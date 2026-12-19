@@ -5,9 +5,8 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeShape;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue.NoiseType;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Channel;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.River;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Wetland;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings.General;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings.Terrain;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent;
@@ -54,11 +53,9 @@ public class Presets {
 				new Terrain(5.0F, 1.0F, 1.0F, 1.0F)
 		    ), 
 			new RiverSettings(
-				0, 8, 
-				new River(5, 2, 6, 20, 8, 0.75F),
-				new River(4, 1, 4, 14, 5, 0.975F), 
-				new Lake(0.3F, 0.0F, 0.03F, 10, 75, 150, 2, 10),
-				new Wetland(0.6F, 175, 225)
+				0, 0.9F, 2800,
+				new Channel(10, 6, 20, 4, 2.2F, 1.0F, 1.0F),
+				new Lake(0.35F, 10, 120, 500, 0.068F)
 			),
 			FlowSettings.makeDefault(),
 			IslandSettings.makeDefault(),
@@ -100,11 +97,9 @@ public class Presets {
 				new Terrain(6.0F, 1.0F, 1.0F, 1.0F)
 			), 
 			new RiverSettings(
-				0, 11, 
-				new River(5, 2, 6, 20, 8, 0.507F),
-				new River(4, 1, 4, 14, 5, 0.493F), 
-				new Lake(0.462F, 0.0F, 0.028F, 10, 75, 150, 2, 10),
-				new Wetland(0.796F, 196, 255)
+				0, 1.05F, 2800,
+				new Channel(10, 6, 20, 4, 2.2F, 1.0F, 1.0F),
+				new Lake(0.46F, 10, 120, 520, 0.068F)
 			),
 			FlowSettings.makeDefault(),
 			IslandSettings.makeDefault(),
@@ -146,11 +141,9 @@ public class Presets {
 				new Terrain(7.5F, 1.0F, 1.0F, 1.0F)
 			), 
 			new RiverSettings(
-				0, 14, 
-				new River(5, 1, 4, 20, 5, 0.504F),
-				new River(3, 1, 2, 12, 4, 0.5F), 
-				new Lake(0.671F, 0.0F, 0.028F, 8, 75, 150, 2, 7),
-				new Wetland(0.865F, 134, 201)
+				0, 1.25F, 2600,
+				new Channel(9, 5, 20, 3, 2.4F, 1.15F, 1.0F),
+				new Lake(0.65F, 9, 120, 550, 0.062F)
 			),
 			FlowSettings.makeDefault(),
 			IslandSettings.makeDefault(),
@@ -192,11 +185,9 @@ public class Presets {
 				new Terrain(6.0F, 1.0F, 1.0F, 1.0F)
 			), 
 			new RiverSettings(
-				0, 11, 
-				new River(5, 2, 6, 20, 8, 0.507F),
-				new River(4, 1, 4, 14, 5, 0.493F), 
-				new Lake(0.462F, 0.0F, 0.028F, 10, 75, 150, 2, 10),
-				new Wetland(0.796F, 196, 255)
+				0, 1.05F, 2800,
+				new Channel(10, 6, 20, 4, 2.2F, 1.0F, 1.0F),
+				new Lake(0.46F, 10, 120, 520, 0.068F)
 			),
 			FlowSettings.makeDefault(),
 			IslandSettings.makeDefault(),
@@ -238,11 +229,9 @@ public class Presets {
 				new Terrain(5.0F, 1.0F, 1.0F, 1.0F)
 			), 
 			new RiverSettings(
-				0, 13, 
-				new River(5, 1, 5, 28, 9, 0.27F),
-				new River(3, 1, 3, 18, 3, 0.7F), 
-				new Lake(0.595F, 0.0F, 0.028F, 10, 75, 150, 2, 10),
-				new Wetland(0.86F, 175, 225)
+				0, 1.15F, 2800,
+				new Channel(12, 6, 28, 3, 2.2F, 1.1F, 1.0F),
+				new Lake(0.60F, 10, 125, 580, 0.065F)
 			),
 			FlowSettings.makeDefault(),
 			IslandSettings.makeDefault(),
@@ -419,38 +408,11 @@ public class Presets {
 								3.286F)
 				),
 				new RiverSettings(
-
 						1709794330,
-						2,
-
-						//main rivers
-						new River(5,
-								2,
-								10,
-								50,
-								11,
-								0.4467F),
-
-						//branch rivers
-						new River(7,
-								1,
-								3,
-								16,
-								10,
-								1.0F),
-
-						new Lake(0.3206F,
-								0.0F,
-								0.4605F,
-								10,
-								105,
-								393,
-								2,
-								10),
-
-						new Wetland(0.303F,
-								50,
-								500)
+						0.75F,
+						2800,
+						new Channel(12, 6, 36, 4, 2.4F, 1.0F, 1.0F),
+						new Lake(0.35F, 11, 130, 550, 0.068F)
 				),
 				FlowSettings.makeDefault(),
 				new IslandSettings(

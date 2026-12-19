@@ -11,13 +11,30 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.TerrainFilters;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyPerfMetrics;
 
 public final class PreviewGrid implements FilterGrid {
+    /**
+     * Maximum preview zoom (blocks per pixel) at which Voronoi hydrology is evaluated.
+     * Above 64 blocks/pixel, rivers (<30 blk wide) fall below half a pixel and become sub-pixel noise.
+     */
+    public static final float MAX_RIVER_PREVIEW_ZOOM = 64.0F;
+    /**
+     * Maximum world-space viewport span (blocks across) for river preview evaluation.
+     * Caps continent solves on expanded/fullscreen high-resolution viewports (e.g., 768px+ wide)
+     * so zoomed-out macro views (up to 500k x 500k) stay instantaneously responsive.
+     */
+    public static final float MAX_RIVER_PREVIEW_SPAN = 36864.0F;
+
     private final int size;
     private final Cell[] cells;
     private final float zoom;
     private int blockX;
     private int blockZ;
+
+    public static boolean shouldSampleRivers(float zoom, int gridSize) {
+        return zoom <= MAX_RIVER_PREVIEW_ZOOM && (zoom * gridSize) <= MAX_RIVER_PREVIEW_SPAN;
+    }
 
     public PreviewGrid(int size, float zoom) {
         this.size = size;
@@ -125,6 +142,10 @@ public final class PreviewGrid implements FilterGrid {
         grid.blockX = (int) translateX;
         grid.blockZ = (int) translateZ;
 
+        boolean sampleRivers = shouldSampleRivers(zoom, size);
+        boolean perfActive = HydrologyPerfMetrics.isActive();
+        long wallStart = perfActive ? System.nanoTime() : 0L;
+
         int batchCount = 4;
         int batchSize = (size + batchCount - 1) / batchCount;
         CompletableFuture<?>[] futures = new CompletableFuture<?>[batchCount * batchCount];
@@ -140,6 +161,10 @@ public final class PreviewGrid implements FilterGrid {
                 CompletableFuture<?> batch = CompletableFuture.runAsync(() -> {
                     checkCancelled(cancelled);
                     Rivermap rivers = null;
+                    boolean perf = HydrologyPerfMetrics.isActive();
+                    long terrainNs = 0L;
+                    long riverNs = 0L;
+                    long climateNs = 0L;
                     for (int z = startZ; z < endZ; z++) {
                         checkCancelled(cancelled);
                         for (int x = startX; x < endX; x++) {
@@ -147,11 +172,35 @@ public final class PreviewGrid implements FilterGrid {
                             float worldZ = z * zoom + translateZ;
                             Cell cell = grid.getCell(x, z);
 
-                            heightmap.applyTerrain(cell, worldX, worldZ);
-                            rivers = Rivermap.get(cell, rivers, heightmap);
-                            heightmap.applyRivers(cell, worldX, worldZ, rivers);
-                            heightmap.applyClimate(cell, worldX, worldZ, true);
+                            if (!perf) {
+                                heightmap.applyTerrain(cell, worldX, worldZ);
+                                if (sampleRivers) {
+                                    rivers = Rivermap.get(cell, rivers, heightmap);
+                                    heightmap.applyRivers(cell, worldX, worldZ, rivers);
+                                }
+                                heightmap.applyClimate(cell, worldX, worldZ, true);
+                            } else {
+                                long t0 = System.nanoTime();
+                                heightmap.applyTerrain(cell, worldX, worldZ);
+                                long t1 = System.nanoTime();
+                                if (sampleRivers) {
+                                    rivers = Rivermap.get(cell, rivers, heightmap);
+                                    heightmap.applyRivers(cell, worldX, worldZ, rivers);
+                                }
+                                long t2 = System.nanoTime();
+                                heightmap.applyClimate(cell, worldX, worldZ, true);
+                                long t3 = System.nanoTime();
+                                terrainNs += (t1 - t0);
+                                riverNs += (t2 - t1);
+                                climateNs += (t3 - t2);
+                            }
                         }
+                    }
+                    if (perf) {
+                        HydrologyPerfMetrics.ThreadMetrics hm = HydrologyPerfMetrics.current();
+                        hm.previewTerrainNanos += terrainNs;
+                        hm.previewRiverNanos += riverNs;
+                        hm.previewClimateNanos += climateNs;
                     }
                 }, ThreadPools.WORLD_GEN);
                 futures[submitted++] = batch;
@@ -164,6 +213,14 @@ public final class PreviewGrid implements FilterGrid {
                 filters.apply(grid);
             }
             checkCancelled(cancelled);
+            if (perfActive) {
+                HydrologyPerfMetrics.ThreadMetrics hm = HydrologyPerfMetrics.current();
+                hm.previewGridCount++;
+                if (!sampleRivers) {
+                    hm.previewGridRiversGatedCount++;
+                }
+                hm.previewGridWallNanos += System.nanoTime() - wallStart;
+            }
             return grid;
         });
     }

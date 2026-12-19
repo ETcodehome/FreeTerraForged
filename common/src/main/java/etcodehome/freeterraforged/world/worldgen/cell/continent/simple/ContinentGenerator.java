@@ -8,14 +8,17 @@ import etcodehome.freeterraforged.world.worldgen.noise.function.EdgeFunction;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.LegacyRiverCache;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverCache;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverGenerator;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 public abstract class ContinentGenerator implements SimpleContinent {
@@ -60,6 +63,16 @@ public abstract class ContinentGenerator implements SimpleContinent {
         this.shape = shape;
 
         this.cache = new LegacyRiverCache(new SimpleRiverGenerator(this, context));
+    }
+
+    @Override
+    public void bindHeightmap(Heightmap heightmap, RiverSettings riverSettings, long worldSeed) {
+        RiverCache prev = this.cache;
+        // Note: ContinentGenerator.continentScale is stored as settings.continentScale / 2
+        this.cache = new RiverCache(new VoronoiRiverGenerator(heightmap, riverSettings, worldSeed, this.continentScale * 2));
+        if (prev != null) {
+            prev.close();
+        }
     }
     
     @Override

@@ -86,6 +86,31 @@ public record Heightmap(
             cell.height = this.terrainCeiling.apply(cell.height);
         }
 	}
+
+	/**
+	 * Fast terrain elevation probe for Voronoi hydrology solving: skips unused {@code beachNoise}
+	 * and short-circuits open-ocean nodes ({@code controlPoint <= shallowOceanCP}) before evaluating
+	 * region selection, mountain chains, and terrain populators.
+	 *
+	 * @return {@code true} if the sample was short-circuited as guaranteed ocean
+	 */
+	public boolean sampleHydrologyTerrain(Cell cell, float x, float z, float shallowOceanCP) {
+        cell.terrain = TerrainType.FLATS;
+        this.continent.apply(cell, x, z);
+        if (cell.controlPoint <= shallowOceanCP) {
+            float cpFrac = shallowOceanCP > 1.0e-4F
+                    ? Math.clamp(cell.controlPoint / shallowOceanCP, 0.0F, 1.0F)
+                    : 0.0F;
+            cell.height = Math.max(0.0F, this.levels.water - this.levels.unit * (6.0F + 28.0F * (1.0F - cpFrac)));
+            return true;
+        }
+        this.region.apply(cell, x, z);
+        this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
+        if (this.terrainCeiling != null) {
+            cell.height = this.terrainCeiling.apply(cell.height);
+        }
+        return false;
+	}
 	
 	public void applyRivers(Cell cell, float x, float z, Rivermap rivermap) {
 		cell.terrainErosion = cell.erosion;
@@ -268,7 +293,9 @@ public record Heightmap(
         TerrainCeiling terrainCeiling = TerrainCeiling.isEnabled(preset)
             ? TerrainCeiling.make(world.properties)
             : null;
-        return new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, beachNoise, terrainCeiling);
+        Heightmap heightmap = new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, beachNoise, terrainCeiling);
+        continent.bindHeightmap(heightmap, preset.rivers(), ctx.seed.root());
+        return heightmap;
 	}
 
 	@Override

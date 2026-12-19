@@ -15,6 +15,7 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyPerfMetrics;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 public class UpliftContinentGenerator extends AbstractContinent implements SimpleContinent, PlateUpliftBridge.BridgeProvider {
@@ -34,6 +35,9 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
     protected volatile float bridgeChance;
     protected PlateUpliftBridge plateUpliftBridge;
     private final int bridgeSeed;
+    private final java.util.concurrent.ConcurrentHashMap<Long, HydrologyCluster> clusterCache =
+            new java.util.concurrent.ConcurrentHashMap<>(64);
+    private static final int MAX_CLUSTER_CACHE_ENTRIES = 2048;
 
     // Constant 8-neighbor lookup tables for flat 1D traversal and bitmask indexing
     private static final int[] NBR_DX = { -1, 0, 1, -1, 1, -1, 0, 1 };
@@ -425,8 +429,210 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
         return PosUtil.pack(cx, cz);
     }
 
+    public record HydrologyCluster(int canonicalX, int canonicalZ, int minX, int minZ, int maxX, int maxZ, boolean hasLand) {}
+
+    private static final int MAX_BRIDGED_CLUSTER_CELLS = 4;
+
+    /**
+     * Resolves a Voronoi cell centroid {@code (worldCx, worldCz)} to its deterministic bounded
+     * bridged landmass cluster so all bridged plates in a landmass share one unified hydrology solve.
+     */
+    public HydrologyCluster resolveHydrologyCluster(int worldCx, int worldCz) {
+        int tectonicScale = Math.max(2048, Math.round(1.0F / this.frequency));
+        int cellX = NoiseUtil.floor(worldCx * this.frequency);
+        int cellY = NoiseUtil.floor(worldCz * this.frequency);
+
+        // Snap to exact Voronoi cell matching this centroid
+        int bestCellX = cellX;
+        int bestCellY = cellY;
+        long bestDistSq = Long.MAX_VALUE;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                PlateUpliftBridge.CellVoronoi v = this.plateUpliftBridge.getVoronoi(cellX + dx, cellY + dy);
+                long vx = Math.round(v.centroidX / this.frequency);
+                long vz = Math.round(v.centroidY / this.frequency);
+                long ddx = vx - worldCx;
+                long ddz = vz - worldCz;
+                long d2 = ddx * ddx + ddz * ddz;
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    bestCellX = cellX + dx;
+                    bestCellY = cellY + dy;
+                }
+            }
+        }
+
+        // Collect bridged connected component (bounded deterministically to avoid unbounded Pangea chains)
+        int[] qx = new int[MAX_BRIDGED_CLUSTER_CELLS + 2];
+        int[] qy = new int[MAX_BRIDGED_CLUSTER_CELLS + 2];
+        int count = 0;
+        qx[count] = bestCellX;
+        qy[count] = bestCellY;
+        count++;
+
+        boolean exceededCap = false;
+        if (this.bridgeChance > 0.0F && this.canBridge(bestCellX, bestCellY)) {
+            int head = 0;
+            while (head < count) {
+                int ux = qx[head];
+                int uy = qy[head];
+                head++;
+                for (int i = 0; i < 8; i++) {
+                    int nx = ux + NBR_DX[i];
+                    int ny = uy + NBR_DY[i];
+                    if (!this.isBridged(ux, uy, nx, ny)) continue;
+                    boolean seen = false;
+                    for (int k = 0; k < count; k++) {
+                        if (qx[k] == nx && qy[k] == ny) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen) {
+                        if (count < MAX_BRIDGED_CLUSTER_CELLS) {
+                            qx[count] = nx;
+                            qy[count] = ny;
+                            count++;
+                        } else {
+                            exceededCap = true;
+                            break;
+                        }
+                    }
+                }
+                if (exceededCap) break;
+            }
+        }
+
+        // If a mega-chain exceeds MAX_BRIDGED_CLUSTER_CELLS, partition deterministically by 2x2 super-block
+        if (exceededCap) {
+            int superX = bestCellX >> 1;
+            int superY = bestCellY >> 1;
+            count = 0;
+            qx[count] = bestCellX;
+            qy[count] = bestCellY;
+            count++;
+            int head = 0;
+            while (head < count) {
+                int ux = qx[head];
+                int uy = qy[head];
+                head++;
+                for (int i = 0; i < 8; i++) {
+                    int nx = ux + NBR_DX[i];
+                    int ny = uy + NBR_DY[i];
+                    if ((nx >> 1) != superX || (ny >> 1) != superY) continue;
+                    if (!this.isBridged(ux, uy, nx, ny)) continue;
+                    boolean seen = false;
+                    for (int k = 0; k < count; k++) {
+                        if (qx[k] == nx && qy[k] == ny) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen && count < MAX_BRIDGED_CLUSTER_CELLS) {
+                        qx[count] = nx;
+                        qy[count] = ny;
+                        count++;
+                    }
+                }
+            }
+        }
+
+        // Canonical cell = lexicographically smallest (cellX, cellY) in the cluster
+        int canonCellX = qx[0];
+        int canonCellY = qy[0];
+        boolean hasLand = false;
+        int minX = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        int cellPad = Math.round(tectonicScale * 0.68F);
+
+        for (int i = 0; i < count; i++) {
+            int cx = qx[i];
+            int cy = qy[i];
+            if (cx < canonCellX || (cx == canonCellX && cy < canonCellY)) {
+                canonCellX = cx;
+                canonCellY = cy;
+            }
+            if (!this.shouldSkip(cx, cy)) {
+                hasLand = true;
+            }
+            PlateUpliftBridge.CellVoronoi v = this.plateUpliftBridge.getVoronoi(cx, cy);
+            int vx = Math.round(v.centroidX / this.frequency);
+            int vz = Math.round(v.centroidY / this.frequency);
+            if (vx - cellPad < minX) minX = vx - cellPad;
+            if (vx + cellPad > maxX) maxX = vx + cellPad;
+            if (vz - cellPad < minZ) minZ = vz - cellPad;
+            if (vz + cellPad > maxZ) maxZ = vz + cellPad;
+        }
+
+        PlateUpliftBridge.CellVoronoi canonVoronoi = this.plateUpliftBridge.getVoronoi(canonCellX, canonCellY);
+        int canonX = Math.round(canonVoronoi.centroidX / this.frequency);
+        int canonZ = Math.round(canonVoronoi.centroidY / this.frequency);
+        return new HydrologyCluster(canonX, canonZ, minX, minZ, maxX, maxZ, hasLand);
+    }
+
+    public boolean hasLandNearCentroid(int worldCx, int worldCz) {
+        return this.resolveHydrologyCluster(worldCx, worldCz).hasLand();
+    }
+
+    /**
+     * Resolves a raw continent centroid {@code (worldCx, worldCz)} to its canonical hydrology cluster
+     * key using the shared lock-free {@code clusterCache}. Used by {@code VoronoiHydrologySolver}
+     * to detect dry-land boundaries against foreign hydrology clusters so rivers never carve across
+     * a cluster partition seam.
+     */
+    public long resolveClusterKey(int worldCx, int worldCz) {
+        if (this.bridgeChance <= 0.0F || this.plateUpliftBridge == null) {
+            return PosUtil.pack(worldCx, worldCz);
+        }
+        long rawKey = PosUtil.pack(worldCx, worldCz);
+        HydrologyCluster cluster = this.clusterCache.get(rawKey);
+        if (cluster == null) {
+            cluster = this.resolveHydrologyCluster(worldCx, worldCz);
+            if (this.clusterCache.size() > MAX_CLUSTER_CACHE_ENTRIES) {
+                trimClusterCache();
+            }
+            this.clusterCache.put(rawKey, cluster);
+        }
+        return PosUtil.pack(cluster.canonicalX(), cluster.canonicalZ());
+    }
+
+    private void trimClusterCache() {
+        int removed = 0;
+        for (Long k : this.clusterCache.keySet()) {
+            this.clusterCache.remove(k);
+            if (++removed >= 512) {
+                break;
+            }
+        }
+    }
+
     @Override
     public Rivermap getRivermap(int x, int z) {
+        if (this.bridgeChance > 0.0F && this.plateUpliftBridge != null) {
+            Rivermap mru = this.riverCache.getMruIfPresent(x, z);
+            if (mru != null) {
+                return mru;
+            }
+            long rawKey = PosUtil.pack(x, z);
+            HydrologyCluster cluster = this.clusterCache.get(rawKey);
+            if (cluster == null) {
+                boolean perf = HydrologyPerfMetrics.isActive();
+                long t0 = perf ? System.nanoTime() : 0L;
+                cluster = this.resolveHydrologyCluster(x, z);
+                if (perf) {
+                    HydrologyPerfMetrics.ThreadMetrics hm = HydrologyPerfMetrics.current();
+                    hm.clusterResolveCount++;
+                    hm.clusterResolveNanos += System.nanoTime() - t0;
+                }
+                if (this.clusterCache.size() > MAX_CLUSTER_CACHE_ENTRIES) {
+                    trimClusterCache();
+                }
+                this.clusterCache.put(rawKey, cluster);
+            }
+            return this.riverCache.getRiversForAlias(x, z, cluster.canonicalX(), cluster.canonicalZ());
+        }
         return this.riverCache.getRivers(x, z);
     }
 

@@ -249,8 +249,7 @@ public class MountainRiverCutTest {
         Preset preset = Presets.makeFTFDefault();
 
         // Set bank width to 45 (well above 35 threshold that previously caused vertical seams)
-        preset.rivers().mainRivers.bankWidth = 45;
-        preset.rivers().branchRivers.bankWidth = 35;
+        preset.rivers().channels.bankWidth = 45;
 
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         long seed = 42L;
@@ -305,8 +304,7 @@ public class MountainRiverCutTest {
         Preset preset = Presets.makeFTFDefault();
 
         // Test extreme bank width = 200
-        preset.rivers().mainRivers.bankWidth = 200;
-        preset.rivers().branchRivers.bankWidth = 100;
+        preset.rivers().channels.bankWidth = 200;
 
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         long seed = 42L;

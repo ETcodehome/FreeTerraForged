@@ -445,6 +445,26 @@ final class BiomeLocateCellOptimization {
 			Cell probe = PROBE_CELL.get();
 			int minX = tile.minBlockX();
 			int minZ = tile.minBlockZ();
+			int maxX = minX + 64;
+			int maxZ = minZ + 64;
+
+			// Fast exact bucket check when Voronoi hydrology is active (check tile corners in case a tile straddles continents)
+			boolean checkedVoronoi = false;
+			int[][] corners = { {0, 0}, {63, 0}, {0, 63}, {63, 63} };
+			for (int[] c : corners) {
+				this.context.heightmap.continent().apply(probe.reset(), minX + c[0], minZ + c[1]);
+				var rm = this.context.heightmap.continent().getRivermap(probe);
+				if (rm != null && rm.getHydrologyGraph() != null) {
+					checkedVoronoi = true;
+					if (rm.getHydrologyGraph().hasHydrologyInBounds(minX, minZ, maxX, maxZ)) {
+						return false;
+					}
+				}
+			}
+			if (checkedVoronoi) {
+				return true;
+			}
+
 			for (int[] offset : TILE_QUADRANT_OFFSETS) {
 				this.context.heightmap.apply(probe.reset(), minX + offset[0], minZ + offset[1], false);
 				if (probe.riverMask < 1.0F

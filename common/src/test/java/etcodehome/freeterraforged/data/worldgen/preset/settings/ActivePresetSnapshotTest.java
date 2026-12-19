@@ -44,7 +44,17 @@ public class ActivePresetSnapshotTest {
 			assertEquals(original.caves().cheeseCaveProbability, parsed.caves().cheeseCaveProbability);
 			assertEquals(original.climate().temperature.scale, parsed.climate().temperature.scale);
 			assertEquals(original.terrain().general.terrainRegionSize, parsed.terrain().general.terrainRegionSize);
-			assertEquals(original.rivers().riverCount, parsed.rivers().riverCount);
+			assertEquals(original.rivers().drainageDensity, parsed.rivers().drainageDensity);
+			assertEquals(original.rivers().maxBreachDistance, parsed.rivers().maxBreachDistance);
+			assertEquals(original.rivers().channels.meanderStrength, parsed.rivers().channels.meanderStrength);
+			assertEquals(original.rivers().lakes.basinDepthThreshold, parsed.rivers().lakes.basinDepthThreshold);
+			assertEquals(original.rivers().lakes.islandChance, parsed.rivers().lakes.islandChance);
+			assertEquals(original.rivers().deltas.chance, parsed.rivers().deltas.chance);
+			assertEquals(original.rivers().deltas.fanStrength, parsed.rivers().deltas.fanStrength);
+			assertEquals(original.rivers().deltas.abyssalFan, parsed.rivers().deltas.abyssalFan);
+			assertEquals(original.rivers().floodplains.chance, parsed.rivers().floodplains.chance);
+			assertEquals(original.rivers().floodplains.width, parsed.rivers().floodplains.width);
+			assertEquals(original.rivers().floodplains.bifurcationChance, parsed.rivers().floodplains.bifurcationChance);
 			assertEquals(original.flow().flowParticles, parsed.flow().flowParticles);
 			assertEquals(original.island().density, parsed.island().density);
 			assertEquals(original.erosionFilters().scale, parsed.erosionFilters().scale);
