@@ -18,7 +18,7 @@ import net.minecraft.world.phys.Vec3;
 
 public class FlowFieldDebugRenderer {
 
-    private static boolean ENABLED = true;
+    private static boolean ENABLED = false;
     private static final int renderVectorRadius = 64;
     private static final int renderMagnitudeRadius = 8;
     private static final int maxDistSq = renderMagnitudeRadius * renderMagnitudeRadius;
