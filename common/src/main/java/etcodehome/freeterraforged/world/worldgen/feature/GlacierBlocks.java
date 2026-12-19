@@ -254,7 +254,7 @@ public final class GlacierBlocks {
             }
             int rock = (int)Math.floor(cell.ice), top = ctx.levels.scale(cell.height);
             Arrays.fill(kinds, (byte)-1);
-            glaciers.column(near, lx + x, lz + z, rock, top, sink);
+            glaciers.column(near, lx + x, lz + z, rock, top, cell.height / ctx.levels.unit, sink);
             for (int y = rock + 1; loose != null && y <= Math.min(highest, top + 8); y++) {
                if (Glaciers.taken(loose, x, y, z)) {
                   kinds[y] = y <= loose[1] ? Glaciers.WATER : Glaciers.AIR;

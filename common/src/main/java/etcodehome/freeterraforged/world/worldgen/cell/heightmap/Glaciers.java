@@ -942,7 +942,8 @@ public final class Glaciers {
          g.level[i] = Math.max(g.level[i] - 4.0F, Math.min(g.level[i], even));
       }
       // under the ice the stream climbs with the bed
-      float climb = mouthLevel;
+      // (from the lake as it lies: where the river it joins holds it up, the tunnel ran nine blocks under it, into its bed)
+      float climb = g.level[g.mouth];
       for (int i = g.mouth - 1; i >= 0; i--) {
          // (level with the lake in the cave and a good way in, or it ended above the lake)
          if (i < g.mouth - 30 && g.level[i] - 1.0F > climb + 1.0F) {
@@ -1250,6 +1251,9 @@ public final class Glaciers {
    /** How many steps of two blocks to either side of its line the meltwater may look for lower land. */
    static final int WAYS = 9;
 
+   /** How far (in cells) its meltwater may have to the river or the sea it runs to. */
+   private static final int FARTHEST = 165;
+
    /** Lays the meltwater's line: under the ice along the trunk, out of its mouth, and down the land to water (or a last lake). */
    private boolean melt(Glacier g, float[] ice, int ax, int az, int ox, int oz, float[] land, float[] cut, float[] water, Ways ways, int given) {
       int[] next = ways.next;
@@ -1327,7 +1331,8 @@ public final class Glaciers {
       int q = mouth;
       Meets meets = null;
       float end = NONE;
-      for (int k = 0; k < 400 && next[q] >= 0; k++) {
+      // (no further than some 2600 blocks: a glacier with no river or sea nearer lies in another valley)
+      for (int k = 0; k < FARTHEST && next[q] >= 0; k++) {
          q = next[q];
          line.add(q);
          int rx = ox + (q % N) * STEP + STEP / 2, rz = oz + (q / N) * STEP + STEP / 2;
@@ -2738,19 +2743,56 @@ public final class Glaciers {
          c.globalContinentScale = (level + 0.5F - this.sea) * this.unit / (ContinentalHydrology.getTargetWaterHeight(RUN) * 0.5F) * 4000.0F;
       }
       if (up < 0.0F) {
-         c.terrain = TerrainType.RIVER;
-         c.erosionMask = true;
-         c.riverMask = 0.0F;
-         c.moisture = 1.0F;
-         c.riverWaterLevel = this.context.levels.water + ContinentalHydrology.getComplexWaterHeight(c.waterTable, c.globalContinentScale, c.continentSizeModifier);
-         c.riverZone = RiverCarverSettings.RiverZone.Riverbed;
-         c.flowAngle = ChunkFlowField.pack(lake ? 0.2F : 0.8F, Math.atan2(dirZ, dirX));
-         c.hasFlow = c.flowAngle != 0;
+         this.pour(c, 0.2F, dirX, dirZ);
       } else {
          c.riverMask = Math.min(c.riverMask, clamp01(up / (0.9F * RIVER_REACH)));
          c.riverZone = up < 3.0F ? RiverCarverSettings.RiverZone.Banks : RiverCarverSettings.RiverZone.ValleyFloor;
       }
       return true;
+   }
+
+   /** Water to the lake's height over a place beside it, which carve has given the lake's level. */
+   private void pour(Cell c, float strength, float dirX, float dirZ) {
+      c.terrain = TerrainType.RIVER;
+      c.erosionMask = true;
+      c.riverMask = 0.0F;
+      c.moisture = 1.0F;
+      c.riverWaterLevel = this.context.levels.water + ContinentalHydrology.getComplexWaterHeight(c.waterTable, c.globalContinentScale, c.continentSizeModifier);
+      c.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+      c.flowAngle = ChunkFlowField.pack(strength, Math.atan2(dirZ, dirX));
+      c.hasFlow = c.flowAngle != 0;
+   }
+
+   /** The block its lake's water ends with. */
+   static int lakeTop(Glacier g) {
+      return (int)Math.floor(g.level[g.mouth] + 0.51F);
+   }
+
+   /**
+    * The way out of the tunnel: where the ice ends before the lake begins, the stream lies open between the two. The lake's bank
+    * closed it there with a bar of rock.
+    */
+   private void out(Glacier g, Cell c, int x, int z) {
+      if (g.riverLength <= 0.0F || c.waterTable != RUN && g.level[g.mouth] > this.sea + 0.5F) {
+         return;
+      }
+      float best = 1.0E9F, dirX = 1.0F, dirZ = 0.0F;
+      for (int k = Math.max(0, g.mouth - 12); k < Math.min(g.px.length - 1, g.mouth + 4); k++) {
+         float dx = g.px[k + 1] - g.px[k], dz = g.pz[k + 1] - g.pz[k];
+         float t = clamp01(((x - g.px[k]) * dx + (z - g.pz[k]) * dz) / (dx * dx + dz * dz + 1.0E-6F));
+         float ex = x - g.px[k] - dx * t, ez = z - g.pz[k] - dz * t;
+         if (ex * ex + ez * ez < best) {
+            best = ex * ex + ez * ez;
+            dirX = dx;
+            dirZ = dz;
+         }
+      }
+      float wide = 6.0F + 3.0F * (facet(x / 5.0F, z / 5.0F, g.salt + 63) - 0.5F), d = (float)Math.sqrt(best);
+      if (d < wide && offLake(g, x, z) < RIVER_REACH) {
+         c.height = Math.min(c.height, (g.level[g.mouth] - 0.7F - 2.2F * smooth((wide - d) / 4.0F)) * this.unit);
+         c.ice = -1.0F;
+         this.pour(c, 0.5F, dirX, dirZ);
+      }
    }
 
    /**
@@ -2978,6 +3020,8 @@ public final class Glaciers {
             if (s - rock > (s < g.snowLine ? 2.6F : 1.2F) && s * this.unit >= c.height) {
                c.ice = Math.max(1.0F, rock);
                c.height = s * this.unit;
+            } else if (worn != null && c.ice == 0.0F && rise[i] < 1.0F) {
+               this.out(g, c, px, pz);
             }
          }
       }
@@ -3085,6 +3129,14 @@ public final class Glaciers {
     * down. top: the column's highest block.
     */
    public void column(List<Glacier> near, int x, int z, int rock, int top, Sink sink) {
+      this.column(near, x, z, rock, top, Float.NaN, sink);
+   }
+
+   /**
+    * The same with the ice's finished height (blocks): the last part of a block is laid in snow by that. Worked out anew it was not
+    * quite the height the blocks end at, and the snow rose to the next block in one place and the blocks in another: saw teeth.
+    */
+   public void column(List<Glacier> near, int x, int z, int rock, int top, float height, Sink sink) {
       Glacier g = this.owner(near, x, z);
       if (g == null || top <= rock) {
          return;
@@ -3134,7 +3186,7 @@ public final class Glaciers {
       boolean healed = !snowy && Math.abs(facet(x / 15.0F, z / 15.0F, g.salt + 47) - 0.5F) < 0.016F;
 
       float low = low(g, s), front = front(g, x, z);
-      int lake = (int)g.level[g.mouth];
+      int lake = lakeTop(g);
       // at the lake: ice afloat, or hanging out over the water, or with its foot melted back
       boolean shore = front > 0.0F && rock <= lake + 1 && inLake(g, x, z, 5.0F);
       int under = shore && rock < lake ? lake : -1;
@@ -3214,8 +3266,8 @@ public final class Glaciers {
             }
          } else if (snowy) {
             // the snow's own last part of a block, so slopes lie smooth
-            float full = this.surface(g, x, z);
-            int layers = (int)((full - (float)Math.floor(full)) * 8.0F);
+            float full = this.surface(g, x, z), part = Float.isNaN(height) ? full - (float)Math.floor(full) : Math.clamp(height - top, 0.0F, 0.99F);
+            int layers = (int)(part * 8.0F);
             if (layers > 0 && fallen == 0) {
                sink.set(x, surface + 1, z, (byte)(LAYERS + layers));
             }
@@ -3494,7 +3546,8 @@ public final class Glaciers {
       if (d > wide + 2.0F) {
          return null;
       }
-      int water = (int)Math.floor(there + 0.01F);
+      // (rounded as the lake is: rounded down it lay a block under half of the lakes)
+      int water = (int)Math.floor(there + 0.51F);
       // broken rather than arched: a roof of flat pieces at odd heights over steep sides
       float side = d / Math.max(0.1F, wide);
       float arch = d < wide ? Math.max(0.0F, (1.0F - side * side * side) * tall + (facet(x / 4.5F, z / 4.5F, g.salt + 65) - 0.5F) * (3.6F - 1.4F * cave)) : 0.0F;
@@ -3526,7 +3579,7 @@ public final class Glaciers {
          float len = (float)Math.hypot(px[at + 1] - px[at], pz[at + 1] - pz[at]);
          upper = there + Math.max(0.0F, level[at + 1] - level[at]) * Math.min(1.0F, 1.5F / Math.max(0.5F, len));
       }
-      return new int[]{water, roof, d < wide ? 1 : 0, d < channel ? 1 : 0, kind, (int)Math.floor(upper + 0.01F)};
+      return new int[]{water, roof, d < wide ? 1 : 0, d < channel ? 1 : 0, kind, (int)Math.floor(upper + 0.51F)};
    }
 
    // ---------------------------------------------------------------------------------------------- odds and ends

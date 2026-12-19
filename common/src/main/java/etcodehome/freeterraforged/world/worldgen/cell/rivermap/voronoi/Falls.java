@@ -4,8 +4,8 @@ import java.util.Arrays;
 import java.util.BitSet;
 
 /**
- * Turns long steep runs (over 15%) into small waterfalls: the river drops a few blocks, runs on nearly level until the land has
- * come down to it, and drops again. Water is only ever lowered, and both ends of the river keep their height.
+ * Turns long steep runs (over 15%) into waterfalls: the river drops, the further the steeper the land, and runs on nearly level
+ * until the land has come down to it. Water is only ever lowered, and both ends of the river keep their height.
  */
 public final class Falls {
     /** Steeper than this (blocks down for each along) over so many blocks, for at least so long, and it falls. */
@@ -28,6 +28,29 @@ public final class Falls {
             return v[0];
         }
         return k >= s.length - 1 ? v[s.length - 1] : v[k] + (v[k + 1] - v[k]) * (q - s[k]) / Math.max(1.0E-4F, s[k + 1] - s[k]);
+    }
+
+    /** The tallest fall there is, and how far (blocks) a river may run on below one until the land has come down to it. */
+    private static final float TALLEST = 46.0F, GORGE = 110.0F;
+    /** Steep stretches this near to each other are one slope, with a gentler bit in it. */
+    private static final int BETWEEN = 60;
+
+    /**
+     * How tall the next two falls are on a slope that ends at to, the fall at i first: one as tall as the land ahead is steep, and a
+     * small one before or after it. A slope that one or two can take is shared out between them, most of it to the one.
+     */
+    private static float[] pair(float[] was, int i, int to, float level, boolean smallFirst, float luck) {
+        int ahead = Math.min(was.length - 1, Math.max(i + 8, Math.min(to, i + 70)));
+        float slope = (level - was[ahead]) / Math.max(1, ahead - i), rest = Math.max(0.0F, level - was[to]);
+        float big = Math.clamp(GORGE * slope * (0.85F + 0.3F * luck), 4.0F, TALLEST), small = Math.max(3.0F, big * (0.2F + 0.15F * luck));
+        if (rest <= Math.max(6.0F, 1.1F * big)) {
+            return new float[]{Math.max(3.0F, Math.min(rest, TALLEST)), 0.0F};
+        }
+        if (rest < 2.2F * big) {
+            big = Math.min(TALLEST, rest * (0.66F + 0.12F * luck));
+            small = rest - big;
+        }
+        return smallFirst ? new float[]{small, big} : new float[]{big, small};
     }
 
     public static HydrologyGraph.RiverReach step(HydrologyGraph.RiverReach r, float unit) {
@@ -68,6 +91,20 @@ public final class Falls {
             least[i] = lake[i] ? was[i] : i == m ? end : least[i + 1];
             steep[i] &= !lake[i] && !(i >= 4 && lake[i - 4]);
         }
+        // a slope is looked at from its top to its foot, across the gentler bits in it: planned anew after each of those, it came
+        // down in a row of small steps
+        for (int top = -1, foot = -1, i = 0; i <= m; i++) {
+            if (lake[i]) {
+                top = foot = -1;
+            } else if (steep[i]) {
+                if (top >= 0 && i - foot > 1 && i - foot <= BETWEEN && (was[top] - was[i]) / (i - top) > 0.65F * STEEP) {
+                    Arrays.fill(steep, foot, i, true);
+                } else if (top < 0 || i - foot > 1) {
+                    top = i;
+                }
+                foot = i;
+            }
+        }
         System.arraycopy(was, 0, now, 0, m + 1);
         BitSet falls = new BitSet();
         for (int from = 0; from <= m; from++) {
@@ -79,24 +116,26 @@ public final class Falls {
                 to++;
             }
             if (to - from >= LEAST && was[from] - was[to] >= 3.0F) {
-                float slope = (was[from] - was[to]) / (to - from), level = was[from];
+                // the whole way down is planned at once: one tall fall with a small one before or after it, then the next pair
+                float level = was[from];
+                float second = 0.0F;
                 int i = Math.max(from, 6);
                 for (; i <= m - 4 && !lake[i]; i++) {
                     if (i > to && was[i] >= level - 0.05F) {
                         break;
                     }
                     if (i <= to && was[Math.min(m, i + 2)] < level) {
-                        // the steeper it is the higher the falls, or there would be no pools between them; no two alike
-                        float tall = Math.clamp(Math.max(slope * 9.0F, 3.0F + 4.5F * hash(r.xs[0] + i * 7.0F, r.zs[0] - i * 3.0F) + 4.0F * (slope - STEEP)), 3.0F, 14.0F);
-                        // now and then, where the land goes on down steeply, the river takes most of that at once
-                        float ahead = level - was[Math.min(m, i + 26)];
-                        if (ahead > 8.0F && hash(r.xs[0] - i * 5.0F, r.zs[0] + i * 11.0F) < 0.4F) {
-                            tall = Math.clamp(ahead * (0.75F + 0.45F * hash(r.xs[0] + i * 3.0F, r.zs[0] + i * 2.0F)), tall, 40.0F);
+                        float tall = second;
+                        second = 0.0F;
+                        if (tall <= 0.0F) {
+                            float[] two = pair(was, i, to, level, hash(r.xs[0] + i * 7.0F, r.zs[0] - i * 3.0F) < 0.5F, hash(r.xs[0] - i * 5.0F, r.zs[0] + i * 11.0F));
+                            tall = two[0];
+                            second = two[1];
                         }
-                        // and once in a long while most of a whole mountainside
-                        float far = level - was[Math.min(m, i + 50)];
-                        if (far > 16.0F && hash(r.xs[0] + i * 13.0F, r.zs[0] - i * 7.0F) < 0.12F) {
-                            tall = Math.clamp(far * (0.65F + 0.35F * hash(r.xs[0] + i * 3.0F, r.zs[0] + i * 2.0F)), tall, 40.0F);
+                        // (and what would be one more small step at the slope's foot)
+                        float left = level - was[to] - tall;
+                        if (left < Math.max(3.0F, 0.2F * tall)) {
+                            tall = Math.min(TALLEST + 4.0F, Math.max(tall, tall + left));
                         }
                         float next = Math.max(least[i], level - tall);
                         if (level - next >= 1.5F) {
