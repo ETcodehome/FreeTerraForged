@@ -1,0 +1,186 @@
+package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
+
+import java.util.Arrays;
+import java.util.BitSet;
+
+/**
+ * Turns long steep runs (over 15%) into small waterfalls: the river drops a few blocks, runs on nearly level until the land has
+ * come down to it, and drops again. Water is only ever lowered, and both ends of the river keep their height.
+ */
+public final class Falls {
+    /** Steeper than this (blocks down for each along) over so many blocks, for at least so long, and it falls. */
+    private static final float STEEP = 0.15F, OVER = 20.0F, LEAST = 18.0F;
+
+    private Falls() {
+    }
+
+    private static float hash(float x, float z) {
+        int h = Math.round(x) * 0x2C1B3C6D ^ Math.round(z) * 0x297A2D39;
+        h = (h ^ h >>> 15) * 0x2C1B3C6D;
+        h = (h ^ h >>> 12) * 0x297A2D39;
+        return (h >>> 8 & 0xFFFF) / 65535.0F;
+    }
+
+    private static float at(float[] s, float[] v, float q) {
+        int k = Arrays.binarySearch(s, q);
+        k = k >= 0 ? k : -k - 2;
+        if (k < 0) {
+            return v[0];
+        }
+        return k >= s.length - 1 ? v[s.length - 1] : v[k] + (v[k + 1] - v[k]) * (q - s[k]) / Math.max(1.0E-4F, s[k + 1] - s[k]);
+    }
+
+    public static HydrologyGraph.RiverReach step(HydrologyGraph.RiverReach r, float unit) {
+        return step(r, unit, new HydrologyGraph.LakeBasin[0]);
+    }
+
+    static HydrologyGraph.RiverReach step(HydrologyGraph.RiverReach r, float unit, HydrologyGraph.LakeBasin[] lakes) {
+        int n = r.xs.length;
+        if (n < 3 || r.isSecondaryChannel() || r.waterY[0] - r.waterY[n - 1] < 3.0F * unit) {
+            return r;
+        }
+        float[] s = new float[n];
+        for (int i = 1; i < n; i++) {
+            s[i] = s[i - 1] + Math.max(1.0E-3F, (float) Math.hypot(r.xs[i] - r.xs[i - 1], r.zs[i] - r.zs[i - 1]));
+        }
+        float all = s[n - 1], end = r.waterY[n - 1] / unit;
+        int m = (int) all;
+        if (m < 30) {
+            return r;
+        }
+        // block by block: the water as it lies, how steep it is, and what it becomes
+        float[] was = new float[m + 1], now = new float[m + 1];
+        boolean[] steep = new boolean[m + 1], lake = new boolean[m + 1];
+        for (int i = 0; i <= m; i++) {
+            was[i] = at(s, r.waterY, i) / unit;
+        }
+        for (int i = 0; i <= m; i++) {
+            int a = Math.max(0, i - (int) OVER / 2), b = Math.min(m, a + (int) OVER);
+            steep[i] = (was[a] - was[b]) / Math.max(1, b - a) > STEEP;
+            float x = at(s, r.xs, i), z = at(s, r.zs, i);
+            for (int l = 0; l < lakes.length && !lake[i]; l++) {
+                lake[i] = Ground.covers(lakes[l], x, z, 0.0F);
+            }
+        }
+        // no fall in a lake or right at its edge, and none to below one that is still to come: the river cut a trench through it
+        float[] least = new float[m + 1];
+        for (int i = m; i >= 0; i--) {
+            least[i] = lake[i] ? was[i] : i == m ? end : least[i + 1];
+            steep[i] &= !lake[i] && !(i >= 4 && lake[i - 4]);
+        }
+        System.arraycopy(was, 0, now, 0, m + 1);
+        BitSet falls = new BitSet();
+        for (int from = 0; from <= m; from++) {
+            if (!steep[from]) {
+                continue;
+            }
+            int to = from;
+            while (to < m && steep[to + 1]) {
+                to++;
+            }
+            if (to - from >= LEAST && was[from] - was[to] >= 3.0F) {
+                float slope = (was[from] - was[to]) / (to - from), level = was[from];
+                int i = Math.max(from, 6);
+                for (; i <= m - 4 && !lake[i]; i++) {
+                    if (i > to && was[i] >= level - 0.05F) {
+                        break;
+                    }
+                    if (i <= to && was[Math.min(m, i + 2)] < level) {
+                        // the steeper it is the higher the falls, or there would be no pools between them; no two alike
+                        float tall = Math.clamp(Math.max(slope * 9.0F, 3.0F + 4.5F * hash(r.xs[0] + i * 7.0F, r.zs[0] - i * 3.0F) + 4.0F * (slope - STEEP)), 3.0F, 14.0F);
+                        // now and then, where the land goes on down steeply, the river takes most of that at once
+                        float ahead = level - was[Math.min(m, i + 26)];
+                        if (ahead > 8.0F && hash(r.xs[0] - i * 5.0F, r.zs[0] + i * 11.0F) < 0.4F) {
+                            tall = Math.clamp(ahead * (0.75F + 0.45F * hash(r.xs[0] + i * 3.0F, r.zs[0] + i * 2.0F)), tall, 40.0F);
+                        }
+                        // and once in a long while most of a whole mountainside
+                        float far = level - was[Math.min(m, i + 50)];
+                        if (far > 16.0F && hash(r.xs[0] + i * 13.0F, r.zs[0] - i * 7.0F) < 0.12F) {
+                            tall = Math.clamp(far * (0.65F + 0.35F * hash(r.xs[0] + i * 3.0F, r.zs[0] + i * 2.0F)), tall, 40.0F);
+                        }
+                        float next = Math.max(least[i], level - tall);
+                        if (level - next >= 1.5F) {
+                            falls.set(i);
+                        }
+                        level = next;
+                    }
+                    level = Math.max(least[i], level - 0.015F);
+                    now[i] = Math.min(was[i], level);
+                }
+                from = Math.max(to, i - 1);
+            } else {
+                from = to;
+            }
+        }
+        if (falls.isEmpty()) {
+            return r;
+        }
+        for (int i = 1; i <= m; i++) {
+            now[i] = Math.min(now[i], now[i - 1]);
+        }
+        // the old points, and two close together at every fall
+        float[] q = new float[n + 4 * falls.cardinality()];
+        int c = 0;
+        for (float v : s) {
+            q[c++] = v;
+        }
+        for (int i = falls.nextSetBit(0); i >= 0; i = falls.nextSetBit(i + 1)) {
+            q[c++] = i - 1.0F;
+            q[c++] = i;
+            q[c++] = i + 5.0F;
+            q[c++] = i + 10.0F;
+        }
+        Arrays.sort(q, 0, c);
+        int k = 0;
+        for (int i = 0; i < c; i++) {
+            if (q[i] <= all && (k == 0 || q[i] - q[k - 1] > 0.4F || q[i] == all)) {
+                if (k > 0 && q[i] == all && q[i] - q[k - 1] <= 0.4F) {
+                    k--;
+                }
+                q[k++] = q[i];
+            }
+        }
+        q = Arrays.copyOf(q, k);
+        float[][] f = {r.xs, r.zs, r.waterY, r.terrainY, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth, r.vertexInfluence}, g = new float[f.length][];
+        for (int a = 0; a < f.length; a++) {
+            if (f[a] != null) {
+                g[a] = new float[k];
+                for (int i = 0; i < k; i++) {
+                    g[a][i] = at(s, f[a], q[i]);
+                }
+            }
+        }
+        float most = r.maxInfluenceRadius;
+        for (int i = 0; i < k; i++) {
+            int b = Math.min(m, (int) (q[i] + 0.01F));
+            float lower = Math.max(0.0F, was[b] - now[b]);
+            if (i > 0 && i < k - 1) {
+                g[2][i] = Math.min(g[2][i], now[b] * unit);
+            }
+            // narrower where it falls, and a pool dug out under each fall
+            boolean run = steep[b];
+            int pool = falls.previousSetBit(b);
+            float fall = pool >= 1 ? now[pool - 1] - now[Math.min(m, pool + 1)] : 0.0F, reach = 4.0F + 0.35F * fall;
+            boolean under = pool >= 0 && b - pool <= reach;
+            g[5][i] = Math.max(1.6F, g[5][i] * (under ? 1.05F : run ? 0.84F : 1.0F));
+            if (under) {
+                // the taller the fall the deeper, but never over five blocks
+                float dug = g[6][i] + (1.0F + Math.min(4.0F, 0.28F * fall)) * (1.0F - 0.6F * (b - pool) / reach) * unit;
+                g[6][i] = Math.max(g[6][i], Math.min(5.0F * unit, dug));
+            }
+            if (g[8] != null) {
+                g[8][i] = Math.min(300.0F, g[8][i] + 2.6F * lower);
+                most = Math.max(most, g[8][i]);
+            }
+        }
+        for (int i = 1; i < k; i++) {
+            g[2][i] = Math.min(g[2][i], g[2][i - 1]);
+        }
+        HydrologyGraph.RiverReach made = new HydrologyGraph.RiverReach(r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], most);
+        made.valleyY = new float[k];
+        for (int i = 0; i < k; i++) {
+            made.valleyY[i] = Math.max(g[2][i], at(s, r.waterY, q[i]));
+        }
+        return made;
+    }
+}
