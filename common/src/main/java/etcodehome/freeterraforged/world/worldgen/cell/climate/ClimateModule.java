@@ -104,6 +104,8 @@ public class ClimateModule {
 		Noise erosionSource;
 		if (climateSettings.erosion.type == ClimateSettings.RangeValue.NoiseType.SIMPLEX) {
 			erosionSource = Noises.simplex(erosionSeed.next(), erosionScale, 3);
+			erosionSource = Noises.clamp(erosionSource, 0.15F, 0.85F);
+			erosionSource = Noises.map(erosionSource, 0.0F, 1.0F);
 		} else if (climateSettings.erosion.type == ClimateSettings.RangeValue.NoiseType.SIN) {
 			erosionSource = new LegacyTemperature(1.0F / erosionScale, 1);
 		} else {
