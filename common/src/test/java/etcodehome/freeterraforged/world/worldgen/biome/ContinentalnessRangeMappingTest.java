@@ -58,11 +58,11 @@ public class ContinentalnessRangeMappingTest {
         // islandInland = 0.0F, islandCoast = 0.074F, deepOcean = 0.102F, shallowOcean = 0.13144F,
         // beach = 0.2210F, coast = 0.3576F, inland = 0.4717F
         this.defaultControlPoints = new ControlPoints(0.0F, 0.074F, 0.102F, 0.13144F, 0.2210F, 0.3576F, 0.4717F);
-        this.defaultHeightmap = new Heightmap(null, null, null, null, this.levels, this.defaultControlPoints, 1.0F, null, null);
+        this.defaultHeightmap = new Heightmap(null, null, null, null, this.levels, this.defaultControlPoints, 1.0F, null);
     }
 
     private Heightmap makeHeightmap(ControlPoints cp) {
-        return new Heightmap(null, null, null, null, this.levels, cp, 1.0F, null, null);
+        return new Heightmap(null, null, null, null, this.levels, cp, 1.0F, null);
     }
 
     @Test

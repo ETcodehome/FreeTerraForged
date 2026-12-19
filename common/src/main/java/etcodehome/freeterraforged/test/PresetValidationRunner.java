@@ -1061,8 +1061,8 @@ public final class PresetValidationRunner {
 		// 4. Slider Proportionality Verification
 		WorldSettings.ControlPoints narrowInland = new WorldSettings.ControlPoints(0.0F, 0.074F, 0.102F, 0.13144F, 0.2210F, 0.3576F, 0.40F);
 		WorldSettings.ControlPoints wideInland = new WorldSettings.ControlPoints(0.0F, 0.074F, 0.102F, 0.13144F, 0.2210F, 0.3576F, 0.70F);
-		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmNarrow = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, narrowInland, 1.0F, null, null);
-		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmWide = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, wideInland, 1.0F, null, null);
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmNarrow = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, narrowInland, 1.0F, null);
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmWide = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, wideInland, 1.0F, null);
 
 		cell.terrain = TerrainType.NONE;
 		cell.controlPoint = 0.55F;

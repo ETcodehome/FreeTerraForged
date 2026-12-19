@@ -354,7 +354,6 @@ class WorldgenThreadLocalCacheIsolationTest {
 			map.levels(),
 			map.controlPoints(),
 			map.terrainFrequency(),
-			map.beachNoise(),
 			map.terrainCeiling()
 		);
 		context.lookup = new WorldLookup(context);
