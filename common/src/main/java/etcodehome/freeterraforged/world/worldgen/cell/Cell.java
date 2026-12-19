@@ -72,7 +72,6 @@ public class Cell {
     public float temperature;
     public float moisture;
 
-    public float beachNoise;
     public RiverCarverSettings.RiverZone riverZone = RiverCarverSettings.RiverZone.None;
     public byte flowAngle;
     public boolean hasFlow;
@@ -116,7 +115,6 @@ public class Cell {
         this.terrainErosion = other.terrainErosion;
         this.temperature = other.temperature;
         this.moisture = other.moisture;
-        this.beachNoise = other.beachNoise;
         this.continentSizeModifier = other.continentSizeModifier;
         this.riverWaterLevel = other.riverWaterLevel;
         this.riverZone = other.riverZone;

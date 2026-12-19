@@ -50,7 +50,6 @@ public record Heightmap(
     Levels levels,
     ControlPoints controlPoints,
     float terrainFrequency,
-    Noise beachNoise,
     @Nullable TerrainCeiling terrainCeiling
 ) implements AutoCloseable {
 	
@@ -78,7 +77,6 @@ public record Heightmap(
 	
 	public void applyTerrain(Cell cell, float x, float z) {
         cell.terrain = TerrainType.FLATS;
-        cell.beachNoise = this.beachNoise.compute(x, z, 0);
         this.continent.apply(cell, x, z);
         this.region.apply(cell, x, z);
         this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
@@ -88,9 +86,9 @@ public record Heightmap(
 	}
 
 	/**
-	 * Fast terrain elevation probe for Voronoi hydrology solving: skips unused {@code beachNoise}
-	 * and short-circuits open-ocean nodes ({@code controlPoint <= shallowOceanCP}) before evaluating
-	 * region selection, mountain chains, and terrain populators.
+	 * Fast terrain elevation probe for Voronoi hydrology solving: short-circuits open-ocean nodes
+	 * ({@code controlPoint <= shallowOceanCP}) before evaluating region selection, mountain chains,
+	 * and terrain populators.
 	 *
 	 * @return {@code true} if the sample was short-circuited as guaranteed ocean
 	 */
@@ -288,12 +286,10 @@ public record Heightmap(
             terrain = new IslandBlender(terrain, new ArchipelagoPopulator(ctx.preset.island(), ctx.levels, controlPoints, ctx.seed, world.properties.oceanDepth), ctx.levels);
         }
 
-        Noise beachNoise = Noises.perlin2(ctx.seed.next(), 20, 1);
-        beachNoise = Noises.mul(beachNoise, ctx.levels.scale(5));
         TerrainCeiling terrainCeiling = TerrainCeiling.isEnabled(preset)
             ? TerrainCeiling.make(world.properties)
             : null;
-        Heightmap heightmap = new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, beachNoise, terrainCeiling);
+        Heightmap heightmap = new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, terrainCeiling);
         continent.bindHeightmap(heightmap, preset.rivers(), ctx.seed.root());
         return heightmap;
 	}
