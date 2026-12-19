@@ -3005,14 +3005,18 @@ public final class Glaciers {
             }
             // Knobs of rock in the glacier's middle are worn down to the ice. Towards the valley's sides less and less is, until at
             // the side the mountain goes up out of the ice with the slope it has.
-            if (s > 0.0F && g.in != null && ex > 1.0F && ez > 1.0F && ex < g.w - 2 && ez < g.h - 2 && rock > s - 3.5F) {
+            // (by the land as it stands: round a stream under the ice the rock counts as worn down already, and a knob over it
+            // was left standing in the ice, cut off in a round wall where the stream's reach ended)
+            float stands = c.ice > 0.0F ? rock : Math.max(rock, c.height / this.unit);
+            if (s > 0.0F && g.in != null && ex > 1.0F && ez > 1.0F && ex < g.w - 2 && ez < g.h - 2 && stands > s - 3.5F) {
                float valleyFloor = smoothSample(g.bed, g.w, g.h, ex, ez);
                float middle = smooth((s - valleyFloor - 4.0F) / 22.0F) * clamp01((smoothSample(g.in, g.w, g.h, ex, ez) - 0.8F) / 2.5F);
                if (middle > 0.0F) {
-                  rock -= (rock - s + 3.5F) * middle;
+                  stands -= (stands - s + 3.5F) * middle;
+                  rock = Math.min(rock, stands);
                   // (under another glacier's ice only the rock is worn: its ice stays)
                   if (c.ice <= 0.0F) {
-                     c.height = Math.min(c.height, Math.max(s, rock) * this.unit);
+                     c.height = Math.min(c.height, Math.max(s, stands) * this.unit);
                   }
                }
             }
