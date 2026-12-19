@@ -3307,7 +3307,7 @@ public final class Glaciers {
       if (at == null) {
          return null;
       }
-      int n = 16 + 2 * ROUND, lake = (int)at.level[at.mouth], low = lake - 6;
+      int n = 16 + 2 * ROUND, lake = lakeTop(at), low = lake - 6;
       // 0 open, 1 ice, 2 held for good
       byte[] is = new byte[n * n * TALL];
       boolean[] shore = new boolean[n * n];

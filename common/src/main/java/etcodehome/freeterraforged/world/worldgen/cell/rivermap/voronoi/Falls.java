@@ -21,6 +21,39 @@ public final class Falls {
         return (h >>> 8 & 0xFFFF) / 65535.0F;
     }
 
+    /** Smooth noise, -1 to 1. */
+    private static float noise(float x, float z, float size, float salt) {
+        float fx = x / size + salt, fz = z / size - salt;
+        float ix = (float) Math.floor(fx), iz = (float) Math.floor(fz);
+        fx -= ix;
+        fz -= iz;
+        fx *= fx * (3.0F - 2.0F * fx);
+        fz *= fz * (3.0F - 2.0F * fz);
+        float a = hash(ix, iz), b = hash(ix + 1.0F, iz), c = hash(ix, iz + 1.0F), d = hash(ix + 1.0F, iz + 1.0F);
+        return 2.0F * (a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz) - 1.0F;
+    }
+
+    /** Over how many blocks before a fall's edge the bed comes up to it. */
+    static final float RISES = 8.0F;
+
+    /** How deep (blocks) the water is where it tips over. */
+    static float lip(float fallX, float fallZ) {
+        return hash(fallZ, fallX) < 0.15F ? 2.0F : 1.0F;
+    }
+
+    /** As far (blocks) up or down the river as a fall's edge strays from the straight line across it. */
+    static final float STRAYS = 7.0F;
+
+    /**
+     * Where the edge of a fall lies at a place so far across from the river's middle, in blocks down the river from the line straight
+     * across: worn back furthest in the middle, where the most water runs, and uneven all along.
+     */
+    static float edge(float x, float z, float across, float bed, float fallX, float fallZ) {
+        float wide = Math.min(1.0F, bed / 6.0F), in = Math.min(1.0F, across * across / (bed * bed));
+        float worn = (1.0F + 3.0F * hash(fallX, fallZ)) * (1.0F - in);
+        return Math.clamp(wide * (2.6F * noise(x, z, 8.0F, 17.0F) + 1.2F * noise(x, z, 3.5F, 41.0F) - worn), -STRAYS, STRAYS);
+    }
+
     private static float at(float[] s, float[] v, float q) {
         int k = Arrays.binarySearch(s, q);
         k = k >= 0 ? k : -k - 2;
@@ -31,7 +64,7 @@ public final class Falls {
     }
 
     /** The tallest fall there is, and how far (blocks) a river may run on below one until the land has come down to it. */
-    private static final float TALLEST = 46.0F, GORGE = 110.0F;
+    private static final float TALLEST = 28.0F, GORGE = 54.0F;
     /** Steep stretches this near to each other are one slope, with a gentler bit in it. */
     private static final int BETWEEN = 60;
 
@@ -143,7 +176,7 @@ public final class Falls {
                         }
                         level = next;
                     }
-                    level = Math.max(least[i], level - 0.015F);
+                    level = Math.max(least[i], level - 0.05F);
                     now[i] = Math.min(was[i], level);
                 }
                 from = Math.max(to, i - 1);
@@ -158,7 +191,7 @@ public final class Falls {
             now[i] = Math.min(now[i], now[i - 1]);
         }
         // the old points, and two close together at every fall
-        float[] q = new float[n + 4 * falls.cardinality()];
+        float[] q = new float[n + 6 * falls.cardinality()];
         int c = 0;
         for (float v : s) {
             q[c++] = v;
@@ -168,6 +201,8 @@ public final class Falls {
             q[c++] = i;
             q[c++] = i + 5.0F;
             q[c++] = i + 10.0F;
+            q[c++] = i + 20.0F;
+            q[c++] = i + 32.0F;
         }
         Arrays.sort(q, 0, c);
         int k = 0;
@@ -208,7 +243,7 @@ public final class Falls {
                 g[6][i] = Math.max(g[6][i], Math.min(5.0F * unit, dug));
             }
             if (g[8] != null) {
-                g[8][i] = Math.min(300.0F, g[8][i] + 2.6F * lower);
+                g[8][i] = Math.min(300.0F, g[8][i] + 5.5F * lower);
                 most = Math.max(most, g[8][i]);
             }
         }
@@ -219,6 +254,15 @@ public final class Falls {
         made.valleyY = new float[k];
         for (int i = 0; i < k; i++) {
             made.valleyY[i] = Math.max(g[2][i], at(s, r.waterY, q[i]));
+        }
+        // a fall has worn its way back up the valley: its gorge is narrow at the fall and opens out on the way down from it
+        made.open = new float[k];
+        for (int i = 0; i < k; i++) {
+            int b = Math.min(m, (int) (q[i] + 0.01F)), last = falls.previousSetBit(b);
+            float tall = last >= 1 ? now[last - 1] - now[Math.min(m, last + 1)] : 0.0F;
+            float t = last < 0 ? 0.0F : Math.min(1.0F, 0.85F + (b - last) / (8.0F + 0.6F * tall));
+            // (what a fall further up has opened stays open)
+            made.open[i] = Math.max(t * t * (3.0F - 2.0F * t), i > 0 && now[b] < was[b] - 1.0F ? 0.6F * made.open[i - 1] : 0.0F);
         }
         return made;
     }
