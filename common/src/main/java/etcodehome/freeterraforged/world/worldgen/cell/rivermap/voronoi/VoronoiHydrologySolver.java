@@ -1050,9 +1050,18 @@ public final class VoronoiHydrologySolver {
                 rzs[i] = mesh.z[u];
                 rty[i] = rawH[u];
                 rwy[i] = nodeWaterY[u];
-                float q = Math.max(streamHeadQ, activeDischarge[u]);
-                if (i > 0 && q < rq[i - 1]) {
+                // At a confluence endNode (i == len - 1, riverInDeg >= 2), keep this incoming reach's
+                // OWN pre-confluence discharge rather than adopting the combined post-confluence
+                // trunk discharge. Otherwise narrow feeder streams flare into wide "thorns" matching
+                // the main trunk's width right before joining it.
+                float q;
+                if (i == len - 1 && i > 0 && riverInDeg[u] >= 2) {
                     q = rq[i - 1];
+                } else {
+                    q = Math.max(streamHeadQ, activeDischarge[u]);
+                    if (i > 0 && q < rq[i - 1]) {
+                        q = rq[i - 1];
+                    }
                 }
                 rq[i] = q;
 
@@ -1139,7 +1148,7 @@ public final class VoronoiHydrologySolver {
                 smoothedArr[i] = buildSmoothedReach(
                         rr.id, rr.order, rr.endorheic, rr.startsAtConfluence, rr.meanderSeedHash,
                         rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
-                        mesh, rawH, isOcean, pf.isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
+                        mesh, rawH, isOcean, activeLakeNodes, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
                 );
             }
         } else {
@@ -1152,7 +1161,7 @@ public final class VoronoiHydrologySolver {
                     smoothedArr[i] = buildSmoothedReach(
                             rr.id, rr.order, rr.endorheic, rr.startsAtConfluence, rr.meanderSeedHash,
                             rr.xs, rr.zs, rr.wy, rr.ty, rr.q, rr.bedR, rr.bedD, rr.bankW,
-                            mesh, rawH, isOcean, pf.isLakeCell, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
+                            mesh, rawH, isOcean, activeLakeNodes, isForeignBuffer, isRiverNode, nodeWaterY, settings, levels, seed
                     );
                 }
             });
@@ -2220,7 +2229,7 @@ public final class VoronoiHydrologySolver {
         }
 
         float meanBedR = sumBedR / srcN;
-        float ds = Math.clamp(meanBedR * 1.25F, 10.5F, 22.0F);
+        float ds = Math.clamp(meanBedR * 1.25F, 7.0F, 22.0F);
         int n = Math.max(5, Math.min(512, (int) Math.ceil(totalLen / ds) + 1));
         float actualDs = totalLen / (n - 1);
 
@@ -2291,9 +2300,10 @@ public final class VoronoiHydrologySolver {
 
         for (int i = 1; i < n - 1; i++) {
             float fullWidth = 2.0F * rBedR[i];
-            // Leopold-Wolman empirical scaling modulated by user meanderScale & meanderStrength
-            float wavelength = Math.clamp(fullWidth * 9.5F * mScale, 42.0F, 640.0F);
-            float ampBase = Math.clamp(fullWidth * 3.10F * mStrength, 0.0F, 190.0F);
+            // Leopold-Wolman empirical scaling with a narrow-creek floor (>= 68 blk wavelength
+            // so ~10 samples/cycle survive the 2-pass smoothing filter without Nyquist attenuation).
+            float wavelength = Math.clamp(fullWidth * 9.5F * mScale, 68.0F, 640.0F);
+            float ampBase = Math.clamp(Math.max(16.0F, fullWidth * 3.10F) * mStrength, 0.0F, 190.0F);
             phi += (twoPi * actualDs) / wavelength;
 
             // Skip meandering inside submerged lakes, ocean, or foreign-cluster buffer
@@ -2303,11 +2313,11 @@ public final class VoronoiHydrologySolver {
                 continue;
             }
 
-            // Compact endpoint pinning envelope so confluences stay watertight while medium
-            // inter-confluence trunk segments still express strong sweeping meanders.
+            // Compact endpoint pinning envelope proportional to stream width so short narrow
+            // feeders meander freely while confluences remain watertight.
             float sPos = i * actualDs;
             float distToEnd = Math.min(sPos, totalLen - sPos);
-            float pinDist = Math.min(totalLen * 0.32F, Math.clamp(fullWidth * 1.60F, 34.0F, 84.0F));
+            float pinDist = Math.min(totalLen * 0.28F, Math.clamp(fullWidth * 1.60F, 16.0F, 84.0F));
             float pinT = pinDist > 1.0e-3F ? Math.clamp(distToEnd / pinDist, 0.0F, 1.0F) : 1.0F;
             float pinEnv = pinT * pinT * (3.0F - 2.0F * pinT);
 
@@ -2319,7 +2329,7 @@ public final class VoronoiHydrologySolver {
             float slope = dropBlocks / runBlocks;
             float slopeRatio = slope / 0.038F;
             float slopeAtten = 1.0F / (1.0F + slopeRatio * slopeRatio);
-            slopeAtten = 0.28F + 0.72F * slopeAtten;
+            slopeAtten = 0.42F + 0.58F * slopeAtten;
 
             // Asymmetric Kinoshita waveform + slow amplitude modulation
             float mod = 0.62F + 0.38F * (float) Math.sin(phi * 0.37F + phiMod);
@@ -2385,8 +2395,11 @@ public final class VoronoiHydrologySolver {
         }
         float minFactor = 1.0F;
         float invUnit = 1.0F / unit;
-        float lowerWaterLimit = waterY - unit * 0.5F;
-        float maxDnbSq = (mesh.spacing * 0.85F) * (mesh.spacing * 0.85F);
+        // Only treat a neighboring river node as a lower adjacent valley when it is meaningfully
+        // lower (> 6 blk) AND the meander offset actually moves closer to it — never mistaking
+        // a sloping feeder stream's own next downhill vertex for an adjacent valley!
+        float lowerWaterLimit = waterY - unit * 6.0F;
+        float maxDnbSq = (mesh.spacing * 0.80F) * (mesh.spacing * 0.80F);
         for (int step = 0; step < 2; step++) {
             float f = (step == 0) ? 0.50F : 1.0F;
             float px = x + nx * (candDelta * f);
@@ -2400,9 +2413,12 @@ public final class VoronoiHydrologySolver {
                 continue;
             }
             // Prevent perched streams from meandering sideways into a lower adjacent river valley
-            // (check both nearest node and its immediate Delaunay neighbors so wide adjacent beds never overlap)
             if (isRiverNode[ni] && nodeWaterY[ni] < lowerWaterLimit) {
-                return 0.0F;
+                float origD2 = (x - mesh.x[ni]) * (x - mesh.x[ni]) + (z - mesh.z[ni]) * (z - mesh.z[ni]);
+                float newD2 = (px - mesh.x[ni]) * (px - mesh.x[ni]) + (pz - mesh.z[ni]) * (pz - mesh.z[ni]);
+                if (newD2 < origD2) {
+                    return 0.0F;
+                }
             }
             int adjS = mesh.adjStart[ni];
             int adjE = mesh.adjStart[ni + 1];
@@ -2411,8 +2427,13 @@ public final class VoronoiHydrologySolver {
                 if (isRiverNode[nb] && nodeWaterY[nb] < lowerWaterLimit) {
                     float ddx = px - mesh.x[nb];
                     float ddz = pz - mesh.z[nb];
-                    if (ddx * ddx + ddz * ddz < maxDnbSq) {
-                        return 0.0F;
+                    float newD2 = ddx * ddx + ddz * ddz;
+                    if (newD2 < maxDnbSq) {
+                        float odx = x - mesh.x[nb];
+                        float odz = z - mesh.z[nb];
+                        if (newD2 < odx * odx + odz * odz - 4.0F) {
+                            return 0.0F;
+                        }
                     }
                 }
             }
@@ -2425,7 +2446,7 @@ public final class VoronoiHydrologySolver {
             if (wallBlocks > 16.0F) {
                 float t = Math.clamp((wallBlocks - 16.0F) / 36.0F, 0.0F, 1.0F);
                 float smooth = t * t * (3.0F - 2.0F * t);
-                float allow = 1.0F - 0.78F * smooth;
+                float allow = 1.0F - 0.55F * smooth;
                 minFactor = Math.min(minFactor, allow);
             }
         }
