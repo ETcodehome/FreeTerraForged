@@ -74,6 +74,9 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.resolve("gui.preset_view.section.details"), "Details");
 			this.add(FTFTranslationKeys.resolve("gui.preset_view.setting.preset_name"), "Preset Name");
 			this.add(FTFTranslationKeys.resolve("gui.preset_view.setting.last_modified"), "Last Modified");
+			this.add("freeterraforged.commands.debug.player_only", "This command can only be used by a player");
+			this.add("freeterraforged.commands.debug.flow.enabled", "Flow field debug rendering enabled.");
+			this.add("freeterraforged.commands.debug.flow.disabled", "Flow field debug rendering disabled.");
 			this.add("freeterraforged.commands.preview.not_ftf", "No loaded FreeTerraForged dimension has an active preset");
 			this.add("freeterraforged.commands.preview.player_only", "This command can only be used by a player");
 			this.add("freeterraforged.gui.preset_preview.centered", "Preview moved to x%s z%s.");

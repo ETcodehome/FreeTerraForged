@@ -1,8 +1,11 @@
 package etcodehome.freeterraforged.client.network;
 
-import etcodehome.freeterraforged.network.FlowFieldSyncPayload;
+import etcodehome.freeterraforged.client.debug.FlowFieldDebugRenderer;
 import etcodehome.freeterraforged.network.ActivePresetSnapshotPayload;
+import etcodehome.freeterraforged.network.FlowFieldSyncPayload;
+import etcodehome.freeterraforged.network.FlowSettingsSyncPayload;
 import etcodehome.freeterraforged.world.worldgen.IFlowFieldHolder;
+import etcodehome.freeterraforged.world.worldgen.IFlowSettingsHolder;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetPreviewScreen;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetViewScreen;
 import etcodehome.freeterraforged.network.PresetSnapshotPurpose;
@@ -10,13 +13,10 @@ import etcodehome.freeterraforged.network.PreviewLocationPayload;
 import etcodehome.freeterraforged.network.PreviewSnapshotPurpose;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import etcodehome.freeterraforged.network.FlowFieldSyncPayload;
-import etcodehome.freeterraforged.network.FlowSettingsSyncPayload;
-import etcodehome.freeterraforged.world.worldgen.IFlowSettingsHolder;
-import etcodehome.freeterraforged.world.worldgen.IFlowFieldHolder;
 
 public class FTFClientPayloadHandler {
 	static {
@@ -53,5 +53,22 @@ public class FTFClientPayloadHandler {
 
 	public static void handlePreviewLocation(PreviewLocationPayload payload) {
 		PresetPreviewScreen.handleLocation(payload);
+	}
+
+	public static void handleFlowFieldDebugToggle(Player player) {
+		if (player == null || !player.hasPermissions(2)) {
+			return;
+		}
+		boolean enabled = FlowFieldDebugRenderer.toggle();
+		Component message = enabled
+			? Component.translatableWithFallback(
+				"freeterraforged.commands.debug.flow.enabled",
+				"Flow field debug rendering enabled."
+			)
+			: Component.translatableWithFallback(
+				"freeterraforged.commands.debug.flow.disabled",
+				"Flow field debug rendering disabled."
+			);
+		player.displayClientMessage(message, false);
 	}
 }
