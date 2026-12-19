@@ -242,6 +242,10 @@ class MixinRandomState {
 		return this.freeterraforged$isFTFDimension;
 	}
 
+	public boolean freeterraforged$FTFRandomState$hasFTFDensityFunctions() {
+		return this.hasContext;
+	}
+
 	@Nullable
 	public Preset freeterraforged$FTFRandomState$preset() {
 		return this.preset;

@@ -2047,6 +2047,9 @@ public final class PresetValidationRunner {
 			if (uninitializedRtfState.isTerraForged()) {
 				throw new AssertionError("Uninitialized RandomState referencing FTF density functions must NOT report isTerraForged=true before epoch initialization (Issue #340/#310)");
 			}
+			if (!uninitializedRtfState.hasFTFDensityFunctions()) {
+				throw new AssertionError("Uninitialized RandomState created from FTF NoiseGeneratorSettings.OVERWORLD must report hasFTFDensityFunctions=true so MixinChunkMap can guard non-FTF consumers");
+			}
 			var testPointCtx = new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(128, 64, -256);
 			double fallbackContinent = uninitializedFtfRouterState.router().continents().compute(testPointCtx);
 			double fallbackErosion = uninitializedFtfRouterState.router().erosion().compute(testPointCtx);
@@ -2056,6 +2059,47 @@ public final class PresetValidationRunner {
 			}
 			if (fallbackContinent == 0.0D && fallbackErosion == 0.0D && fallbackRidges == 0.0D) {
 				throw new AssertionError("Non-FTF dimension fallback noise evaluation returned all zeros instead of wired Vanilla shifted noise");
+			}
+
+			// Verify external dimensions referencing minecraft:overworld/* density functions (e.g. Valoria)
+			// receive untouched vanilla density functions rather than FTF markers (Issue #377)
+			var liveDensityFunctions = server.registryAccess().lookupOrThrow(Registries.DENSITY_FUNCTION);
+			var liveNoiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE);
+			net.minecraft.world.level.levelgen.NoiseRouter externalValoriaRouter =
+				net.minecraft.world.level.levelgen.NoiseRouterData.overworld(liveDensityFunctions, liveNoiseParams, false, false);
+			NoiseGeneratorSettings externalValoriaSettings = new NoiseGeneratorSettings(
+				net.minecraft.world.level.levelgen.NoiseSettings.create(-64, 256, 1, 2),
+				net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+				net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
+				externalValoriaRouter,
+				net.minecraft.world.level.levelgen.SurfaceRules.state(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()),
+				List.of(),
+				63,
+				false,
+				true,
+				false,
+				false
+			);
+			RandomState externalValoriaState = RandomState.create(externalValoriaSettings, liveNoiseParams, paritySeed);
+			FTFRandomState externalValoriaRtfState = (FTFRandomState) (Object) externalValoriaState;
+			if (externalValoriaRtfState.hasFTFDensityFunctions() || externalValoriaRtfState.isTerraForged()) {
+				throw new AssertionError("External dimension referencing minecraft:overworld/* density functions must NOT contain FTF density markers (Issue #377)");
+			}
+			int externalColumnsAboveSea = 0;
+			for (int ex = -2048; ex <= 2048; ex += 128) {
+				for (int ez = -2048; ez <= 2048; ez += 128) {
+					if (externalValoriaState.router().finalDensity().compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(ex, 68, ez)) > 0.0D) {
+						externalColumnsAboveSea++;
+					}
+				}
+			}
+			if (externalColumnsAboveSea == 0) {
+				throw new AssertionError("External dimension referencing minecraft:overworld/* density functions produced zero terrain above sea level (Issue #377 water-world regression)");
+			}
+			double externalDepthLow = externalValoriaState.router().depth().compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(0, 0, 0));
+			double externalDepthHigh = externalValoriaState.router().depth().compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(0, 128, 0));
+			if (!(externalDepthLow > externalDepthHigh + 0.5D)) {
+				throw new AssertionError("External dimension minecraft:overworld/depth did not vary with Y (y=0: " + externalDepthLow + ", y=128: " + externalDepthHigh + ")");
 			}
 
 			if (server.overworld().getChunkSource().getGenerator() instanceof TerraForgedChunkGenerator liveTfGen) {

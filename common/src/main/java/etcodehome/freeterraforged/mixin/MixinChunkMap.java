@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -19,6 +20,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.LightChunkGetter;
 import net.minecraft.world.level.entity.ChunkStatusUpdateListener;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.world.level.levelgen.NoiseRouterData;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.dimension.LevelStem;
@@ -40,6 +45,7 @@ import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenContributionRev
 
 @Mixin(ChunkMap.class)
 public class MixinChunkMap {
+	@Mutable
 	@Shadow
 	private RandomState randomState;
 
@@ -59,6 +65,31 @@ public class MixinChunkMap {
 			throw new IllegalStateException("RandomState does not expose the FTF ownership contract");
 		}
 		if (!(chunkGenerator instanceof TerraForgedChunkGenerator terraForged)) {
+			if (rtfRandomState.hasFTFDensityFunctions() && chunkGenerator instanceof NoiseBasedChunkGenerator noiseGenerator) {
+				NoiseGeneratorSettings current = noiseGenerator.generatorSettings().value();
+				var registries = serverLevel.registryAccess();
+				var densityFunctions = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
+				var noiseParams = registries.lookupOrThrow(Registries.NOISE);
+				NoiseRouter vanillaRouter = NoiseRouterData.overworld(densityFunctions, noiseParams, false, false);
+				NoiseGeneratorSettings vanillaSettings = new NoiseGeneratorSettings(
+					current.noiseSettings(),
+					current.defaultBlock(),
+					current.defaultFluid(),
+					vanillaRouter,
+					current.surfaceRule(),
+					current.spawnTarget(),
+					current.seaLevel(),
+					current.disableMobGeneration(),
+					current.aquifersEnabled(),
+					current.oreVeinsEnabled(),
+					current.useLegacyRandomSource()
+				);
+				this.randomState = RandomState.create(vanillaSettings, noiseParams, serverLevel.getSeed());
+				FTFCommon.LOGGER.info(
+					"Isolated non-FTF dimension {} from FTF NoiseGeneratorSettings by substituting vanilla Overworld NoiseRouter.",
+					serverLevel.dimension().location()
+				);
+			}
 			if (serverLevel.dimension() == Level.OVERWORLD) {
 				String settingsIdentity = WorldgenSettingsIdentity.describe(chunkGenerator);
 				FTFCommon.LOGGER.warn(
