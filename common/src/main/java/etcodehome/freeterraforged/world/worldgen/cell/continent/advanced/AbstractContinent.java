@@ -3,12 +3,15 @@ package etcodehome.freeterraforged.world.worldgen.cell.continent.advanced;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.simple.SimpleRiverGenerator;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverCache;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverGenerator;
 
 public abstract class AbstractContinent implements SimpleContinent {
     protected int seed;
@@ -39,6 +42,15 @@ public abstract class AbstractContinent implements SimpleContinent {
         this.hasSkipping = (this.skipThreshold > 0.0F);
         this.controlPoints = settings.controlPoints;
         this.riverCache = new RiverCache(new SimpleRiverGenerator(this, context));
+    }
+
+    @Override
+    public void bindHeightmap(Heightmap heightmap, RiverSettings riverSettings, long worldSeed) {
+        RiverCache prev = this.riverCache;
+        this.riverCache = new RiverCache(new VoronoiRiverGenerator(heightmap, riverSettings, worldSeed, this.continentScale));
+        if (prev != null) {
+            prev.close();
+        }
     }
     
     @Override

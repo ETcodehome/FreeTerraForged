@@ -42,7 +42,8 @@ public final class LocalTestReportGenerator {
 		"presetValidation.undergroundBiomeBanding",
 		"presetValidation.biomeReplacementValidation",
 		"presetValidation.worldgenMemoryLeak",
-		"presetValidation.snowCoverCompatibility"
+		"presetValidation.snowCoverCompatibility",
+		"presetValidation.noFloatingRivers"
 	);
 
 	public static void main(String[] args) {

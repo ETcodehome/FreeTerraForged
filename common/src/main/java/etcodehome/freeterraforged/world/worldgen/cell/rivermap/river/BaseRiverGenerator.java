@@ -44,10 +44,11 @@ public abstract class BaseRiverGenerator<T extends Continent> implements RiverGe
         this.bridgeAware = (continent instanceof UpliftContinentGenerator || context.preset.world().continent.continentType == ContinentType.UPLIFT)
                 && context.preset.world().continent.bridgeChance > 0.0F;
         this.seed = Seed.toInt(context.seed.root() + context.preset.rivers().seedOffset);
-        this.count = context.preset.rivers().riverCount;
-        this.main = RiverConfig.builder(context.levels).bankHeight(context.preset.rivers().mainRivers.minBankHeight, context.preset.rivers().mainRivers.maxBankHeight).bankWidth(context.preset.rivers().mainRivers.bankWidth).bedWidth(context.preset.rivers().mainRivers.bedWidth).bedDepth(context.preset.rivers().mainRivers.bedDepth).fade(context.preset.rivers().mainRivers.fade).length(5000).main(true).order(0).build();
-        this.fork = RiverConfig.builder(context.levels).bankHeight(context.preset.rivers().branchRivers.minBankHeight, context.preset.rivers().branchRivers.maxBankHeight).bankWidth(context.preset.rivers().branchRivers.bankWidth).bedWidth(context.preset.rivers().branchRivers.bedWidth).bedDepth(context.preset.rivers().branchRivers.bedDepth).fade(context.preset.rivers().branchRivers.fade).length(4500).order(1).build();
-        this.wetland = new WetlandConfig(context.preset.rivers().wetlands);
+        this.count = Math.max(0, Math.round(context.preset.rivers().drainageDensity * 10.0F));
+        var ch = context.preset.rivers().channels;
+        this.main = RiverConfig.builder(context.levels).bankHeight(1, ch.bankHeight).bankWidth(ch.bankWidth).bedWidth(ch.bedWidth).bedDepth(ch.bedDepth).fade(1.0F).length(5000).main(true).order(0).build();
+        this.fork = RiverConfig.builder(context.levels).bankHeight(1, ch.bankHeight).bankWidth(Math.max(4, ch.bankWidth * 2 / 3)).bedWidth(Math.max(2, ch.bedWidth * 2 / 3)).bedDepth(ch.bedDepth).fade(1.0F).length(4500).order(1).build();
+        this.wetland = new WetlandConfig();
         this.lake = LakeConfig.of(context.preset.rivers().lakes, context.levels);
     }
 

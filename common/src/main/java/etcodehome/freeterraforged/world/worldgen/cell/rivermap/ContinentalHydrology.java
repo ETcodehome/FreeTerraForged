@@ -95,33 +95,12 @@ public class ContinentalHydrology {
 
     public static float fixedCurvedStep(double x) {
         double val = Math.max(0.0, Math.min(1.0, x));
-        if (val == 0.0) return 0.0F;
-
-        // Base plateau safety check
-        if (val < SPLITS[0]) return 0.0F;
-
-        for (int i = 0; i < NUM_STEPS; i++) {
-            double targetY = BOUNDARIES[i].y;
-            double prevY = (i > 0) ? BOUNDARIES[i - 1].y : 0.0;
-
-            double tStart = SPLITS[i * 2];
-            double tEnd = SPLITS[i * 2 + 1];
-
-            // Inside transition ramp
-            if (val >= tStart && val <= tEnd) {
-                double t = (val - tStart) / TRANSITION_WIDTH;
-                double smoothT = t * t * (3.0 - 2.0 * t);
-                return (float) (prevY + smoothT * (targetY - prevY));
-            }
-
-            // Inside flat plateau
-            double nextRampStart = (i + 1 < NUM_STEPS) ? SPLITS[(i + 1) * 2] : 1.1;
-            if (val > tEnd && val < nextRampStart) {
-                return (float) targetY;
-            }
-        }
-
-        return (float) BOUNDARIES[NUM_STEPS - 1].y;
+        if (val <= 0.0) return 0.0F;
+        if (val >= 1.0) return 1.0F;
+        // Smooth continental shield uplift: gentle coastal slope rising organically into interior highlands
+        // without artificial stepped plateau rings.
+        double smooth = val * val * (3.0 - 2.0 * val);
+        return (float) (0.40 * val + 0.60 * smooth);
     }
 
     public static float getTargetWaterHeight(float controlPoint) {

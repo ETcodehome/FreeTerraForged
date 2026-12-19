@@ -50,7 +50,6 @@ public record Heightmap(
     Levels levels,
     ControlPoints controlPoints,
     float terrainFrequency,
-    Noise beachNoise,
     @Nullable TerrainCeiling terrainCeiling
 ) implements AutoCloseable {
 	
@@ -78,13 +77,37 @@ public record Heightmap(
 	
 	public void applyTerrain(Cell cell, float x, float z) {
         cell.terrain = TerrainType.FLATS;
-        cell.beachNoise = this.beachNoise.compute(x, z, 0);
         this.continent.apply(cell, x, z);
         this.region.apply(cell, x, z);
         this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
         if (this.terrainCeiling != null) {
             cell.height = this.terrainCeiling.apply(cell.height);
         }
+	}
+
+	/**
+	 * Fast terrain elevation probe for Voronoi hydrology solving: short-circuits open-ocean nodes
+	 * ({@code controlPoint <= shallowOceanCP}) before evaluating region selection, mountain chains,
+	 * and terrain populators.
+	 *
+	 * @return {@code true} if the sample was short-circuited as guaranteed ocean
+	 */
+	public boolean sampleHydrologyTerrain(Cell cell, float x, float z, float shallowOceanCP) {
+        cell.terrain = TerrainType.FLATS;
+        this.continent.apply(cell, x, z);
+        if (cell.controlPoint <= shallowOceanCP) {
+            float cpFrac = shallowOceanCP > 1.0e-4F
+                    ? Math.clamp(cell.controlPoint / shallowOceanCP, 0.0F, 1.0F)
+                    : 0.0F;
+            cell.height = Math.max(0.0F, this.levels.water - this.levels.unit * (6.0F + 28.0F * (1.0F - cpFrac)));
+            return true;
+        }
+        this.region.apply(cell, x, z);
+        this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
+        if (this.terrainCeiling != null) {
+            cell.height = this.terrainCeiling.apply(cell.height);
+        }
+        return false;
 	}
 	
 	public void applyRivers(Cell cell, float x, float z, Rivermap rivermap) {
@@ -100,13 +123,17 @@ public record Heightmap(
         }
         cell.terrainErosion = cell.erosion;
         float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
+        boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
         boolean isWater = cell.erosionMask || cell.height <= this.levels.ground
-                || (cell.terrain.isRiver() && cell.height <= waterLevel)
-                || (cell.terrain.isLake() && cell.height <= waterLevel)
-                || (cell.terrain.isWetland() && cell.height <= waterLevel);
+                || (isHydrology && cell.height <= waterLevel);
         if (isWater) {
             cell.sediment = -0.5F;
             cell.weirdness = 0.0F;
+            // In vanilla OverworldBiomeBuilder, Mid/Far-Inland valleys (W in [-0.05, 0.05]) only map to
+            // river/frozen_river when erosion >= -0.375 (E2..E6); E0/E1 valleys resolve to inland biomes.
+            if (isHydrology && cell.erosion < -0.37F) {
+                cell.erosion = -0.37F;
+            }
         } else {
             cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
         }
@@ -263,12 +290,12 @@ public record Heightmap(
             terrain = new IslandBlender(terrain, new ArchipelagoPopulator(ctx.preset.island(), ctx.levels, controlPoints, ctx.seed, world.properties.oceanDepth), ctx.levels);
         }
 
-        Noise beachNoise = Noises.perlin2(ctx.seed.next(), 20, 1);
-        beachNoise = Noises.mul(beachNoise, ctx.levels.scale(5));
         TerrainCeiling terrainCeiling = TerrainCeiling.isEnabled(preset)
             ? TerrainCeiling.make(world.properties)
             : null;
-        return new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, beachNoise, terrainCeiling);
+        Heightmap heightmap = new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, terrainCeiling);
+        continent.bindHeightmap(heightmap, preset.rivers(), ctx.seed.root());
+        return heightmap;
 	}
 
 	@Override

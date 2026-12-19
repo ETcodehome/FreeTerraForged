@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator;
+import etcodehome.freeterraforged.server.command.DebugCommand;
 import etcodehome.freeterraforged.server.command.LocateTerrainCommand;
 import etcodehome.freeterraforged.server.command.PresetCommand;
 import etcodehome.freeterraforged.server.command.PreviewCommand;
@@ -168,6 +169,7 @@ public class FTFCommands {
                                     context.getSource().sendSystemMessage(Component.literal("[FTF-Perf] Reset worldgen performance counters."));
                                     return 1;
                                 })))
+                .then(DebugCommand.build())
                 .then(LocateTerrainCommand.build())
 				.then(PresetCommand.build())
 				.then(PreviewCommand.build())

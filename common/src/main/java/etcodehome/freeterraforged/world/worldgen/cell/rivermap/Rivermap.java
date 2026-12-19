@@ -1,18 +1,24 @@
 package etcodehome.freeterraforged.world.worldgen.cell.rivermap;
 
+import org.jetbrains.annotations.Nullable;
+
 import etcodehome.freeterraforged.concurrent.cache.ExpiringEntry;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.gen.GenWarp;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.Network;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverCarver;
 import etcodehome.freeterraforged.world.worldgen.noise.domain.Domain;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 
 public class Rivermap implements ExpiringEntry {
-    private int x;
-    private int z;
-    private Domain lakeWarp;
-    private Domain riverWarp;
-    private Network[] networks;
+    private final int x;
+    private final int z;
+    private final Domain lakeWarp;
+    private final Domain riverWarp;
+    private final Network[] networks;
+    @Nullable
+    private final VoronoiRiverCarver voronoiCarver;
     private volatile long timestamp;
     
     public Rivermap(int x, int z, Network[] networks, GenWarp warp) {
@@ -22,9 +28,33 @@ public class Rivermap implements ExpiringEntry {
         this.networks = networks;
         this.lakeWarp = warp.lake();
         this.riverWarp = warp.river();
+        this.voronoiCarver = null;
+    }
+
+    public Rivermap(int x, int z, VoronoiRiverCarver voronoiCarver) {
+        this.timestamp = System.currentTimeMillis();
+        this.x = x;
+        this.z = z;
+        this.networks = new Network[0];
+        this.lakeWarp = GenWarp.EMPTY.lake();
+        this.riverWarp = GenWarp.EMPTY.river();
+        this.voronoiCarver = voronoiCarver;
+    }
+
+    @Nullable
+    public HydrologyGraph getHydrologyGraph() {
+        return this.voronoiCarver != null ? this.voronoiCarver.getGraph() : null;
+    }
+
+    public boolean isEmpty() {
+        return this.voronoiCarver == null && this.networks.length == 0;
     }
     
     public void apply(Cell cell, float x, float z) {
+        if (this.voronoiCarver != null) {
+            this.voronoiCarver.apply(cell, x, z);
+            return;
+        }
         float rx = this.riverWarp.getX(x, z, 0);
         float rz = this.riverWarp.getZ(x, z, 0);
         float lx = this.lakeWarp.getOffsetX(rx, rz, 0);

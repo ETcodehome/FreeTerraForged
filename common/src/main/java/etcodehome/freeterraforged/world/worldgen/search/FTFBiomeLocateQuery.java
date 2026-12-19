@@ -94,7 +94,7 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 		BiomePlacementPlan.TargetRoles roles = this.placements.classify(target);
 		return new BiomeLocateSearch.SearchPlan(
 			roles,
-			BiomeSearchResolution.derive(this.placements.searchScales(), roles),
+			BiomeSearchResolution.derive(this.placements.searchScales(), roles, this.minBiomeAreaBlocks),
 			this.minBiomeAreaBlocks
 		);
 	}

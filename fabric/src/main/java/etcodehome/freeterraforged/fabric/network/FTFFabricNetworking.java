@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.fabric.network;
 
 import etcodehome.freeterraforged.network.ActivePresetSnapshotPayload;
+import etcodehome.freeterraforged.network.FlowFieldDebugTogglePayload;
 import etcodehome.freeterraforged.network.FlowFieldSyncPayload;
 import etcodehome.freeterraforged.network.FlowSettingsSyncPayload;
 import etcodehome.freeterraforged.network.PreviewLocateRequestPayload;
@@ -15,6 +16,7 @@ public class FTFFabricNetworking {
     public static void init() {
 		PayloadTypeRegistry.playS2C().register(ActivePresetSnapshotPayload.TYPE, ActivePresetSnapshotPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(FlowFieldSyncPayload.TYPE, FlowFieldSyncPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(FlowFieldDebugTogglePayload.TYPE, FlowFieldDebugTogglePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(FlowSettingsSyncPayload.TYPE, FlowSettingsSyncPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(PreviewLocationPayload.TYPE, PreviewLocationPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(PreviewLocateRequestPayload.TYPE, PreviewLocateRequestPayload.CODEC);

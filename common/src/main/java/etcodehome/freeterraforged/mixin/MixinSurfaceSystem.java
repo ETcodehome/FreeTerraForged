@@ -183,15 +183,7 @@ class MixinSurfaceSystem {
 				int scaledY = levels.scale(cell.height);
 
 				if (isWaterCell) {
-					int waterY = levels.scale(
-							(ContinentalHydrology.getComplexWaterHeight(
-									cell.waterTable,
-									cell.globalContinentScale,
-									cell.continentSizeModifier)
-							) + oceanLevel
-					);
-
-					if (waterY < oceanY) waterY = oceanY;
+					int waterY = freeterraforged$resolveWaterY(cell, levels, oceanLevel, oceanY);
 
 					if (waterY > scaledY) {
 						boolean isTransitionColumn = false;
@@ -209,15 +201,7 @@ class MixinSurfaceSystem {
 							boolean nIsWaterCell = neighborCell.terrain.isWetland()
 									|| ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake()) && neighborCell.riverWaterLevel > 0);
 							if (nIsWaterCell) {
-								int nWaterY = levels.scale(
-										(ContinentalHydrology.getComplexWaterHeight(
-												neighborCell.waterTable,
-												neighborCell.globalContinentScale,
-												neighborCell.continentSizeModifier)
-										) + levels.water
-								);
-
-								if (nWaterY < oceanY) nWaterY = oceanY;
+								int nWaterY = freeterraforged$resolveWaterY(neighborCell, levels, levels.water, oceanY);
 
 								if (nWaterY < waterY) {
 									isTransitionColumn = true;
@@ -283,40 +267,12 @@ class MixinSurfaceSystem {
 							int nz = globalZ + NEIGHBOR_Z[i];
 							var neighborCell = cellGetter.apply(nx, nz);
 
-							if ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake())) {
-								int nWaterY = levels.scale(
-									(ContinentalHydrology.getComplexWaterHeight(
-											neighborCell.waterTable,
-											neighborCell.globalContinentScale,
-											neighborCell.continentSizeModifier)
-									) + oceanLevel
-								);
+							if ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake()) && neighborCell.riverWaterLevel > 0) {
+								int nWaterY = freeterraforged$resolveWaterY(neighborCell, levels, oceanLevel, oceanY);
 
 								if (nWaterY > maxNeighborWaterY) {
 									maxNeighborWaterY = nWaterY;
 								}
-							}
-						}
-
-						// If in river zone and lower than water table, we shouldn't be.
-						int waterTableCeil = levels.scale(
-							(ContinentalHydrology.getComplexWaterHeight(
-									cell.waterTable,
-									cell.globalContinentScale,
-									cell.continentSizeModifier)
-								) + oceanLevel
-							);
-
-						boolean isInRiverZone = cell.riverZone == RiverCarverSettings.RiverZone.Banks
-								|| cell.riverZone == RiverCarverSettings.RiverZone.ValleyFloor
-								|| cell.riverZone == RiverCarverSettings.RiverZone.ValleyFadeout;
-						boolean isLowerThanWaterTable = scaledY < waterTableCeil;
-						boolean isAboveOcean = scaledY > oceanY;
-
-						if (isInRiverZone && isLowerThanWaterTable && isAboveOcean)  {
-							for (int wy = scaledY + 1; wy <= waterTableCeil; wy++) {
-								pos.set(globalX, wy, globalZ);
-								chunk.setBlockState(pos, stone, false);
 							}
 						}
 
@@ -331,5 +287,16 @@ class MixinSurfaceSystem {
 				}
 			}
 		}
+	}
+
+	private static int freeterraforged$resolveWaterY(Cell cell, etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels levels, float oceanLevel, int oceanY) {
+		float waterNorm = (cell.riverWaterLevel > 0.0F)
+				? cell.riverWaterLevel
+				: (ContinentalHydrology.getComplexWaterHeight(
+						cell.waterTable,
+						cell.globalContinentScale,
+						cell.continentSizeModifier) + oceanLevel);
+		int waterY = levels.scale(waterNorm);
+		return Math.max(oceanY, waterY);
 	}
 }

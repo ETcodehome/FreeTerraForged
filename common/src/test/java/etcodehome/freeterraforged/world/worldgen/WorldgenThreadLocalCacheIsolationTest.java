@@ -335,7 +335,7 @@ class WorldgenThreadLocalCacheIsolationTest {
 		preset.world().properties.worldDepth = WORLD_DEPTH;
 		preset.world().properties.seaLevel = SEA_LEVEL;
 		preset.terrain().general.mountainVariety = 0.0F;
-		preset.rivers().riverCount = 0;
+		preset.rivers().drainageDensity = 0.0F;
 		var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
 		var noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 		var context = new GeneratorContext(preset, noiseLookup, seed);
@@ -354,7 +354,6 @@ class WorldgenThreadLocalCacheIsolationTest {
 			map.levels(),
 			map.controlPoints(),
 			map.terrainFrequency(),
-			map.beachNoise(),
 			map.terrainCeiling()
 		);
 		context.lookup = new WorldLookup(context);

@@ -104,6 +104,8 @@ public class ClimateModule {
 		Noise erosionSource;
 		if (climateSettings.erosion.type == ClimateSettings.RangeValue.NoiseType.SIMPLEX) {
 			erosionSource = Noises.simplex(erosionSeed.next(), erosionScale, 3);
+			erosionSource = Noises.clamp(erosionSource, 0.15F, 0.85F);
+			erosionSource = Noises.map(erosionSource, 0.0F, 1.0F);
 		} else if (climateSettings.erosion.type == ClimateSettings.RangeValue.NoiseType.SIN) {
 			erosionSource = new LegacyTemperature(1.0F / erosionScale, 1);
 		} else {
@@ -177,6 +179,18 @@ public class ClimateModule {
 		float tempNormalized = NoiseUtil.clamp(rawTemp, 0.0F, 1.0F);
 
 		return (float) Math.pow(tempNormalized, exponent);
+	}
+
+	/**
+	 * Fast moisture-only sampler for Voronoi hydrology (Level 0), avoiding biome region Voronoi,
+	 * redundant continent lookups, macro-biome noise, temperature, and erosion evaluations.
+	 */
+	public float sampleHydrologyMoisture(float x, float z, float height) {
+		float warpedX = x + this.warpX.compute(x, z, 0) * this.warpStrength;
+		float warpedZ = z + this.warpZ.compute(x, z, 0) * this.warpStrength;
+		float rawMoist = this.moisture.compute(warpedX * this.biomeFreq, warpedZ * this.biomeFreq, 0);
+		float moist = this.modifyMoisture(height, rawMoist);
+		return NoiseUtil.clamp(moist * 2.0F - 1.0F, 0.0F, 1.0F);
 	}
 
 	public float modifyMoisture(float height, float rawMoisture) {
