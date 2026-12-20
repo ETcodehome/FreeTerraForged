@@ -58,6 +58,9 @@ public abstract class AbstractContinent implements Continent {
 
     protected boolean shouldSkip(int cellX, int cellY) {
         if (this.hasSkipping && !this.isDefaultContinent(cellX, cellY)) {
+            if (this.skipThreshold >= 1.0F) {
+                return true;
+            }
             float skipValue = getCellValue(this.skippingSeed, cellX, cellY);
             return skipValue < this.skipThreshold;
         }

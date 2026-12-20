@@ -77,17 +77,18 @@ final class TerrainBiomeRoleSelection {
 					if (WetlandBiomeTags.isWetland(selected)) {
 						return selected;
 					}
-					// 2. If classified as a river biome, allow it (e.g. river corridor through wetland)
-					if (selected.is(BiomeTags.IS_RIVER)) {
-						return selected;
-					}
-					// 3. If classified as a dry land biome (e.g. plains), prefer regional wetland candidates, else river
+					// 2. Prefer regional wetland candidates (swamp, mangrove_swamp, modded marshes/bayous)
+					//    even if weirdness=0.0 initially matched a river valley slice
 					DeterministicParameterIndex<Holder<Biome>> wetlandCandidates = this.wetlands.get(result.candidates());
 					if (wetlandCandidates != null) {
 						Holder<Biome> wetland = wetlandCandidates.findValue(result.target());
 						if (wetland != null) {
 							return wetland;
 						}
+					}
+					// 3. Fall back to river biome if no wetland candidate exists in this biome table
+					if (selected.is(BiomeTags.IS_RIVER)) {
+						return selected;
 					}
 					return riverCandidates.findValue(result.target());
 				} else {

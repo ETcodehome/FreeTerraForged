@@ -186,6 +186,9 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         if (!this.hasSkipping || this.isDefaultContinent(cellX, cellY)) {
             return false;
         }
+        if (this.skipThreshold >= 1.0F) {
+            return true;
+        }
         if (this.bridgeChance <= 0.0F) {
             return super.shouldSkip(cellX, cellY);
         }

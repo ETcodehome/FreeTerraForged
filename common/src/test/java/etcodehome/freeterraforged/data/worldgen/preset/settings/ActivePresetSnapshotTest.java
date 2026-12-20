@@ -22,17 +22,16 @@ public class ActivePresetSnapshotTest {
 		List<Preset> presets = List.of(
 			Presets.makeFTFDefault(),
 			Presets.modernDefaultWithRivers(),
-			Presets.makeCommunityPreset1(),
-			Presets.makeLegacyDefault(),
-			Presets.makeLegacyBeautiful(),
-			Presets.makeLegacyHugeBiomes(),
-			Presets.makeLegacyLite(),
-			Presets.makeLegacyVanillaish()
+			Presets.makeSingleContinent(),
+			Presets.makeCommunityPreset1()
 		);
 
 		for (Preset original : presets) {
 			JsonObject snapshotJson = EffectivePresetSnapshot.create(original);
 			assertNotNull(snapshotJson);
+			JsonObject continentJson = snapshotJson.getAsJsonObject("world").getAsJsonObject("continent");
+			assertFalse(continentJson.has("continentType"), "Snapshot must not expose removed continentType setting");
+			assertFalse(continentJson.has("continentShape"), "Snapshot must not expose removed continentShape setting");
 
 			Preset parsed = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, snapshotJson)
 				.resultOrPartial(err -> fail("Failed to parse snapshot: " + err))
@@ -40,6 +39,7 @@ public class ActivePresetSnapshotTest {
 
 			assertNotNull(parsed);
 			assertEquals(original.world().continent.continentScale, parsed.world().continent.continentScale);
+			assertEquals(original.world().continent.upliftVerticalScale, parsed.world().continent.upliftVerticalScale, 1e-6F);
 			assertEquals(original.world().properties.worldHeight, parsed.world().properties.worldHeight);
 			assertEquals(original.caves().cheeseCaveProbability, parsed.caves().cheeseCaveProbability);
 			assertEquals(original.climate().temperature.scale, parsed.climate().temperature.scale);

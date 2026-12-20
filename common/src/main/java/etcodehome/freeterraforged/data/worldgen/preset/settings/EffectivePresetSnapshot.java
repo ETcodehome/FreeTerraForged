@@ -38,8 +38,6 @@ public final class EffectivePresetSnapshot {
 
 	private static JsonObject world(WorldSettings settings) {
 		JsonObject continent = new JsonObject();
-		continent.addProperty("continentType", settings.continent.continentType.getSerializedName());
-		continent.addProperty("continentShape", settings.continent.continentShape.getSerializedName());
 		continent.addProperty("continentScale", settings.continent.continentScale);
 		continent.addProperty("continentJitter", settings.continent.continentJitter);
 		continent.addProperty("continentSkipping", settings.continent.continentSkipping);
@@ -52,6 +50,7 @@ public final class EffectivePresetSnapshot {
 		continent.addProperty("tectonicRounding", settings.continent.tectonicRounding);
 		continent.addProperty("macroWarpStrength", settings.continent.macroWarpStrength);
 		continent.addProperty("coastalComplexity", settings.continent.coastalComplexity);
+		continent.addProperty("upliftVerticalScale", settings.continent.upliftVerticalScale);
 
 		JsonObject controlPoints = new JsonObject();
 		controlPoints.addProperty("islandInland", settings.controlPoints.islandInland);

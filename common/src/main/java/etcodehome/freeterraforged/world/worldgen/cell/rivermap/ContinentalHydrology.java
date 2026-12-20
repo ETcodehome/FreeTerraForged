@@ -1,5 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.cell.rivermap;
 
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+
 /**
  * Evaluates continental uplift height from the normalized uplift gradient ({@code cell.waterTable}).
  * Uses a continuous, strictly monotonic smooth curve from coast to interior without discrete steps
@@ -19,10 +21,25 @@ public class ContinentalHydrology {
         return (float) (0.40 * val + 0.60 * smooth);
     }
 
-    public static float getComplexWaterHeight(float waterTableBaseGradient, float globalContinentScale, float thisContinentScale) {
+    /**
+     * Computes continental uplift height in normalized {@code cell.height} units.
+     *
+     * <p>At {@code upliftVerticalScale == 0.0F}, uplift is {@code 0.0F} (no raise). At
+     * {@code upliftVerticalScale == 1.0F}, full-strength uplift at a standard-size continent center
+     * spans the full difference between sea level and maximum world height ({@link Levels#upliftSpan()}).
+     */
+    public static float getComplexWaterHeight(
+            float waterTableBaseGradient,
+            float upliftVerticalScale,
+            float thisContinentScale,
+            Levels levels
+    ) {
+        if (upliftVerticalScale <= 0.0F || levels == null) {
+            return 0.0F;
+        }
         return getTargetWaterHeight(waterTableBaseGradient) // base gradient strength input
-                * (globalContinentScale / 4000.0F) // scale uplift based on continent width
-                * (thisContinentScale / 1.0F) // obey per continent jitter
-                * 0.50F; // base uplift
+                * thisContinentScale // obey per continent jitter
+                * upliftVerticalScale // user-configured fraction of sea-level-to-world-height span
+                * levels.upliftSpan();
     }
 }

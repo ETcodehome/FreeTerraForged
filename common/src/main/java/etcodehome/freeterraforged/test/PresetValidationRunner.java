@@ -71,7 +71,6 @@ import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.ContinentType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.MiscellaneousSettings;
 import etcodehome.freeterraforged.tags.FTFBlockTags;
 import etcodehome.freeterraforged.world.worldgen.feature.DecorateSnowFeature;
@@ -155,8 +154,7 @@ public final class PresetValidationRunner {
 		if (preset == null) {
 			return PresetIdentity.UNKNOWN;
 		}
-		if (preset.world().properties.worldHeight == 512
-			&& preset.world().continent.continentType == ContinentType.UPLIFT) {
+		if (preset.world().properties.worldHeight == 512) {
 			return PresetIdentity.RIVERS_DEFAULT;
 		}
 		if (preset.world().properties.worldHeight == 912
@@ -179,6 +177,15 @@ public final class PresetValidationRunner {
 			return PresetIdentity.CUSTOM_TEST;
 		}
 		return PresetIdentity.UNKNOWN;
+	}
+
+	public static Preset makeDistinctValidationPreset() {
+		Preset preset = Presets.makeFTFDefault().copy();
+		preset.world().properties.worldHeight = 320;
+		preset.world().continent.continentScale = 4029;
+		preset.climate().biomeShape.biomeSize = 402;
+		preset.presentation().setPresetName("Huge Biomes");
+		return preset;
 	}
 
 	public static Preset readPresetFromDatapackZip(Path zipPath) throws IOException {
@@ -1325,7 +1332,7 @@ public final class PresetValidationRunner {
 			FTFCommon.LOGGER.info("[FTF-Test] Verifying Manual Selection (Huge Biomes) Overrules User Default & Fallback...");
 			// Default is still Upscaled Community, fallback is still Rivers.
 			// User manually selects Huge Biomes in PresetListPage:
-			Preset manualSelection = Presets.makeLegacyHugeBiomes();
+			Preset manualSelection = makeDistinctValidationPreset();
 			PresetIdentity manualId = identifyPreset(manualSelection);
 			if (manualId != PresetIdentity.HUGE_BIOMES) {
 				throw new AssertionError("Manual selection preset should be HUGE_BIOMES");
@@ -1460,7 +1467,7 @@ public final class PresetValidationRunner {
 			Path customPresetFile = customPresetsDir.resolve("ValidationTestCustom.json");
 
 			// Create a distinct custom preset:
-			Preset customPreset = Presets.makeLegacyHugeBiomes();
+			Preset customPreset = makeDistinctValidationPreset();
 			customPreset.world().properties.worldHeight = 384;
 			customPreset.world().continent.continentScale = 5555;
 			try (var writer = Files.newBufferedWriter(customPresetFile, StandardCharsets.UTF_8)) {
@@ -1679,7 +1686,7 @@ public final class PresetValidationRunner {
 			}
 
 			// Stage 2: User opens PresetConfigScreen, customizes preset (terrain + island + erosion + USER_SELECTED spawn on 2D preview)
-			Preset userSpawnPreset = Presets.makeLegacyBeautiful().copy();
+			Preset userSpawnPreset = Presets.makeFTFDefault().copy();
 			userSpawnPreset.world().properties.worldHeight = 384;
 			userSpawnPreset.world().continent.continentScale = 5555;
 			userSpawnPreset.world().properties.spawnType = SpawnType.USER_SELECTED;

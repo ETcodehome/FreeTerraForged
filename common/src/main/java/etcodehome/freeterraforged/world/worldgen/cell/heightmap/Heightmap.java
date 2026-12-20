@@ -17,6 +17,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.climate.Climate;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.ContinentLerper2;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.ContinentLerper3;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Blender;
@@ -121,6 +122,7 @@ public record Heightmap(
         if (applyClimate) {
             this.applyRiparianErosion(cell);
         }
+        CellSampler.classifySubmergedInland(cell, this.levels, this.controlPoints);
         cell.terrainErosion = cell.erosion;
         float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
         boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
@@ -255,7 +257,7 @@ public record Heightmap(
         } else {
         	mountains = Populators.makeMountainChain(mountainSeed, ground, terrainSettings.mountains, terrainSettings.general.legacyMountainScaling ? 1.0F : terrainSettings.mountains.horizontalScale * 2.25F, terrainSettings.general.legacyMountainScaling ? globalVerticalScale : globalVerticalScale * terrainSettings.mountains.verticalScale, general.fancyMountains, general.legacyMountainScaling);
         }
-        Continent continent = world.continent.continentType.create(ctx.seed, ctx);
+        Continent continent = new UpliftContinentGenerator(ctx.seed, ctx);
         Climate climate;
 		try {
 			climate = Climate.make(continent, ctx);
@@ -277,11 +279,12 @@ public record Heightmap(
 
         CellPopulator terrain = new ContinentLerper2(oceans, (cell, x, z) -> {
             land.apply(cell, x, z);
-            cell.globalContinentScale = world.continent.continentScale;
-            cell.height += (ContinentalHydrology.getComplexWaterHeight(
+            cell.upliftVerticalScale = world.continent.upliftVerticalScale;
+            cell.height += ContinentalHydrology.getComplexWaterHeight(
                     cell.waterTable,
-                    cell.globalContinentScale,
-                    cell.continentSizeModifier)
+                    cell.upliftVerticalScale,
+                    cell.continentSizeModifier,
+                    levels
             );
         }, controlPoints.shallowOcean, controlPoints.inland);
         

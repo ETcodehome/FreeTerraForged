@@ -293,8 +293,9 @@ class MixinSurfaceSystem {
 				? cell.riverWaterLevel
 				: (ContinentalHydrology.getComplexWaterHeight(
 						cell.waterTable,
-						cell.globalContinentScale,
-						cell.continentSizeModifier) + oceanLevel);
+						cell.upliftVerticalScale,
+						cell.continentSizeModifier,
+						levels) + oceanLevel);
 		int waterY = levels.scale(waterNorm);
 		return Math.max(oceanY, waterY);
 	}

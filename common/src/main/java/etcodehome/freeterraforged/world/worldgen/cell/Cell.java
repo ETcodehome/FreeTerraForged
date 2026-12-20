@@ -59,7 +59,7 @@ public class Cell {
     public float riverWaterLevel = 0.0F;
     public int continentX;
     public int continentZ;
-    public float globalContinentScale;
+    public float upliftVerticalScale;
     public boolean erosionMask;
     public Terrain terrain;
     public float erosion;
@@ -121,7 +121,7 @@ public class Cell {
         this.waterTable = other.waterTable;
         this.flowAngle = other.flowAngle;
         this.hasFlow = other.hasFlow;
-        this.globalContinentScale = other.globalContinentScale;
+        this.upliftVerticalScale = other.upliftVerticalScale;
     }
 
     public Cell reset() {

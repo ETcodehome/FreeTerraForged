@@ -15,7 +15,6 @@ public final class FTFTranslationKeys {
 	public static final String GUI_HEADER_INCLUDED_TEMPLATES = resolve("gui.header.included_templates");
 	public static final String GUI_LABEL_TEMPLATE_PRESET = resolve("gui.label.template_preset");
 	public static final String GUI_LABEL_USER_PRESET = resolve("gui.label.user_preset");
-	public static final String GUI_LABEL_LEGACY_USER_PRESET = resolve("gui.label.legacy_user_preset");
 	public static final String METADATA_DESCRIPTION = resolve("metadata.description");
 	public static final String PRESET_METADATA_DESCRIPTION = resolve("preset.metadata.description");
 	public static final String DEFAULT_PRESET_PACK_DESCRIPTION = resolve("preset.default_pack.description");
@@ -25,15 +24,9 @@ public final class FTFTranslationKeys {
 
 	public static final String GUI_INPUT_PROMPT = resolve("gui.selectPreset.inputPrompt");
 	
-	public static final String GUI_SELECT_PRESET_MISSING_LEGACY_PRESETS = resolve("gui.selectPreset.missingLegacyPresets");
 	public static final String GUI_SELECT_PRESET_TITLE = resolve("gui.selectPreset.title");
-	public static final String GUI_DEFAULT_PRESET_NAME = resolve("gui.preset.default.name");
-	public static final String GUI_DEFAULT_LEGACY_PRESET_NAME = resolve("gui.preset.legacyDefault.name");
-	public static final String GUI_BEAUTIFUL_PRESET_NAME = resolve("gui.preset.beautiful.name");
-	public static final String GUI_HUGE_BIOMES_PRESET_NAME = resolve("gui.preset.hugeBiomes.name");
-	public static final String GUI_LITE_PRESET_NAME = resolve("gui.preset.lite.name");
-	public static final String GUI_VANILLAISH_PRESET_NAME = resolve("gui.preset.vanillaish.name");
 	public static final String GUI_RIVERS_PRESET_NAME = resolve("gui.preset.rivers.name");
+	public static final String GUI_SINGLE_CONTINENT_PRESET_NAME = resolve("gui.preset.singleContinent.name");
 	public static final String GUI_COMMUNITY1_PRESET_NAME = resolve("gui.preset.community1.name");
 	public static final String GUI_WORLD_SETTINGS_TITLE = resolve("gui.worldSettings.title");
 	public static final String GUI_SURFACE_SETTINGS_TITLE = resolve("gui.surfaceSettings.title");
@@ -59,8 +52,6 @@ public final class FTFTranslationKeys {
 	public static final String GUI_DEFAULT_PRESET_INDICATOR_TOOLTIP = resolve("gui.preset.default_indicator.tooltip");
 	public static final String GUI_BUTTON_SEED = resolve("gui.button.seed");
 	public static final String GUI_BUTTON_RANDOMIZE_SEED = resolve("gui.button.randomize.seed.tooltip");
-	public static final String GUI_BUTTON_CONTINENT_TYPE = resolve("gui.button.continentType");
-	public static final String GUI_BUTTON_CONTINENT_SHAPE = resolve("gui.button.continentShape");
 	public static final String GUI_BUTTON_SPAWN_TYPE = resolve("gui.button.spawnType");
 	public static final String GUI_BUTTON_LARGE_ORE_VEINS = resolve("gui.button.largeOreVeins");
 	public static final String GUI_BUTTON_LEGACY_CARVER_DISTRIBUTION = resolve("gui.button.legacyCarverDistribution");
@@ -100,6 +91,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_SLIDER_TECTONIC_ROUNDING = resolve("gui.slider.tectonicRounding");
 	public static final String GUI_SLIDER_MACRO_WARP_STRENGTH = resolve("gui.slider.macroWarpStrength");
 	public static final String GUI_SLIDER_COASTAL_COMPLEXITY = resolve("gui.slider.coastalComplexity");
+	public static final String GUI_SLIDER_UPLIFT_VERTICAL_SCALE = resolve("gui.slider.upliftVerticalScale");
 	public static final String GUI_SLIDER_ISLAND_INLAND = resolve("gui.slider.islandInland");
 	public static final String GUI_SLIDER_ISLAND_COAST = resolve("gui.slider.islandCoast");
 	public static final String GUI_SLIDER_DEEP_OCEAN = resolve("gui.slider.deepOcean");

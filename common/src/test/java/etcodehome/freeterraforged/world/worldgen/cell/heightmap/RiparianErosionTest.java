@@ -44,7 +44,7 @@ public class RiparianErosionTest {
     @DisplayName("Verify riparian erosion applies a gentle bias without blatting background noise")
     void testRiparianErosionAdditiveGentleBias() {
         Cell controlCell = new Cell();
-        controlCell.globalContinentScale = preset.world().continent.continentScale;
+        controlCell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         controlCell.continentSizeModifier = 1.0F;
         controlCell.height = levels.water + levels.unit * 5.0F;
         controlCell.riverMask = 1.0F; // outside river influence
@@ -54,7 +54,7 @@ public class RiparianErosionTest {
         float baselineErosion = controlCell.erosion;
 
         Cell riparianCell = new Cell();
-        riparianCell.globalContinentScale = preset.world().continent.continentScale;
+        riparianCell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         riparianCell.continentSizeModifier = 1.0F;
         riparianCell.height = levels.water + levels.unit * 5.0F;
         riparianCell.riverMask = 0.20F; // inside valley: valleyAlpha = 0.80
@@ -75,7 +75,7 @@ public class RiparianErosionTest {
     @DisplayName("Verify mountain terrain retains mountain/slope classification and does not become swamp")
     void testMountainsDoNotBecomeSwamps() {
         Cell mountainCell = new Cell();
-        mountainCell.globalContinentScale = preset.world().continent.continentScale;
+        mountainCell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         mountainCell.continentSizeModifier = 1.0F;
         mountainCell.height = levels.water + levels.unit * 20.0F;
         mountainCell.riverMask = 0.05F; // right next to river
@@ -108,7 +108,7 @@ public class RiparianErosionTest {
     @DisplayName("Verify smooth continuous transition across riverMask with zero step discontinuities")
     void testSmoothContinuityAcrossValley() {
         Cell cell = new Cell();
-        cell.globalContinentScale = preset.world().continent.continentScale;
+        cell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         cell.continentSizeModifier = 1.0F;
         cell.height = levels.water + levels.unit * 4.0F;
         cell.terrain = TerrainType.FLATS;
@@ -135,7 +135,7 @@ public class RiparianErosionTest {
     @DisplayName("Verify cells outside river influence (riverMask >= 1.0) receive zero boost")
     void testOutsideRiverInfluenceUnaffected() {
         Cell cell = new Cell();
-        cell.globalContinentScale = preset.world().continent.continentScale;
+        cell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         cell.continentSizeModifier = 1.0F;
         cell.height = levels.water + levels.unit * 2.0F;
         cell.riverMask = 1.0F; // Far outside river influence
@@ -153,7 +153,7 @@ public class RiparianErosionTest {
     @DisplayName("Verify clamping at -1.0F prevents underflow on pre-existing low erosion")
     void testClampingAtLowerBound() {
         Cell cell = new Cell();
-        cell.globalContinentScale = preset.world().continent.continentScale;
+        cell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         cell.continentSizeModifier = 1.0F;
         cell.height = levels.water + levels.unit * 2.0F;
         cell.riverMask = 0.0F; // maximum reduction (-0.20F)

@@ -294,8 +294,9 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
         if (cell.terrain.isWetland()) {
             float water = ContinentalHydrology.getComplexWaterHeight(
                     cell.waterTable,
-                    cell.globalContinentScale,
-                    cell.continentSizeModifier) + levels.water;
+                    cell.upliftVerticalScale,
+                    cell.continentSizeModifier,
+                    levels) + levels.water;
             return Math.max(oceanY, levels.scale(water));
         }
         return oceanY;

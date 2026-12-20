@@ -405,7 +405,7 @@ public final class HeightmapValidator {
 
 		try {
 			Files.createDirectories(datapacksDir);
-			Preset initialPreset = Presets.makeLegacyHugeBiomes();
+			Preset initialPreset = PresetValidationRunner.makeDistinctValidationPreset();
 			FTFWorldPresetDataPacks.exportPresetAsDatapack(presetZip, initialPreset, "FreeTerraForged", server.registryAccess());
 
 			HolderGetter<Noise> noiseLookup = initialPreset.buildPreviewLookups(server.registryAccess()).lookupOrThrow(FTFRegistries.NOISE);
@@ -566,7 +566,7 @@ public final class HeightmapValidator {
 			Path customPresetsDir = ConfigUtil.getConfigPath().resolve("freeterraforged").resolve("presets");
 			Files.createDirectories(customPresetsDir);
 			Path customFile = customPresetsDir.resolve("ContinuityTestCustom.json");
-			Preset customPreset = Presets.makeLegacyHugeBiomes();
+			Preset customPreset = PresetValidationRunner.makeDistinctValidationPreset();
 			customPreset.world().properties.worldHeight = 384;
 			customPreset.world().continent.continentScale = 5555;
 			int mismatchesSession4 = 0;
