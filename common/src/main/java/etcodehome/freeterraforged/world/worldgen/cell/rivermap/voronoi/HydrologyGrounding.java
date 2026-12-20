@@ -1709,10 +1709,13 @@ final class HydrologyGrounding {
             float shallowOceanCP,
             float minElevY
     ) {
-        // Include ALL elevated prevLakes so reaches over EITHER retired lakes OR peeled lake cells are re-grounded
+        // Include ALL above-sea-level prevLakes so reaches over EITHER retired lakes OR peeled lake cells
+        // are re-grounded all the way down to sea level (not stopped at waterLevel + 2*unit, which would
+        // leave Y=seaLevel+1 channels floating over flat lowland plains after a lake retires).
+        float seaEps = waterLevel + 0.05F * unit;
         List<HydrologyGraph.LakeBasin> prevElev = new ArrayList<>();
         for (HydrologyGraph.LakeBasin pl : prevLakes) {
-            if (pl.waterY > minElevY && pl.cellXs.length > 0) {
+            if (pl.waterY > seaEps && pl.cellXs.length > 0) {
                 prevElev.add(pl);
             }
         }
@@ -1727,7 +1730,7 @@ final class HydrologyGrounding {
         boolean changed = false;
 
         for (HydrologyGraph.RiverReach r : reaches) {
-            if (r.distributary || r.xs.length < 2 || r.waterY[0] <= minElevY) continue;
+            if (r.distributary || r.xs.length < 2 || r.waterY[0] <= seaEps) continue;
             boolean overlapsRetired = false;
             for (HydrologyGraph.LakeBasin rl : retiredArr) {
                 if (r.maxX >= rl.minX && r.minX <= rl.maxX && r.maxZ >= rl.minZ && r.minZ <= rl.maxZ) {
@@ -1739,9 +1742,9 @@ final class HydrologyGrounding {
 
             int n = r.xs.length;
             for (int k = 0; k < n; k++) {
-                if (r.waterY[k] <= minElevY) break;
-                if (containingElevatedLakeY(r.xs[k], r.zs[k], retiredArr, minElevY) > 0.0F
-                        && containingElevatedLakeY(r.xs[k], r.zs[k], survivingLakes, minElevY) < 0.0F) {
+                if (r.waterY[k] <= seaEps) break;
+                if (containingElevatedLakeY(r.xs[k], r.zs[k], retiredArr, seaEps) > 0.0F
+                        && containingElevatedLakeY(r.xs[k], r.zs[k], survivingLakes, seaEps) < 0.0F) {
                     float c = sampleVertexBankCeil(heightmap, probe, r.xs, r.zs, r.terrainY, r.bedRadius,
                             k, n, r.waterY[k], waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin,
                             survivingLakes, minElevY);
@@ -3731,6 +3734,7 @@ final class HydrologyGrounding {
         float recess = BANK_RECESS_BLOCKS * unit;
         float nearMargin = 10.0F * unit;
         float steepMargin = 7.0F * unit;
+        float seaEps = waterLevel + 0.05F * unit;
 
         while (true) {
             int batchStart = nextCursor.getAndAdd(4);
@@ -3745,7 +3749,7 @@ final class HydrologyGrounding {
                     bankCeils[ri] = null;
                     continue;
                 }
-                if (r.waterY[0] <= minElevY) {
+                if (r.waterY[0] <= seaEps) {
                     if (r.floodplainBraid) {
                         dst[ri] = r;
                         bankCeils[ri] = null;
@@ -3912,7 +3916,7 @@ final class HydrologyGrounding {
                 int seaStart = n;
                 for (int i = 0; i < n; i += strideStep) {
                     if (wy[i] < runningY) runningY = wy[i];
-                    if (runningY <= minElevY) {
+                    if (runningY <= seaEps) {
                         seaStart = Math.max(0, i - 1);
                         break;
                     }
@@ -3933,7 +3937,7 @@ final class HydrologyGrounding {
                 } else if (!evaluated[n - 1]) {
                     int last = n - 1;
                     if (wy[last] < runningY) runningY = wy[last];
-                    if (runningY <= minElevY) {
+                    if (runningY <= seaEps) {
                         ceil[last] = waterLevel;
                     } else {
                         float lakeY = nearElevLake ? containingElevatedLakeY(xs[last], zs[last], lakes, minElevY) : -1.0F;
