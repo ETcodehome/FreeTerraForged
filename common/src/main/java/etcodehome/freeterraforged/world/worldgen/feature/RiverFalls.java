@@ -8,6 +8,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.levelgen.Heightmap.Types;
 
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
@@ -54,15 +55,19 @@ public final class RiverFalls {
                continue;
             }
             int x = (cx << 4) + (i & 15), z = (cz << 4) + (i >> 4), bed = ctx.levels.scale(cells[i].height);
+            leaning(there, cells[i], x, z, water, at);
             boolean over = false, gone = false;
             for (int y = Math.max(bed + 1, water - 12); y < water + 6; y++) {
                BlockState state = there.getBlockState(at.set(x, y, z));
-               if (state.is(Blocks.WATER)) {
+               if (y <= water && state.is(Blocks.ICE)) {
+                  // (frozen down to the bed, where the water is one block deep: no water lay under it, and it stayed as a bar across the river)
+                  there.setBlockState(at, Blocks.WATER.defaultBlockState(), false);
+                  over = true;
+                  gone = true;
+               } else if (state.is(Blocks.WATER)) {
                   over = true;
                   gone = false;
-               } else if (over && (state.is(Blocks.ICE) || state.is(Blocks.SNOW) || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.DIRT) || state.is(BlockTags.SAND)
-                  || state.is(BlockTags.TERRACOTTA) || state.is(Blocks.GRAVEL) || state.is(Blocks.CALCITE) || state.is(Blocks.SMOOTH_BASALT) || state.is(Blocks.BASALT)
-                  || state.is(Blocks.PACKED_ICE) || state.is(Blocks.BLUE_ICE) || state.is(Blocks.CLAY) || ground(state))) {
+               } else if (over && natural(state)) {
                   // (and the ice a cold biome lays over running water, with its snow: it lay down the rivers in steps)
                   // the river's own water where it belongs, air above it; what lay on the river's water went on with its plants
                   there.setBlockState(at, y <= water ? Blocks.WATER.defaultBlockState() : Blocks.AIR.defaultBlockState(), false);
@@ -77,6 +82,28 @@ public final class RiverFalls {
             }
          }
       }
+   }
+
+   /**
+    * Where the game fills its land between points four blocks apart, a sheer wall leans out towards its foot: by a tall fall it stood in the
+    * pool, and the water ended on it halfway down. Over the water near a fall there is only air.
+    */
+   private static void leaning(ChunkAccess chunk, Cell cell, int x, int z, int water, MutableBlockPos at) {
+      if (cell.fall < 0.5F) {
+         return;
+      }
+      for (int y = chunk.getHeight(Types.WORLD_SURFACE_WG, x & 15, z & 15) + 1; y > water; y--) {
+         if (natural(chunk.getBlockState(at.set(x, y, z)))) {
+            chunk.setBlockState(at, Blocks.AIR.defaultBlockState(), false);
+         }
+      }
+   }
+
+   /** Ground of any kind, and the ice and snow on it. */
+   private static boolean natural(BlockState state) {
+      return state.is(Blocks.ICE) || state.is(Blocks.SNOW) || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.DIRT) || state.is(BlockTags.SAND)
+         || state.is(BlockTags.TERRACOTTA) || state.is(Blocks.GRAVEL) || state.is(Blocks.CALCITE) || state.is(Blocks.SMOOTH_BASALT) || state.is(Blocks.BASALT)
+         || state.is(Blocks.PACKED_ICE) || state.is(Blocks.BLUE_ICE) || state.is(Blocks.CLAY) || ground(state);
    }
 
    /** Rock and ore of other kinds than the tags know: what other mods lay as beds, and the ores in them. */

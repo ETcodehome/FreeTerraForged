@@ -283,6 +283,11 @@ public final class Glaciers {
 
    /** The nearest glacier's mouth within so many squares, or null: worked out from the land, whether or not anyone has been there. */
    public Glacier nearest(int x, int z, int squares) {
+      return this.nearest(x, z, squares, g -> false);
+   }
+
+   /** The nearest one that is not to be passed over. */
+   public Glacier nearest(int x, int z, int squares, java.util.function.Predicate<Glacier> over) {
       int cx = Math.floorDiv(x, CORE), cz = Math.floorDiv(z, CORE);
       Glacier best = null;
       double far = Double.MAX_VALUE;
@@ -294,7 +299,7 @@ public final class Glaciers {
                }
                for (Glacier g : this.square(cx + dx, cz + dz)) {
                   double d = Math.hypot(g.snoutX - x, g.snoutZ - z);
-                  if (g.of == null && d < far && !this.lost(g)) {
+                  if (g.of == null && d < far && !over.test(g) && !this.lost(g)) {
                      far = d;
                      best = g;
                   }
@@ -3156,7 +3161,9 @@ public final class Glaciers {
       float open = this.set.crevasses * 2.0F;
       float strain = clamp01((steep - 0.17F + 0.06F * (open - 1.0F)) / 0.2F) * Math.min(1.4F, open);
       float[] stream = this.set.meltwater && thick > 3 ? running(near, g, x, z, top) : null;
-      boolean snowy = snowed(g, s, steep, strain, x, z) && top > g.level[g.mouth] + 5.0F;
+      // (near its lake it lies in patches that grow fewer towards the water: it ended at one height, on a line drawn round the whole mouth)
+      float patches = 0.6F * facet(x / 23.0F, z / 23.0F, g.salt + 53) + 0.4F * facet(x / 7.0F, z / 7.0F, g.salt + 54);
+      boolean snowy = snowed(g, s, steep, strain, x, z) && top > g.level[g.mouth] + 3.0F + 17.0F * clamp01((patches - 0.2F) / 0.6F);
       int cover = snowy ? 1 + (int)(2.6F * noise(x / 11.0F, z / 11.0F, g.salt + 42)) + (s > g.snowLine ? 1 : 0) : 0;
       int crack = 0;
       boolean beside = false;

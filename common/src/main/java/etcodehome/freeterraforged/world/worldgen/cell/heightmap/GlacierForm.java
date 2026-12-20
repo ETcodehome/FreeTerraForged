@@ -153,6 +153,8 @@ final class GlacierForm {
    static boolean snowed(Glacier g, float s, float steep, float strain, int x, int z) {
       float v = 0.5F * facet(x / 41.0F, z / 41.0F, g.salt + 41) + 0.32F * facet(x / 13.0F, z / 13.0F, g.salt + 50) + 0.18F * facet(x / 4.0F, z / 4.0F, g.salt + 52);
       v -= 0.08F * Math.min(1.0F, strain) + 0.25F * clamp01((steep - 0.6F) / 0.5F);
+      // (ragged where it ends: its patches had outlines as clean as if they had been cut)
+      v += 0.26F * (noise(x / 3.4F, z / 3.4F, g.salt + 55) - 0.5F) + 0.12F * (noise(x / 1.7F, z / 1.7F, g.salt + 56) - 0.5F);
       // nearly all of it white by the snow line, more and more bare blue ice on the way down
       float low = low(g, s);
       return v > 0.2F + 0.37F * low * (0.35F + 0.65F * low);
@@ -252,7 +254,9 @@ final class GlacierForm {
       past += 34.0F * (noise(x / 47.0F, z / 47.0F, g.salt + 176) - 0.5F) + 14.0F * (noise(x / 16.0F, z / 16.0F, g.salt + 177) - 0.5F);
       float back = -past - 4.0F;
       float away = Math.max(0.0F, side - 130.0F) + Math.max(0.0F, past - 110.0F);
-      return back > 160.0F || away > 150.0F ? 1.0E6F : Math.max(0.0F, 1.2F + 0.26F * back + 0.0035F * back * Math.abs(back) + 0.45F * away + 0.004F * away * away);
+      // (and no longer its business by and by: at 150 blocks off it went from seven blocks of ice to any at once, in a straight wall across the glacier)
+      float gone = smooth((away - 125.0F) / 115.0F);
+      return back > 160.0F || away > 240.0F ? 1.0E6F : Math.max(0.0F, 1.2F + 0.26F * back + 0.0035F * back * Math.abs(back) + 0.45F * away + 0.004F * away * away) + 190.0F * gone;
    }
 
    /** 0 at the cave, where the ice stands in the lake, to 1 along its sides, where it has drawn back. */
