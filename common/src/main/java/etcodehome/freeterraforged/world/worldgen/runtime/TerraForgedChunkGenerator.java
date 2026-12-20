@@ -15,6 +15,8 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import net.minecraft.core.Holder;
@@ -413,8 +415,41 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		// Fast cache-aware sampling via CellSampler (hits 2D thread cache, FilteredChunkCache, or RawChunkCache)
 		Cell cell = CellSampler.getCachedOrLookup(ctx.lookup, x, z, false);
 
-		// Convert normalized height (0.0F - 1.0F) to world Y block coordinate
-		return ctx.levels.scale(cell.height);
+		return resolveBaseHeight(cell, ctx.levels, type, this.generatorSettings().value());
+	}
+
+	static int resolveBaseHeight(
+			Cell cell,
+			Levels levels,
+			Heightmap.Types type,
+			NoiseGeneratorSettings settings
+	) {
+		// Convert normalized height (0.0F - 1.0F) to world Y block coordinate (first free block above solid terrain)
+		int terrainY = levels.scale(cell.height);
+		if (!type.isOpaque().test(settings.defaultFluid())) {
+			return terrainY;
+		}
+
+		// Match vanilla NoiseBasedChunkGenerator: heightmaps that count defaultFluid (e.g. WORLD_SURFACE_WG,
+		// WORLD_SURFACE, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES) stop at the water surface (seaLevel - 1)
+		// and return the first free block above it (seaLevel).
+		int surfaceY = Math.max(terrainY, settings.seaLevel());
+		if (cell.terrain != null
+				&& (cell.terrain.isWetland()
+					|| ((cell.terrain.isRiver() || cell.terrain.isLake()) && cell.riverWaterLevel > 0.0F))) {
+			float waterNorm = cell.riverWaterLevel > 0.0F
+					? cell.riverWaterLevel
+					: ContinentalHydrology.getComplexWaterHeight(
+							cell.waterTable,
+							cell.globalContinentScale,
+							cell.continentSizeModifier
+					) + levels.water;
+			int waterY = Math.max(levels.scale(levels.water), levels.scale(waterNorm));
+			if (waterY > terrainY) {
+				surfaceY = Math.max(surfaceY, waterY + 1);
+			}
+		}
+		return surfaceY;
 	}
 
 	public Holder<Biome> resolveBiome(int quartX, int quartY, int quartZ, Climate.Sampler sampler) {
