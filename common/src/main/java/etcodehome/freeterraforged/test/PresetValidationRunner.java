@@ -618,14 +618,32 @@ public final class PresetValidationRunner {
 						int colMaxFloat = 0;
 						int colWorstGx = wx, colWorstGz = wz, colWorstHmY = riverWaterY, colWorstSurfY = riverWaterY, colWorstGroundY = riverWaterY;
 
-						// Probe outward in the 4 cardinal directions past any 1-7 block gasket retaining wall
+						// Probe outward in the 4 cardinal directions past any 1-7 block gasket retaining wall.
+						// Stop a ray if it descends downstream through lower-elevation water (a natural mountain
+						// cascade/waterfall) or re-enters another water channel after crossing dry bank, so steep
+						// cascades never false-positive against their own lower downstream banks.
 						for (int dir = 0; dir < 4; dir++) {
-							for (int step = 2; step <= 16; step++) {
+							boolean exitedSourceWater = false;
+							for (int step = 1; step <= 16; step++) {
 								int gx = wx + cardDx[dir] * step;
 								int gz = wz + cardDz[dir] * step;
 								genCtx.lookup.applyCell(bankCell.reset(), gx, gz, false, false);
-								if (bankCell.terrain.isRiver() || bankCell.terrain.isLake()
-									|| bankCell.terrain.isWetland() || bankCell.riverWaterLevel > 0.0F) {
+								boolean isWaterLike = bankCell.terrain.isRiver() || bankCell.terrain.isLake()
+									|| bankCell.terrain.isWetland() || bankCell.riverWaterLevel > 0.0F;
+								if (isWaterLike) {
+									if (exitedSourceWater) {
+										break;
+									}
+									int nbWaterY = bankCell.riverWaterLevel > 0.0F
+										? levels.scale(bankCell.riverWaterLevel)
+										: seaLevelY;
+									if (nbWaterY < riverWaterY) {
+										break;
+									}
+									continue;
+								}
+								exitedSourceWater = true;
+								if (step < 2) {
 									continue;
 								}
 								// Must be sky-open air at riverWaterY (not an underground cave beneath a hillside roof)
