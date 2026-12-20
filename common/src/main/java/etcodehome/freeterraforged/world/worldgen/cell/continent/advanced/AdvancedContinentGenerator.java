@@ -11,11 +11,10 @@ import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
-public class AdvancedContinentGenerator extends AbstractContinent implements SimpleContinent {
+public class AdvancedContinentGenerator extends AbstractContinent {
     protected static float CENTER_CORRECTION = 0.35F;
     protected float frequency;
     protected float variance;

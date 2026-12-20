@@ -113,11 +113,6 @@ class VoronoiCentroidPeakTest {
                     float roll = 0.5F + NoiseUtil.valCoord2D(s, ax, ay) * 0.5F;
                     return roll < 0.75F;
                 }
-
-                @Override
-                public float getBridgeChance() {
-                    return 0.75F;
-                }
             };
 
             PlateUpliftBridge bridge = new PlateUpliftBridge(provider, seed, jitter, frequency, 12345, 0.8F, 0.5F, 0.75F);
@@ -170,11 +165,6 @@ class VoronoiCentroidPeakTest {
                 @Override
                 public boolean isBridged(int ax, int ay, int bx, int by) {
                     return true; // All neighbors bridged to thoroughly test continuous uplift
-                }
-
-                @Override
-                public float getBridgeChance() {
-                    return 1.0F;
                 }
             };
 
@@ -298,9 +288,9 @@ class VoronoiCentroidPeakTest {
         UpliftContinentGenerator gen = new UpliftContinentGenerator(100, 0.8F, 1.0F / 16000.0F, 0.18F);
 
         etcodehome.freeterraforged.world.worldgen.noise.domain.Domain warpNoMacro =
-                gen.createWarp(seedX, seedZ, tectonicScale, continentNoMacro, true);
+                gen.createWarp(seedX, seedZ, tectonicScale, continentNoMacro);
         etcodehome.freeterraforged.world.worldgen.noise.domain.Domain warpWithMacro =
-                gen.createWarp(seedX, seedZ, tectonicScale, continentWithMacro, true);
+                gen.createWarp(seedX, seedZ, tectonicScale, continentWithMacro);
 
         // At macroWarpStrength == 0, warp should equal meso warp
         float x = 5000.0F;

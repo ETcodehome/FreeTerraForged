@@ -9,21 +9,18 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Line;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
-import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyPerfMetrics;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
-public class UpliftContinentGenerator extends AbstractContinent implements SimpleContinent, PlateUpliftBridge.BridgeProvider {
+public class UpliftContinentGenerator extends AbstractContinent implements PlateUpliftBridge.BridgeProvider {
     protected float frequency;
     protected float variance;
     protected int varianceSeed;
     protected Domain warp;
-    protected Domain cleanWarp;
     protected Noise cliffNoise;
     protected Noise bayNoise;
     protected Levels levels;
@@ -73,13 +70,10 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
         this.varianceSeed = seed.next();
         this.variance = settings.continent.continentSizeVariance;
 
-        // We extract identical seeds so both domains share the exact same macro-shape.
-        // If we pass 'seed' directly, seed.next() desyncs the two warps entirely.
         int warpSeedX = seed.next();
         int warpSeedZ = seed.next();
 
-        this.warp = this.createWarp(warpSeedX, warpSeedZ, tectonicScale, settings.continent, true);
-        this.cleanWarp = this.createWarp(warpSeedX, warpSeedZ, tectonicScale, settings.continent, false);
+        this.warp = this.createWarp(warpSeedX, warpSeedZ, tectonicScale, settings.continent);
 
         float frequency = 1.0F / this.frequency;
 
@@ -636,28 +630,8 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
         return this.riverCache.getRivers(x, z);
     }
 
-    public float getBridgeChance() {
-        return this.bridgeChance;
-    }
-
     public PlateUpliftBridge getPlateUpliftBridge() {
         return this.plateUpliftBridge;
-    }
-
-    @Override
-    public boolean isInBridgedSector(int cx, int cz, float dx, float dz) {
-        if (this.bridgeChance <= 0.0F || this.plateUpliftBridge == null) {
-            return false;
-        }
-        return this.plateUpliftBridge.isInBridgedSector(cx, cz, dx, dz);
-    }
-
-    @Override
-    public boolean isInBridgedSector(float x, float z) {
-        if (this.bridgeChance <= 0.0F || this.plateUpliftBridge == null) {
-            return false;
-        }
-        return this.plateUpliftBridge.isInBridgedSector(x, z);
     }
 
     public float getTectonicPlateUplift() {
@@ -676,13 +650,12 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
         return this.coastalComplexity;
     }
 
-    protected Domain createWarp(int seedX, int seedZ, int tectonicScale, WorldSettings.Continent continent, boolean applyLacunarity) {
+    protected Domain createWarp(int seedX, int seedZ, int tectonicScale, WorldSettings.Continent continent) {
         int mesoWarpScale = NoiseUtil.round(tectonicScale * 0.225F);
         float mesoStrength = NoiseUtil.round(tectonicScale * 0.33F);
-        float mesoLacunarity = applyLacunarity ? continent.continentNoiseLacunarity : 0.0F;
         Domain mesoWarp = Domains.domain(
-                Noises.perlin2(seedX, mesoWarpScale, continent.continentNoiseOctaves, mesoLacunarity, continent.continentNoiseGain),
-                Noises.perlin2(seedZ, mesoWarpScale, continent.continentNoiseOctaves, mesoLacunarity, continent.continentNoiseGain),
+                Noises.perlin2(seedX, mesoWarpScale, continent.continentNoiseOctaves, continent.continentNoiseLacunarity, continent.continentNoiseGain),
+                Noises.perlin2(seedZ, mesoWarpScale, continent.continentNoiseOctaves, continent.continentNoiseLacunarity, continent.continentNoiseGain),
                 Noises.constant(mesoStrength)
         );
 
@@ -692,12 +665,11 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
 
         int macroWarpScale = NoiseUtil.round(tectonicScale * 0.75F);
         float macroStrength = tectonicScale * 0.40F * continent.macroWarpStrength;
-        float macroLacunarity = applyLacunarity ? 2.2F : 0.0F;
         int macroSeedX = seedX + 7919;
         int macroSeedZ = seedZ + 104729;
         Domain macroWarp = Domains.domain(
-                Noises.perlin2(macroSeedX, macroWarpScale, 3, macroLacunarity, 0.35F),
-                Noises.perlin2(macroSeedZ, macroWarpScale, 3, macroLacunarity, 0.35F),
+                Noises.perlin2(macroSeedX, macroWarpScale, 3, 2.2F, 0.35F),
+                Noises.perlin2(macroSeedZ, macroWarpScale, 3, 2.2F, 0.35F),
                 Noises.constant(macroStrength)
         );
 
@@ -747,29 +719,5 @@ public class UpliftContinentGenerator extends AbstractContinent implements Simpl
             }
         }
         return distance;
-    }
-
-    protected static float midPoint(float a, float b) {
-        return (a + b) * 0.5F;
-    }
-
-    protected static float getDistance(float x, float y, float ax, float ay, float bx, float by) {
-        float mx = midPoint(ax, bx);
-        float my = midPoint(ay, by);
-        float dx = bx - ax;
-        float dy = by - ay;
-        float nx = -dy;
-        float ny = dx;
-        return getDistance2Line(x, y, mx, my, mx + nx, my + ny);
-    }
-
-    protected static float getDistance2Line(float x, float y, float ax, float ay, float bx, float by) {
-        float dx = bx - ax;
-        float dy = by - ay;
-        float v = (x - ax) * dx + (y - ay) * dy;
-        v /= dx * dx + dy * dy;
-        float ox = ax + dx * v;
-        float oy = ay + dy * v;
-        return Line.distSq(x, y, ox, oy);
     }
 }

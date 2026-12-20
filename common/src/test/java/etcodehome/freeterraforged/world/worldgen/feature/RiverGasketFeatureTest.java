@@ -8,7 +8,7 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderGetter;
@@ -60,8 +60,8 @@ public class RiverGasketFeatureTest {
                     ctx.lookup.applyCell(cell.reset(), x, z, true, false);
 
                     int floorY = levels.scale(cell.height);
-                    boolean isDryBankOrFloor = (cell.riverZone == RiverCarverSettings.RiverZone.Banks
-                            || cell.riverZone == RiverCarverSettings.RiverZone.ValleyFloor)
+                    boolean isDryBankOrFloor = (cell.riverZone == RiverZone.Banks
+                            || cell.riverZone == RiverZone.ValleyFloor)
                             && !cell.terrain.isRiver()
                             && !cell.terrain.isLake()
                             && !cell.terrain.isWetland();

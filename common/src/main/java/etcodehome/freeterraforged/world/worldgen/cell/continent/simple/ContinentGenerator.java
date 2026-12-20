@@ -13,15 +13,14 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.LegacyRiverCache;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverCache;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverGenerator;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
-public abstract class ContinentGenerator implements SimpleContinent {
+public abstract class ContinentGenerator implements Continent {
     protected int seed;
     protected float frequency;
     protected int continentScale;
@@ -62,7 +61,7 @@ public abstract class ContinentGenerator implements SimpleContinent {
         shape = Noises.clamp(shape, 0.0F, 1.0F);
         this.shape = shape;
 
-        this.cache = new LegacyRiverCache(new SimpleRiverGenerator(this, context));
+        this.cache = new RiverCache(Rivermap::empty);
     }
 
     @Override
@@ -190,65 +189,7 @@ public abstract class ContinentGenerator implements SimpleContinent {
         int conZ = (int)(centerY / this.frequency);
         return PosUtil.pack(conX, conZ);
     }
-    
-    @Override
-    public float getDistanceToOcean(int cx, int cz, float dx, float dz) {
-        float high = this.getDistanceToEdge(cx, cz, dx, dz);
-        float low = 0.0F;
-        for (int i = 0; i < 50; ++i) {
-            float mid = (low + high) / 2.0F;
-            float x = cx + dx * mid;
-            float z = cz + dz * mid;
-            float edge = this.getEdgeValue(x, z);
-            if (edge > this.controlPoints.shallowOcean) {
-                low = mid;
-            }
-            else {
-                high = mid;
-            }
-            if (high - low < 10.0f) {
-                break;
-            }
-        }
-        return high;
-    }
-    
-    @Override
-    public float getDistanceToEdge(int cx, int cz, float dx, float dz) {
-        float distance = (float)(this.continentScale * 4);
-        for (int i = 0; i < 10; ++i) {
-            float x = cx + dx * distance;
-            float z = cz + dz * distance;
-            long centerPos = this.getNearestCenter(x, z);
-            int conX = PosUtil.unpackLeft(centerPos);
-            int conZ = PosUtil.unpackRight(centerPos);
-            distance += distance;
-            if (conX != cx || conZ != cz) {
-                float low = 0.0F;
-                float high = distance;
-                for (int j = 0; j < 50; ++j) {
-                    float mid = (low + high) / 2.0F;
-                    float px = cx + dx * mid;
-                    float pz = cz + dz * mid;
-                    centerPos = this.getNearestCenter(px, pz);
-                    conX = PosUtil.unpackLeft(centerPos);
-                    conZ = PosUtil.unpackRight(centerPos);
-                    if (conX == cx && conZ == cz) {
-                        low = mid;
-                    }
-                    else {
-                        high = mid;
-                    }
-                    if (high - low < 50.0F) {
-                        break;
-                    }
-                }
-                return high;
-            }
-        }
-        return distance;
-    }
-    
+
     protected float cellIdentity(int seed, int cellX, int cellY) {
         float value = NoiseUtil.valCoord2D(seed, cellX, cellY);
         return NoiseUtil.map(value, -1.0F, 1.0F, 2.0F);

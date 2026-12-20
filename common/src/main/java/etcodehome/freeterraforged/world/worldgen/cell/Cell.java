@@ -3,7 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.cell;
 import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.concurrent.SimpleResource;
 import etcodehome.freeterraforged.concurrent.pool.ThreadLocalPool;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 
@@ -72,7 +72,7 @@ public class Cell {
     public float temperature;
     public float moisture;
 
-    public RiverCarverSettings.RiverZone riverZone = RiverCarverSettings.RiverZone.None;
+    public RiverZone riverZone = RiverZone.None;
     public byte flowAngle;
     public boolean hasFlow;
 

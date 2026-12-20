@@ -22,7 +22,7 @@ import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 
 public final class TerrainMapGenerator {
 
@@ -584,7 +584,7 @@ public final class TerrainMapGenerator {
                         } else if (cell.terrain.isLake()) {
                             wk = WATER_LAKE;
                         } else if (cell.terrain.isRiver()
-                                || cell.riverZone == RiverCarverSettings.RiverZone.Riverbed
+                                || cell.riverZone == RiverZone.Riverbed
                                 || (cell.riverWaterLevel > waterLevel && cell.height <= cell.riverWaterLevel)) {
                             wk = WATER_RIVER;
                         } else if (h <= waterLevel) {
