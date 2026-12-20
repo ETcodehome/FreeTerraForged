@@ -150,8 +150,8 @@ public final class DefaultPresetArchive {
 			preset = Presets.modernDefaultWithRivers();
 		} else if (FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME.equals(builtinId)) {
 			preset = Presets.makeSingleContinent();
-		} else if (FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME.equals(builtinId)) {
-			preset = Presets.makeCommunityPreset1();
+		} else if (FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME.equals(builtinId)) {
+			preset = Presets.makeTallMountains();
 		} else {
 			return Presets.makeFTFDefault();
 		}

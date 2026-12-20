@@ -130,6 +130,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_SELECT_PRESET_TITLE, "Presets & Defaults");
 			this.add(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME, "Modern - Default with 3D Rivers");
 			this.add(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME, "Single Continent");
+			this.add(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME, "Tall Mountains");
 			this.add(FTFTranslationKeys.GUI_WORLD_SETTINGS_TITLE, "World Settings");
 			this.add(FTFTranslationKeys.GUI_SURFACE_SETTINGS_TITLE, "Surface Settings (Experimental)");
 			this.add(FTFTranslationKeys.GUI_UNDERGROUND_SETTINGS_TITLE, "Underground Settings");

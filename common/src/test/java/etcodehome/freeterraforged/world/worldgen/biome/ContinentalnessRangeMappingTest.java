@@ -777,12 +777,12 @@ public class ContinentalnessRangeMappingTest {
         Preset[] presetsToTest = {
             Presets.makeFTFDefault(),
             Presets.modernDefaultWithRivers(),
-            Presets.makeCommunityPreset1()
+            Presets.makeTallMountains()
         };
         String[] presetNames = {
             "makeFTFDefault",
             "modernDefaultWithRivers",
-            "makeCommunityPreset1"
+            "makeTallMountains"
         };
 
         net.minecraft.core.RegistryAccess registries = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY).freeze();

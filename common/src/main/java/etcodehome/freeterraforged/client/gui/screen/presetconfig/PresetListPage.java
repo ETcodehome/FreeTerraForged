@@ -418,9 +418,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		// Modern Patterns
 		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME), Presets.modernDefaultWithRivers()));
 		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME), Presets.makeSingleContinent()));
-
-		// Community Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME), Presets.makeCommunityPreset1()));
+		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME), Presets.makeTallMountains()));
 
 		this.left.replaceEntries(widgets.stream().map(WidgetList.Entry::new).toList());
 		this.refreshDefaultPresetIndicators();

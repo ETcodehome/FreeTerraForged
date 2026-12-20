@@ -23,7 +23,7 @@ public class ActivePresetSnapshotTest {
 			Presets.makeFTFDefault(),
 			Presets.modernDefaultWithRivers(),
 			Presets.makeSingleContinent(),
-			Presets.makeCommunityPreset1()
+			Presets.makeTallMountains()
 		);
 
 		for (Preset original : presets) {
@@ -60,6 +60,32 @@ public class ActivePresetSnapshotTest {
 			assertEquals(original.erosionFilters().scale, parsed.erosionFilters().scale);
 			assertEquals(original.miscellaneous().smoothLayerDecorator, parsed.miscellaneous().smoothLayerDecorator);
 		}
+	}
+
+	@Test
+	public void testTallMountainsTemplateValues() {
+		Preset tall = Presets.makeTallMountains();
+		assertEquals("Tall Mountains", tall.presentation().presetName);
+		assertEquals(1024, tall.world().properties.worldHeight);
+		assertEquals(64, tall.world().properties.worldDepth);
+		assertEquals(63, tall.world().properties.seaLevel);
+		assertEquals(-53, tall.world().properties.lavaLevel);
+		assertEquals(117, tall.world().properties.oceanDepth);
+		assertEquals(SpawnType.USER_SELECTED, tall.world().properties.spawnType);
+		assertEquals(-19213, tall.world().properties.spawnX);
+		assertEquals(-393, tall.world().properties.spawnZ);
+		assertEquals(2445, tall.world().continent.continentScale);
+		assertEquals(0.9531935F, tall.world().continent.continentJitter, 1e-6F);
+		assertEquals(0.60489154F, tall.world().continent.continentSkipping, 1e-6F);
+		assertEquals(10.0F, tall.terrain().mountains.weight, 1e-6F);
+		assertEquals(1.6927084F, tall.terrain().mountains.verticalScale, 1e-6F);
+		assertEquals(1280, tall.climate().biomeShape.biomeSize);
+		assertEquals(ClimateSettings.BiomeNoise.EdgeType.BILLOW, tall.climate().biomeEdgeShape.type);
+		assertEquals(0.20054477F, tall.erosionFilters().scale, 1e-6F);
+		assertEquals(9.093523F, tall.erosionFilters().strengthMultiplier, 1e-6F);
+		assertEquals(850, tall.miscellaneous().strataRegionSize);
+		assertEquals(552, tall.surface().scree().rockMin);
+		assertEquals(311, tall.surface().scree().dirtMin);
 	}
 
 	@Test

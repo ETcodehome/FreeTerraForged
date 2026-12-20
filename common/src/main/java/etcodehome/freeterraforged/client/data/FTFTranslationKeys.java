@@ -27,7 +27,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_SELECT_PRESET_TITLE = resolve("gui.selectPreset.title");
 	public static final String GUI_RIVERS_PRESET_NAME = resolve("gui.preset.rivers.name");
 	public static final String GUI_SINGLE_CONTINENT_PRESET_NAME = resolve("gui.preset.singleContinent.name");
-	public static final String GUI_COMMUNITY1_PRESET_NAME = resolve("gui.preset.community1.name");
+	public static final String GUI_TALL_MOUNTAINS_PRESET_NAME = resolve("gui.preset.tallMountains.name");
 	public static final String GUI_WORLD_SETTINGS_TITLE = resolve("gui.worldSettings.title");
 	public static final String GUI_SURFACE_SETTINGS_TITLE = resolve("gui.surfaceSettings.title");
 	public static final String GUI_UNDERGROUND_SETTINGS_TITLE = resolve("gui.undergroundSettings.title");
