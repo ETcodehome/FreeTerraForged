@@ -69,7 +69,7 @@ public final class Falls {
 
     /**
      * Rock that divides the river at a fall, so that it comes down in two streams or three and they meet in one pool: how wide one
-     * such rock is at the edge (blocks, half of it), or 0 where the fall is whole. Every third fall or so; seldom a long one, with a
+     * such rock is at the edge (blocks, half of it), or 0 where the fall is whole. One fall in six or so; half of them a large one, with a
      * fall of its own on each side of it.
      */
     static float rock(float fallX, float fallZ, float tall) {
@@ -77,7 +77,7 @@ public final class Falls {
             return 0.0F;
         }
         float kind = hash(fallX + 31.0F, fallZ - 17.0F), much = hash(fallX - 13.0F, fallZ + 29.0F);
-        return kind < 0.12F ? 4.5F + 3.5F * much : kind < 0.40F ? 1.6F + 1.4F * much : 0.0F;
+        return kind < 0.08F ? 4.5F + 3.5F * much : kind < 0.16F ? 1.8F + 1.4F * much : 0.0F;
     }
 
     /** Whether there are two such rocks, and three streams: in wide rivers, and in others that widen for it. */
@@ -262,10 +262,11 @@ public final class Falls {
         return 2.7F + after(0.0F, half, 1.0F, fallX, fallZ, false) - after(0.0F, half, 1.0F, fallX, fallZ, true) + half * (kind < 0.38F ? 0.9F + 1.1F * much : 0.5F + 0.7F * much) + (kind > 0.72F ? 0.22F * Math.min(24.0F, tall) : 0.0F);
     }
 
-    /** How far (blocks) below a divided fall its streams run on apart, round a long island, before they meet: of every other such fall or so, and 0 of the rest. */
+    /** How far (blocks) below a divided fall its streams run on apart, round a long island, before they meet: behind every other
+     * of the broad rocks, and 0 of the rest: behind a slender one it stood in the river as a wall many times as long as wide. */
     static float tail(float fallX, float fallZ, float half, float tall) {
         float luck = hash(fallX - 103.0F, fallZ - 7.0F);
-        return half <= 0.0F || tall > 26.0F || luck > 0.5F ? 0.0F : 12.0F + 60.0F * luck + 1.5F * half;
+        return half < 3.5F || tall > 26.0F || luck > 0.5F ? 0.0F : half * (1.6F + 3.0F * luck);
     }
 
     /** How much wider (blocks, to each side) the river is round such an island, so far along it (0 to 1). */
@@ -499,7 +500,7 @@ public final class Falls {
                     last = lake[b] ? b - 10 : last;
                 }
                 tail = Math.min(tail, last - i);
-                tails[i] = tail < prowLength(half, tall, x, z) + 5.0F ? 0.0F : tail;
+                tails[i] = tail < prowLength(half, tall, x, z) + 2.0F ? 0.0F : tail;
             }
         }
         // the old points, and two close together at every fall

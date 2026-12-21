@@ -56,7 +56,7 @@ public final class Glaciers {
    static final float NONE = -1.0E6F;
 
    /** What a column of ice is made of (see column). */
-   public static final byte AIR = 0, SNOW = 1, PACKED = 2, BLUE = 3, WATER = 4, FALL = 5;
+   public static final byte AIR = 0, SNOW = 1, PACKED = 2, BLUE = 3, WATER = 4, FALL = 5, POWDER = 6;
    /** With 1 to 7 added: so many layers of snow, and water running at that level (which, unlike still water, never freezes). */
    public static final byte LAYERS = 16, RUNNING = 32;
 
@@ -1567,7 +1567,9 @@ public final class Glaciers {
       List<float[]> shafts = new ArrayList<>();
       // above the great cave (tube: it opens over the last 24 points before the shore)
       int below = g.shore - 30;
-      for (int t = 0; t < 48 && made.size() < 11; t++) {
+      // (a few on each glacier, and on some none at all: a glacier criss-crossed by rivers looked like a delta)
+      int streams = hash(17, 41, g.salt) < 0.25F ? 0 : 2 + (int)(3.0F * hash(19, 43, g.salt));
+      for (int t = 0; t < 48 && made.size() < streams; t++) {
          float[] shaft = null;
          float x, z, low, way;
          float[][] into = null;
@@ -3193,6 +3195,24 @@ public final class Glaciers {
             }
          }
       }
+      // fissures: long narrow clefts down to the bed, here and there on the whole glacier, flat ice too; many are bridged over by a
+      // lid of powder snow that looks like the snow round it
+      int fissure = 0, lid = 0;
+      if (thick >= 14 && steep < 0.8F && crack == 0 && fallen == 0 && (stream == null || stream[0] > 7.0F)) {
+         // across the flow, as the crevasses run, but at any slope and some dozens of blocks apart; never in rings
+         float lean = Math.max(steep, 0.09F), here = bend(g, s, lean, x, z), ex = bend(g, s + sx, lean, x + 1, z) - here, ez = bend(g, s + sz, lean, x, z + 1) - here;
+         float apart = 2.2F + 1.6F * facet(x / 90.0F, z / 90.0F, g.salt + 120), phase = here / apart;
+         float off = Math.abs(phase - (float)Math.floor(phase) - 0.5F) * apart / Math.max(0.03F, (float)Math.sqrt(ex * ex + ez * ez));
+         int line = (int)Math.floor(phase);
+         // in stretches of some dozens of blocks, narrowing to nothing at both ends
+         float stretch = clamp01((facet(x / 36.0F + line * 5.3F, z / 36.0F - line * 2.9F, g.salt + 123) - 0.46F) / 0.12F);
+         float half = (0.5F + 0.9F * facet(x / 23.0F, z / 23.0F, g.salt + 124)) * stretch;
+         if (half > 0.3F && off < half) {
+            fissure = Math.max(4, thick - 1 - (int)(2.0F * hash(x, z, g.salt + 125)) - (int)(6.0F * (1.0F - stretch)));
+            lid = facet(x / 33.0F + line * 3.7F, z / 33.0F, g.salt + 126) > 0.5F ? 1 + (int)(1.8F * hash(x >> 2, z >> 2, g.salt + 127)) : 0;
+         }
+         beside = beside || off < half + 1.0F && half > 0.3F;
+      }
       // old cracks that have frozen shut run through the surface as thin blue lines
       boolean healed = !snowy && Math.abs(facet(x / 15.0F, z / 15.0F, g.salt + 47) - 0.5F) < 0.016F;
 
@@ -3217,7 +3237,9 @@ public final class Glaciers {
             sink.set(x, y, z, AIR);
             continue;
          }
-         if (deep < Math.max(crack, fallen)) {
+         if (deep < fissure) {
+            kind = deep < lid ? POWDER : AIR;
+         } else if (deep < Math.max(crack, fallen)) {
             kind = AIR;
          } else if (crack > 0 || beside && deep > 1 && deep < 20 || healed && deep < 9) {
             kind = BLUE;
@@ -3228,7 +3250,7 @@ public final class Glaciers {
          }
          sink.set(x, y, z, kind);
       }
-      int surface = top - Math.max(crack, fallen);
+      int surface = fissure > 0 ? (lid > 0 ? -1 : top - fissure) : top - Math.max(crack, fallen);
       // (no ice is built up to carry one)
       if (stream != null && (int)stream[1] >= surface) {
          stream = null;
@@ -3269,7 +3291,7 @@ public final class Glaciers {
             surface = -1;
          }
       }
-      if (surface > 0 && crack == 0) {
+      if (surface > 0 && crack == 0 && fissure == 0) {
          int up = thick > 8 ? spike(g, x, z, Math.min(1.0F, strain)) : 0;
          if (up > 0) {
             for (int y = surface - 1; y <= surface + up; y++) {
@@ -3285,7 +3307,7 @@ public final class Glaciers {
          }
       }
       if (this.set.tunnels) {
-         this.tunnels(near, g, x, z, top, cut, crack, sink);
+         this.tunnels(near, g, x, z, top, cut, Math.max(crack, fissure), sink);
       }
    }
 

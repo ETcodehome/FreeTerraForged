@@ -57,7 +57,12 @@ final class TallFalls {
     }
 
     /** The bowl a tall fall has worn into its cliff, seen from the lip. */
-    record Bowl(float x, float z, float dirX, float dirZ, float floor, float tall, float foot, float bed) {
+    record Bowl(float x, float z, float dirX, float dirZ, float floor, float tall, float foot, float bed, float lift, float stair) {
+        /** How high (blocks) the bowl's floor lies at a place so far (blocks) out from the fall: its pool, then steps down to the floor. */
+        float floorAt(float down) {
+            return this.floor + TallFalls.lift(this.lift, this.stair, down);
+        }
+
         /** Half as wide (blocks) as the bowl is where it opens. */
         float wide() {
             return (12.0F + 0.5F * this.tall) * (0.75F + 0.6F * Falls.hash(this.x + 5.0F, this.z - 9.0F)) + this.bed;
@@ -104,7 +109,7 @@ final class TallFalls {
                 return Float.MAX_VALUE;
             }
             float beside = this.beside(px, pz, down, across), uneven = Math.clamp((beside - 1.0F) / 11.0F, 0.0F, 1.0F), past = this.past(px, pz);
-            float ground = this.floor + 1.2F + 0.06F * across + 0.8F * Falls.noise(px, pz, 11.0F, 79.0F) + uneven * 2.6F * (1.0F + Falls.noise(px, pz, 29.0F, 81.0F));
+            float ground = this.floorAt(down) + 1.2F + 0.06F * across + 0.8F * Falls.noise(px, pz, 11.0F, 79.0F) + uneven * 2.6F * (1.0F + Falls.noise(px, pz, 29.0F, 81.0F));
             if (past <= 0.0F) {
                 // land that stands higher than the lip goes on up from the wall's top: cut off there, it ended in a ridge as sharp as a knife
                 return ground + this.tall - 1.2F * past + 0.03F * past * past;
@@ -372,7 +377,118 @@ final class TallFalls {
         if (!this.holds(one)) {
             return null;
         }
-        return joined(one, two, new Bowl(lip.x, lip.z, lip.dirX, lip.dirZ, pool, top - pool, foot, one.bedRadius[one.bedRadius.length - 1]), this.unit);
+        // the water does not come down all the way in one fall: it lands in a pool and goes on down in steps, where the land beside it is high enough
+        float[] stairs = this.stairs(two, top - pool);
+        if (stairs[0] > 0.0F) {
+            two = stepped(two, stairs[0], stairs[1], this.unit, this::bank);
+        }
+        return joined(one, two, new Bowl(lip.x, lip.z, lip.dirX, lip.dirZ, pool, top - pool, foot, one.bedRadius[one.bedRadius.length - 1], stairs[0], stairs[1]), this.unit);
+    }
+
+    /** Pool under a fall before the first step (blocks), how high a step is, how long the shortest and the longest, and the highest of all of them. */
+    private static final float POOL = 12.0F, STEP_UP = 2.0F, STAIR_LEAST = 4.0F, STAIR_MOST = 9.0F, LIFT_MOST = 16.0F;
+
+    /** How high above the pool's own floor the water lies so far (blocks) below the fall. */
+    static float lift(float lift, float stair, float down) {
+        if (lift <= 0.0F || down <= POOL) {
+            return lift;
+        }
+        return Math.max(0.0F, lift - STEP_UP * (float) Math.ceil((down - POOL) / stair));
+    }
+
+    /** How much higher the fall lands (blocks) and how long each step is: as far as the stream runs on before it reaches its last water, nothing on a short way. */
+    private float[] stairs(HydrologyGraph.RiverReach below, float tall) {
+        float end = below.waterY[below.xs.length - 1] / this.unit, way = 0.0F;
+        for (int i = 1; i < below.xs.length && below.waterY[i] / this.unit > end + 0.5F; i++) {
+            way += (float) Math.hypot(below.xs[i] - below.xs[i - 1], below.zs[i] - below.zs[i - 1]);
+        }
+        if (below.waterY[0] / this.unit <= end + 0.5F) {
+            // (still on the pool's level right to the end: the way the stream has to the sea or the river)
+            way = 0.0F;
+            for (int i = 1; i < below.xs.length; i++) {
+                way += (float) Math.hypot(below.xs[i] - below.xs[i - 1], below.zs[i] - below.zs[i - 1]);
+            }
+        }
+        float lift = STEP_UP * (float) Math.floor(Math.min(Math.min(LIFT_MOST, 0.25F * tall), STEP_UP * (way - POOL - 6.0F) / STAIR_LEAST) / STEP_UP);
+        if (lift < 2.0F * STEP_UP) {
+            return new float[] {0.0F, 0.0F};
+        }
+        return new float[] {lift, Math.clamp((way - POOL - 6.0F) / (lift / STEP_UP), STAIR_LEAST, STAIR_MOST)};
+    }
+
+    /** The lowest land a few blocks to either side of a place on a stream. */
+    private float bank(float x, float z, float dirX, float dirZ, float half) {
+        float side = half + 3.0F, low = this.land(x, z);
+        for (int d = -1; d <= 1; d += 2) {
+            low = Math.min(low, this.land(x - dirZ * side * d, z + dirX * side * d));
+        }
+        return low;
+    }
+
+    interface Banks {
+        float at(float x, float z, float dirX, float dirZ, float half);
+    }
+
+    /**
+     * The stream below a fall with its pool and steps: block by block over the stairs, level water and a drop at the end of each step, never higher
+     * than the land beside it allows and never higher than it was further up.
+     */
+    static HydrologyGraph.RiverReach stepped(HydrologyGraph.RiverReach r, float lift, float stair, float unit, Banks banks) {
+        int n = r.xs.length;
+        float[] s = new float[n];
+        for (int i = 1; i < n; i++) {
+            s[i] = s[i - 1] + Math.max(1.0E-3F, (float) Math.hypot(r.xs[i] - r.xs[i - 1], r.zs[i] - r.zs[i - 1]));
+        }
+        float reach = Math.min(s[n - 1], POOL + stair * lift / STEP_UP + 2.0F);
+        List<Float> at = new ArrayList<>();
+        for (float q = 0.0F; q < reach; q += 1.0F) {
+            at.add(q);
+        }
+        for (int i = 0; i < n; i++) {
+            if (s[i] >= reach) {
+                at.add(s[i]);
+            }
+        }
+        float[][] f = fields(r), g = new float[f.length][at.size()];
+        for (int k = 0; k < f.length; k++) {
+            for (int i = 0; i < at.size(); i++) {
+                g[k][i] = interpolated(s, f[k], at.get(i));
+            }
+        }
+        float base = r.waterY[0] / unit, last = Float.MAX_VALUE;
+        for (int i = 0; i < at.size(); i++) {
+            float q = at.get(i);
+            if (q < reach) {
+                int a = Math.max(0, i - 1), b = Math.min(at.size() - 1, i + 1);
+                float dx = g[0][b] - g[0][a], dz = g[1][b] - g[1][a], len = (float) Math.hypot(dx, dz) + 1.0E-3F;
+                float want = Math.min(base + lift(lift, stair, q), banks.at(g[0][i], g[1][i], dx / len, dz / len, g[5][i]) - 1.5F);
+                g[2][i] = Math.max(g[2][i], want * unit);
+                // (no fall of a fall's own: the steps are the land's)
+                g[11][i] = g[12][i] = g[13][i] = g[14][i] = 0.0F;
+            }
+            g[2][i] = Math.min(g[2][i], last);
+            last = g[2][i];
+            g[9][i] = Math.max(g[9][i], g[2][i]);
+            g[3][i] = Math.max(g[3][i], g[2][i]);
+        }
+        float most = r.maxInfluenceRadius;
+        HydrologyGraph.RiverReach made = new HydrologyGraph.RiverReach(r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], most);
+        made.valleyY = g[9];
+        made.open = g[10];
+        made.rock = g[11];
+        made.rockLong = g[12];
+        made.shoe = g[13];
+        made.rockTail = g[14];
+        return made;
+    }
+
+    private static float interpolated(float[] s, float[] v, float q) {
+        int k = Arrays.binarySearch(s, q);
+        k = k >= 0 ? k : -k - 2;
+        if (k < 0) {
+            return v[0];
+        }
+        return k >= s.length - 1 ? v[s.length - 1] : v[k] + (v[k + 1] - v[k]) * (q - s[k]) / Math.max(1.0E-4F, s[k + 1] - s[k]);
     }
 
     /** Whether the ground on both sides of a stream is as high as its water all the way. */
@@ -411,6 +527,7 @@ final class TallFalls {
             // (it begins as a brook)
             r.bedRadius[k] *= 1.0F + (size - 1.0F) * Math.min(1.0F, (k + 1.0F) / Math.max(4.0F, 0.5F * r.xs.length));
         }
+        RiverFinish.widen(r);
         // its water was laid by the land as it is without real places' shapes: by the way it was found on, and the banks it has now
         float end = way.get(n - 1)[2], level = way.get(0)[2];
         for (int k = 0; k < r.xs.length; k++) {
@@ -629,7 +746,7 @@ final class TallFalls {
                 float t = 1.0F - far / 14.0F;
                 f[5][i] += 3.2F * t;
                 f[6][i] = Math.max(f[6][i], (1.7F + 3.3F * t) * unit);
-                f[2][i] = Math.min(f[2][i], bowl.floor * unit);
+                f[2][i] = Math.min(f[2][i], bowl.floorAt(far) * unit);
             }
             if (far < bowl.reach()) {
                 f[8][i] = Math.max(f[8][i], bowl.reach() + 12.0F);

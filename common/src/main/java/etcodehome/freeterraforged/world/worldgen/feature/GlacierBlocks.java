@@ -24,7 +24,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TestPlots;
 public final class GlacierBlocks {
    private static final BlockState[] STATES = {
       Blocks.AIR.defaultBlockState(), Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.PACKED_ICE.defaultBlockState(), Blocks.BLUE_ICE.defaultBlockState(),
-      Blocks.WATER.defaultBlockState(), Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8)
+      Blocks.WATER.defaultBlockState(), Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8), Blocks.POWDER_SNOW.defaultBlockState()
    };
 
    private static BlockState state(byte kind) {

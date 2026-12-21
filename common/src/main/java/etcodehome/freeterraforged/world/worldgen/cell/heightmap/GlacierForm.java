@@ -76,7 +76,8 @@ final class GlacierForm {
          above = Math.max(above, level[k]);
       }
       float grown = g.sg[line][at];
-      float half = 0.72F + grown * (0.9F + 0.9F * noise(at / 9.0F, line * 4.3F, g.salt + 73));
+      // (thin: a rill, at most a brook of three blocks)
+      float half = 0.62F + grown * (0.4F + 0.5F * noise(at / 9.0F, line * 4.3F, g.salt + 73));
       return new float[]{(float)Math.sqrt(best) - half, level[at], flat * 2.0F, at == 0 ? 1.0F : 0.0F,
          (float)Math.hypot(x - g.sx[line][g.sx[line].length - 1], z - g.sz[line][g.sz[line].length - 1]), grown, above};
    }
