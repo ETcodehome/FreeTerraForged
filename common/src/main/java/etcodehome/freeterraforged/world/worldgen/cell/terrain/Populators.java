@@ -99,7 +99,7 @@ public class Populators {
         height = Noises.mul(height, 0.08F);
         height = Noises.add(height, -0.02F);
 		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_2, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
-		return TerrainPopulator.make(TerrainType.FLATS, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
+		return TerrainPopulator.make(TerrainType.STEPPE, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
     }
 
     private static TerrainPopulator makePlains(Seed seed, Noise ground, TerrainSettings.Terrain noiseSettings, TerrainSettings.Terrain scalingSettings, float verticalScale) {
@@ -118,7 +118,7 @@ public class Populators {
       	height = Noises.mul(height, 0.15F * verticalScale);
       	height = Noises.add(height, -0.02F);
 		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_2, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
-      	return TerrainPopulator.make(TerrainType.FLATS, ground, height, climateErosion, DEFAULT_WEIRDNESS, scalingSettings);
+      	return TerrainPopulator.make(TerrainType.PLAINS, ground, height, climateErosion, DEFAULT_WEIRDNESS, scalingSettings);
     }
 
     public static TerrainPopulator makePlains(Seed seed, Noise ground, TerrainSettings.Terrain settings, float verticalScale) {
@@ -218,7 +218,7 @@ public class Populators {
 		height = Noises.mul(height, 0.4F);
 		height = applyHorizontalScale(height, settings.horizontalScale);
 		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_1, Erosion.LEVEL_5, EROSION_VARIATION_SCALE);
-		return TerrainPopulator.make(TerrainType.HILLS, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
+		return TerrainPopulator.make(TerrainType.DALES, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
 	}
 
 	public static TerrainPopulator makeBadlands(Seed seed, Noise ground, TerrainSettings.Terrain settings) {
@@ -296,7 +296,7 @@ public class Populators {
 		height = applyHorizontalScale(height, settings.horizontalScale);
 
 		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_1, Erosion.LEVEL_5, EROSION_VARIATION_SCALE);
-		return TerrainPopulator.make(TerrainType.HILLS, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
+		return TerrainPopulator.make(TerrainType.TORRIDONIAN, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
 	}
 
     private static final int MOUNTAINS_H = 610;
