@@ -253,9 +253,47 @@ public class TerrainTypeLabelsTest {
 		assertEquals(255, cliffR, "Steep cliffs (>= 1.0) should saturate to white");
 	}
 
+	@Test
+	@DisplayName("Terrain region preview blends border-adjacent region cells smoothly toward Steppe without affecting non-region terrains")
+	void terrainRegionPreviewBlendsRegionBordersTowardSteppe() {
+		Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
+		int steppeColor = renderTerrainColor(TerrainType.STEPPE, levels, 1.0F);
+		int hillsInterior = renderTerrainColor(TerrainType.HILLS, levels, 1.0F);
+		int hillsMidBorder = renderTerrainColor(TerrainType.HILLS, levels, 0.5F);
+		int hillsSeam = renderTerrainColor(TerrainType.HILLS, levels, 0.0F);
+
+		assertEquals(steppeColor, hillsSeam, "Region border seam (edge=0.0) should match Steppe border color");
+		assertNotEquals(hillsInterior, hillsMidBorder, "Mid-border region cell should blend toward Steppe");
+		assertNotEquals(steppeColor, hillsMidBorder, "Mid-border region cell should retain interior region color");
+		assertTrue(
+			perceptualDistance(hillsMidBorder, steppeColor) < perceptualDistance(hillsInterior, steppeColor)
+				&& perceptualDistance(hillsMidBorder, hillsInterior) < perceptualDistance(steppeColor, hillsInterior),
+			"Mid-border color must lie smoothly between Steppe border and interior Hills colors"
+		);
+
+		// Non-region overlays (mountain chains, beaches, rivers, islands) must not blend toward Steppe
+		for (Terrain nonRegion : List.of(
+			TerrainType.MOUNTAIN_CHAIN,
+			TerrainType.BEACH,
+			TerrainType.RIVER,
+			TerrainType.ISLAND
+		)) {
+			assertEquals(
+				renderTerrainColor(nonRegion, levels, 1.0F),
+				renderTerrainColor(nonRegion, levels, 0.0F),
+				nonRegion.getName() + " should not blend toward Steppe border color"
+			);
+		}
+	}
+
 	private static int renderTerrainColor(Terrain terrain, Levels levels) {
+		return renderTerrainColor(terrain, levels, 1.0F);
+	}
+
+	private static int renderTerrainColor(Terrain terrain, Levels levels, float regionEdge) {
 		Cell cell = new Cell();
 		cell.terrain = terrain;
+		cell.terrainRegionEdge = regionEdge;
 		cell.height = levels.ground(20);
 		return RenderMode.TERRAIN_REGION.getColor(cell, levels);
 	}

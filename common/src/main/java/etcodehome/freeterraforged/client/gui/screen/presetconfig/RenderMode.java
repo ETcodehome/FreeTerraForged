@@ -314,7 +314,7 @@ public enum RenderMode {
 
         @Override
         public int getColor(Cell cell, Levels levels, float scale, float bias) {
-            return getTerrainRegionColor(cell.terrain);
+            return getTerrainRegionColor(cell);
         }
     },
     CONTINENT_UPLIFT {
@@ -494,12 +494,46 @@ public enum RenderMode {
         return rgba(40, 140, 200);
     }
 
-    private static int getTerrainRegionColor(Terrain terrain) {
+    private static final int STEPPE_BORDER_RGB = 0xE8C538;
+
+    private static int getTerrainRegionColor(Cell cell) {
+        Terrain terrain = cell.terrain;
         int rgb = lookupTerrainRegionRgb(terrain);
         if (rgb >= 0) {
+            if (usesTerrainRegionBorder(terrain) && cell.terrainRegionEdge < 1.0F) {
+                float alpha = NoiseUtil.clamp(cell.terrainRegionEdge, 0.0F, 1.0F);
+                rgb = lerpRgb(STEPPE_BORDER_RGB, rgb, alpha);
+            }
             return rgba((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
         }
         return rgba(terrain.getRenderHue(), 0.7F, 0.8F);
+    }
+
+    private static boolean usesTerrainRegionBorder(Terrain terrain) {
+        if (terrain instanceof CompositeTerrain) {
+            return true;
+        }
+        return terrain == TerrainType.STEPPE
+                || terrain == TerrainType.PLAINS
+                || terrain == TerrainType.DALES
+                || terrain == TerrainType.HILLS
+                || terrain == TerrainType.PLATEAU
+                || terrain == TerrainType.BADLANDS
+                || terrain == TerrainType.TORRIDONIAN
+                || terrain == TerrainType.MOUNTAINS_1
+                || terrain == TerrainType.MOUNTAINS_2
+                || terrain == TerrainType.MOUNTAINS_3
+                || terrain == TerrainType.VOLCANO
+                || terrain == TerrainType.VOLCANO_PIPE;
+    }
+
+    private static int lerpRgb(int from, int to, float alpha) {
+        int r = Math.round(NoiseUtil.lerp((from >> 16) & 0xFF, (to >> 16) & 0xFF, alpha));
+        int g = Math.round(NoiseUtil.lerp((from >> 8) & 0xFF, (to >> 8) & 0xFF, alpha));
+        int b = Math.round(NoiseUtil.lerp(from & 0xFF, to & 0xFF, alpha));
+        return (Math.clamp(r, 0, 255) << 16)
+                | (Math.clamp(g, 0, 255) << 8)
+                | Math.clamp(b, 0, 255);
     }
 
     private static int lookupTerrainRegionRgb(Terrain terrain) {
@@ -511,7 +545,7 @@ public enum RenderMode {
             }
             return -1;
         }
-        if (terrain == TerrainType.STEPPE) return 0xE8C538;
+        if (terrain == TerrainType.STEPPE) return STEPPE_BORDER_RGB;
         if (terrain == TerrainType.PLAINS) return 0x4BC944;
         if (terrain == TerrainType.FLATS) return 0x7AE8B8;
         if (terrain == TerrainType.DALES) return 0xA6E030;
