@@ -160,15 +160,15 @@ public class Presets {
 						// plains
 						new Terrain(5.0515733F, 2.0F, 2.7702963F, 0.37438253F),
 						// hills
-						new Terrain(5.028646F, 1.0F, 2.7015142F, 4.593025F),
+						new Terrain(5.028646F, 1.0F, 2.7015142F, 1.0F),
 						// dales
-						new Terrain(3.0339615F, 1.0F, 2.7588327F, 5.3496294F),
+						new Terrain(3.0339615F, 1.0F, 2.7588327F, 1.0F),
 						// plateau
-						new Terrain(2.9651794F, 1.0F, 1.5666076F, 2.3117483F),
+						new Terrain(2.9651794F, 1.0F, 1.5666076F, 1.0F),
 						// badlands
-						new Terrain(2.1397927F, 1.0F, 1.1997691F, 2.1741838F),
+						new Terrain(2.1397927F, 1.0F, 1.1997691F, 1.0F),
 						// torridonian
-						new Terrain(5.601831F, 2.0F, 2.6098046F, 4.065695F),
+						new Terrain(5.601831F, 2.0F, 2.6098046F, 1.0F),
 						// mountains
 						new Terrain(10.0F, 2.0F, 1.6927084F, 0.24828179F),
 						// volcano

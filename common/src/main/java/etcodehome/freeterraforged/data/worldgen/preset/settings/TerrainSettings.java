@@ -8,13 +8,13 @@ public class TerrainSettings {
 		General.CODEC.fieldOf("general").forGetter((o) -> o.general),
 		Terrain.CODEC.fieldOf("steppe").forGetter((o) -> o.steppe),
 		Terrain.CODEC.fieldOf("plains").forGetter((o) -> o.plains),
-		Terrain.CODEC.fieldOf("hills").forGetter((o) -> o.hills),
-		Terrain.CODEC.fieldOf("dales").forGetter((o) -> o.dales),
-		Terrain.CODEC.fieldOf("plateau").forGetter((o) -> o.plateau),
-		Terrain.CODEC.fieldOf("badlands").forGetter((o) -> o.badlands),
-		Terrain.CODEC.fieldOf("torridonian").forGetter((o) -> o.torridonian),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("hills").forGetter((o) -> o.hills),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("dales").forGetter((o) -> o.dales),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("plateau").forGetter((o) -> o.plateau),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("badlands").forGetter((o) -> o.badlands),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("torridonian").forGetter((o) -> o.torridonian),
 		Terrain.CODEC.fieldOf("mountains").forGetter((o) -> o.mountains),
-		Terrain.CODEC.fieldOf("volcano").forGetter((o) -> o.volcano)		
+		Terrain.CODEC.fieldOf("volcano").forGetter((o) -> o.volcano)
 	).apply(instance, TerrainSettings::new));
 	
     public General general;
@@ -80,11 +80,27 @@ public class TerrainSettings {
     }
     
     public static class Terrain {
+    	public static final String HORIZONTAL_SCALE_KEY = "horizontalScale";
+    	public static final String HORIZONTAL_SCALE_V2_KEY = "horizontalScaleV2";
+    	public static final float DEFAULT_HORIZONTAL_SCALE = 1.0F;
+
     	public static final Codec<Terrain> CODEC = RecordCodecBuilder.create(instance -> instance.group(
     		Codec.FLOAT.fieldOf("weight").forGetter((o) -> o.weight),
     		Codec.FLOAT.fieldOf("baseScale").forGetter((o) -> o.baseScale),
     		Codec.FLOAT.fieldOf("verticalScale").forGetter((o) -> o.verticalScale),
-    		Codec.FLOAT.fieldOf("horizontalScale").forGetter((o) -> o.horizontalScale)
+    		Codec.FLOAT.fieldOf(HORIZONTAL_SCALE_KEY).forGetter((o) -> o.horizontalScale)
+    	).apply(instance, Terrain::new));
+
+    	/**
+    	 * Codec for terrain families whose legacy {@value #HORIZONTAL_SCALE_KEY} field was historically unwired.
+    	 * Reads and writes {@value #HORIZONTAL_SCALE_V2_KEY} (defaulting to {@code 1.0}) so stale values saved
+    	 * under {@value #HORIZONTAL_SCALE_KEY} in older presets are discarded instead of distorting terrain.
+    	 */
+    	public static final Codec<Terrain> V2_HORIZONTAL_SCALE_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+    		Codec.FLOAT.fieldOf("weight").forGetter((o) -> o.weight),
+    		Codec.FLOAT.fieldOf("baseScale").forGetter((o) -> o.baseScale),
+    		Codec.FLOAT.fieldOf("verticalScale").forGetter((o) -> o.verticalScale),
+    		Codec.FLOAT.optionalFieldOf(HORIZONTAL_SCALE_V2_KEY, DEFAULT_HORIZONTAL_SCALE).forGetter((o) -> o.horizontalScale)
     	).apply(instance, Terrain::new));
     	
         public float weight;
@@ -137,7 +153,7 @@ public class TerrainSettings {
 				2.5F,
 				1.5889F,
 				2.5F,
-				4.9291F
+				1.0F
 			),
 
 			// dales
@@ -145,7 +161,7 @@ public class TerrainSettings {
 				1.184F,
 				1.3685F,
 				2.5F,
-				5.5347F
+				1.0F
 			),
 
 			// plateau
@@ -153,7 +169,7 @@ public class TerrainSettings {
 				2.576F,
 				1.0309F,
 				2.5F,
-				3.1894F
+				1.0F
 			),
 
 			// badlands
@@ -161,7 +177,7 @@ public class TerrainSettings {
 				5.3737F,
 				1.5940F,
 				2.5F,
-				1.9329F
+				1.0F
 			),
 
 			// torridonian
@@ -169,7 +185,7 @@ public class TerrainSettings {
 				6.9716F,
 				1.0F,
 				2.0F,
-				3.78221F
+				1.0F
 			),
 
 			// mountains

@@ -208,7 +208,10 @@ public record Heightmap(
         CellPopulator region = new RegionModule(regionConfig);
 
         Seed mountainSeed = ctx.seed.offset(general.terrainSeedOffset);
-        Noise mountainShape = Noises.worleyEdge(mountainSeed.next(), general.legacyMountainScaling ? 1000 : Math.round(1000 * terrainSettings.mountains.horizontalScale * 2.25F), EdgeFunction.DISTANCE_2_ADD, DistanceFunction.EUCLIDEAN);
+        int mountainShapeScale = general.legacyMountainScaling
+            ? 1000
+            : Math.max(1, Math.round(1000 * Math.max(0.1F, terrainSettings.mountains.horizontalScale) * 2.25F));
+        Noise mountainShape = Noises.worleyEdge(mountainSeed.next(), mountainShapeScale, EdgeFunction.DISTANCE_2_ADD, DistanceFunction.EUCLIDEAN);
         mountainShape = Noises.warpPerlin(mountainShape, mountainSeed.next(), 333, 2, 250.0F);
         mountainShape = Noises.curve(mountainShape, Interpolation.CURVE3);
         mountainShape = Noises.clamp(mountainShape, 0.0F, 0.9F);
