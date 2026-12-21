@@ -218,12 +218,12 @@ public class TerrainTypeLabelsTest {
 	}
 
 	@Test
-	@DisplayName("Gradient and transition preview modes are removed and all remaining modes produce preview details")
-	void gradientAndTransitionPreviewModesAreRemoved() {
+	@DisplayName("Transition preview mode is removed, gradient preview renders visible slope contrast, and all remaining modes produce preview details")
+	void transitionPreviewModeIsRemovedAndGradientPreviewRendersSensibly() {
 		Set<String> modeNames = Arrays.stream(RenderMode.values())
 			.map(Enum::name)
 			.collect(Collectors.toSet());
-		assertFalse(modeNames.contains("GRADIENT"), "GRADIENT preview mode should be removed");
+		assertTrue(modeNames.contains("GRADIENT"), "GRADIENT preview mode should be present");
 		assertFalse(modeNames.contains("TRANSITION_POINTS"), "TRANSITION_POINTS preview mode should be removed");
 
 		Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
@@ -236,6 +236,21 @@ public class TerrainTypeLabelsTest {
 			assertNotNull(detail.label());
 			assertNotNull(detail.value());
 		}
+
+		// Verify GRADIENT maps flat -> dark, moderate/rock slopes -> clearly visible mid/high grayscale, cliff -> white
+		cell.gradient = 0.0F;
+		int flatR = RenderMode.GRADIENT.getColor(cell, levels) & 0xFF;
+		cell.gradient = 0.4F;
+		int dirtSlopeR = RenderMode.GRADIENT.getColor(cell, levels) & 0xFF;
+		cell.gradient = 0.8F;
+		int rockSlopeR = RenderMode.GRADIENT.getColor(cell, levels) & 0xFF;
+		cell.gradient = 1.5F;
+		int cliffR = RenderMode.GRADIENT.getColor(cell, levels) & 0xFF;
+
+		assertEquals(0, flatR, "Zero gradient should render black");
+		assertTrue(dirtSlopeR > 120 && dirtSlopeR < rockSlopeR, "Moderate slope should render clearly visible mid-grey: " + dirtSlopeR);
+		assertTrue(rockSlopeR > 200 && rockSlopeR < cliffR, "Rock slope should render bright grey: " + rockSlopeR);
+		assertEquals(255, cliffR, "Steep cliffs (>= 1.0) should saturate to white");
 	}
 
 	private static int renderTerrainColor(Terrain terrain, Levels levels) {

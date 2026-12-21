@@ -219,6 +219,14 @@ public enum RenderMode {
             return rgba(hue, saturation, brightness);
         }
     },
+    GRADIENT {
+        @Override
+        public int getColor(Cell cell, Levels levels, float scale, float bias) {
+            float clamped = NoiseUtil.clamp(cell.gradient, 0.0F, 1.0F);
+            float brightness = (float) Math.sqrt(clamped);
+            return rgba(0.0F, 0.0F, brightness);
+        }
+    },
     SEDIMENT {
 
         @Override
