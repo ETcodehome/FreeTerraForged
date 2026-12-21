@@ -2,12 +2,16 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId;
+import net.minecraft.util.FormattedCharSequence;
 
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
@@ -29,6 +33,8 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	private final PreviewRequestPool previewRequests = new PreviewRequestPool();
 	private final PreviewRequestKeyFactory previewRequestKeys = new PreviewRequestKeyFactory();
 	private PreviewNavigation previewNavigation;
+	private int lastRenderMouseX = PreviewNavigation.OBSCURED_MOUSE_COORD;
+	private int lastRenderMouseY = PreviewNavigation.OBSCURED_MOUSE_COORD;
 	private String seed;
 	private boolean seedInitialized;
 	private boolean resourcesClosed;
@@ -63,6 +69,10 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		return this.addRenderableWidget(widget);
 	}
 
+	<T extends GuiEventListener & NarratableEntry> T addOverlayWidgetToScreen(T widget) {
+		return this.addWidget(widget);
+	}
+
 	public void removeWidgetFromScreen(AbstractWidget widget) {
 		this.removeWidget(widget);
 	}
@@ -75,6 +85,32 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		if (this.previewNavigation == navigation) {
 			this.previewNavigation = null;
 		}
+	}
+
+	@Override
+	public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTicks) {
+		this.lastRenderMouseX = mouseX;
+		this.lastRenderMouseY = mouseY;
+		boolean obscured = this.previewNavigation != null && this.previewNavigation.coversPoint(mouseX, mouseY);
+		int backgroundMouseX = obscured ? PreviewNavigation.OBSCURED_MOUSE_COORD : mouseX;
+		int backgroundMouseY = obscured ? PreviewNavigation.OBSCURED_MOUSE_COORD : mouseY;
+		super.render(guiGraphics, backgroundMouseX, backgroundMouseY, partialTicks);
+		if (this.previewNavigation != null) {
+			this.previewNavigation.renderSuggestions(guiGraphics, mouseX, mouseY, partialTicks);
+		}
+	}
+
+	@Override
+	public void setTooltipForNextRenderPass(
+		List<FormattedCharSequence> tooltip,
+		ClientTooltipPositioner positioner,
+		boolean override
+	) {
+		if (this.previewNavigation != null
+			&& this.previewNavigation.shouldSuppressTooltip(this.lastRenderMouseX, this.lastRenderMouseY, override)) {
+			return;
+		}
+		super.setTooltipForNextRenderPass(tooltip, positioner, override);
 	}
 
 	@Override
