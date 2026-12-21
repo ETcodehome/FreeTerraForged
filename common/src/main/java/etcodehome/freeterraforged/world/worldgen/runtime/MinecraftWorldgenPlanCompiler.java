@@ -1002,7 +1002,9 @@ public final class MinecraftWorldgenPlanCompiler {
 		ResourceLocation fallback = providers.rootCompositionDomain().orElseThrow(
 			() -> new IllegalStateException("The executable candidate-provider plan has no root composition domain")
 		);
-		TerrainBiomeRoleSelection terrainRoles = new TerrainBiomeRoleSelection(providers);
+		TerrainBiomeRoleSelection terrainRoles = new TerrainBiomeRoleSelection(
+			providers, purpose != WorldgenCompilationPurpose.BIOME_PREVIEW
+		);
 		if (purpose == WorldgenCompilationPurpose.BIOME_PREVIEW) {
 			Map<ResourceLocation, SurfaceBiomeFilter<Holder<Biome>>> filters = providers.providers().stream()
 				.collect(java.util.stream.Collectors.toUnmodifiableMap(

@@ -28,14 +28,6 @@ public interface Continent extends CellPopulator, AutoCloseable {
     default void bindHeightmap(Heightmap heightmap, RiverSettings riverSettings, long worldSeed) {
     }
 
-    default boolean isInBridgedSector(int cx, int cz, float dx, float dz) {
-        return false;
-    }
-
-    default boolean isInBridgedSector(float x, float z) {
-        return false;
-    }
-
 	@Override
 	void close();
 }

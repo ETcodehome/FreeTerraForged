@@ -66,10 +66,8 @@ public class TerrainFilters {
                 }
             }
 
-            // 7. Recompute continentalness after filters mutate height and beach terrain
-            for (Cell cell : grid.getBacking()) {
-                cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
-            }
+            // 7. Refine submerged inland wetlands (demoting narrow steep ribbons) and recompute continentalness
+            this.refineSubmergedInland(grid);
             return;
         }
 
@@ -102,10 +100,59 @@ public class TerrainFilters {
             ts.filterCeilingNanos += (System.nanoTime() - t5);
         }
 
-        // 7. Recompute continentalness after filters mutate height and beach terrain
-        for (Cell cell : grid.getBacking()) {
-            cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
+        // 7. Refine submerged inland wetlands (demoting narrow steep ribbons) and recompute continentalness
+        this.refineSubmergedInland(grid);
+    }
+
+    private void refineSubmergedInland(FilterGrid grid) {
+        int total = grid.getTotalSize();
+        float cellSpacing = grid.getCellSpacing() > 0.0F ? grid.getCellSpacing() : 1.0F;
+        int step = Math.max(1, Math.round(8.0F / cellSpacing));
+        float maxSlopeSq = CellSampler.MAX_WETLAND_SLOPE * CellSampler.MAX_WETLAND_SLOPE;
+        float invUnit = 1.0F / Math.max(1e-6F, this.levels.unit);
+
+        for (int z = 0; z < total; z++) {
+            for (int x = 0; x < total; x++) {
+                Cell cell = grid.getCellRaw(x, z);
+                CellSampler.classifySubmergedInland(cell, this.levels, this.controlPoints);
+
+                // Only broad, gently sloped shallow shelves become sea-level wetlands; steep/narrow
+                // shorelines cannot host full wetland features and demote cleanly to shallow ocean.
+                if (cell.terrain == TerrainType.WETLAND
+                        && cell.height <= this.levels.water
+                        && cell.controlPoint > this.controlPoints.beach
+                        && Math.abs(cell.riverWaterLevel - this.levels.water) <= 1e-5F) {
+                    Cell n = grid.getCellRaw(x, z - step);
+                    Cell s = grid.getCellRaw(x, z + step);
+                    Cell e = grid.getCellRaw(x + step, z);
+                    Cell w = grid.getCellRaw(x - step, z);
+                    float sx = axisSlopeBlocks(e, w, cell, step, cellSpacing, invUnit);
+                    float sz = axisSlopeBlocks(n, s, cell, step, cellSpacing, invUnit);
+                    if ((sx * sx + sz * sz) > maxSlopeSq) {
+                        cell.terrain = TerrainType.SHALLOW_OCEAN;
+                        cell.riverWaterLevel = 0.0F;
+                    }
+                }
+
+                cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
+            }
         }
+    }
+
+    private static float axisSlopeBlocks(Cell a, Cell b, Cell fallback, int step, float cellSpacing, float invUnit) {
+        int distSteps = 2 * step;
+        if (a.isAbsent()) {
+            a = fallback;
+            distSteps -= step;
+        }
+        if (b.isAbsent()) {
+            b = fallback;
+            distSteps -= step;
+        }
+        if (distSteps <= 0) {
+            return 0.0F;
+        }
+        return ((a.height - b.height) * invUnit) / (distSteps * cellSpacing);
     }
 
 	/**

@@ -15,7 +15,6 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
 
-import etcodehome.freeterraforged.data.worldgen.preset.settings.ContinentType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
@@ -75,11 +74,6 @@ public class RiverDownhillValidationTest {
         Preset aridMixed = Presets.makeFTFDefault();
         aridMixed.rivers().maxBreachDistance = 1200;
         scenarios.add(new TestScenario("UPLIFT_mixed_seed42", aridMixed, 42L));
-
-        // 5. Non-UPLIFT MULTI continent type
-        Preset multi = Presets.makeFTFDefault();
-        multi.world().continent.continentType = ContinentType.MULTI;
-        scenarios.add(new TestScenario("MULTI_seed42", multi, 42L));
 
         int totalReachesChecked = 0;
         int totalSegmentsChecked = 0;

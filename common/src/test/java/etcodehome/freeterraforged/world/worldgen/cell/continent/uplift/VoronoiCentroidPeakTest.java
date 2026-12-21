@@ -113,11 +113,6 @@ class VoronoiCentroidPeakTest {
                     float roll = 0.5F + NoiseUtil.valCoord2D(s, ax, ay) * 0.5F;
                     return roll < 0.75F;
                 }
-
-                @Override
-                public float getBridgeChance() {
-                    return 0.75F;
-                }
             };
 
             PlateUpliftBridge bridge = new PlateUpliftBridge(provider, seed, jitter, frequency, 12345, 0.8F, 0.5F, 0.75F);
@@ -170,11 +165,6 @@ class VoronoiCentroidPeakTest {
                 @Override
                 public boolean isBridged(int ax, int ay, int bx, int by) {
                     return true; // All neighbors bridged to thoroughly test continuous uplift
-                }
-
-                @Override
-                public float getBridgeChance() {
-                    return 1.0F;
                 }
             };
 
@@ -283,24 +273,20 @@ class VoronoiCentroidPeakTest {
 
         etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent continentNoMacro =
                 new etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent(
-                        etcodehome.freeterraforged.data.worldgen.preset.settings.ContinentType.UPLIFT,
-                        etcodehome.freeterraforged.world.worldgen.noise.function.DistanceFunction.EUCLIDEAN,
                         4000, 0.8F, 0.2F, 0.6161F, 5, 0.2516F, 5.7262F, 0.18F, 0.50F, 0.50F, 0.0F, 0.50F
                 );
 
         etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent continentWithMacro =
                 new etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent(
-                        etcodehome.freeterraforged.data.worldgen.preset.settings.ContinentType.UPLIFT,
-                        etcodehome.freeterraforged.world.worldgen.noise.function.DistanceFunction.EUCLIDEAN,
                         4000, 0.8F, 0.2F, 0.6161F, 5, 0.2516F, 5.7262F, 0.18F, 0.50F, 0.50F, 0.67F, 0.50F
                 );
 
         UpliftContinentGenerator gen = new UpliftContinentGenerator(100, 0.8F, 1.0F / 16000.0F, 0.18F);
 
         etcodehome.freeterraforged.world.worldgen.noise.domain.Domain warpNoMacro =
-                gen.createWarp(seedX, seedZ, tectonicScale, continentNoMacro, true);
+                gen.createWarp(seedX, seedZ, tectonicScale, continentNoMacro);
         etcodehome.freeterraforged.world.worldgen.noise.domain.Domain warpWithMacro =
-                gen.createWarp(seedX, seedZ, tectonicScale, continentWithMacro, true);
+                gen.createWarp(seedX, seedZ, tectonicScale, continentWithMacro);
 
         // At macroWarpStrength == 0, warp should equal meso warp
         float x = 5000.0F;
@@ -340,7 +326,9 @@ class VoronoiCentroidPeakTest {
     @Test
     void testContinentCodecOptionalFields() {
         com.google.gson.JsonObject json = new com.google.gson.JsonObject();
-        json.addProperty("continentType", "UPLIFT");
+        // Legacy preset fields must be ignored cleanly when decoding
+        json.addProperty("continentType", "MULTI");
+        json.addProperty("continentShape", "NATURAL");
         json.addProperty("continentScale", 4000);
         json.addProperty("continentJitter", 0.8F);
 
@@ -355,5 +343,42 @@ class VoronoiCentroidPeakTest {
                 parsed.macroWarpStrength, 1e-5F, "Default macroWarpStrength must be populated");
         assertEquals(etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent.coastalComplexitySetting.defaultValue,
                 parsed.coastalComplexity, 1e-5F, "Default coastalComplexity must be populated");
+        assertEquals(etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent.upliftVerticalScaleSetting.defaultValue,
+                parsed.upliftVerticalScale, 1e-5F, "Default upliftVerticalScale must be populated");
+
+        json.addProperty("upliftVerticalScale", 0.75F);
+        com.mojang.serialization.DataResult<etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent> explicitResult =
+                etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent.CODEC.parse(
+                        com.mojang.serialization.JsonOps.INSTANCE, json
+                );
+        assertTrue(explicitResult.result().isPresent(), "Parsing JSON with explicit upliftVerticalScale should succeed");
+        assertEquals(0.75F, explicitResult.result().get().upliftVerticalScale, 1e-5F,
+                "Explicit upliftVerticalScale must be parsed");
+    }
+
+    @Test
+    void testSingleContinentTemplateSkipsAllNonDefaultCells() {
+        etcodehome.freeterraforged.data.worldgen.preset.settings.Preset single =
+                etcodehome.freeterraforged.data.worldgen.preset.settings.Presets.makeSingleContinent();
+        etcodehome.freeterraforged.data.worldgen.preset.settings.Preset modern =
+                etcodehome.freeterraforged.data.worldgen.preset.settings.Presets.modernDefaultWithRivers();
+
+        assertEquals(1.0F, single.world().continent.continentSkipping, 1e-6F);
+        assertEquals(modern.world().continent.continentScale, single.world().continent.continentScale);
+        assertEquals(modern.world().continent.bridgeChance, single.world().continent.bridgeChance, 1e-6F);
+
+        UpliftContinentGenerator gen = new UpliftContinentGenerator(42, 1.0F, 1.0F / 12000.0F, 0.35F) {
+            {
+                this.skipThreshold = 1.0F;
+                this.hasSkipping = true;
+            }
+        };
+        assertFalse(gen.shouldSkip(0, 0), "Default continent (0, 0) must never be skipped");
+        for (int cy = -10; cy <= 10; cy++) {
+            for (int cx = -10; cx <= 10; cx++) {
+                if (cx == 0 && cy == 0) continue;
+                assertTrue(gen.shouldSkip(cx, cy), "Non-default cell (" + cx + "," + cy + ") must be skipped when continentSkipping == 1.0");
+            }
+        }
     }
 }

@@ -405,7 +405,7 @@ public final class HeightmapValidator {
 
 		try {
 			Files.createDirectories(datapacksDir);
-			Preset initialPreset = Presets.makeLegacyHugeBiomes();
+			Preset initialPreset = PresetValidationRunner.makeDistinctValidationPreset();
 			FTFWorldPresetDataPacks.exportPresetAsDatapack(presetZip, initialPreset, "FreeTerraForged", server.registryAccess());
 
 			HolderGetter<Noise> noiseLookup = initialPreset.buildPreviewLookups(server.registryAccess()).lookupOrThrow(FTFRegistries.NOISE);
@@ -461,8 +461,8 @@ public final class HeightmapValidator {
 
 			List<String> violations = new ArrayList<>();
 
-			// Session 2: Global default set to Modern - Upscaled Community Preset (height 912)
-			DefaultPresetArchive.setBuiltinSource(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME);
+			// Session 2: Global default set to Tall Mountains (height 1024)
+			DefaultPresetArchive.setBuiltinSource(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME);
 			if (!Files.isRegularFile(presetZip)) {
 				Preset defaultPreset = DefaultPresetArchive.getActiveDefaultPreset();
 				FTFWorldPresetDataPacks.exportPresetAsDatapack(presetZip, defaultPreset, "FreeTerraForged", server.registryAccess());
@@ -471,7 +471,7 @@ public final class HeightmapValidator {
 			Preset diskPresetSession2 = PresetValidationRunner.readPresetFromDatapackZip(presetZip);
 			PresetValidationRunner.PresetIdentity idSession2 = PresetValidationRunner.identifyPreset(diskPresetSession2);
 			if (idSession2 != PresetValidationRunner.PresetIdentity.HUGE_BIOMES) {
-				violations.add("Session 2 (Upscaled Community default) overwrote world datapack on disk! Found: " + idSession2);
+				violations.add("Session 2 (Tall Mountains default) overwrote world datapack on disk! Found: " + idSession2);
 			}
 
 			try (GeneratorContext ctx2 = new GeneratorContext(diskPresetSession2, diskPresetSession2.buildPreviewLookups(server.registryAccess()).lookupOrThrow(FTFRegistries.NOISE), seed)) {
@@ -506,7 +506,7 @@ public final class HeightmapValidator {
 			// Compute hypothetical corrupted seam step if Issue #330 had occurred:
 			int maxCorruptedSeamStep = 0;
 			double sumCorruptedSeamStep = 0.0;
-			Preset corruptedPreset = Presets.makeCommunityPreset1();
+			Preset corruptedPreset = Presets.makeTallMountains();
 			try (GeneratorContext ctxCorrupted = new GeneratorContext(corruptedPreset, corruptedPreset.buildPreviewLookups(server.registryAccess()).lookupOrThrow(FTFRegistries.NOISE), seed)) {
 				Cell cell = new Cell();
 				for (int z = 0; z < height; z++) {
@@ -566,7 +566,7 @@ public final class HeightmapValidator {
 			Path customPresetsDir = ConfigUtil.getConfigPath().resolve("freeterraforged").resolve("presets");
 			Files.createDirectories(customPresetsDir);
 			Path customFile = customPresetsDir.resolve("ContinuityTestCustom.json");
-			Preset customPreset = Presets.makeLegacyHugeBiomes();
+			Preset customPreset = PresetValidationRunner.makeDistinctValidationPreset();
 			customPreset.world().properties.worldHeight = 384;
 			customPreset.world().continent.continentScale = 5555;
 			int mismatchesSession4 = 0;
@@ -663,7 +663,7 @@ public final class HeightmapValidator {
 			sb.append("Seam Coordinate: World X = ").append(seamWorldX).append(" (Grid col ").append(midCol).append(")\n\n");
 			sb.append("Multi-Run Variations Evaluated:\n");
 			sb.append("  - Session 1: Initial world generation (West Half: grid cols 0..").append(midCol - 1).append(")\n");
-			sb.append("  - Session 2: Global default set to Modern - Upscaled Community Preset (East Half: cols ").append(midCol).append("..").append(width - 1).append(")\n");
+			sb.append("  - Session 2: Global default set to Tall Mountains (East Half: cols ").append(midCol).append("..").append(width - 1).append(")\n");
 			sb.append("  - Session 3: Global default reverted to built-in fallback Rivers (Full-grid 73,984-block verification)\n");
 			sb.append("  - Session 4: Global default set to custom preset file with extreme parameters (Full-grid verification)\n\n");
 			sb.append("Seam Discontinuity Analysis:\n");

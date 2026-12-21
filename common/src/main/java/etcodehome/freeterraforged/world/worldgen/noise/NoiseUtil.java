@@ -223,10 +223,6 @@ public class NoiseUtil {
         return sin(r + 1.5708f);
     }
     
-    public static long seed(int x, int z) {
-        return ((long)x & 0xFFFFFFFFL) | ((long)z & 0xFFFFFFFFL) << 32;
-    }
-    
     static {
         SQRT2 = (float)Math.sqrt(2.0);
         MOORE = new Vec2i[] { new Vec2i(-1, -1), new Vec2i(0, -1), new Vec2i(1, -1), new Vec2i(-1, 0), new Vec2i(0, 0), new Vec2i(1, 0), new Vec2i(-1, 1), new Vec2i(0, 1), new Vec2i(1, 1) };

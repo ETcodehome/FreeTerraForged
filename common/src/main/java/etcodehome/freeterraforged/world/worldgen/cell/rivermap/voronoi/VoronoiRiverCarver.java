@@ -3,7 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
@@ -521,7 +521,7 @@ public final class VoronoiRiverCarver {
 
             if (floorY < cell.height) {
                 cell.height = floorY;
-                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.ValleyFloor);
+                cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFloor);
                 cell.riverMask = Math.min(cell.riverMask, 0.20F + 0.36F * frac);
                 cell.moisture = Math.max(cell.moisture, 0.80F + 0.18F * (backswamp > 0.22F * unit ? 1.0F : 0.0F));
                 if (!cell.terrain.isRiver() && !cell.terrain.isLake()
@@ -544,7 +544,7 @@ public final class VoronoiRiverCarver {
             float bluffY = lerp(rimY, cell.height, NoiseUtil.clamp(st * gully, 0.0F, 1.0F));
             if (bluffY < cell.height) {
                 cell.height = bluffY;
-                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.ValleyFadeout);
+                cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFadeout);
                 cell.riverMask = Math.min(cell.riverMask, 0.56F + 0.44F * st);
             }
         }
@@ -618,7 +618,7 @@ public final class VoronoiRiverCarver {
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;
                 cell.riverMask = 0.0F;
-                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                cell.riverZone = RiverZone.Riverbed;
                 cell.riverWaterLevel = targetWaterY;
             }
         } else {
@@ -629,7 +629,7 @@ public final class VoronoiRiverCarver {
             if (bluffOk(blended, cell.height)) {
                 cell.height = blended;
                 cell.moisture = Math.max(cell.moisture, 0.92F);
-                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
+                cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.Banks);
             }
         }
     }
@@ -908,7 +908,7 @@ public final class VoronoiRiverCarver {
         cell.riverMask = Math.min(cell.riverMask, maskVal);
 
         float carvedHeight;
-        RiverCarverSettings.RiverZone zoneTag;
+        RiverZone zoneTag;
 
         if (dist < zone1Radius) {
             // Zone 1: U/parabolic riverbed profile
@@ -916,18 +916,18 @@ public final class VoronoiRiverCarver {
             float profile = 1.0F - rNorm * rNorm;
             float depthVar = 1.0F + det * 0.22F;
             carvedHeight = targetWaterY - bedDepth * depthVar * (0.20F + 0.80F * profile);
-            zoneTag = RiverCarverSettings.RiverZone.Riverbed;
+            zoneTag = RiverZone.Riverbed;
         } else if (dist < zone2Radius) {
             // Zone 2: Smooth bank transition from water surface to valley floor
             float t = (dist - zone1Radius) / Math.max(0.5F, zone2Radius - zone1Radius);
             float st = t * t * (3.0F - 2.0F * t);
             carvedHeight = lerp(targetWaterY, valleyFloorY, st);
-            zoneTag = RiverCarverSettings.RiverZone.Banks;
+            zoneTag = RiverZone.Banks;
         } else if (dist < zone3Radius) {
             // Zone 3: Gentle floodplain terrace
             float t = (dist - zone2Radius) / Math.max(0.5F, zone3Radius - zone2Radius);
             carvedHeight = valleyFloorY + t * (levels.unit * 1.25F);
-            zoneTag = RiverCarverSettings.RiverZone.ValleyFloor;
+            zoneTag = RiverZone.ValleyFloor;
         } else {
             // Zone 4: Gusseted organic slope fadeout into surrounding hillsides/mountains.
             // When a river's outer radius is clamped against a tall mountain flank (availFade < slopeRun),
@@ -942,7 +942,7 @@ public final class VoronoiRiverCarver {
             float gully = 1.0F + det * gullyAmp * (1.0F - Math.abs(2.0F * t - 1.0F));
             float baseFloor = valleyFloorY + levels.unit * 1.25F;
             carvedHeight = lerp(baseFloor, preReachHeight, NoiseUtil.clamp(profile * gully, 0.0F, 1.0F));
-            zoneTag = RiverCarverSettings.RiverZone.ValleyFadeout;
+            zoneTag = RiverZone.ValleyFadeout;
         }
 
         // Smoothly protect lake basins & enclosing rims from being undercut by nearby river Zone-2/3/4
@@ -997,7 +997,7 @@ public final class VoronoiRiverCarver {
             }
             cell.erosionMask = true;
             cell.moisture = 1.0F;
-            cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+            cell.riverZone = RiverZone.Riverbed;
             bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0], bestProjX - wx, bestProjZ - wz, dist, zone1Radius);
         }
     }
@@ -1041,7 +1041,7 @@ public final class VoronoiRiverCarver {
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;
                 cell.riverMask = 0.0F;
-                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                cell.riverZone = RiverZone.Riverbed;
                 cell.riverWaterLevel = targetWaterY;
             } else if (cell.height >= targetWaterY) {
                 if (m >= 0.35F) {
@@ -1145,7 +1145,7 @@ public final class VoronoiRiverCarver {
                     cell.erosionMask = true;
                     cell.moisture = 1.0F;
                     cell.riverMask = 0.0F;
-                    cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                    cell.riverZone = RiverZone.Riverbed;
                     cell.riverWaterLevel = targetWaterY;
                 }
             } else {
@@ -1162,7 +1162,7 @@ public final class VoronoiRiverCarver {
                     float bankY = lerp(targetWaterY, cell.height, st);
                     if (bankY < cell.height) {
                         cell.height = bankY;
-                        cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.ValleyFadeout);
+                        cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFadeout);
                         cell.riverMask = Math.min(cell.riverMask, 0.20F + 0.80F * st);
                         cell.moisture = Math.max(cell.moisture, 0.72F * (1.0F - st));
                     }
@@ -1192,7 +1192,7 @@ public final class VoronoiRiverCarver {
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;
                 cell.riverMask = 0.0F;
-                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                cell.riverZone = RiverZone.Riverbed;
                 cell.riverWaterLevel = targetWaterY;
             } else if (minNorm < 0.88F) {
                 float excess = cell.height - targetWaterY;
@@ -1212,10 +1212,10 @@ public final class VoronoiRiverCarver {
                                 cell.erosionMask = true;
                                 cell.moisture = 1.0F;
                                 cell.riverMask = 0.0F;
-                                cell.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+                                cell.riverZone = RiverZone.Riverbed;
                                 cell.riverWaterLevel = targetWaterY;
                             } else {
-                                cell.riverZone = pickStrongerZone(cell.riverZone, RiverCarverSettings.RiverZone.Banks);
+                                cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.Banks);
                                 cell.riverMask = Math.min(cell.riverMask, 1.0F - w);
                             }
                         }
@@ -1295,7 +1295,7 @@ public final class VoronoiRiverCarver {
                 cell.erosionMask = false;
                 cell.riverWaterLevel = 0.0F;
                 cell.riverMask = Math.min(1.0F, 0.35F + 0.65F * (1.0F - u));
-                cell.riverZone = RiverCarverSettings.RiverZone.Banks;
+                cell.riverZone = RiverZone.Banks;
                 cell.moisture = Math.max(cell.moisture, 0.72F);
                 if (cell.height < targetWaterY + unit * 1.55F) {
                     cell.terrain = TerrainType.BEACH;
@@ -1338,7 +1338,7 @@ public final class VoronoiRiverCarver {
         float fx = dsX * (1.0F - pull) + inX * pull;
         float fz = dsZ * (1.0F - pull) + inZ * pull;
 
-        // Pack 3-bit magnitude (1..7) + 5-bit angle (0..31), matching UpliftRiverCarver & ChunkFlowField
+        // Pack 3-bit magnitude (1..7) + 5-bit angle (0..31), matching ChunkFlowField
         int mag = Math.clamp(Math.round((1.0F - bankProx * 0.45F) * 6.0F), 1, 7);
         double angle = Math.atan2(fz, fx);
         if (angle < 0.0) angle += Math.PI * 2.0;
@@ -1348,14 +1348,14 @@ public final class VoronoiRiverCarver {
         cell.hasFlow = true;
     }
 
-    private static RiverCarverSettings.RiverZone pickStrongerZone(
-            RiverCarverSettings.RiverZone current,
-            RiverCarverSettings.RiverZone candidate
+    private static RiverZone pickStrongerZone(
+            RiverZone current,
+            RiverZone candidate
     ) {
         return zonePriority(candidate) > zonePriority(current) ? candidate : current;
     }
 
-    private static int zonePriority(RiverCarverSettings.RiverZone z) {
+    private static int zonePriority(RiverZone z) {
         return switch (z) {
             case Riverbed -> 4;
             case Banks -> 3;

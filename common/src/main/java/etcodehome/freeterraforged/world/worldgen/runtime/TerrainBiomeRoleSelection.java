@@ -11,34 +11,60 @@ import net.minecraft.core.QuartPos;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
-import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterIndex;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
 import etcodehome.freeterraforged.world.worldgen.biome.WetlandBiomeTags;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 
-final class TerrainBiomeRoleSelection {
+public final class TerrainBiomeRoleSelection {
+	/**
+	 * Exact inclusive block offset range relative to {@code (quartX * 4, quartZ * 4)} covering
+	 * every block coordinate that Minecraft's {@code BiomeManager} Voronoi zoom can assign to
+	 * quart {@code (quartX, quartZ)}.
+	 */
+	static final int QUART_VORONOI_MIN_OFFSET = -2;
+	static final int QUART_VORONOI_MAX_OFFSET = 5;
+
+	/**
+	 * Depth margin (blocks below {@code levels.water}) beyond which an open-ocean quart outside
+	 * the coastal transition band cannot touch dry land within its 8x8 Voronoi footprint.
+	 */
+	private static final float COASTAL_FOOTPRINT_FAST_SKIP_DEPTH_BLOCKS = 24.0F;
+
 	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> rivers;
 	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands;
 	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonRivers;
+	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonOceans;
+	private final boolean expandCoastalQuarts;
 
 	TerrainBiomeRoleSelection(WorldgenPlans.ProviderSelection providers) {
+		this(providers, true);
+	}
+
+	TerrainBiomeRoleSelection(WorldgenPlans.ProviderSelection providers, boolean expandCoastalQuarts) {
 		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> rivers =
 			new IdentityHashMap<>();
 		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands =
 			new IdentityHashMap<>();
 		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonRivers =
 			new IdentityHashMap<>();
+		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonOceans =
+			new IdentityHashMap<>();
 		for (WorldgenPlans.ProviderDomain provider : providers.providers()) {
-			addCandidates(rivers, wetlands, nonRivers, provider.candidates());
+			addCandidates(rivers, wetlands, nonRivers, nonOceans, provider.candidates());
 		}
-		providers.fallback().ifPresent(table -> addCandidates(rivers, wetlands, nonRivers, table));
+		providers.fallback().ifPresent(table -> addCandidates(rivers, wetlands, nonRivers, nonOceans, table));
 		this.rivers = rivers;
 		this.wetlands = wetlands;
 		this.nonRivers = nonRivers;
+		this.nonOceans = nonOceans;
+		this.expandCoastalQuarts = expandCoastalQuarts;
 	}
 
 	Holder<Biome> resolve(
@@ -77,17 +103,18 @@ final class TerrainBiomeRoleSelection {
 					if (WetlandBiomeTags.isWetland(selected)) {
 						return selected;
 					}
-					// 2. If classified as a river biome, allow it (e.g. river corridor through wetland)
-					if (selected.is(BiomeTags.IS_RIVER)) {
-						return selected;
-					}
-					// 3. If classified as a dry land biome (e.g. plains), prefer regional wetland candidates, else river
+					// 2. Prefer regional wetland candidates (swamp, mangrove_swamp, modded marshes/bayous)
+					//    even if weirdness=0.0 initially matched a river valley slice
 					DeterministicParameterIndex<Holder<Biome>> wetlandCandidates = this.wetlands.get(result.candidates());
 					if (wetlandCandidates != null) {
 						Holder<Biome> wetland = wetlandCandidates.findValue(result.target());
 						if (wetland != null) {
 							return wetland;
 						}
+					}
+					// 3. Fall back to river biome if no wetland candidate exists in this biome table
+					if (selected.is(BiomeTags.IS_RIVER)) {
+						return selected;
 					}
 					return riverCandidates.findValue(result.target());
 				} else {
@@ -99,6 +126,20 @@ final class TerrainBiomeRoleSelection {
 				// Strict channel restriction: dry land must not receive river biomes
 				DeterministicParameterIndex<Holder<Biome>> nonRiverCandidates = this.nonRivers.get(result.candidates());
 				return nonRiverCandidates != null ? nonRiverCandidates.findValue(result.target()) : selected;
+			} else if (this.expandCoastalQuarts && isOceanBiome(selected)) {
+				// Prevent 4x4 quart + BiomeManager Voronoi zoom from smearing minecraft:ocean onto dry
+				// shoreline blocks above sea level (where vanilla surface rules paint grass seaward of beaches).
+				Holder<Biome> coastalLand = resolveCoastalOceanQuart(
+					context.lookup,
+					context.heightmap,
+					context.levels,
+					quartX,
+					quartZ,
+					this.nonOceans.get(result.candidates())
+				);
+				if (coastalLand != null) {
+					return coastalLand;
+				}
 			}
 			return selected;
 		} finally {
@@ -106,6 +147,90 @@ final class TerrainBiomeRoleSelection {
 				ts.currentCaller = prevCaller;
 			}
 		}
+	}
+
+	/**
+	 * Checks whether an ocean quart's 8x8 {@code BiomeManager} Voronoi influence footprint
+	 * ({@code [quartX*4 - 2 .. quartX*4 + 5]}) overlaps dry non-submerged land. If so, resolves
+	 * the quart using the nearest dry shoreline block's non-ocean/non-river biome (typically
+	 * {@code beach} / {@code stony_shore}), ensuring coastlines transition directly from water
+	 * to beach without ocean-biome grass dithering on dry shore blocks.
+	 */
+	public static Holder<Biome> resolveCoastalOceanQuart(
+		WorldLookup lookup,
+		Heightmap heightmap,
+		Levels levels,
+		int quartX,
+		int quartZ,
+		DeterministicParameterIndex<Holder<Biome>> nonOceanCandidates
+	) {
+		if (nonOceanCandidates == null) {
+			return null;
+		}
+		int baseX = QuartPos.toBlock(quartX);
+		int baseZ = QuartPos.toBlock(quartZ);
+
+		// Fast O(1) skip for open deep ocean well outside coastal transition bands
+		Cell corner = CellSampler.getCachedOrLookup(lookup, baseX, baseZ, false);
+		if (corner.height < levels.water - COASTAL_FOOTPRINT_FAST_SKIP_DEPTH_BLOCKS * levels.unit
+				&& corner.controlPoint < heightmap.controlPoints().shallowOcean) {
+			return null;
+		}
+
+		// Find the closest dry land cell inside this quart's exact 8x8 BiomeManager Voronoi footprint
+		int centerX2 = baseX * 2 + 3;
+		int centerZ2 = baseZ * 2 + 3;
+		int bestDistSq = Integer.MAX_VALUE;
+		int bestX = 0;
+		int bestZ = 0;
+
+		for (int dz = QUART_VORONOI_MIN_OFFSET; dz <= QUART_VORONOI_MAX_OFFSET; dz++) {
+			int bz = baseZ + dz;
+			int ddz = (bz * 2) - centerZ2;
+			for (int dx = QUART_VORONOI_MIN_OFFSET; dx <= QUART_VORONOI_MAX_OFFSET; dx++) {
+				int bx = baseX + dx;
+				int ddx = (bx * 2) - centerX2;
+				int distSq = ddx * ddx + ddz * ddz;
+				if (distSq >= bestDistSq) {
+					continue;
+				}
+				Cell probe = CellSampler.getCachedOrLookup(lookup, bx, bz, false);
+				if (levels.scale(probe.height) >= levels.waterLevel && !isSubmerged(probe, levels.water)) {
+					bestDistSq = distSq;
+					bestX = bx;
+					bestZ = bz;
+				}
+			}
+		}
+
+		if (bestDistSq == Integer.MAX_VALUE) {
+			return null;
+		}
+
+		Cell dryCell = CellSampler.getCachedOrLookup(lookup, bestX, bestZ, true);
+		float c = CellSampler.Field.CONTINENT.readFinite(dryCell, heightmap);
+		float w = CellSampler.Field.WEIRDNESS.readFinite(dryCell, heightmap);
+		Climate.TargetPoint dryTarget = new Climate.TargetPoint(
+			Climate.quantizeCoord(dryCell.temperature),
+			Climate.quantizeCoord(dryCell.moisture),
+			Climate.quantizeCoord(c),
+			Climate.quantizeCoord(dryCell.erosion),
+			Climate.quantizeCoord(0.0F),
+			Climate.quantizeCoord(w)
+		);
+		return nonOceanCandidates.findValue(dryTarget);
+	}
+
+	public static boolean isOceanBiome(Holder<Biome> holder) {
+		if (holder == null) {
+			return false;
+		}
+		if (holder.is(BiomeTags.IS_OCEAN)) {
+			return true;
+		}
+		return holder.unwrapKey()
+			.map(key -> key.location().getPath().contains("ocean"))
+			.orElse(false);
 	}
 
 	static boolean isSubmerged(Cell cell, float defaultWaterLevel, float tolerance) {
@@ -128,9 +253,11 @@ final class TerrainBiomeRoleSelection {
 		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> rivers,
 		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands,
 		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonRivers,
+		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonOceans,
 		Climate.ParameterList<Holder<Biome>> source
 	) {
-		if (rivers.containsKey(source) || wetlands.containsKey(source) || nonRivers.containsKey(source)) {
+		if (rivers.containsKey(source) || wetlands.containsKey(source)
+				|| nonRivers.containsKey(source) || nonOceans.containsKey(source)) {
 			return;
 		}
 		Climate.ParameterList<Holder<Biome>> riverList = taggedSurfaceCandidates(
@@ -151,9 +278,15 @@ final class TerrainBiomeRoleSelection {
 		if (nonRiverList != null) {
 			nonRivers.put(source, DeterministicParameterIndex.from(nonRiverList));
 		}
+		Climate.ParameterList<Holder<Biome>> nonOceanList = taggedSurfaceCandidates(
+			source, holder -> !isOceanBiome(holder) && !holder.is(BiomeTags.IS_RIVER)
+		);
+		if (nonOceanList != null) {
+			nonOceans.put(source, DeterministicParameterIndex.from(nonOceanList));
+		}
 	}
 
-	static <T> Climate.ParameterList<T> taggedSurfaceCandidates(
+	public static <T> Climate.ParameterList<T> taggedSurfaceCandidates(
 		Climate.ParameterList<T> source,
 		Predicate<T> tag
 	) {

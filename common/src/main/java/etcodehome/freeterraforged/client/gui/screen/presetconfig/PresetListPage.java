@@ -200,7 +200,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 		this.openPresetFolder = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_OPEN_PRESET_FOLDER, () -> {
 			Path folderToOpen = PRESET_PATH;
-			if (this.left != null && this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry entry && entry.isLegacy()) {
+			if (this.left != null && this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry entry && !entry.isBuiltin()) {
 				Path parent = entry.getPath().getParent();
 				if (parent != null) {
 					folderToOpen = parent;
@@ -416,17 +416,9 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		widgets.add(new CategoryHeader(Component.translatable(FTFTranslationKeys.GUI_HEADER_INCLUDED_TEMPLATES).withStyle(ChatFormatting.GRAY)));
 
 		// Modern Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME), Presets.modernDefaultWithRivers(), ChatFormatting.GRAY));
-
-		// Community Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME), Presets.makeCommunityPreset1(), ChatFormatting.GRAY));
-
-		// Legacy Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_DEFAULT_LEGACY_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_DEFAULT_LEGACY_PRESET_NAME), Presets.makeLegacyDefault(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_BEAUTIFUL_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_BEAUTIFUL_PRESET_NAME), Presets.makeLegacyBeautiful(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_HUGE_BIOMES_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_HUGE_BIOMES_PRESET_NAME), Presets.makeLegacyHugeBiomes(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_LITE_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_LITE_PRESET_NAME), Presets.makeLegacyLite(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_VANILLAISH_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_VANILLAISH_PRESET_NAME), Presets.makeLegacyVanillaish(), ChatFormatting.DARK_GRAY));
+		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME), Presets.modernDefaultWithRivers()));
+		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME), Presets.makeSingleContinent()));
+		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME), Presets.makeTallMountains()));
 
 		this.left.replaceEntries(widgets.stream().map(WidgetList.Entry::new).toList());
 		this.refreshDefaultPresetIndicators();
@@ -445,9 +437,9 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		}
 	}
 
-	private PresetEntry createTemplateEntry(String builtinId, Component nameComponent, Preset preset, ChatFormatting nameColor) {
+	private PresetEntry createTemplateEntry(String builtinId, Component nameComponent, Preset preset) {
 		String cleanName = nameComponent.getString();
-		Component label = nameComponent.copy().withStyle(nameColor);
+		Component label = nameComponent.copy().withStyle(ChatFormatting.GRAY);
 		PresetEntry entry = new PresetEntry(cleanName, label, preset, true, this);
 		entry.setBuiltinId(builtinId);
 		return entry;
@@ -498,7 +490,6 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 	}
 
 	private List<PresetEntry> listPresets(Path path) throws IOException {
-		boolean isLegacy = !path.equals(PRESET_PATH);
 		List<PresetEntry> presets = new ArrayList<>();
 		if(Files.exists(path)) {
 			try (var stream = Files.list(path)) {
@@ -514,7 +505,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 						Preset preset = result.resultOrPartial(err -> {}).orElse(null);
 						if(preset != null) {
 							Component label = Component.literal(base).withStyle(ChatFormatting.GOLD);
-							presets.add(new PresetEntry(presetPath, base, label, preset, false, isLegacy, this));
+							presets.add(new PresetEntry(presetPath, base, label, preset, false, this));
 						}
 					} catch (Exception e) {
 						// Silently ignore malformed files or reading hiccups
@@ -628,11 +619,10 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		private Component displayName;
 		private Preset preset;
 		private boolean builtin;
-		private boolean legacy;
 		private boolean defaultPreset;
 		@Nullable private String builtinId;
 
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, boolean legacy, OnPress onPress) {
+		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, OnPress onPress) {
 			super(-1, -1, -1, -1, onPress, displayName);
 			this.path = path;
 			this.rawName = rawName;
@@ -640,31 +630,22 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			this.preset = preset;
 			this.preset.presentation().setPresetName(rawName);
 			this.builtin = builtin;
-			this.legacy = legacy;
 		}
 
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, boolean legacy, PresetListPage page) {
-			this(path, rawName, displayName, preset, builtin, legacy, (b) -> {
+		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, PresetListPage page) {
+			this(path, rawName, displayName, preset, builtin, (b) -> {
 				if(b instanceof PresetEntry entry) {
 					page.selectPreset(entry);
 				}
 			});
 		}
 
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, OnPress onPress) {
-			this(path, rawName, displayName, preset, builtin, false, onPress);
-		}
-
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, PresetListPage page) {
-			this(path, rawName, displayName, preset, builtin, false, page);
-		}
-
 		public PresetEntry(String rawName, Component displayName, Preset preset, boolean builtin, OnPress onPress) {
-			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, false, onPress);
+			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, onPress);
 		}
 
 		public PresetEntry(String rawName, Component displayName, Preset preset, boolean builtin, PresetListPage page) {
-			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, false, page);
+			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, page);
 		}
 
 		public PresetEntry(Component displayName, Preset preset, boolean builtin, OnPress onPress) {
@@ -689,10 +670,6 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 		public boolean isBuiltin() {
 			return this.builtin;
-		}
-
-		public boolean isLegacy() {
-			return this.legacy;
 		}
 
 		public Path getPath() {
@@ -731,14 +708,9 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			graphics.drawCenteredString(font, title, x + w / 2, y + 2, textColor);
 
 			// 2. Small subtext tag centered underneath (with last modified timestamp from presentation settings)
-			Component baseSubtext;
-			if (this.builtin) {
-				baseSubtext = Component.translatable(FTFTranslationKeys.GUI_LABEL_TEMPLATE_PRESET);
-			} else if (this.legacy) {
-				baseSubtext = Component.translatable(FTFTranslationKeys.GUI_LABEL_LEGACY_USER_PRESET);
-			} else {
-				baseSubtext = Component.translatable(FTFTranslationKeys.GUI_LABEL_USER_PRESET);
-			}
+			Component baseSubtext = this.builtin
+					? Component.translatable(FTFTranslationKeys.GUI_LABEL_TEMPLATE_PRESET)
+					: Component.translatable(FTFTranslationKeys.GUI_LABEL_USER_PRESET);
 
 			String lastModified = this.preset.presentation().lastModified;
 			Component subtext = (lastModified != null && !lastModified.isEmpty())

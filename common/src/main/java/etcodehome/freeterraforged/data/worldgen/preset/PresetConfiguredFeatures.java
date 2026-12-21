@@ -40,7 +40,6 @@ import net.minecraft.world.level.levelgen.feature.stateproviders.BlockStateProvi
 import net.minecraft.world.level.levelgen.feature.stateproviders.RuleBasedBlockStateProvider;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.world.worldgen.feature.SwampSurfaceFeature;
 import etcodehome.freeterraforged.world.worldgen.feature.chance.ChanceFeature;
 import etcodehome.freeterraforged.world.worldgen.feature.chance.ChanceModifier;
 import etcodehome.freeterraforged.world.worldgen.feature.chance.FTFChanceModifiers;
@@ -53,7 +52,6 @@ import etcodehome.freeterraforged.world.worldgen.feature.template.paste.PasteCon
 public class PresetConfiguredFeatures {
 	public static final ResourceKey<ConfiguredFeature<?, ?>> ERODE = createKey("erode");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> DECORATE_SNOW = createKey("decorate_snow");
-	public static final ResourceKey<ConfiguredFeature<?, ?>> SWAMP_SURFACE = createKey("swamp_surface");
 
 	public static final ResourceKey<ConfiguredFeature<?, ?>> OAK_SMALL = createKey("oak/small");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> OAK_FOREST = createKey("oak/forest");
@@ -131,7 +129,6 @@ public class PresetConfiguredFeatures {
 			FeatureUtils.register(ctx, DECORATE_SNOW, FTFFeatures.DECORATE_SNOW, new DecorateSnowFeature.Config(miscellaneous.naturalSnowDecorator, miscellaneous.smoothLayerDecorator, erodeConfig, miscellaneous.snowCoversSmallPlants));
 		}
 		
-		FeatureUtils.register(ctx, SWAMP_SURFACE, FTFFeatures.SWAMP_SURFACE, new SwampSurfaceFeature.Config(Blocks.CLAY.defaultBlockState(), Blocks.GRAVEL.defaultBlockState(), Blocks.DIRT.defaultBlockState()));
 		FeatureUtils.register(ctx, RIVER_GASKET, FTFFeatures.RIVER_GASKET, FeatureConfiguration.NONE);
 		
 		if(miscellaneous.customBiomeFeatures) {

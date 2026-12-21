@@ -148,18 +148,10 @@ public final class DefaultPresetArchive {
 		Preset preset;
 		if (FTFTranslationKeys.GUI_RIVERS_PRESET_NAME.equals(builtinId)) {
 			preset = Presets.modernDefaultWithRivers();
-		} else if (FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME.equals(builtinId)) {
-			preset = Presets.makeCommunityPreset1();
-		} else if (FTFTranslationKeys.GUI_DEFAULT_LEGACY_PRESET_NAME.equals(builtinId)) {
-			preset = Presets.makeLegacyDefault();
-		} else if (FTFTranslationKeys.GUI_BEAUTIFUL_PRESET_NAME.equals(builtinId)) {
-			preset = Presets.makeLegacyBeautiful();
-		} else if (FTFTranslationKeys.GUI_HUGE_BIOMES_PRESET_NAME.equals(builtinId)) {
-			preset = Presets.makeLegacyHugeBiomes();
-		} else if (FTFTranslationKeys.GUI_LITE_PRESET_NAME.equals(builtinId)) {
-			preset = Presets.makeLegacyLite();
-		} else if (FTFTranslationKeys.GUI_VANILLAISH_PRESET_NAME.equals(builtinId)) {
-			preset = Presets.makeLegacyVanillaish();
+		} else if (FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME.equals(builtinId)) {
+			preset = Presets.makeSingleContinent();
+		} else if (FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME.equals(builtinId)) {
+			preset = Presets.makeTallMountains();
 		} else {
 			return Presets.makeFTFDefault();
 		}

@@ -10,7 +10,6 @@ import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.surface.FTFSurfaceSystem;
@@ -294,8 +293,9 @@ class MixinSurfaceSystem {
 				? cell.riverWaterLevel
 				: (ContinentalHydrology.getComplexWaterHeight(
 						cell.waterTable,
-						cell.globalContinentScale,
-						cell.continentSizeModifier) + oceanLevel);
+						cell.upliftVerticalScale,
+						cell.continentSizeModifier,
+						levels) + oceanLevel);
 		int waterY = levels.scale(waterNorm);
 		return Math.max(oceanY, waterY);
 	}

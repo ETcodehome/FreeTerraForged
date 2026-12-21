@@ -441,8 +441,9 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 					? cell.riverWaterLevel
 					: ContinentalHydrology.getComplexWaterHeight(
 							cell.waterTable,
-							cell.globalContinentScale,
-							cell.continentSizeModifier
+							cell.upliftVerticalScale,
+							cell.continentSizeModifier,
+							levels
 					) + levels.water;
 			int waterY = Math.max(levels.scale(levels.water), levels.scale(waterNorm));
 			if (waterY > terrainY) {

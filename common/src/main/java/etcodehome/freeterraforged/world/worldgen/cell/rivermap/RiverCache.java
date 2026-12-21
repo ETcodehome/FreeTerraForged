@@ -16,9 +16,9 @@ import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 public class RiverCache implements AutoCloseable {
     private static final int MAX_ENTRIES = 64;
 
-    protected final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
-    protected RiverGenerator generator;
-    protected Cache<Rivermap> cache;
+    private final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
+    private final RiverGenerator generator;
+    private final Cache<Rivermap> cache;
     private final ConcurrentHashMap<Long, InFlightSlot> inFlight = new ConcurrentHashMap<>();
     private final Set<Long> trackedKeys = ConcurrentHashMap.newKeySet(MAX_ENTRIES * 2);
 
@@ -123,7 +123,7 @@ public class RiverCache implements AutoCloseable {
         return rivermap;
     }
 
-    protected Rivermap computeRivers(int x, int z, long key) {
+    private Rivermap computeRivers(int x, int z, long key) {
         InFlightSlot slot = new InFlightSlot();
         InFlightSlot existing = this.inFlight.putIfAbsent(key, slot);
         if (existing == null) {
@@ -133,7 +133,7 @@ public class RiverCache implements AutoCloseable {
                 if (rivermap == null) {
                     boolean perf = HydrologyPerfMetrics.isActive();
                     long tGenStart = perf ? System.nanoTime() : 0L;
-                    Rivermap generated = this.generateRivers(x, z, key);
+                    Rivermap generated = this.generateRivers(x, z);
                     if (perf) {
                         long genElapsed = System.nanoTime() - tGenStart;
                         HydrologyPerfMetrics.current().riverCacheMisses++;
@@ -208,8 +208,8 @@ public class RiverCache implements AutoCloseable {
         }
     }
 
-    protected Rivermap generateRivers(int x, int z, long key) {
-        return this.generator.generateRivers(x, z, key);
+    private Rivermap generateRivers(int x, int z) {
+        return this.generator.generateRivers(x, z);
     }
 
 	@Override

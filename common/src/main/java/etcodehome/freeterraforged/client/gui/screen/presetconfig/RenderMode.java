@@ -7,7 +7,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.biome.Continentalness;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
@@ -469,19 +469,19 @@ public enum RenderMode {
 
             switch (cell.riverZone){
 
-                case RiverCarverSettings.RiverZone.None:
+                case RiverZone.None:
                     return rgba(17, 17,17);
 
-                case RiverCarverSettings.RiverZone.Riverbed:
+                case RiverZone.Riverbed:
                     return rgba(0, 0,200);
 
-                case RiverCarverSettings.RiverZone.Banks:
+                case RiverZone.Banks:
                     return rgba(0, 75,0);
 
-                case RiverCarverSettings.RiverZone.ValleyFloor:
+                case RiverZone.ValleyFloor:
                     return rgba(0, 150,0);
 
-                case RiverCarverSettings.RiverZone.ValleyFadeout:
+                case RiverZone.ValleyFadeout:
                     return rgba(0, 255,0);
 
             }

@@ -175,15 +175,15 @@ class TerraForgedChunkGeneratorBaseHeightTest {
 		NoiseGeneratorSettings settings = createSettings(seaLevel, Blocks.WATER.defaultBlockState());
 
 		float waterTable = 0.5F;
-		float globalScale = 4000.0F;
+		float upliftVerticalScale = WorldSettings.Continent.upliftVerticalScaleSetting.defaultValue;
 		float sizeMod = 1.0F;
-		float uplift = ContinentalHydrology.getComplexWaterHeight(waterTable, globalScale, sizeMod);
+		float uplift = ContinentalHydrology.getComplexWaterHeight(waterTable, upliftVerticalScale, sizeMod, levels);
 		int expectedWaterY = levels.scale(levels.water + uplift);
 
 		Cell submergedWetland = new Cell();
 		submergedWetland.terrain = TerrainType.WETLAND;
 		submergedWetland.waterTable = waterTable;
-		submergedWetland.globalContinentScale = globalScale;
+		submergedWetland.upliftVerticalScale = upliftVerticalScale;
 		submergedWetland.continentSizeModifier = sizeMod;
 		submergedWetland.height = levels.scale(expectedWaterY - 3);
 
@@ -199,7 +199,7 @@ class TerraForgedChunkGeneratorBaseHeightTest {
 		Cell dryHummock = new Cell();
 		dryHummock.terrain = TerrainType.WETLAND;
 		dryHummock.waterTable = waterTable;
-		dryHummock.globalContinentScale = globalScale;
+		dryHummock.upliftVerticalScale = upliftVerticalScale;
 		dryHummock.continentSizeModifier = sizeMod;
 		dryHummock.height = levels.scale(expectedWaterY);
 

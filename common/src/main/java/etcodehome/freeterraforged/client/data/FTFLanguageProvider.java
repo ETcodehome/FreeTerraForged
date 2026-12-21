@@ -25,7 +25,6 @@ public final class FTFLanguageProvider {
 			this.add("key.freeterraforged.open_preset_view", "Open Preset View");
 			this.add("key.freeterraforged.open_preview", "Open Preview");
 			this.add("key.freeterraforged.shift", "Shift + %s");
-			this.add(FTFTranslationKeys.MUD_SWAMPS_METADATA_DESCRIPTION, "Changes the swamp material to mud");
 			this.add(FTFTranslationKeys.NO_ERROR_MESSAGE, "{No error message}");
 
 			this.add(FTFTranslationKeys.GUI_INPUT_PROMPT, "Type preset name");
@@ -127,15 +126,10 @@ public final class FTFLanguageProvider {
 			this.add("freeterraforged.gui.preset_preview.result.terrain.failed", "The terrain search failed unexpectedly. Check the server log for details.");
 			this.add("freeterraforged.gui.preset_preview.result.biome.failed", "The biome search failed unexpectedly. Check the server log for details.");
 
-			this.add(FTFTranslationKeys.GUI_SELECT_PRESET_MISSING_LEGACY_PRESETS, "Couldn't find any legacy presets");
 			this.add(FTFTranslationKeys.GUI_SELECT_PRESET_TITLE, "Presets & Defaults");
-			this.add(FTFTranslationKeys.GUI_DEFAULT_PRESET_NAME, "Default");
-			this.add(FTFTranslationKeys.GUI_DEFAULT_LEGACY_PRESET_NAME, "Legacy - TerraForged Default");
-			this.add(FTFTranslationKeys.GUI_BEAUTIFUL_PRESET_NAME, "Legacy - TerraForged Beautiful");
-			this.add(FTFTranslationKeys.GUI_HUGE_BIOMES_PRESET_NAME, "Legacy - TerraForged Huge Biomes");
-			this.add(FTFTranslationKeys.GUI_LITE_PRESET_NAME, "Legacy - TerraForged Lite");
-			this.add(FTFTranslationKeys.GUI_VANILLAISH_PRESET_NAME, "Legacy - TerraForged Vanilla-ish");
 			this.add(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME, "Modern - Default with 3D Rivers");
+			this.add(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME, "Single Continent");
+			this.add(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME, "Tall Mountains");
 			this.add(FTFTranslationKeys.GUI_WORLD_SETTINGS_TITLE, "World Settings");
 			this.add(FTFTranslationKeys.GUI_SURFACE_SETTINGS_TITLE, "Surface Settings (Experimental)");
 			this.add(FTFTranslationKeys.GUI_UNDERGROUND_SETTINGS_TITLE, "Underground Settings");
@@ -158,8 +152,6 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_DEFAULT_PRESET_SAVED, "Default Preset Saved");
 			this.add(FTFTranslationKeys.GUI_DEFAULT_PRESET_INDICATOR_TOOLTIP, "This is the preset used by default for new FTF worlds.");
 			this.add(FTFTranslationKeys.GUI_BUTTON_SEED, "Seed");
-			this.add(FTFTranslationKeys.GUI_BUTTON_CONTINENT_TYPE, "Continent Type");
-			this.add(FTFTranslationKeys.GUI_BUTTON_CONTINENT_SHAPE, "Continent Shape");
 			this.add(FTFTranslationKeys.GUI_BUTTON_SPAWN_TYPE, "Spawn Type");
 			this.add(FTFTranslationKeys.GUI_BUTTON_LARGE_ORE_VEINS, "Large Ore Veins");
 			this.add(FTFTranslationKeys.GUI_BUTTON_LEGACY_CARVER_DISTRIBUTION, "Legacy Carver Distribution");
@@ -198,6 +190,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_SLIDER_TECTONIC_ROUNDING, "Tectonic Rounding");
 			this.add(FTFTranslationKeys.GUI_SLIDER_MACRO_WARP_STRENGTH, "Macro Warp Strength");
 			this.add(FTFTranslationKeys.GUI_SLIDER_COASTAL_COMPLEXITY, "Coastal Complexity");
+			this.add(FTFTranslationKeys.GUI_SLIDER_UPLIFT_VERTICAL_SCALE, "Uplift Vertical Scale");
 			this.add(FTFTranslationKeys.GUI_SLIDER_ISLAND_INLAND, "Island Inland");
 			this.add(FTFTranslationKeys.GUI_SLIDER_ISLAND_COAST, "Island Coast");
 			this.add(FTFTranslationKeys.GUI_SLIDER_DEEP_OCEAN, "Deep Ocean");
@@ -337,8 +330,6 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.failTranslationKey(FTFTranslationKeys.GUI_BUTTON_EXPORT_AS_DATAPACK), "Failed to export preset");
 			this.add(Tooltips.failTranslationKey(FTFTranslationKeys.GUI_BUTTON_SET_AS_DEFAULT_PRESET), "Failed to set the default preset");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_SEED), "Controls the world seed");
-			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_CONTINENT_TYPE), "Controls the continent generator type");
-			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_CONTINENT_SHAPE), "Controls how continent shapes are calculated. You may also need to adjust the transition points to ensure beaches etc still form.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_SPAWN_TYPE), "Set whether spawn should be close to x=0,z=0 or the centre of the nearest continent");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_LARGE_ORE_VEINS), "Set whether large ore veins spawn");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_LEGACY_CARVER_DISTRIBUTION), "Set whether carvers use 1.16 distribution");
@@ -377,6 +368,7 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_TECTONIC_ROUNDING), "Controls the bias from a straight line pathway to an organic, smooth arc for connecting uplift peaks.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_MACRO_WARP_STRENGTH), "Controls the strength of large-scale domain warping, creating sweeping continental arcs and tectonic curvature.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_COASTAL_COMPLEXITY), "Controls the fractal irregularity and indentation of coastlines, creating natural bays, capes, and inlets.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_UPLIFT_VERTICAL_SCALE), "Controls how high continental uplift raises landmasses. At 0 there is no uplift; at 1.0 continent centers rise by the full height between sea level and maximum world height.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_ISLAND_INLAND), "Controls the point below which island coasts transition into island. The greater the gap to the island coasts slider, the more gradual the transition.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_ISLAND_COAST), "Controls the point below which deep oceans transition into island coasts. The greater the gap to the deep ocean slider, the more gradual the transition.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_DEEP_OCEAN), "Controls the point above which deep oceans transition into shallow oceans. The greater the gap to the shallow ocean slider, the more gradual the transition.");

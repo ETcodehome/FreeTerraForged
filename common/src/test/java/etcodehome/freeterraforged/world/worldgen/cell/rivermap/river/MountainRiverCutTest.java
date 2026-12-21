@@ -26,6 +26,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator.SampledArea;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
@@ -88,8 +89,8 @@ public class MountainRiverCutTest {
                     int x = centerX + rx;
                     ctx.lookup.applyCell(cell.reset(), x, z, false, false);
                     boolean isRiver = cell.terrain.isRiver()
-                            || cell.riverZone == RiverCarverSettings.RiverZone.Riverbed
-                            || cell.riverZone == RiverCarverSettings.RiverZone.Banks
+                            || cell.riverZone == RiverZone.Riverbed
+                            || cell.riverZone == RiverZone.Banks
                             || cell.riverWaterLevel > levels.water;
                     boolean isMtn = cell.terrain.isMountain() || levels.scale(cell.height) > 130;
 
@@ -205,7 +206,7 @@ public class MountainRiverCutTest {
                     int z = minZ + rz;
                     Cell c = new Cell();
                     ctx.lookup.applyCell(c.reset(), x, z, false, false);
-                    if (c.riverZone != RiverCarverSettings.RiverZone.None) {
+                    if (c.riverZone != RiverZone.None) {
                         int cur = elevations[rx][rz];
                         if (rx + 1 < w) {
                             int diff = Math.abs(cur - elevations[rx + 1][rz]);
@@ -214,7 +215,7 @@ public class MountainRiverCutTest {
                                 maxCarvedX = x;
                                 maxCarvedZ = z;
                             }
-                            if (c.riverZone != RiverCarverSettings.RiverZone.ValleyFadeout) {
+                            if (c.riverZone != RiverZone.ValleyFadeout) {
                                 maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
                             }
                         }
@@ -225,7 +226,7 @@ public class MountainRiverCutTest {
                                 maxCarvedX = x;
                                 maxCarvedZ = z;
                             }
-                            if (c.riverZone != RiverCarverSettings.RiverZone.ValleyFadeout) {
+                            if (c.riverZone != RiverZone.ValleyFadeout) {
                                 maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
                             }
                         }
