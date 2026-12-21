@@ -54,6 +54,7 @@
   ],
   "client": [
     "CreateWorldScreenAccessor",
+    "MixinGameRenderer",
     "MixinGuiGraphicsCopyFeedback",
     "MixinScreenCopyFeedback",
     "MixinCreateWorldScreen",
