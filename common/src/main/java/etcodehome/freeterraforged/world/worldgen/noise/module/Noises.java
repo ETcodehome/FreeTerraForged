@@ -31,6 +31,8 @@ public class Noises {
 	public static void bootstrap() {
 		register("constant", Constant.CODEC);
 		register("sin", Sin.CODEC); 
+		register("equator", Equator.CODEC);
+		register("radial", Radial.CODEC);
 		register("white", White.CODEC);
 		register("perlin", Perlin.CODEC);
 		register("perlin2", Perlin2.CODEC);
@@ -91,6 +93,51 @@ public class Noises {
 	
 	public static Noise sin(int seed, float frequency, Noise alpha) {
 		return shiftSeed(new Sin(frequency, alpha), seed);
+	}
+
+	public static Noise equator(int scale) {
+		return equator((float) scale, false);
+	}
+
+	public static Noise equator(float scale, boolean repeating) {
+		return new Equator(1.0F / Math.max(1.0E-4F, scale), repeating);
+	}
+
+	public static Noise variedEquator(int seed, float scale, int octaves) {
+		return variedEquator(seed, scale, octaves, false);
+	}
+
+	public static Noise variedEquator(int seed, float scale, int octaves, boolean repeating) {
+		float bandScale = Math.max(1.0F, scale);
+		return applyRegionalVariance(equator(bandScale, repeating), seed, bandScale, octaves);
+	}
+
+	public static Noise radial(int scale) {
+		return radial((float) scale, false);
+	}
+
+	public static Noise radial(float scale, boolean repeating) {
+		return new Radial(1.0F / Math.max(1.0E-4F, scale), repeating);
+	}
+
+	public static Noise variedRadial(int seed, float scale, int octaves) {
+		return variedRadial(seed, scale, octaves, false);
+	}
+
+	public static Noise variedRadial(int seed, float scale, int octaves, boolean repeating) {
+		float bandScale = Math.max(1.0F, scale);
+		return applyRegionalVariance(radial(bandScale, repeating), seed, bandScale, octaves);
+	}
+
+	private static Noise applyRegionalVariance(Noise base, int seed, float bandScale, int octaves) {
+		int warpScale = Math.max(1, Math.round(bandScale * 0.35F));
+		float warpStrength = bandScale * 0.25F;
+		Noise warped = warpPerlin(base, seed, warpScale, 2, warpStrength);
+
+		int modScale = Math.max(1, Math.round(bandScale * 0.25F));
+		Noise regional = simplex(seed + 17, modScale, Math.max(1, octaves));
+		Noise offset = map(regional, -0.10F, 0.10F);
+		return clamp(add(warped, offset), 0.0F, 1.0F);
 	}
 	
 	public static Noise white(int seed, int scale) {

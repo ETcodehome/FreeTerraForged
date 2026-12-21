@@ -42,7 +42,7 @@ final class PresetViewModel {
 		Map.entry("world", List.of("continent", "controlPoints", "properties")),
 		Map.entry("surface", List.of("erosion")),
 		Map.entry("caves", List.of("noiseCaves", "carvers")),
-		Map.entry("climate", List.of("temperature", "moisture", "biomeShape", "biomeEdgeShape", "climateEffects")),
+		Map.entry("climate", List.of("temperature", "moisture", "erosion", "biomeShape", "biomeEdgeShape", "climateEffects")),
 		Map.entry("terrain", List.of(
 			"general", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "mountains", "volcano"
 		)),
@@ -213,9 +213,11 @@ final class PresetViewModel {
 	private static String settingTranslationKey(String category, String section, String key) {
 		List<String> candidates = new ArrayList<>();
 		if (category.equals("climate")) {
-			if (section.equals("temperature") || section.equals("moisture")) {
+			if (section.equals("temperature") || section.equals("moisture") || section.equals("erosion")) {
 				String prefix = section;
-				if (key.equals("seedOffset")) {
+				if (key.equals("type")) {
+					candidates.add(GUI + "button.climateNoiseType");
+				} else if (key.equals("seedOffset")) {
 					candidates.add(GUI + "button.climateSeedOffset");
 				} else if (key.equals("bias")) {
 					candidates.add(GUI + "slider." + prefix + "OffsetBias");
