@@ -33,6 +33,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
@@ -79,6 +81,8 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	private Preview2D preview2D;
 	private Preview3D preview3D;
 	private PreviewNavigation navigation;
+	private int lastRenderMouseX = PreviewNavigation.OBSCURED_MOUSE_COORD;
+	private int lastRenderMouseY = PreviewNavigation.OBSCURED_MOUSE_COORD;
 	private Button expand2D;
 	private Button expand3D;
 	private int expandedPreview;
@@ -347,7 +351,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			new ExpandButton(expanded ? this.width - 28 : rightX + previewSize - 22, expandY, () -> this.toggleExpanded(2)));
 
 		this.navigation = PreviewNavigation.forInWorldPreview(
-			this.font, navigationX, navigationWidth, layout, () -> this.registries, new PreviewNavigation.Handler() {
+			this.font, navigationX, navigationWidth, () -> this.width, layout, () -> this.registries, new PreviewNavigation.Handler() {
 			@Override
 			public void edited() {
 				if (PresetPreviewScreen.this.restoringQuery) return;
@@ -391,7 +395,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		});
 		this.addRenderableWidget(this.navigation.input());
 		this.addRenderableWidget(this.navigation.submitButton());
-		this.addRenderableWidget(this.navigation.suggestionsWidget());
+		this.addWidget(this.navigation.suggestionsWidget());
 		// In expanded mode the preview renders behind the controls, but receives input after them.
 		if (expanded) this.addWidget(this.expandedPreview == 1 ? this.preview2D : this.preview3D);
 	}
@@ -628,7 +632,12 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 
 	@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-		super.render(graphics, mouseX, mouseY, partialTick);
+		this.lastRenderMouseX = mouseX;
+		this.lastRenderMouseY = mouseY;
+		boolean obscured = this.navigation != null && this.navigation.coversPoint(mouseX, mouseY);
+		int backgroundMouseX = obscured ? PreviewNavigation.OBSCURED_MOUSE_COORD : mouseX;
+		int backgroundMouseY = obscured ? PreviewNavigation.OBSCURED_MOUSE_COORD : mouseY;
+		super.render(graphics, backgroundMouseX, backgroundMouseY, partialTick);
 		if (this.expandedPreview == 0) graphics.drawCenteredString(
 			this.font,
 			Component.empty().append(this.title).append(" — ").append(this.presetName),
@@ -639,6 +648,22 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		if (!this.status.getString().isEmpty()) {
 			graphics.drawCenteredString(this.font, this.status, this.width / 2, this.expandedPreview == 0 ? 24 : 32, 0xFFFFFF);
 		}
+		if (this.navigation != null) {
+			this.navigation.renderSuggestions(graphics, mouseX, mouseY, partialTick);
+		}
+	}
+
+	@Override
+	public void setTooltipForNextRenderPass(
+		List<FormattedCharSequence> tooltip,
+		ClientTooltipPositioner positioner,
+		boolean override
+	) {
+		if (this.navigation != null
+			&& this.navigation.shouldSuppressTooltip(this.lastRenderMouseX, this.lastRenderMouseY, override)) {
+			return;
+		}
+		super.setTooltipForNextRenderPass(tooltip, positioner, override);
 	}
 
 	@Override

@@ -1,5 +1,6 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 import org.lwjgl.glfw.GLFW;
@@ -34,6 +35,7 @@ final class PreviewNavigation {
 		Font font,
 		int x,
 		int width,
+		IntSupplier screenWidth,
 		ColumnLayout layout,
 		Supplier<RegistryAccess> registries,
 		Handler handler
@@ -43,6 +45,7 @@ final class PreviewNavigation {
             x,
             layout.navigationY(),
             width,
+            screenWidth,
 			Context.PRESET_EDITOR,
 			registries,
             handler
@@ -53,6 +56,7 @@ final class PreviewNavigation {
 		Font font,
 		int x,
 		int width,
+		IntSupplier screenWidth,
 		ColumnLayout layout,
 		Supplier<RegistryAccess> registries,
 		Handler handler
@@ -62,6 +66,7 @@ final class PreviewNavigation {
 			x,
 			layout.navigationY(),
 			width,
+			screenWidth,
 			Context.IN_WORLD,
 			registries,
 			handler
@@ -73,6 +78,7 @@ final class PreviewNavigation {
 		int x,
 		int y,
 		int width,
+		IntSupplier screenWidth,
 		Context context,
 		Supplier<RegistryAccess> registries,
 		Handler handler
@@ -118,7 +124,8 @@ final class PreviewNavigation {
 				if (PreviewNavigation.this.suggestions != null) {
 					if (focused) {
 						PreviewNavigation.this.suggestions.refresh();
-					} else if (!PreviewNavigation.this.suggestions.isFocused()) {
+					} else if (!PreviewNavigation.this.suggestions.isFocused()
+						&& !PreviewNavigation.this.suggestions.isKeepingOpen()) {
 						PreviewNavigation.this.suggestions.hide();
 					}
 				}
@@ -131,7 +138,9 @@ final class PreviewNavigation {
 		));
 		this.input.setTooltip(Tooltip.create(this.help));
         this.input.setMaxLength(128);
-		this.suggestions = new PreviewNavigationSuggestions(font, this.input, context, registries);
+		this.suggestions = new PreviewNavigationSuggestions(
+			font, this.input, context, registries, screenWidth, this::submit
+		);
         this.input.setResponder(ignored -> {
             this.input.setTextColor(0xFFFFFF);
 			this.input.setTooltip(Tooltip.create(this.help));
@@ -156,8 +165,42 @@ final class PreviewNavigation {
         return this.submit;
     }
 
+	static final int OBSCURED_MOUSE_COORD = -1_000_000;
+
 	PreviewNavigationSuggestions suggestionsWidget() {
 		return this.suggestions;
+	}
+
+	boolean coversPoint(double mouseX, double mouseY) {
+		return this.suggestions.coversPoint(mouseX, mouseY);
+	}
+
+	boolean shouldSuppressTooltip(double mouseX, double mouseY, boolean focusOverride) {
+		return shouldSuppressTooltip(
+			this.suggestions.visible,
+			this.suggestions.coversPoint(mouseX, mouseY),
+			this.input.isMouseOver(mouseX, mouseY),
+			focusOverride
+		);
+	}
+
+	static boolean shouldSuppressTooltip(
+		boolean suggestionsVisible,
+		boolean overSuggestions,
+		boolean overInput,
+		boolean focusOverride
+	) {
+		if (!suggestionsVisible) {
+			return false;
+		}
+		if (overSuggestions) {
+			return true;
+		}
+		return focusOverride && !overInput;
+	}
+
+	void renderSuggestions(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+		this.suggestions.render(graphics, mouseX, mouseY, partialTick);
 	}
 
 	boolean mouseClicked(Screen screen, double mouseX, double mouseY, int button) {
