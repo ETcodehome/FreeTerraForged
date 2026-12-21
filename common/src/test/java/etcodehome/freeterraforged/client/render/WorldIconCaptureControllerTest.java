@@ -53,6 +53,20 @@ class WorldIconCaptureControllerTest {
 	}
 
 	@Test
+	void vanillaCaptureAcquisitionIsExclusiveAndRespectsCapturedState() {
+		WorldIconCaptureController controller = new WorldIconCaptureController();
+
+		WorldIconCaptureController.CaptureToken token = controller.tryAcquireVanillaCapture();
+		assertNotNull(token);
+		assertTrue(controller.isCaptureInFlight());
+		assertNull(controller.tryAcquireVanillaCapture());
+
+		token.completeSuccess();
+		assertTrue(controller.isCaptured());
+		assertNull(controller.tryAcquireVanillaCapture());
+	}
+
+	@Test
 	void capturesAfterSettleDelayWhenSectionsKeepStreaming() {
 		WorldIconCaptureController controller = new WorldIconCaptureController();
 

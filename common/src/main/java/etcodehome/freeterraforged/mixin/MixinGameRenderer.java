@@ -18,6 +18,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -26,7 +27,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.client.render.WorldIconBorderRenderer;
 import etcodehome.freeterraforged.client.render.WorldIconCaptureController;
+import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
 
 @Mixin(GameRenderer.class)
 public abstract class MixinGameRenderer {
@@ -53,6 +56,15 @@ public abstract class MixinGameRenderer {
 		}
 		if (this.minecraft.levelRenderer.countRenderedSections() > WorldIconCaptureController.MIN_RENDERED_SECTIONS
 			&& this.minecraft.levelRenderer.hasRenderedAllSections()) {
+			IntegratedServer server = this.minecraft.getSingleplayerServer();
+			if (freeterraforged$isFtfWorld(server)) {
+				WorldIconCaptureController.CaptureToken token = this.freeterraforged$worldIconController.tryAcquireVanillaCapture();
+				if (token != null) {
+					callback.cancel();
+					this.freeterraforged$captureAndSaveIcon(path, token, true, Util.getMillis());
+					return;
+				}
+			}
 			this.freeterraforged$worldIconController.markVanillaCaptureStarted(Util.getMillis());
 		}
 	}
@@ -109,7 +121,21 @@ public abstract class MixinGameRenderer {
 			return;
 		}
 
-		Path iconPath = iconPathOptional.get();
+		this.freeterraforged$captureAndSaveIcon(
+			iconPathOptional.get(),
+			token,
+			freeterraforged$isFtfWorld(server),
+			nowMillis
+		);
+	}
+
+	@Unique
+	private void freeterraforged$captureAndSaveIcon(
+		Path iconPath,
+		WorldIconCaptureController.CaptureToken token,
+		boolean applyFtfBorder,
+		long nowMillis
+	) {
 		if (Files.isRegularFile(iconPath)) {
 			token.completeSuccess();
 			this.hasWorldScreenshot = true;
@@ -126,7 +152,7 @@ public abstract class MixinGameRenderer {
 		try {
 			screenshot = Screenshot.takeScreenshot(target);
 		} catch (RuntimeException exception) {
-			FTFCommon.LOGGER.warn("Couldn't capture fallback world preview screenshot", exception);
+			FTFCommon.LOGGER.warn("Couldn't capture world preview screenshot", exception);
 			token.completeFailure(nowMillis);
 			return;
 		}
@@ -144,11 +170,19 @@ public abstract class MixinGameRenderer {
 						false
 					)) {
 						screenshot.resizeSubRectTo(crop.xOffset(), crop.yOffset(), crop.size(), crop.size(), icon);
+						if (applyFtfBorder) {
+							WorldIconBorderRenderer.applyToAbgr(
+								icon.getWidth(),
+								icon.getHeight(),
+								icon::getPixelRGBA,
+								icon::setPixelRGBA
+							);
+						}
 						WorldIconCaptureController.writeAtomicallyIfMissing(iconPath, icon::writeToFile);
 					}
 					token.completeSuccess();
 				} catch (IOException | RuntimeException exception) {
-					FTFCommon.LOGGER.warn("Couldn't save fallback world preview icon to {}", iconPath, exception);
+					FTFCommon.LOGGER.warn("Couldn't save world preview icon to {}", iconPath, exception);
 					token.completeFailure(Util.getMillis());
 				} finally {
 					screenshot.close();
@@ -156,8 +190,17 @@ public abstract class MixinGameRenderer {
 			});
 		} catch (RuntimeException exception) {
 			screenshot.close();
-			FTFCommon.LOGGER.warn("Couldn't schedule fallback world preview icon write", exception);
+			FTFCommon.LOGGER.warn("Couldn't schedule world preview icon write", exception);
 			token.completeFailure(nowMillis);
 		}
+	}
+
+	@Unique
+	private static boolean freeterraforged$isFtfWorld(IntegratedServer server) {
+		if (server == null) {
+			return false;
+		}
+		ServerLevel overworld = server.overworld();
+		return overworld != null && overworld.getChunkSource().getGenerator() instanceof TerraForgedChunkGenerator;
 	}
 }

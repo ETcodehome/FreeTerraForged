@@ -48,6 +48,22 @@ public final class WorldIconCaptureController {
 		this.session.lastVanillaCaptureMillis = nowMillis;
 	}
 
+	/**
+	 * Acquires an exclusive capture token when intercepting vanilla's own
+	 * {@code GameRenderer#takeAutoScreenshot} for a FreeTerraForged world so the
+	 * FTF border is applied consistently without racing with fallback captures.
+	 */
+	public CaptureToken tryAcquireVanillaCapture() {
+		SessionState current = this.session;
+		if (current.captured) {
+			return null;
+		}
+		if (!current.captureInFlight.compareAndSet(false, true)) {
+			return null;
+		}
+		return new CaptureToken(current);
+	}
+
 	public void reset() {
 		this.session = new SessionState();
 	}
