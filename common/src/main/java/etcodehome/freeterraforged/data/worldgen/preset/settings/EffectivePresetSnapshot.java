@@ -172,24 +172,24 @@ public final class EffectivePresetSnapshot {
 
 		JsonObject result = new JsonObject();
 		result.add("general", general);
-		result.add("steppe", terrainFamily(settings.steppe));
-		result.add("plains", terrainFamily(settings.plains));
-		result.add("hills", terrainFamily(settings.hills));
-		result.add("dales", terrainFamily(settings.dales));
-		result.add("plateau", terrainFamily(settings.plateau));
-		result.add("badlands", terrainFamily(settings.badlands));
-		result.add("torridonian", terrainFamily(settings.torridonian));
-		result.add("mountains", terrainFamily(settings.mountains));
-		result.add("volcano", terrainFamily(settings.volcano));
+		result.add("steppe", terrainFamily(settings.steppe, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("plains", terrainFamily(settings.plains, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("hills", terrainFamily(settings.hills, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("dales", terrainFamily(settings.dales, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("plateau", terrainFamily(settings.plateau, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("badlands", terrainFamily(settings.badlands, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("torridonian", terrainFamily(settings.torridonian, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("mountains", terrainFamily(settings.mountains, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("volcano", terrainFamily(settings.volcano, Terrain.HORIZONTAL_SCALE_KEY));
 		return result;
 	}
 
-	private static JsonObject terrainFamily(Terrain settings) {
+	private static JsonObject terrainFamily(Terrain settings, String horizontalScaleKey) {
 		JsonObject result = new JsonObject();
 		result.addProperty("weight", settings.weight);
 		result.addProperty("baseScale", settings.baseScale);
 		result.addProperty("verticalScale", settings.verticalScale);
-		result.addProperty("horizontalScale", settings.horizontalScale);
+		result.addProperty(horizontalScaleKey, settings.horizontalScale);
 		return result;
 	}
 

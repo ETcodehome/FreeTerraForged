@@ -14,6 +14,7 @@ import com.google.gson.JsonObject;
 
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
@@ -229,7 +230,11 @@ final class PresetViewModel {
 			}
 		}
 		if (category.equals("terrain") && !section.equals("general")) {
-			candidates.add(GUI + "slider.terrain." + key);
+			if (key.equals(TerrainSettings.Terrain.HORIZONTAL_SCALE_V2_KEY)) {
+				candidates.add(FTFTranslationKeys.GUI_SLIDER_TERRAIN_HORIZONTAL_SCALE);
+			} else {
+				candidates.add(GUI + "slider.terrain." + key);
+			}
 		}
 		if (category.equals("rivers")) {
 			if (key.equals("seedOffset")) {
