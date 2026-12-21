@@ -8,7 +8,9 @@ import etcodehome.freeterraforged.world.worldgen.biome.Continentalness;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
-import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.CompositeTerrain;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 public enum RenderMode {
@@ -217,18 +219,6 @@ public enum RenderMode {
             return rgba(hue, saturation, brightness);
         }
     },
-    GRADIENT {
-        @Override
-        public int getColor(Cell cell, Levels levels, float scale, float bias) {
-
-            float normalized = Math.min(1.0F, cell.gradient / PresetManager.PM.worldSettings.properties.terrainScaleFactor());
-
-            float hue = 0.0F;
-            float saturation = 0.0F;
-            float brightness = normalized;
-            return rgba(hue, saturation, brightness);
-        }
-    },
     SEDIMENT {
 
         @Override
@@ -313,38 +303,10 @@ public enum RenderMode {
         }
     },
     TERRAIN_REGION {
-    	
-        @Override
-        public int getColor(Cell cell, Levels levels, float scale, float bias) {
-            float saturation = 0.7F;
-            float brightness = 0.8F;
-            return rgba(cell.terrain.getRenderHue(), saturation, brightness);
-        }
-    },
-    TRANSITION_POINTS {
-
-        @Override
-        public boolean handlesWater() {
-            return true;
-        }
 
         @Override
         public int getColor(Cell cell, Levels levels, float scale, float bias) {
-            switch (cell.terrain.getCategory()) {
-                case TerrainCategory.DEEP_OCEAN:
-                    return rgba(0.63F, 0.65F, 0.8F);
-                case TerrainCategory.SHALLOW_OCEAN:
-                    return rgba(0.6F, 0.6F, 0.8F);
-                case TerrainCategory.BEACH:
-                    return rgba(0.2F, 0.4F, 0.75F);
-                case TerrainCategory.COAST:
-                    return rgba(0.35F, 0.75F, 0.65F);
-                default:
-                    if (cell.terrain.isRiver() || cell.terrain.isWetland()) {
-                        return rgba(0.6F, 0.6F, 0.8F);
-                    }
-                    return rgba(0.3F, 0.7F, 0.5F);
-            }
+            return getTerrainRegionColor(cell.terrain);
         }
     },
     CONTINENT_UPLIFT {
@@ -522,6 +484,63 @@ public enum RenderMode {
 
 	private static int getWaterColor() {
         return rgba(40, 140, 200);
+    }
+
+    private static int getTerrainRegionColor(Terrain terrain) {
+        int rgb = lookupTerrainRegionRgb(terrain);
+        if (rgb >= 0) {
+            return rgba((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+        }
+        return rgba(terrain.getRenderHue(), 0.7F, 0.8F);
+    }
+
+    private static int lookupTerrainRegionRgb(Terrain terrain) {
+        if (terrain instanceof CompositeTerrain composite) {
+            int first = lookupTerrainRegionRgb(composite.getFirst());
+            int second = lookupTerrainRegionRgb(composite.getSecond());
+            if (first >= 0 && second >= 0) {
+                return blendCompositeRgb(first, second);
+            }
+            return -1;
+        }
+        if (terrain == TerrainType.STEPPE) return 0xE8C538;
+        if (terrain == TerrainType.PLAINS) return 0x4BC944;
+        if (terrain == TerrainType.FLATS) return 0x7AE8B8;
+        if (terrain == TerrainType.DALES) return 0xA6E030;
+        if (terrain == TerrainType.HILLS) return 0x1E8C68;
+        if (terrain == TerrainType.PLATEAU) return 0xEB7A24;
+        if (terrain == TerrainType.BADLANDS) return 0xD93829;
+        if (terrain == TerrainType.TORRIDONIAN) return 0xA84CE0;
+        if (terrain == TerrainType.MOUNTAINS_1) return 0x4F5BD9;
+        if (terrain == TerrainType.MOUNTAINS_2) return 0x6C3BB8;
+        if (terrain == TerrainType.MOUNTAINS_3) return 0x748FD9;
+        if (terrain == TerrainType.MOUNTAIN_CHAIN) return 0xC2D4F2;
+        if (terrain == TerrainType.VOLCANO) return 0x9E1438;
+        if (terrain == TerrainType.VOLCANO_PIPE) return 0xFF1F8F;
+        if (terrain == TerrainType.COAST) return 0x32D9D9;
+        if (terrain == TerrainType.BEACH) return 0xF2E29B;
+        if (terrain == TerrainType.WETLAND) return 0x3D6E47;
+        if (terrain == TerrainType.RIVER) return 0x38A8F0;
+        if (terrain == TerrainType.LAKE) return 0x2670D8;
+        if (terrain == TerrainType.DEEP_OCEAN) return 0x1B4F8A;
+        if (terrain == TerrainType.SHALLOW_OCEAN) return 0x288CC8;
+        if (terrain == TerrainType.ISLAND) return 0xF06E82;
+        if (terrain == TerrainType.ISLAND_BEACH) return 0xF5ECC6;
+        if (terrain == TerrainType.ISLAND_MOUNTAINS) return 0xC78CE8;
+        if (terrain == TerrainType.MUSHROOM_FIELDS) return 0xE040C8;
+        if (terrain == TerrainType.NONE) return 0x808080;
+        return -1;
+    }
+
+    private static int blendCompositeRgb(int first, int second) {
+        int r = (((first >> 16) & 0xFF) + ((second >> 16) & 0xFF)) / 2;
+        int g = (((first >> 8) & 0xFF) + ((second >> 8) & 0xFF)) / 2;
+        int b = ((first & 0xFF) + (second & 0xFF)) / 2;
+        int lum = (r * 77 + g * 150 + b * 29) >> 8;
+        r = Math.min(255, Math.round(r * 0.72F + lum * 0.13F + 255.0F * 0.15F));
+        g = Math.min(255, Math.round(g * 0.72F + lum * 0.13F + 255.0F * 0.15F));
+        b = Math.min(255, Math.round(b * 0.72F + lum * 0.13F + 255.0F * 0.15F));
+        return (r << 16) | (g << 8) | b;
     }
 
     private static float step(float value, int steps) {

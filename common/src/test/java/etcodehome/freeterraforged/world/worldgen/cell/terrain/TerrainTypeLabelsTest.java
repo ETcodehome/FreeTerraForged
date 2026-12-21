@@ -2,10 +2,15 @@ package etcodehome.freeterraforged.world.worldgen.cell.terrain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -145,6 +150,113 @@ public class TerrainTypeLabelsTest {
 				terrain.getName() + " should derive region-scaled locate step"
 			);
 		}
+	}
+
+	@Test
+	@DisplayName("Terrain region preview renders distinct well-separated colors for steppe, all solo regions, and composites")
+	void terrainRegionPreviewColorsAreDistinctForAllTerrains() {
+		Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
+		List<Terrain> landTerrains = List.of(
+			TerrainType.STEPPE,
+			TerrainType.PLAINS,
+			TerrainType.FLATS,
+			TerrainType.DALES,
+			TerrainType.HILLS,
+			TerrainType.PLATEAU,
+			TerrainType.BADLANDS,
+			TerrainType.TORRIDONIAN,
+			TerrainType.MOUNTAINS_1,
+			TerrainType.MOUNTAINS_2,
+			TerrainType.MOUNTAINS_3,
+			TerrainType.MOUNTAIN_CHAIN,
+			TerrainType.VOLCANO,
+			TerrainType.VOLCANO_PIPE
+		);
+
+		int[] colors = new int[landTerrains.size()];
+		for (int i = 0; i < landTerrains.size(); i++) {
+			colors[i] = renderTerrainColor(landTerrains.get(i), levels);
+		}
+
+		for (int i = 0; i < landTerrains.size(); i++) {
+			for (int j = i + 1; j < landTerrains.size(); j++) {
+				double dist = perceptualDistance(colors[i], colors[j]);
+				assertTrue(
+					dist >= 70.0,
+					landTerrains.get(i).getName() + " and " + landTerrains.get(j).getName()
+						+ " must render with visually distinct colors (distance=" + dist + ")"
+				);
+			}
+		}
+
+		List<Terrain> mixable = List.of(
+			TerrainType.STEPPE,
+			TerrainType.PLAINS,
+			TerrainType.DALES,
+			TerrainType.HILLS,
+			TerrainType.TORRIDONIAN,
+			TerrainType.PLATEAU,
+			TerrainType.BADLANDS
+		);
+		for (int i = 0; i < mixable.size(); i++) {
+			for (int j = i + 1; j < mixable.size(); j++) {
+				Terrain first = mixable.get(i);
+				Terrain second = mixable.get(j);
+				Terrain composite = TerrainType.registerComposite(first, second);
+				int compositeColor = renderTerrainColor(composite, levels);
+				int firstColor = renderTerrainColor(first, levels);
+				int secondColor = renderTerrainColor(second, levels);
+				assertNotEquals(firstColor, compositeColor, composite.getName() + " must differ from " + first.getName());
+				assertNotEquals(secondColor, compositeColor, composite.getName() + " must differ from " + second.getName());
+				assertTrue(
+					perceptualDistance(compositeColor, firstColor) >= 60.0
+						&& perceptualDistance(compositeColor, secondColor) >= 60.0,
+					composite.getName() + " must stay clearly distinguishable from both parent terrains"
+				);
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("Gradient and transition preview modes are removed and all remaining modes produce preview details")
+	void gradientAndTransitionPreviewModesAreRemoved() {
+		Set<String> modeNames = Arrays.stream(RenderMode.values())
+			.map(Enum::name)
+			.collect(Collectors.toSet());
+		assertFalse(modeNames.contains("GRADIENT"), "GRADIENT preview mode should be removed");
+		assertFalse(modeNames.contains("TRANSITION_POINTS"), "TRANSITION_POINTS preview mode should be removed");
+
+		Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
+		Cell cell = new Cell();
+		cell.terrain = TerrainType.STEPPE;
+		cell.height = levels.ground(20);
+		for (RenderMode mode : RenderMode.values()) {
+			PreviewDetails.Detail detail = PreviewDetails.forCell(mode, cell, levels, "minecraft:plains");
+			assertNotNull(detail, "PreviewDetails must handle " + mode);
+			assertNotNull(detail.label());
+			assertNotNull(detail.value());
+		}
+	}
+
+	private static int renderTerrainColor(Terrain terrain, Levels levels) {
+		Cell cell = new Cell();
+		cell.terrain = terrain;
+		cell.height = levels.ground(20);
+		return RenderMode.TERRAIN_REGION.getColor(cell, levels);
+	}
+
+	private static double perceptualDistance(int abgr1, int abgr2) {
+		int r1 = abgr1 & 0xFF;
+		int g1 = (abgr1 >>> 8) & 0xFF;
+		int b1 = (abgr1 >>> 16) & 0xFF;
+		int r2 = abgr2 & 0xFF;
+		int g2 = (abgr2 >>> 8) & 0xFF;
+		int b2 = (abgr2 >>> 16) & 0xFF;
+		double rMean = 0.5 * (r1 + r2);
+		double dr = r1 - r2;
+		double dg = g1 - g2;
+		double db = b1 - b2;
+		return Math.sqrt((2.0 + rMean / 256.0) * dr * dr + 4.0 * dg * dg + (2.0 + (255.0 - rMean) / 256.0) * db * db);
 	}
 
 	private static void assertPopulatorTerrain(
