@@ -428,7 +428,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				// Therefore, coastal/beach land above water that is not a carved river channel must evaluate to -0.15F.
 				boolean isHydrology = cell.erosionMask || cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
 				if (cell.height > heightmap.levels().water && !isHydrology) {
-					boolean isMountain = cell.terrain.isMountain() || cell.terrain == TerrainType.ISLAND_MOUNTAINS;
+					boolean isMountain = isElevatedCoastalMountain(cell, heightmap.levels(), heightmap.controlPoints());
 					boolean isCoast = !isMountain && cell.terrain != TerrainType.MUSHROOM_FIELDS && (
 						cell.terrain.isCoast()
 						|| cell.terrain == TerrainType.BEACH
@@ -609,6 +609,25 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		}
 	}
 
+	/**
+	 * Minimum elevation (in blocks above {@code levels.water}) required for coastal mountain terrain
+	 * inside the {@code C4} coast band ({@code controlPoint <= coast}) to bypass beach/shore biomes
+	 * and jump to {@code C5 Near-Inland}. Flat sea-level shore aprons blended from mountain regions
+	 * stay in {@code C4} so coastlines transition cleanly from water to beach/stony shore.
+	 */
+	private static final float COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS = 16.0F;
+
+	private static boolean isElevatedCoastalMountain(Cell cell, Levels levels, ControlPoints controlPoints) {
+		boolean isMountain = cell.terrain.isMountain() || cell.terrain == TerrainType.ISLAND_MOUNTAINS;
+		if (!isMountain) {
+			return false;
+		}
+		if (cell.controlPoint > controlPoints.coast) {
+			return true;
+		}
+		return (cell.height - levels.water) > (COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS * levels.unit);
+	}
+
 	public static float computeContinentalness(Cell cell, Levels levels, ControlPoints controlPoints) {
 		float islandInland = controlPoints.islandInland;
 		float islandCoast = controlPoints.islandCoast;
@@ -702,9 +721,9 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 
 		// Mountain terrain protection:
 		// In vanilla Minecraft, mountains DO NOT EXIST in C4 (Coast: [-0.19F, -0.11F]).
-		// If a coastal mountain is given C4 continentalness, vanilla falls back to Ocean!
-		// Therefore, mountains above water level must always be at least C5 (Near-Inland min: -0.11F).
-		boolean isMountain = cell.terrain.isMountain() || cell.terrain == TerrainType.ISLAND_MOUNTAINS;
+		// If an elevated coastal mountain is given C4 continentalness, vanilla falls back to Ocean!
+		// Therefore, elevated mountains above the sea-level beach apron must always be at least C5 (Near-Inland min: -0.11F).
+		boolean isMountain = isElevatedCoastalMountain(cell, levels, controlPoints);
 
 		// Standard oceanic islands (non-mushroom):
 		// Oceanic islands above water are beaches/shores (C4) and near-inland biomes (C5),

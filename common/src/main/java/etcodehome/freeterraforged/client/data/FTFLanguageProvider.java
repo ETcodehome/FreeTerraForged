@@ -25,7 +25,6 @@ public final class FTFLanguageProvider {
 			this.add("key.freeterraforged.open_preset_view", "Open Preset View");
 			this.add("key.freeterraforged.open_preview", "Open Preview");
 			this.add("key.freeterraforged.shift", "Shift + %s");
-			this.add(FTFTranslationKeys.MUD_SWAMPS_METADATA_DESCRIPTION, "Changes the swamp material to mud");
 			this.add(FTFTranslationKeys.NO_ERROR_MESSAGE, "{No error message}");
 
 			this.add(FTFTranslationKeys.GUI_INPUT_PROMPT, "Type preset name");
