@@ -18,9 +18,9 @@ class PresetViewModelTest {
 	@DisplayName("PresetViewModel orders climate sections consistently and exposes temperature, moisture, and erosion noise types")
 	void climateSectionsIncludeNoiseTypesInEditorOrder() {
 		Preset preset = Presets.makeFTFDefault();
-		preset.climate().temperature.type = NoiseType.PERLIN;
-		preset.climate().moisture.type = NoiseType.VORONOI;
-		preset.climate().erosion.type = NoiseType.BILLOW;
+		preset.climate().temperature.type = NoiseType.VARIED_EQUATOR;
+		preset.climate().moisture.type = NoiseType.MODULO_RADIAL;
+		preset.climate().erosion.type = NoiseType.SINGLE_EQUATOR;
 
 		JsonObject snapshot = EffectivePresetSnapshot.create(preset);
 		List<PresetViewModel.Category> categories = PresetViewModel.create(snapshot);
@@ -38,9 +38,9 @@ class PresetViewModelTest {
 			sectionKeys
 		);
 
-		assertSectionHasTypeSetting(climate, "temperature", "Perlin");
-		assertSectionHasTypeSetting(climate, "moisture", "Cell");
-		assertSectionHasTypeSetting(climate, "erosion", "Billow");
+		assertSectionHasTypeSetting(climate, "temperature", "Varied equator");
+		assertSectionHasTypeSetting(climate, "moisture", "Modulo radial");
+		assertSectionHasTypeSetting(climate, "erosion", "Single equator");
 	}
 
 	private static void assertSectionHasTypeSetting(PresetViewModel.Category climate, String sectionKey, String expectedDisplay) {

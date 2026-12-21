@@ -92,19 +92,28 @@ public class ClimateSettings {
 
 	public static class RangeValue {
 		public enum NoiseType implements StringRepresentable {
+			SIN("SIN"),
+			SIMPLEX("SIMPLEX"),
+			SIMPLEX2("SIMPLEX2"),
+			PERLIN("PERLIN"),
+			PERLIN2("PERLIN2"),
 			BILLOW("BILLOW"),
+			PERLIN_RIDGE("RIDGE"),
+			CUBIC("CUBIC"),
+			SINGLE_EQUATOR("SINGLE_EQUATOR"),
+			VARIED_EQUATOR("VARIED_EQUATOR"),
+			MODULO_EQUATOR("MODULO_EQUATOR"),
+			MODULO_VARIED_EQUATOR("MODULO_VARIED_EQUATOR"),
+			SINGLE_RADIAL("SINGLE_RADIAL"),
+			VARIED_RADIAL("VARIED_RADIAL"),
+			MODULO_RADIAL("MODULO_RADIAL"),
+			MODULO_VARIED_RADIAL("MODULO_VARIED_RADIAL"),
 			VORONOI("CELL"),
 			VORONOI_EDGE("CELL_EDGE"),
 			CONSTANT("CONST"),
-			CUBIC("CUBIC"),
-			PERLIN("PERLIN"),
-			PERLIN2("PERLIN2"),
-			PERLIN_RIDGE("RIDGE"),
-			SIMPLEX("SIMPLEX"),
-			SIMPLEX2("SIMPLEX2"),
-			SIN("SIN"),
 			WHITE("RAND");
 
+			public static final float GLOBE_BAND_SCALE_MULTIPLIER = 8.0F;
 			public static final Codec<NoiseType> CODEC = StringRepresentable.fromEnum(NoiseType::values);
 
 			private final String name;
@@ -118,7 +127,23 @@ public class ClimateSettings {
 				return this.name;
 			}
 
+			public boolean isUnwarped() {
+				return switch (this) {
+					case SINGLE_EQUATOR, MODULO_EQUATOR, SINGLE_RADIAL, MODULO_RADIAL -> true;
+					default -> false;
+				};
+			}
+
+			public boolean skipsExternalWarp() {
+				return switch (this) {
+					case SINGLE_EQUATOR, VARIED_EQUATOR, MODULO_EQUATOR, MODULO_VARIED_EQUATOR,
+						SINGLE_RADIAL, VARIED_RADIAL, MODULO_RADIAL, MODULO_VARIED_RADIAL -> true;
+					default -> false;
+				};
+			}
+
 			public Noise buildSource(int seed, int scale, int octaves) {
+				float bandScale = Math.max(1, scale) * GLOBE_BAND_SCALE_MULTIPLIER;
 				return switch (this) {
 					case BILLOW -> Noises.billow(seed, scale, octaves);
 					case VORONOI -> Noises.worley(seed, scale);
@@ -132,6 +157,14 @@ public class ClimateSettings {
 					case SIMPLEX2 -> Noises.simplex2(seed, scale, octaves);
 					case SIN -> new LegacyTemperature(1.0F / scale, 1);
 					case WHITE -> Noises.white(seed, scale);
+					case SINGLE_EQUATOR -> Noises.equator(bandScale, false);
+					case VARIED_EQUATOR -> Noises.variedEquator(seed, bandScale, octaves, false);
+					case MODULO_EQUATOR -> Noises.equator(bandScale, true);
+					case MODULO_VARIED_EQUATOR -> Noises.variedEquator(seed, bandScale, octaves, true);
+					case SINGLE_RADIAL -> Noises.radial(bandScale, false);
+					case VARIED_RADIAL -> Noises.variedRadial(seed, bandScale, octaves, false);
+					case MODULO_RADIAL -> Noises.radial(bandScale, true);
+					case MODULO_VARIED_RADIAL -> Noises.variedRadial(seed, bandScale, octaves, true);
 				};
 			}
 		}

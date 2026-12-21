@@ -28,6 +28,9 @@ public class ClimateModule {
 	private Noise moisture;
 	private Noise temperature;
 	private Noise erosion;
+	private final boolean moistureUnwarped;
+	private final boolean temperatureUnwarped;
+	private final boolean erosionUnwarped;
 	private Noise macroBiomeNoise;
 	private Continent continent;
 	private ControlPoints controlPoints;
@@ -44,10 +47,13 @@ public class ClimateModule {
 		float temperatureSize = tempScaler * biomeSize;
 		float erosionSize = erosionScaler * biomeSize;
 		
-		int moistScale = NoiseUtil.round(moistureSize * biomeFreq);
-		int tempScale = NoiseUtil.round(temperatureSize * biomeFreq);
+		int moistScale = Math.max(1, NoiseUtil.round(moistureSize * biomeFreq));
+		int tempScale = Math.max(1, NoiseUtil.round(temperatureSize * biomeFreq));
 		int erosionScale = Math.max(1, NoiseUtil.round(erosionSize * biomeFreq));
 		int warpScale = climateSettings.biomeShape.biomeWarpScale;
+		this.moistureUnwarped = climateSettings.moisture.type.isUnwarped();
+		this.temperatureUnwarped = climateSettings.temperature.type.isUnwarped();
+		this.erosionUnwarped = climateSettings.erosion.type.isUnwarped();
 		
 		this.continent = continent;
 		this.seed = seed.next();
@@ -80,8 +86,10 @@ public class ClimateModule {
 		
 		Noise moisture = new LegacyMoisture(moistureSource, climateSettings.moisture.falloff);
 		moisture = climateSettings.moisture.apply(moisture);
-		moisture = Noises.warpPerlin(moisture, moistureSeed.next(), Math.max(1, moistScale / 2), 1, moistScale / 4.0F);
-		moisture = Noises.warpPerlin(moisture, moistureSeed.next(), Math.max(1, moistScale / 6), 2, moistScale / 12.0F);
+		if (!climateSettings.moisture.type.skipsExternalWarp()) {
+			moisture = Noises.warpPerlin(moisture, moistureSeed.next(), Math.max(1, moistScale / 2), 1, moistScale / 4.0F);
+			moisture = Noises.warpPerlin(moisture, moistureSeed.next(), Math.max(1, moistScale / 6), 2, moistScale / 12.0F);
+		}
 		this.moisture = moisture;
 		
 		Seed tempSeed = seed.offset(climateSettings.temperature.seedOffset);
@@ -93,8 +101,10 @@ public class ClimateModule {
 			temperature = new LegacyMoisture(tempSource, climateSettings.temperature.falloff);
 		}
 		temperature = climateSettings.temperature.apply(temperature);
-		temperature = Noises.warpPerlin(temperature, tempSeed.next(), tempScale * 4, 2, tempScale * 4);
-		temperature = Noises.warpPerlin(temperature, tempSeed.next(), tempScale, 1, tempScale);
+		if (!climateSettings.temperature.type.skipsExternalWarp()) {
+			temperature = Noises.warpPerlin(temperature, tempSeed.next(), tempScale * 4, 2, tempScale * 4);
+			temperature = Noises.warpPerlin(temperature, tempSeed.next(), tempScale, 1, tempScale);
+		}
 		this.temperature = temperature;
 		
 		Noise macroBiomeNoise = Noises.perlin(seed.next(), climateSettings.biomeShape.macroNoiseSize, 2);
@@ -113,8 +123,10 @@ public class ClimateModule {
 		}
 		Noise erosion = new LegacyMoisture(erosionSource, climateSettings.erosion.falloff);
 		erosion = climateSettings.erosion.apply(erosion);
-		erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 2), 1, erosionScale / 4.0F);
-		erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 6), 2, erosionScale / 12.0F);
+		if (!climateSettings.erosion.type.skipsExternalWarp()) {
+			erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 2), 1, erosionScale / 4.0F);
+			erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 6), 2, erosionScale / 12.0F);
+		}
 		this.erosion = erosion;
 	}
 
@@ -149,13 +161,22 @@ public class ClimateModule {
 		if (sampleClimate) {
 			cell.macroBiomeId = this.macroBiomeNoise.compute(x, z, 0);
 
-			float rawMoist = this.moisture.compute(x, z, 0);
+			float unwarpedX = originalX * this.biomeFreq;
+			float unwarpedZ = originalZ * this.biomeFreq;
+
+			float rawMoist = this.moistureUnwarped
+				? this.moisture.compute(unwarpedX, unwarpedZ, 0)
+				: this.moisture.compute(x, z, 0);
 			float moist = this.modifyMoisture(cell.height, rawMoist);
 
-			float rawTemp = this.temperature.compute(x, z, 0);
+			float rawTemp = this.temperatureUnwarped
+				? this.temperature.compute(unwarpedX, unwarpedZ, 0)
+				: this.temperature.compute(x, z, 0);
 			float temp = this.modifyTemp(cell.height, rawTemp);
 
-			float erosion = this.erosion.compute(x, z, 0);
+			float erosion = this.erosionUnwarped
+				? this.erosion.compute(unwarpedX, unwarpedZ, 0)
+				: this.erosion.compute(x, z, 0);
 
 			// convert from normalised 0-1 range to -1 to 1 range
 			cell.temperature = temp * 2.0F - 1.0F;
@@ -186,9 +207,18 @@ public class ClimateModule {
 	 * redundant continent lookups, macro-biome noise, temperature, and erosion evaluations.
 	 */
 	public float sampleHydrologyMoisture(float x, float z, float height) {
-		float warpedX = x + this.warpX.compute(x, z, 0) * this.warpStrength;
-		float warpedZ = z + this.warpZ.compute(x, z, 0) * this.warpStrength;
-		float rawMoist = this.moisture.compute(warpedX * this.biomeFreq, warpedZ * this.biomeFreq, 0);
+		float sampleX;
+		float sampleZ;
+		if (this.moistureUnwarped) {
+			sampleX = x * this.biomeFreq;
+			sampleZ = z * this.biomeFreq;
+		} else {
+			float warpedX = x + this.warpX.compute(x, z, 0) * this.warpStrength;
+			float warpedZ = z + this.warpZ.compute(x, z, 0) * this.warpStrength;
+			sampleX = warpedX * this.biomeFreq;
+			sampleZ = warpedZ * this.biomeFreq;
+		}
+		float rawMoist = this.moisture.compute(sampleX, sampleZ, 0);
 		float moist = this.modifyMoisture(height, rawMoist);
 		return NoiseUtil.clamp(moist * 2.0F - 1.0F, 0.0F, 1.0F);
 	}
