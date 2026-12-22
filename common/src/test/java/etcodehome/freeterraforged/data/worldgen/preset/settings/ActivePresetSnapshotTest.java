@@ -71,9 +71,9 @@ public class ActivePresetSnapshotTest {
 		assertEquals(63, tall.world().properties.seaLevel);
 		assertEquals(-53, tall.world().properties.lavaLevel);
 		assertEquals(117, tall.world().properties.oceanDepth);
-		assertEquals(SpawnType.USER_SELECTED, tall.world().properties.spawnType);
-		assertEquals(-19213, tall.world().properties.spawnX);
-		assertEquals(-393, tall.world().properties.spawnZ);
+		assertEquals(SpawnType.CONTINENT_CENTER, tall.world().properties.spawnType);
+		assertEquals(0, tall.world().properties.spawnX);
+		assertEquals(0, tall.world().properties.spawnZ);
 		assertEquals(2445, tall.world().continent.continentScale);
 		assertEquals(0.9531935F, tall.world().continent.continentJitter, 1e-6F);
 		assertEquals(0.60489154F, tall.world().continent.continentSkipping, 1e-6F);

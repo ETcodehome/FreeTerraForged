@@ -170,7 +170,12 @@ public class CliffRelaxation implements Filter {
 
                     final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
                     final float delta = (avg - c) * mask * rate;
-                    next[idx] = c + m * delta;
+                    float updated = c + m * delta;
+                    final float rimFloor = cells[idx].lakeRimFloor;
+                    if (rimFloor > 0.0f && updated < rimFloor) {
+                        updated = rimFloor;
+                    }
+                    next[idx] = updated;
                 }
             }
             System.arraycopy(next, 0, heights, 0, total);

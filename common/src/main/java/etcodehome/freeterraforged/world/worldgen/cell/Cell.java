@@ -60,6 +60,10 @@ public class Cell {
     public float macroBiomeId;
     public float riverMask;
     public float riverWaterLevel = 0.0F;
+    /// Minimum normalized height floor for dry lake-rim cells so TerrainFilters (CliffRelaxation
+    /// and Phacelle Erosion) can freely relax cliffs above a lake without eroding the enclosing
+    /// shoreline rim below the lake's water surface (preventing floating lakes / gasket walls).
+    public float lakeRimFloor = 0.0F;
     public int continentX;
     public int continentZ;
     public float upliftVerticalScale;
@@ -72,6 +76,14 @@ public class Cell {
     public float continentalness;
     // Terrain-selected erosion before rivers and climate apply biome-specific overrides.
     public float terrainErosion;
+    // Pre-uplift, pre-river local landform height above sea level in normalized terrainScaleFactor units
+    // (-1.0F when unset, e.g. synthetic cells). Keeps erosion 100% invariant to continental uplift and
+    // immune to river valley carving artifacts.
+    public float terrainProminence = -1.0F;
+    // Smooth [0..1] alluvial floodplain / braided-valley wetland affinity populated during river
+    // carving and consumed by ClimateModule to bias erosion (toward E6) and humidity (toward H3/H4)
+    // purely through terrain/climate parameters without hardcoding biome IDs.
+    public float alluvialWetland = 0.0F;
     public float temperature;
     public float moisture;
 
@@ -117,10 +129,13 @@ public class Cell {
         this.weirdness = other.weirdness;
         this.continentalness = other.continentalness;
         this.terrainErosion = other.terrainErosion;
+        this.terrainProminence = other.terrainProminence;
+        this.alluvialWetland = other.alluvialWetland;
         this.temperature = other.temperature;
         this.moisture = other.moisture;
         this.continentSizeModifier = other.continentSizeModifier;
         this.riverWaterLevel = other.riverWaterLevel;
+        this.lakeRimFloor = other.lakeRimFloor;
         this.riverZone = other.riverZone;
         this.waterTable = other.waterTable;
         this.flowAngle = other.flowAngle;

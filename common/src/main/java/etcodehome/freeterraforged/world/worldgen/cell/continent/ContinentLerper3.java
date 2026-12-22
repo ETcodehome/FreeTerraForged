@@ -47,14 +47,18 @@ public class ContinentLerper3 implements CellPopulator {
             float alpha = this.interpolation.apply((select - this.blendLower) / this.lowerRange);
             this.lower.apply(cell, x, y);
             float lowerHeight = cell.height;
+            float lowerErosion = cell.erosion;
             this.middle.apply(cell, x, y);
             cell.height = NoiseUtil.lerp(lowerHeight, cell.height, alpha);
+            cell.erosion = NoiseUtil.lerp(lowerErosion, cell.erosion, alpha);
         } else {
             float alpha = this.interpolation.apply((select - this.midpoint) / this.upperRange);
             this.middle.apply(cell, x, y);
             float lowerHeight = cell.height;
+            float lowerErosion = cell.erosion;
             this.upper.apply(cell, x, y);
             cell.height = NoiseUtil.lerp(lowerHeight, cell.height, alpha);
+            cell.erosion = NoiseUtil.lerp(lowerErosion, cell.erosion, alpha);
         }
     }
 }

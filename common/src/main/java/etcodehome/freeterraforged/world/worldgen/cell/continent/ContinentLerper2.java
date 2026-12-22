@@ -33,6 +33,7 @@ public class ContinentLerper2 implements CellPopulator {
     public void apply(Cell cell, float x, float y) {
         if (cell.controlPoint < this.blendLower) {
             this.lower.apply(cell, x, y);
+            cell.terrainProminence = 0.0F;
             cell.terrainRegionBlendRgb = -1;
             return;
         }
@@ -43,10 +44,14 @@ public class ContinentLerper2 implements CellPopulator {
         float alpha = this.interpolation.apply((cell.controlPoint - this.blendLower) / this.blendRange);
         this.lower.apply(cell, x, y);
         float lowerHeight = cell.height;
+        float lowerErosion = cell.erosion;
+        float lowerProminence = Math.max(0.0F, cell.terrainProminence);
         Terrain lowerTerrain = cell.terrain;
         this.upper.apply(cell, x, y);
         float upperHeight = cell.height;
         cell.height = NoiseUtil.lerp(lowerHeight, upperHeight, alpha);
+        cell.erosion = NoiseUtil.lerp(lowerErosion, cell.erosion, alpha);
+        cell.terrainProminence = NoiseUtil.lerp(lowerProminence, Math.max(0.0F, cell.terrainProminence), alpha);
         if (lowerTerrain == TerrainType.COAST || lowerTerrain.isShallowOcean() || lowerTerrain.isDeepOcean()) {
             int coastRgb = TerrainRegionColors.resolveRgb(TerrainType.COAST);
             int upperRgb = cell.terrainRegionBlendRgb >= 0

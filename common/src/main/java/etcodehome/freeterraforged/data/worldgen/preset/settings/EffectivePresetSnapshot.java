@@ -113,7 +113,6 @@ public final class EffectivePresetSnapshot {
 		JsonObject result = new JsonObject();
 		result.add("temperature", range(settings.temperature));
 		result.add("moisture", range(settings.moisture));
-		result.add("erosion", range(settings.erosion));
 		result.add("biomeShape", biomeShape(settings.biomeShape));
 		result.add("biomeEdgeShape", biomeNoise(settings.biomeEdgeShape));
 		result.addProperty("altitudeCoolingStrength", settings.altitudeCoolingStrength);

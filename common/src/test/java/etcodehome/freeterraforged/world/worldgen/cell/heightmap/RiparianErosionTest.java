@@ -42,34 +42,43 @@ public class RiparianErosionTest {
     }
 
     @Test
-    @DisplayName("Verify riparian erosion applies a gentle bias without blatting background noise")
+    @DisplayName("Verify riparian erosion applies a gentle E4-capped bias without crossing into E5 windswept")
     void testRiparianErosionAdditiveGentleBias() {
         Cell controlCell = new Cell();
         controlCell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         controlCell.continentSizeModifier = 1.0F;
-        controlCell.height = levels.water + levels.unit * 5.0F;
+        controlCell.height = levels.water + levels.unit * 35.0F;
+        controlCell.terrainErosion = -0.15F;
         controlCell.riverMask = 1.0F; // outside river influence
-        controlCell.terrain = TerrainType.FLATS;
+        controlCell.terrain = TerrainType.HILLS;
 
         heightmap.applyClimate(controlCell, 1200, 3400, true);
         float baselineErosion = controlCell.erosion;
+        assertTrue(baselineErosion < Heightmap.RIPARIAN_EROSION_CEILING,
+            "Test baseline must lie below riparian ceiling, got " + baselineErosion);
 
         Cell riparianCell = new Cell();
         riparianCell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         riparianCell.continentSizeModifier = 1.0F;
-        riparianCell.height = levels.water + levels.unit * 5.0F;
+        riparianCell.height = levels.water + levels.unit * 35.0F;
+        riparianCell.terrainErosion = -0.15F;
         riparianCell.riverMask = 0.20F; // inside valley: valleyAlpha = 0.80
-        riparianCell.terrain = TerrainType.FLATS;
+        riparianCell.terrain = TerrainType.HILLS;
 
         heightmap.applyClimate(riparianCell, 1200, 3400, true);
 
-        // Expected boost: (0.80)^2 * 0.20F = 0.64 * 0.20F = 0.128F added toward higher (more eroded) valley bands
-        float expectedBoost = (0.80F * 0.80F) * 0.20F;
-        float expectedErosion = Math.min(1.0F, baselineErosion + expectedBoost);
+        // Expected smooth hyperbolic boost below RIPARIAN_EROSION_CEILING (0.44F)
+        float rawBoost = (0.80F * 0.80F) * 0.20F;
+        float headroom = Heightmap.RIPARIAN_EROSION_CEILING - baselineErosion;
+        float expectedBoost = (rawBoost * headroom) / (rawBoost + headroom);
+        float expectedErosion = Math.min(Heightmap.RIPARIAN_EROSION_CEILING, baselineErosion + expectedBoost);
 
         assertEquals(expectedErosion, riparianCell.erosion, 1e-4F,
-            "Riparian erosion must gently bias the baseline value upwards toward eroded valley biomes");
-        assertEquals(riparianCell.erosion, riparianCell.terrainErosion, "terrainErosion must match updated erosion");
+            "Riparian erosion must gently bias the baseline value upwards toward E4 valley biomes without entering E5");
+        assertTrue(riparianCell.erosion < Heightmap.RIPARIAN_EROSION_CEILING,
+            "Riparian boost must stay strictly below E5 windswept threshold");
+        assertEquals(-0.15F, riparianCell.terrainErosion, 1e-6F,
+            "terrainErosion must preserve the pre-climate terrain baseline");
     }
 
     @Test
@@ -78,11 +87,12 @@ public class RiparianErosionTest {
         Cell mountainCell = new Cell();
         mountainCell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         mountainCell.continentSizeModifier = 1.0F;
-        mountainCell.height = levels.water + levels.unit * 20.0F;
+        mountainCell.height = levels.water + levels.unit * 95.0F;
+        mountainCell.terrainErosion = -0.75F;
         mountainCell.riverMask = 0.05F; // right next to river
         mountainCell.terrain = TerrainType.MOUNTAINS_1;
 
-        // Find a coordinate with mountainous baseline macro erosion (e.g. <= -0.50F)
+        // Find a coordinate with mountainous baseline erosion (<= -0.50F)
         int testX = 0;
         for (int x = 0; x < 20000; x += 300) {
             mountainCell.riverMask = 1.0F;
@@ -99,10 +109,10 @@ public class RiparianErosionTest {
         mountainCell.riverMask = 0.05F;
         heightmap.applyClimate(mountainCell, testX, 0, true);
 
-        // The gentle boost (at most +0.20F) leaves erosion <= -0.30F, far below the swamp threshold (+0.55F)
+        // The gentle boost leaves mountain gorges strictly below 0.0F and far below E5/E6
         assertTrue(mountainCell.erosion < 0.0F,
             String.format("Mountain river gorge must remain in mountain/slope band (< 0.0F), but got %.3f", mountainCell.erosion));
-        assertTrue(mountainCell.erosion < 0.55F, "Mountain river gorge must never reach the swamp threshold (0.55F)");
+        assertTrue(mountainCell.erosion < 0.45F, "Mountain river gorge must never reach E5 windswept or E6 swamp");
     }
 
     @Test
@@ -151,30 +161,41 @@ public class RiparianErosionTest {
     }
 
     @Test
-    @DisplayName("Verify clamping at +1.0F prevents overflow on pre-existing high erosion")
+    @DisplayName("Verify E4 ceiling prevents pushing lowland riverbanks into E5 windswept and leaves E5/E6 untouched")
     void testClampingAtUpperBound() {
         Cell cell = new Cell();
         cell.upliftVerticalScale = preset.world().continent.upliftVerticalScale;
         cell.continentSizeModifier = 1.0F;
-        cell.height = levels.water + levels.unit * 2.0F;
-        cell.riverMask = 0.0F; // maximum increase (+0.20F)
-        cell.terrain = TerrainType.FLATS;
+        cell.height = levels.water + levels.unit * 4.0F;
+        cell.terrain = TerrainType.PLAINS;
+        cell.terrainErosion = 0.40F;
 
         boolean foundHighErosion = false;
+        boolean foundMidE4 = false;
         for (int x = 0; x < 40000; x += 300) {
             cell.riverMask = 1.0F;
             heightmap.applyClimate(cell, x, 0, true);
-            if (cell.erosion >= 0.85F) {
-                float baseline = cell.erosion;
+            float baseline = cell.erosion;
+            if (baseline >= 0.55F) {
                 cell.riverMask = 0.0F;
                 heightmap.applyClimate(cell, x, 0, true);
-                assertTrue(cell.erosion <= 1.0F, "Erosion must be clamped to <= +1.0F");
-                assertTrue(cell.erosion >= baseline, "Riparian bias must not decrease erosion");
+                assertEquals(baseline, cell.erosion, 1e-6F,
+                    "Cells already in E5/E6 (>= 0.44F) must not be pushed further by riparian erosion");
                 foundHighErosion = true;
+            } else if (baseline >= 0.25F && baseline < Heightmap.RIPARIAN_EROSION_CEILING) {
+                cell.riverMask = 0.0F;
+                heightmap.applyClimate(cell, x, 0, true);
+                assertTrue(cell.erosion >= baseline, "Riparian bias must not decrease erosion");
+                assertTrue(cell.erosion < 0.45F,
+                    "Riparian bias on E4 lowland must stay strictly below E5 windswept threshold (0.45F), got " + cell.erosion);
+                foundMidE4 = true;
+            }
+            if (foundHighErosion && foundMidE4) {
                 break;
             }
         }
-        assertTrue(foundHighErosion, "Should find a coordinate with high baseline erosion (>= 0.85F)");
+        assertTrue(foundHighErosion, "Should find a low-basin coordinate reaching E6 (>= 0.55F)");
+        assertTrue(foundMidE4, "Should find an E4 lowland coordinate in [0.25F, 0.44F)");
     }
 
     @Test

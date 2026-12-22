@@ -827,4 +827,243 @@ public class FloatingHydrologyTest {
             }
         }
     }
+
+    @Test
+    @DisplayName("Issue #409 (Megacontinent big mountains, seed -6549147491495348229): overlapping mountain valleys do not undercut rivers into floating waterslides")
+    void testNoFloatingWaterslideRiversIssue409() {
+        String issue409Json = """
+                {
+                  "erosionFilters": {
+                    "slopeOnsetRidge": 1.2533156, "slopeOnsetOctave": 0.48283625,
+                    "roundingMin": 53.68794, "roundingMax": 50.422546,
+                    "phacelleOffset": 0.50745004, "phacelleNormalization": 0.60374516,
+                    "slopeOnsetBase": 1.4068903, "flowOctaves": 2, "lacunarity": 1.0920403,
+                    "gain": 0.86987114, "phacelleScale": 5.0, "scale": 0.31946924,
+                    "strengthMultiplier": 2.444609, "gullySharpness": 0.7106472
+                  },
+                  "miscellaneous": {
+                    "vanillaLavaSprings": false, "mountainBiomeUsage": 1.0, "volcanoBiomeUsage": 0.855,
+                    "customBiomeFeatures": false, "vanillaSprings": true, "vanillaLavaLakes": false,
+                    "oreCompatibleStoneOnly": true, "erosionDecorator": true, "plainStoneErosion": false,
+                    "naturalSnowDecorator": true, "smoothLayerDecorator": true, "strataRegionSize": 600,
+                    "strataDecorator": true
+                  },
+                  "presentation": { "presetName": "Megacontinent big mountains (1) (1) (1) (1) (1) (1)", "lastModified": "2026-12-20-1410" },
+                  "rivers": {
+                    "channels": {
+                      "bankHeight": 3, "valleySlope": 2.2, "meanderStrength": 1.0,
+                      "meanderScale": 1.0, "bedWidth": 12, "bedDepth": 7, "bankWidth": 24
+                    },
+                    "lakes": {
+                      "sizeMax": 500, "basinDepthThreshold": 0.068, "islandChance": 0.45,
+                      "chance": 0.0, "depth": 8, "sizeMin": 174
+                    },
+                    "deltas": { "chance": 0.65, "fanStrength": 1.0, "abyssalFan": 1.0 },
+                    "floodplains": { "chance": 0.14, "width": 1.0, "bifurcationChance": 0.55 },
+                    "seedOffset": 1356265282, "drainageDensity": 1.0, "maxBreachDistance": 2800
+                  },
+                  "flow": { "flowParticles": true, "boatFlowDynamics": true, "navigableWaterfalls": true },
+                  "island": {
+                    "offshoreDepth": 0.27504188, "islandVerticalScale": 1.9007281,
+                    "islandDensity": 0.4866796, "islandSize": 50.0,
+                    "beachWidth": 0.5, "beachCoverage": 0.60030603
+                  },
+                  "caves": {
+                    "ravineCarverProbability": 0.05356404, "largeOreVeins": true,
+                    "legacyCarverDistribution": false, "caveCarverProbability": 0.019096328,
+                    "deepCaveCarverProbability": 0.011071735, "cheeseCaveProbability": 1.0,
+                    "spaghettiCaveProbability": 0.7075342, "noodleCaveProbability": 0.7101122,
+                    "entranceCaveProbability": 0.9063869, "cheeseCaveDepthOffset": 1.5625
+                  },
+                  "climate": {
+                    "biomeEdgeShape": {
+                      "gain": 1.6056285, "lacunarity": 10.5, "strength": 350,
+                      "type": "SIMPLEX", "scale": 137, "octaves": 5
+                    },
+                    "altitudeCoolingStrength": 2.505936, "rainShadowStrength": 1.8009182,
+                    "temperature": { "min": 0.0, "max": 1.0, "bias": 0.0011436855, "seedOffset": 1938206991, "scale": 7, "falloff": 3 },
+                    "moisture": { "min": 0.0, "max": 1.0, "bias": 0.04929124, "seedOffset": -2100138154, "scale": 3, "falloff": 3 },
+                    "erosion": { "min": 0.0, "max": 1.0, "bias": 0.0, "seedOffset": 0, "scale": 4, "falloff": 1 },
+                    "biomeShape": {
+                      "macroNoiseSize": 4, "biomeWarpScale": 385, "biomeWarpStrength": 348,
+                      "undergroundBiomeClimateInfluence": 0.0, "biomeSize": 1178,
+                      "undergroundBiomeSize": 801, "undergroundBiomeVerticalSize": 280,
+                      "undergroundBiomeCoverage": 0.80034465
+                    }
+                  },
+                  "terrain": {
+                    "torridonian": { "weight": 5.7261524, "baseScale": 1.0011437, "verticalScale": 2.1168654, "horizontalScale": 4.065695 },
+                    "mountains": { "weight": 1.0, "baseScale": 1.0, "verticalScale": 1.4723388, "horizontalScale": 0.43251768 },
+                    "volcano": { "weight": 1.0082864, "baseScale": 1.0, "verticalScale": 2.5410223, "horizontalScale": 2.9881067 },
+                    "plateau": { "weight": 1.9449847, "baseScale": 1.0, "verticalScale": 1.0856284, "horizontalScale": 8.235473 },
+                    "badlands": { "weight": 3.3778727, "baseScale": 1.0, "verticalScale": 2.1168654, "horizontalScale": 2.1741838 },
+                    "plains": { "weight": 4.402744, "baseScale": 2.0, "verticalScale": 3.4230776, "horizontalScale": 0.37438253 },
+                    "hills": { "weight": 10.0, "baseScale": 1.0, "verticalScale": 3.4660454, "horizontalScale": 6.8690963 },
+                    "dales": { "weight": 10.0, "baseScale": 1.0, "verticalScale": 4.0504074, "horizontalScale": 5.3496294 },
+                    "general": {
+                      "globalHorizontalScale": 8.0, "fancyMountains": false, "legacyMountainScaling": false,
+                      "mountainVariety": 0.5571468, "terrainSeedOffset": -6819600,
+                      "terrainRegionSize": 4127, "globalVerticalScale": 1.0
+                    },
+                    "steppe": { "weight": 0.18330437, "baseScale": 2.0, "verticalScale": 6.568321, "horizontalScale": 0.6151203 }
+                  },
+                  "world": {
+                    "continent": {
+                      "tectonicPlateUplift": 1.0, "coastalComplexity": 0.68605024,
+                      "continentNoiseGain": 0.11701443, "continentNoiseLacunarity": 5.1646748,
+                      "continentJitter": 0.82325995, "continentSkipping": 0.86135894,
+                      "continentSizeVariance": 0.25415275, "continentType": "UPLIFT",
+                      "continentShape": "NATURAL", "continentScale": 2578
+                    },
+                    "controlPoints": {
+                      "shallowOcean": 0.1165378, "beach": 0.32746994, "coast": 0.37791023,
+                      "inland": 0.39969125, "islandInland": 0.0076326244,
+                      "islandCoast": 0.022535438, "deepOcean": 0.06724388
+                    },
+                    "properties": {
+                      "lavaLevel": -53, "oceanDepth": 100, "spawnX": -18960, "spawnZ": -16513,
+                      "spawnType": "USER_SELECTED", "worldHeight": 1024, "seaLevel": 63
+                    }
+                  },
+                  "surface": {
+                    "erosion": {
+                      "dirtMin": 646, "rockSteepness": 0.8001369, "dirtSteepness": 0.40120006,
+                      "screeSteepness": 0.6006685, "rockVariance": 80, "rockMin": 646, "dirtVariance": 40
+                    }
+                  }
+                }
+                """;
+
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(issue409Json)).getOrThrow();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        long seed = -6549147491495348229L;
+        int centerX = -18422;
+        int centerZ = -16623;
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, seed)) {
+            Levels levels = ctx.levels;
+            int seaY = levels.scale(levels.water);
+            Cell probe = new Cell();
+            Cell nb = new Cell();
+
+            ctx.heightmap.applyTerrain(probe.reset(), centerX, centerZ);
+            Rivermap rm = ctx.heightmap.continent().getRivermap(probe);
+            assertNotNull(rm, "Expected active rivermap at (-18422, -16623)");
+            HydrologyGraph graph = rm.getHydrologyGraph();
+            assertNotNull(graph, "Expected hydrology graph at (-18422, -16623)");
+
+            // Audit perpendicular bank cross-sections on all reaches within 600 blocks of (-18422, -16623)
+            // using real filtered chunk cells (load = true), matching in-game terrain.
+            int sections = 0;
+            int severeGaskets = 0;
+            int severeAqueducts = 0;
+            int maxGasket = 0;
+            int maxDrop = 0;
+            String worstGasketDesc = "none";
+            String worstDesc = "none";
+
+            for (int ri = 0; ri < graph.reaches.length; ri++) {
+                HydrologyGraph.RiverReach reach = graph.reaches[ri];
+                if (reach.distributary || reach.xs.length < 3) continue;
+                if (reach.maxX < centerX - 600 || reach.minX > centerX + 600
+                        || reach.maxZ < centerZ - 600 || reach.minZ > centerZ + 600) {
+                    continue;
+                }
+                int n = reach.xs.length;
+                for (int vi = 1; vi < n - 1; vi++) {
+                    int px = Math.round(reach.xs[vi]);
+                    int pz = Math.round(reach.zs[vi]);
+                    if (Math.hypot(px - centerX, pz - centerZ) > 600) continue;
+
+                    ctx.lookup.applyCell(probe.reset(), px, pz, true, false);
+                    if (!probe.terrain.isRiver() || probe.riverWaterLevel <= 0.0F) continue;
+                    int riverWaterY = levels.scale(probe.riverWaterLevel);
+                    if (riverWaterY < seaY + 3) continue;
+
+                    float dx = reach.xs[vi + 1] - reach.xs[vi - 1];
+                    float dz = reach.zs[vi + 1] - reach.zs[vi - 1];
+                    float len = (float) Math.sqrt(dx * dx + dz * dz);
+                    if (len < 1.0e-3F) continue;
+                    float nx = -dz / len;
+                    float nz = dx / len;
+                    sections++;
+
+                    for (int side = -1; side <= 1; side += 2) {
+                        boolean foundDry = false;
+                        int immBankY = riverWaterY;
+                        int nearMinY = riverWaterY;
+                        int drySteps = 0;
+                        int minX = px, minZ = pz, minDist = 0;
+
+                        for (int d = 1; d <= 36; d++) {
+                            int bx = Math.round(px + nx * side * d);
+                            int bz = Math.round(pz + nz * side * d);
+                            ctx.lookup.applyCell(nb.reset(), bx, bz, true, false);
+                            boolean isWater = nb.terrain.isRiver() || nb.terrain.isLake()
+                                    || nb.terrain.isWetland() || nb.riverWaterLevel > 0.0F;
+                            int by = levels.scale(nb.height);
+                            if (!foundDry) {
+                                if (isWater) continue;
+                                foundDry = true;
+                                immBankY = by;
+                                nearMinY = by;
+                                minX = bx;
+                                minZ = bz;
+                                minDist = d;
+                                drySteps = 1;
+                            } else {
+                                if (isWater) break;
+                                if (by < nearMinY) {
+                                    nearMinY = by;
+                                    minX = bx;
+                                    minZ = bz;
+                                    minDist = d;
+                                }
+                                if (++drySteps >= 16) break;
+                            }
+                        }
+
+                        if (foundDry) {
+                            int gasket = riverWaterY - immBankY;
+                            int drop = riverWaterY - nearMinY;
+                            if (gasket > MAX_ALLOWED_GASKET_WALL) {
+                                severeGaskets++;
+                            }
+                            if (drop >= 6) {
+                                severeAqueducts++;
+                            }
+                            if (gasket > maxGasket) {
+                                maxGasket = gasket;
+                                worstGasketDesc = String.format(Locale.ROOT,
+                                        "reach[%d](ord=%d) pt(%d,%d wY=%d) -> immBankY=%d gasket=%d drop=%d",
+                                        ri, reach.strahlerOrder, px, pz, riverWaterY, immBankY, gasket, drop);
+                            }
+                            if (drop > maxDrop) {
+                                maxDrop = drop;
+                                worstDesc = String.format(Locale.ROOT,
+                                        "reach[%d](ord=%d) pt(%d,%d wY=%d) -> bank(%d,%d d=%d filtY=%d gasket=%d drop=%d)",
+                                        ri, reach.strahlerOrder, px, pz, riverWaterY, minX, minZ, minDist, nearMinY, gasket, drop);
+                            }
+                        }
+                    }
+                }
+            }
+
+            String summary = String.format(Locale.ROOT,
+                    "Issue #409 (%d,%d) | sections=%d | gasket(>2)=%d (max=%d, %s) | aqueduct(>=6)=%d (max=%d, %s)",
+                    centerX, centerZ, sections, severeGaskets, maxGasket, worstGasketDesc, severeAqueducts, maxDrop, worstDesc);
+            System.out.println("[Issue409Audit] " + summary);
+            assertTrue(sections > 300, "Expected dense mountain river network around (-18422, -16623): " + summary);
+            // Match FloatingHydrologyTest's minor confluence/quantization tolerance (was 192 gaskets up to 48 blk,
+            // 267 aqueduct drops up to 66 blk before cross-reach Zone-4 protection).
+            int maxAllowedMinorGasket = Math.max(2, (int) Math.ceil(sections * 0.002));
+            int maxAllowedMinorAqueduct = Math.max(4, (int) Math.ceil(sections * 0.005));
+            assertTrue(maxGasket <= 3 && severeGaskets <= maxAllowedMinorGasket,
+                    "Issue #409 regression: mountain river floating behind vertical stone gasket wall: " + summary);
+            assertTrue(maxDrop <= 6 && severeAqueducts <= maxAllowedMinorAqueduct,
+                    "Issue #409 regression: mountain river undercut into floating waterslide/aqueduct: " + summary);
+        }
+    }
 }

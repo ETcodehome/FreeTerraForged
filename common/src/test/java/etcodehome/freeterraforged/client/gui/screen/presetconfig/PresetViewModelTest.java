@@ -15,12 +15,11 @@ import org.junit.jupiter.api.Test;
 class PresetViewModelTest {
 
 	@Test
-	@DisplayName("PresetViewModel orders climate sections consistently and exposes temperature, moisture, and erosion noise types")
+	@DisplayName("PresetViewModel orders climate sections consistently, exposes temperature/moisture noise types, and omits removed climate erosion")
 	void climateSectionsIncludeNoiseTypesInEditorOrder() {
 		Preset preset = Presets.makeFTFDefault();
 		preset.climate().temperature.type = NoiseType.VARIED_EQUATOR;
 		preset.climate().moisture.type = NoiseType.MODULO_RADIAL;
-		preset.climate().erosion.type = NoiseType.SINGLE_EQUATOR;
 
 		JsonObject snapshot = EffectivePresetSnapshot.create(preset);
 		List<PresetViewModel.Category> categories = PresetViewModel.create(snapshot);
@@ -34,13 +33,12 @@ class PresetViewModelTest {
 			.map(PresetViewModel.Section::key)
 			.toList();
 		assertEquals(
-			List.of("temperature", "moisture", "erosion", "biomeShape", "biomeEdgeShape", "climateEffects"),
+			List.of("temperature", "moisture", "biomeShape", "biomeEdgeShape", "climateEffects"),
 			sectionKeys
 		);
 
 		assertSectionHasTypeSetting(climate, "temperature", "Varied equator");
 		assertSectionHasTypeSetting(climate, "moisture", "Modulo radial");
-		assertSectionHasTypeSetting(climate, "erosion", "Single equator");
 	}
 
 	private static void assertSectionHasTypeSetting(PresetViewModel.Category climate, String sectionKey, String expectedDisplay) {

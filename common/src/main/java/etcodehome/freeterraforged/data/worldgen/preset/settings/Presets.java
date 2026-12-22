@@ -57,14 +57,14 @@ public class Presets {
 								0.49942547F
 						),
 						new Properties(
-								SpawnType.USER_SELECTED,
+								SpawnType.CONTINENT_CENTER,
 								1024,
 								64,
 								63,
 								-53,
 								117,
-								-19213,
-								-393
+								0,
+								0
 						)
 				),
 				new SurfaceSettings(new SurfaceSettings.Scree(
@@ -110,17 +110,6 @@ public class Presets {
 								1.0F,
 								0.0011436855F,
 								-0.051594716F
-						),
-						// erosion
-						new RangeValue(
-								NoiseType.SIMPLEX,
-								-141998984,
-								4,
-								1,
-								0.0F,
-								1.0F,
-								0.0F,
-								-0.003447165F
 						),
 						new BiomeShape(
 								1280,

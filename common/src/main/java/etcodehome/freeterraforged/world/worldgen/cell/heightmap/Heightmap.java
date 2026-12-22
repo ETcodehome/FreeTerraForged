@@ -84,6 +84,7 @@ public record Heightmap(
         if (this.terrainCeiling != null) {
             cell.height = this.terrainCeiling.apply(cell.height);
         }
+        cell.terrainErosion = cell.erosion;
 	}
 
 	/**
@@ -123,7 +124,6 @@ public record Heightmap(
             this.applyRiparianErosion(cell);
         }
         CellSampler.classifySubmergedInland(cell, this.levels, this.controlPoints);
-        cell.terrainErosion = cell.erosion;
         float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
         boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
         boolean isWater = cell.erosionMask || cell.height <= this.levels.ground
@@ -143,9 +143,19 @@ public record Heightmap(
 	}
 
     private static final float MAX_RIPARIAN_EROSION_BOOST = 0.20F;
+    /**
+     * Upper erosion ceiling for riparian valley bias, strictly below vanilla OverworldBiomeBuilder's
+     * E5 shattered/windswept band ([0.45, 0.55]). Pushing E4 lowland riverbanks into E5 replaces
+     * temperate biomes (dark_forest/forest/plains, 0.60-0.80F) with cold windswept biomes (0.20F,
+     * snow-capable above Y=120) and overshoots past 0.55 into stray E6 swamps.
+     */
+    static final float RIPARIAN_EROSION_CEILING = 0.44F;
 
     private void applyRiparianErosion(Cell cell) {
         if (!Float.isFinite(cell.riverMask) || cell.riverMask >= 1.0F || cell.height < this.levels.water) {
+            return;
+        }
+        if (cell.erosion >= RIPARIAN_EROSION_CEILING) {
             return;
         }
 
@@ -165,10 +175,13 @@ public record Heightmap(
             weight *= waterFade;
         }
 
-        // Purely additive gentle bias toward higher (more eroded) valley biomes:
-        // never overwrites or blats existing macro noise variation.
-        float boost = weight * MAX_RIPARIAN_EROSION_BOOST;
-        cell.erosion = NoiseUtil.clamp(cell.erosion + boost, -1.0F, 1.0F);
+        // Smoothly saturate the upward valley erosion bias below RIPARIAN_EROSION_CEILING (E4 upper bound)
+        // so rugged valleys (E0..E3) shift gently toward gentle valley biomes without crossing into
+        // shattered/cold E5 windswept hills or stray E6 swamps.
+        float rawBoost = weight * MAX_RIPARIAN_EROSION_BOOST;
+        float headroom = RIPARIAN_EROSION_CEILING - cell.erosion;
+        float boost = (rawBoost * headroom) / (rawBoost + headroom);
+        cell.erosion = NoiseUtil.clamp(cell.erosion + boost, -1.0F, RIPARIAN_EROSION_CEILING);
     }
 
 	public void applyBiomeRegion(Cell cell, float x, float z) {
@@ -287,6 +300,7 @@ public record Heightmap(
 
         CellPopulator terrain = new ContinentLerper2(oceans, (cell, x, z) -> {
             land.apply(cell, x, z);
+            cell.terrainProminence = Math.max(0.0F, cell.height - levels.water);
             cell.upliftVerticalScale = world.continent.upliftVerticalScale;
             cell.height += ContinentalHydrology.getComplexWaterHeight(
                     cell.waterTable,
