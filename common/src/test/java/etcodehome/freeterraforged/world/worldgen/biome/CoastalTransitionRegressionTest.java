@@ -326,4 +326,46 @@ class CoastalTransitionRegressionTest {
                 audit.blockLevelNonBeach(), audit.totalDryShoreBlocks(),
                 audit.blockLevelOcean(), audit.blockLevelInland(), audit.blockSampleLog()));
     }
+
+    @Test
+    @DisplayName("Tall Mountains offshore shallows at (-36361, -12522) stay clean ocean without coerced swamp patches")
+    void testOffshoreShallowsNeverCoercedIntoSwamp() {
+        Preset preset = Presets.makeTallMountains();
+        etcodehome.freeterraforged.data.worldgen.preset.PresetManager.PM.ingestFromPreset(preset);
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, -7950141025947290781L)) {
+            int cx = -36361;
+            int cz = -12522;
+            int oceanCells = 0;
+            int swampInOcean = 0;
+            int wetlandInOcean = 0;
+
+            for (int dz = -96; dz <= 96; dz += 4) {
+                for (int dx = -96; dx <= 96; dx += 4) {
+                    int x = cx + dx;
+                    int z = cz + dz;
+                    Cell[] chunk = ctx.filteredChunkCache.getFilteredChunk(x >> 4, z >> 4);
+                    Cell cell = etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.getPaddedCell(chunk, x & 15, z & 15);
+                    if (cell.height <= ctx.levels.water && !cell.terrain.isRiver() && !cell.terrain.isLake()) {
+                        oceanCells++;
+                        if (cell.terrain.isWetland()) {
+                            wetlandInOcean++;
+                        }
+                        String biome = biomeName(resolveBiomeAtCell(cell, ctx.heightmap));
+                        if (biome.contains("swamp")) {
+                            swampInOcean++;
+                        }
+                    }
+                }
+            }
+
+            assertTrue(oceanCells > 100, "Expected substantial offshore ocean water around (-36361, -12522)");
+            assertEquals(0, wetlandInOcean, "Offshore ocean water must never be coerced into TerrainType.WETLAND");
+            assertEquals(0, swampInOcean, "Offshore ocean water must never resolve to swamp/mangrove_swamp");
+        } finally {
+            etcodehome.freeterraforged.data.worldgen.preset.PresetManager.PM.ingestFromPreset(Presets.makeFTFDefault());
+        }
+    }
 }

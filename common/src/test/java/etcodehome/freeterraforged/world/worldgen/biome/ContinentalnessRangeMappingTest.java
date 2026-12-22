@@ -295,12 +295,31 @@ public class ContinentalnessRangeMappingTest {
             }
         }
 
-        // 3. Island mountains: must be at least C5 Near-Inland min (-0.11F)
-        cell.terrain = TerrainType.ISLAND_MOUNTAINS;
+        // 3. Inland island terrain (ISLAND and ISLAND_MOUNTAINS) smoothly spans C5 Near-Inland [-0.11F, 0.03F]
+        //    with zero discontinuity across the ISLAND -> ISLAND_MOUNTAINS threshold, and does NOT pin weirdness to beach -0.15F.
         cell.controlPoint = 0.02F;
+        cell.weirdness = 0.45F;
+        cell.terrain = TerrainType.ISLAND;
+        float cIsland = CellSampler.Field.CONTINENT.read(cell, this.defaultHeightmap);
+        float wIsland = CellSampler.Field.WEIRDNESS.read(cell, this.defaultHeightmap);
+        cell.terrain = TerrainType.ISLAND_MOUNTAINS;
         float cMtn = CellSampler.Field.CONTINENT.read(cell, this.defaultHeightmap);
-        assertEquals(Continentalness.NEAR_INLAND.min(), cMtn, 1e-4F,
-            "Island mountains must evaluate to Near-Inland min (-0.11F)");
+        float wMtn = CellSampler.Field.WEIRDNESS.read(cell, this.defaultHeightmap);
+
+        assertTrue(cIsland >= Continentalness.NEAR_INLAND.min() - 1e-5F && cIsland <= Continentalness.NEAR_INLAND.max() + 1e-5F,
+            "Inland ISLAND must map into C5 Near-Inland [-0.11, 0.03], got " + cIsland);
+        assertEquals(cIsland, cMtn, 1e-5F,
+            "ISLAND and ISLAND_MOUNTAINS must share continuous C5 continentalness with zero threshold jump");
+        assertEquals(0.45F, wIsland, 1e-5F, "Inland ISLAND must preserve natural weirdness instead of pinning to beach -0.15F");
+        assertEquals(0.45F, wMtn, 1e-5F, "ISLAND_MOUNTAINS must preserve natural weirdness");
+
+        // 4. ISLAND_BEACH stays in C4 Coast [-0.185F, -0.11F] and pins weirdness to -0.15F
+        cell.terrain = TerrainType.ISLAND_BEACH;
+        float cIslandBeach = CellSampler.Field.CONTINENT.read(cell, this.defaultHeightmap);
+        float wIslandBeach = CellSampler.Field.WEIRDNESS.read(cell, this.defaultHeightmap);
+        assertTrue(cIslandBeach >= -0.185F - 1e-5F && cIslandBeach <= Continentalness.COAST.max() + 1e-5F,
+            "ISLAND_BEACH must stay in C4 Coast [-0.185, -0.11], got " + cIslandBeach);
+        assertEquals(-0.15F, wIslandBeach, 1e-5F, "ISLAND_BEACH must pin weirdness to -0.15F for beach biomes");
     }
 
     @Test
@@ -851,81 +870,66 @@ public class ContinentalnessRangeMappingTest {
     }
 
     @Test
-    @DisplayName("Submerged inland terrain gates wetlands by natural climate, depth, and shelf slope")
+    @DisplayName("Submerged non-hydrology terrain always classifies cleanly as ocean instead of being coerced into wetlands")
     void testSubmergedInlandDepthSplit() {
-        // 1. Shallow submerged steppe (1..3 blocks) INSIDE natural wetland climate -> grounded sea-level wetland
-        for (int depth = 1; depth <= CellSampler.MAX_SHALLOW_WETLAND_DEPTH_BLOCKS; depth++) {
+        // 1. Shallow submerged cells (1..4 blocks) even in high-erosion or humid climates -> clean SHALLOW_OCEAN, never coerced WETLAND
+        for (int depth = 1; depth <= 4; depth++) {
             Cell cell = new Cell();
             cell.terrain = TerrainType.FLATS;
             cell.controlPoint = 0.60F; // well past beach
-            cell.erosion = 0.65F;      // natural Erosion.LEVEL_6 swamp band
+            cell.erosion = 0.65F;      // high erosion
+            cell.moisture = 0.45F;     // humid
             cell.temperature = 0.15F;  // temperate
             cell.height = this.levels.scale(this.levels.waterY - depth + 1);
 
             CellSampler.classifySubmergedInland(cell, this.levels, this.defaultControlPoints);
 
-            assertEquals(TerrainType.WETLAND, cell.terrain,
-                "Shallow submerged inland cell in wetland climate at depth=" + depth + " must classify as WETLAND");
-            assertEquals(this.levels.water, cell.riverWaterLevel, 1e-6F,
-                "Sea-level wetland must pin riverWaterLevel to levels.water so water never jumps to uplift table");
+            assertEquals(TerrainType.SHALLOW_OCEAN, cell.terrain,
+                "Shallow submerged non-hydrology cell at depth=" + depth + " must classify as SHALLOW_OCEAN, not WETLAND");
+            assertEquals(0.0F, cell.riverWaterLevel, 1e-6F);
             assertEquals(0.65F, cell.erosion, 1e-6F, "Natural erosion must not be overwritten");
 
             float c = CellSampler.computeContinentalness(cell, this.levels, this.defaultControlPoints);
-            assertTrue(c > -0.19F, "Shallow submerged wetland must keep inland continentalness, got " + c);
+            assertTrue(c < -0.19F, "Shallow submerged non-hydrology cell must receive ocean continentalness, got " + c);
         }
 
-        // 1b. Shallow submerged steppe in humid lowland climate (moisture >= 0.20, erosion >= 0.05) -> wetland
-        Cell humidLowland = new Cell();
-        humidLowland.terrain = TerrainType.FLATS;
-        humidLowland.controlPoint = 0.60F;
-        humidLowland.erosion = 0.15F;
-        humidLowland.moisture = 0.35F;
-        humidLowland.temperature = 0.15F;
-        humidLowland.height = this.levels.scale(this.levels.waterY - 2); // 3 blocks deep
-        CellSampler.classifySubmergedInland(humidLowland, this.levels, this.defaultControlPoints);
-        assertEquals(TerrainType.WETLAND, humidLowland.terrain,
-            "Humid lowland shallow basin must classify as WETLAND under relaxed climate gate");
-        assertTrue(CellSampler.computeContinentalness(humidLowland, this.levels, this.defaultControlPoints) > -0.19F);
+        // 2. Humid moderate-erosion coastal shelf (the exact condition that previously coerced ocean into swamp) -> SHALLOW_OCEAN
+        Cell humidShelf = new Cell();
+        humidShelf.terrain = TerrainType.COAST;
+        humidShelf.controlPoint = this.defaultControlPoints.beach + 0.01F;
+        humidShelf.erosion = 0.226F;
+        humidShelf.moisture = 0.445F;
+        humidShelf.temperature = -0.051F;
+        humidShelf.height = this.levels.scale(this.levels.waterY - 1); // 2 blocks deep
+        CellSampler.classifySubmergedInland(humidShelf, this.levels, this.defaultControlPoints);
+        assertEquals(TerrainType.SHALLOW_OCEAN, humidShelf.terrain,
+            "Humid offshore coastal shelf must resolve to SHALLOW_OCEAN, never coerced WETLAND");
+        assertTrue(CellSampler.computeContinentalness(humidShelf, this.levels, this.defaultControlPoints) < -0.19F);
 
-        // 2. Shallow submerged cell in NON-wetland climate (dry/arid beach or rugged/hilly coast) -> clean shallow ocean, never swamp
+        // 3. Dry, rugged, and frozen shallow submerged cells -> clean SHALLOW_OCEAN
         Cell nonWetlandShallow = new Cell();
         nonWetlandShallow.terrain = TerrainType.FLATS;
         nonWetlandShallow.controlPoint = 0.60F;
-        nonWetlandShallow.erosion = 0.10F;     // moderate erosion, but dry moisture (< 0.20)
+        nonWetlandShallow.erosion = 0.10F;
         nonWetlandShallow.moisture = -0.20F;
         nonWetlandShallow.temperature = 0.20F;
-        nonWetlandShallow.height = this.levels.scale(this.levels.waterY); // 1 block deep
+        nonWetlandShallow.height = this.levels.scale(this.levels.waterY);
         CellSampler.classifySubmergedInland(nonWetlandShallow, this.levels, this.defaultControlPoints);
-        assertEquals(TerrainType.SHALLOW_OCEAN, nonWetlandShallow.terrain,
-            "Dry non-wetland shallow water must resolve to SHALLOW_OCEAN, not an artificial swamp fringe");
-        assertEquals(0.10F, nonWetlandShallow.erosion, 1e-6F, "Non-wetland erosion must remain untouched");
+        assertEquals(TerrainType.SHALLOW_OCEAN, nonWetlandShallow.terrain);
         assertTrue(CellSampler.computeContinentalness(nonWetlandShallow, this.levels, this.defaultControlPoints) < -0.19F);
 
-        Cell ruggedHumidShallow = new Cell();
-        ruggedHumidShallow.terrain = TerrainType.FLATS;
-        ruggedHumidShallow.controlPoint = 0.60F;
-        ruggedHumidShallow.erosion = -0.25F;   // rugged/hilly coast even when humid
-        ruggedHumidShallow.moisture = 0.60F;
-        ruggedHumidShallow.temperature = 0.20F;
-        ruggedHumidShallow.height = this.levels.scale(this.levels.waterY);
-        CellSampler.classifySubmergedInland(ruggedHumidShallow, this.levels, this.defaultControlPoints);
-        assertEquals(TerrainType.SHALLOW_OCEAN, ruggedHumidShallow.terrain,
-            "Rugged/hilly shallow coast must stay SHALLOW_OCEAN even when humid");
-        assertTrue(CellSampler.computeContinentalness(ruggedHumidShallow, this.levels, this.defaultControlPoints) < -0.19F);
-
-        // 3. Frozen shallow cell even with high erosion -> clean shallow ocean, not swamp
         Cell frozenShallow = new Cell();
         frozenShallow.terrain = TerrainType.FLATS;
         frozenShallow.controlPoint = 0.60F;
         frozenShallow.erosion = 0.75F;
-        frozenShallow.temperature = -0.70F; // frozen
+        frozenShallow.temperature = -0.70F;
         frozenShallow.height = this.levels.scale(this.levels.waterY);
         CellSampler.classifySubmergedInland(frozenShallow, this.levels, this.defaultControlPoints);
-        assertEquals(TerrainType.SHALLOW_OCEAN, frozenShallow.terrain, "Frozen shallow water must not become wetland");
+        assertEquals(TerrainType.SHALLOW_OCEAN, frozenShallow.terrain);
         assertTrue(CellSampler.computeContinentalness(frozenShallow, this.levels, this.defaultControlPoints) < -0.19F);
 
-        // 4. Deep submerged steppe (> 3 blocks) even inside wetland climate -> shallow/deep ocean
-        for (int depth : new int[]{CellSampler.MAX_SHALLOW_WETLAND_DEPTH_BLOCKS + 1, 12, 30}) {
+        // 4. Deep submerged steppe -> shallow/deep ocean
+        for (int depth : new int[]{5, 12, 30}) {
             Cell cell = new Cell();
             cell.terrain = TerrainType.FLATS;
             cell.controlPoint = 0.60F;
@@ -949,7 +953,7 @@ public class ContinentalnessRangeMappingTest {
         coastalWater.controlPoint = this.defaultControlPoints.beach;
         coastalWater.erosion = 0.80F;
         coastalWater.temperature = 0.20F;
-        coastalWater.height = this.levels.scale(this.levels.waterY); // 1 block deep
+        coastalWater.height = this.levels.scale(this.levels.waterY);
         CellSampler.classifySubmergedInland(coastalWater, this.levels, this.defaultControlPoints);
         assertFalse(coastalWater.terrain.isWetland(), "Ocean cell with controlPoint <= beach must not become wetland");
         assertTrue(CellSampler.computeContinentalness(coastalWater, this.levels, this.defaultControlPoints) < -0.19F);
@@ -987,8 +991,8 @@ public class ContinentalnessRangeMappingTest {
     }
 
     @Test
-    @DisplayName("TerrainFilters demotes narrow steep wetland edges to shallow ocean while preserving broad flat marshes")
-    void testNarrowSteepWetlandRibbonDemotedByFilters() {
+    @DisplayName("TerrainFilters classifies both flat and steep submerged non-hydrology shelves cleanly as shallow ocean")
+    void testSubmergedInlandCellsRemainCleanOceanAfterFilters() {
         Preset preset = Presets.makeFTFDefault();
         net.minecraft.core.RegistryAccess registries = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(
             net.minecraft.core.registries.BuiltInRegistries.REGISTRY
@@ -1000,7 +1004,7 @@ public class ContinentalnessRangeMappingTest {
             Levels lvl = ctx.levels;
             int size = 32;
 
-            // Broad flat submerged marsh grid (0 slope across 32x32) -> stays WETLAND
+            // Broad flat submerged non-hydrology shelf -> SHALLOW_OCEAN (never coerced into WETLAND)
             etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid flatGrid = createTestFilterGrid(size);
             for (int z = 0; z < size; z++) {
                 for (int x = 0; x < size; x++) {
@@ -1015,11 +1019,11 @@ public class ContinentalnessRangeMappingTest {
             }
             ctx.filters.apply(flatGrid);
             Cell flatCenter = flatGrid.getCellRaw(16, 16);
-            assertEquals(TerrainType.WETLAND, flatCenter.terrain,
-                "Broad flat shallow marsh shelf in wetland climate must stay WETLAND");
-            assertTrue(flatCenter.continentalness > -0.19F);
+            assertEquals(TerrainType.SHALLOW_OCEAN, flatCenter.terrain,
+                "Submerged non-hydrology shelf must stay SHALLOW_OCEAN, not coerced WETLAND");
+            assertTrue(flatCenter.continentalness < -0.19F);
 
-            // Steep sloped shoreline grid (0.5 blocks per horizontal block -> narrow 6-block shallow strip) -> demoted to SHALLOW_OCEAN
+            // Steep sloped shoreline grid -> SHALLOW_OCEAN
             etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid steepGrid = createTestFilterGrid(size);
             for (int z = 0; z < size; z++) {
                 for (int x = 0; x < size; x++) {
@@ -1028,21 +1032,19 @@ public class ContinentalnessRangeMappingTest {
                     c.controlPoint = 0.60F;
                     c.erosion = 0.70F;
                     c.temperature = 0.20F;
-                    // Crosses sea level around x=16 at 0.5 blocks/block slope
                     c.height = lvl.scale(lvl.waterY - 1) + (x - 16) * 0.5F * lvl.unit;
                     c.preErosionHeight = c.height;
                 }
             }
             ctx.filters.apply(steepGrid);
             Cell steepEdge = steepGrid.getCellRaw(16, 16);
-            assertEquals(TerrainType.SHALLOW_OCEAN, steepEdge.terrain,
-                "Narrow steep shallow shoreline ribbon must be demoted to SHALLOW_OCEAN even in wetland climate");
+            assertEquals(TerrainType.SHALLOW_OCEAN, steepEdge.terrain);
             assertTrue(steepEdge.continentalness < -0.19F);
         }
     }
 
     @Test
-    @DisplayName("Low steppe baseScale produces both wetland-climate marshes and non-wetland ocean beaches/basins")
+    @DisplayName("Low steppe baseScale submerged basins classify cleanly as ocean without coerced wetland fringes")
     void testLowBaseScaleSteppeDepthSplitEndToEnd() {
         Preset preset = Presets.makeFTFDefault();
         preset.terrain().steppe.weight = 10.0F;
@@ -1061,12 +1063,11 @@ public class ContinentalnessRangeMappingTest {
             Levels lvl = ctx.levels;
             ControlPoints cp = hm.controlPoints();
 
-            int shallowWetlands = 0;
-            int shallowNonWetlandOcean = 0;
-            int deepInlandOcean = 0;
-            int misclassifiedDeepLand = 0;
-            int misclassifiedShallow = 0;
-            String firstShallowSample = "none";
+            int shallowOcean = 0;
+            int deepOcean = 0;
+            int coercedWetland = 0;
+            int misclassified = 0;
+            String firstSample = "none";
 
             Cell cell = new Cell();
             for (int z = -4000; z <= 4000; z += 50) {
@@ -1078,45 +1079,34 @@ public class ContinentalnessRangeMappingTest {
                     if (cell.terrain.isRiver() || cell.terrain.isLake()) {
                         continue;
                     }
-                    int depth = CellSampler.submergedWaterDepthBlocks(cell, lvl);
-                    if (depth <= CellSampler.MAX_SHALLOW_WETLAND_DEPTH_BLOCKS) {
-                        if (cell.terrain.isWetland()) {
-                            boolean validWetlandClimate = cell.erosion >= CellSampler.WETLAND_HIGH_EROSION
-                                || (cell.moisture >= CellSampler.WETLAND_MIN_MOISTURE && cell.erosion >= CellSampler.WETLAND_HUMID_MIN_EROSION);
-                            if (cell.continentalness > -0.19F && validWetlandClimate) {
-                                shallowWetlands++;
-                            } else {
-                                if (misclassifiedShallow == 0) {
-                                    firstShallowSample = String.format("(%d,%d) wetland terrain=%s erosion=%.3f c=%.4f",
-                                        x, z, cell.terrain.getName(), cell.erosion, cell.continentalness);
-                                }
-                                misclassifiedShallow++;
-                            }
-                        } else if ((cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean()) && cell.continentalness < -0.19F) {
-                            shallowNonWetlandOcean++;
+                    if (cell.terrain.isWetland()) {
+                        coercedWetland++;
+                        if (firstSample.equals("none")) {
+                            firstSample = String.format("(%d,%d) coerced WETLAND cp=%.4f h=%.4f e=%.3f c=%.4f",
+                                x, z, cell.controlPoint, cell.height, cell.erosion, cell.continentalness);
+                        }
+                    } else if ((cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean()) && cell.continentalness < -0.19F) {
+                        if (cell.terrain.isShallowOcean()) {
+                            shallowOcean++;
                         } else {
-                            if (misclassifiedShallow == 0) {
-                                firstShallowSample = String.format("(%d,%d) terrain=%s cp=%.4f h=%.4f depth=%d e=%.3f t=%.3f c=%.4f",
-                                    x, z, cell.terrain.getName(), cell.controlPoint, cell.height, depth, cell.erosion, cell.temperature, cell.continentalness);
-                            }
-                            misclassifiedShallow++;
+                            deepOcean++;
                         }
                     } else {
-                        if ((cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean()) && cell.continentalness < -0.19F) {
-                            deepInlandOcean++;
-                        } else {
-                            misclassifiedDeepLand++;
+                        misclassified++;
+                        if (firstSample.equals("none")) {
+                            firstSample = String.format("(%d,%d) terrain=%s cp=%.4f h=%.4f e=%.3f c=%.4f",
+                                x, z, cell.terrain.getName(), cell.controlPoint, cell.height, cell.erosion, cell.continentalness);
                         }
                     }
                 }
             }
 
-            assertTrue(shallowWetlands > 0, "Expected natural wetland-climate shallow steppe cells to form wetlands");
-            assertTrue(shallowNonWetlandOcean > 0, "Expected non-wetland-climate shallow edges to stay clean shallow ocean for beaches/forests");
-            assertTrue(deepInlandOcean > 0, "Expected deeply submerged steppe/plains basins to classify as ocean");
-            assertEquals(0, misclassifiedShallow,
-                "Every shallow submerged non-river inland cell must be either a natural-climate wetland or clean shallow ocean; first=" + firstShallowSample);
-            assertEquals(0, misclassifiedDeepLand, "No deeply submerged non-river inland cell may stay a drowned land biome");
+            assertTrue(shallowOcean > 0, "Expected shallow submerged steppe/plains basins to classify as shallow ocean");
+            assertTrue(deepOcean > 0, "Expected deeply submerged steppe/plains basins to classify as deep ocean");
+            assertEquals(0, coercedWetland,
+                "Submerged non-river/non-lake basins must never be coerced into WETLAND; first=" + firstSample);
+            assertEquals(0, misclassified,
+                "Every submerged non-hydrology cell must classify cleanly as ocean; first=" + firstSample);
         }
     }
 

@@ -23,6 +23,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellPopulator;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.ContinentLerper2;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RegionConfig;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.TerrainPopulator;
@@ -355,16 +356,38 @@ public class TerrainTypeLabelsTest {
 		assertEquals(-1, cell.terrainRegionBlendRgb, "Pure mountain chain should reset region blend RGB");
 		assertEquals(mountainChainColor, RenderMode.TERRAIN_REGION.getColor(cell, levels));
 
-		// 4. Discrete non-region overlays must ignore underlying region blend RGB and render crisp colors
+		// 4. ContinentLerper2 smoothly blends COAST into inland terrain color across shallowOcean..inland
+		CellPopulator coastPop = constantPopulator(TerrainType.COAST, levels.water);
+		ContinentLerper2 coastBlender = new ContinentLerper2(coastPop, plateauPop, 0.13F, 0.47F);
+		int coastColor = renderTerrainColor(TerrainType.COAST, levels);
+		cell.reset();
+		cell.controlPoint = 0.30F; // midpoint between shallowOcean and inland
+		coastBlender.apply(cell, 0.0F, 0.0F);
+		int coastMidLandColor = RenderMode.TERRAIN_REGION.getColor(cell, levels);
+		assertTrue(cell.terrainRegionBlendRgb >= 0, "Mid-coast transition should record blended RGB");
+		assertTrue(
+			perceptualDistance(coastMidLandColor, coastColor) < perceptualDistance(plateauColor, coastColor)
+				&& perceptualDistance(coastMidLandColor, plateauColor) < perceptualDistance(coastColor, plateauColor),
+			"Coast-to-inland transition must blend smoothly between COAST and inland terrain color"
+		);
+		// Even when ClimateModule labels the outer half as TerrainType.COAST, preview color stays continuous
+		cell.terrain = TerrainType.COAST;
+		assertEquals(
+			coastMidLandColor,
+			RenderMode.TERRAIN_REGION.getColor(cell, levels),
+			"COAST label in the blend zone must render the same continuous blended color with zero hard seam"
+		);
+
+		// 5. Discrete non-region overlays must ignore underlying region blend RGB and render crisp colors
 		for (Terrain nonRegion : List.of(
 			TerrainType.FLATS,
 			TerrainType.BEACH,
-			TerrainType.COAST,
+			TerrainType.ISLAND_BEACH,
+			TerrainType.MUSHROOM_FIELDS,
 			TerrainType.RIVER,
 			TerrainType.LAKE,
 			TerrainType.WETLAND,
-			TerrainType.VOLCANO_PIPE,
-			TerrainType.ISLAND
+			TerrainType.VOLCANO_PIPE
 		)) {
 			Cell blendedOverlay = new Cell();
 			blendedOverlay.terrain = nonRegion;

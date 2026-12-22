@@ -66,9 +66,9 @@ public final class TerrainRegionColors {
 	}
 
 	/**
-	 * Returns {@code true} for Voronoi region terrains (and mountain chains blended with them)
-	 * whose preview color should reflect multi-region blending, and {@code false} for discrete
-	 * hydrological, coastal, floodplain, volcanic-throat, or island overlays.
+	 * Returns {@code true} for Voronoi region terrains (as well as mountain chains and coasts
+	 * continuously blended with them) whose preview color should reflect multi-region blending,
+	 * and {@code false} for discrete hydrological, beach, floodplain, volcanic-throat, or island overlays.
 	 */
 	public static boolean usesTerrainRegionBlend(Terrain terrain) {
 		if (terrain instanceof CompositeTerrain) {
@@ -85,7 +85,10 @@ public final class TerrainRegionColors {
 				|| terrain == TerrainType.MOUNTAINS_2
 				|| terrain == TerrainType.MOUNTAINS_3
 				|| terrain == TerrainType.MOUNTAIN_CHAIN
-				|| terrain == TerrainType.VOLCANO;
+				|| terrain == TerrainType.VOLCANO
+				|| terrain == TerrainType.COAST
+				|| terrain == TerrainType.ISLAND
+				|| terrain == TerrainType.ISLAND_MOUNTAINS;
 	}
 
 	public static int lerpRgb(int from, int to, float alpha) {

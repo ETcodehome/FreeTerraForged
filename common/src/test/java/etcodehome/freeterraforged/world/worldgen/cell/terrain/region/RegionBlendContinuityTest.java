@@ -15,6 +15,7 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellPopulator;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.Modifier;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RegionConfig;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
@@ -274,6 +275,73 @@ public class RegionBlendContinuityTest {
 				}
 			}
 			assertTrue(borderCount > 50, "Expected sampled grid to include inland terrain region borders");
+		}
+	}
+
+	@Test
+	@DisplayName("COAST terrain follows continuous controlPoint contour and never overwrites inland biome cells")
+	void coastTerrainRespectsContinuousContourAndSmoothsErosionModifier() {
+		Preset preset = Presets.makeFTFDefault();
+		HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+		try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
+			Heightmap hm = ctx.heightmap;
+			float coastCp = preset.world().controlPoints.coast;
+			float inlandCp = preset.world().controlPoints.inland;
+			Cell cell = new Cell();
+			int validCoastCount = 0;
+			int inlandCoastViolations = 0;
+
+			for (int z = -4096; z <= 4096; z += 32) {
+				for (int x = -4096; x <= 4096; x += 32) {
+					hm.apply(cell.reset(), x, z, true);
+					if (cell.terrain == TerrainType.COAST) {
+						if (cell.controlPoint > coastCp + 1e-5F) {
+							inlandCoastViolations++;
+						} else if (cell.height > hm.levels().water) {
+							validCoastCount++;
+						}
+					}
+				}
+			}
+
+			assertTrue(validCoastCount > 20, "Expected real dry coastal cells along the shoreline contour");
+			assertEquals(
+				0,
+				inlandCoastViolations,
+				"TerrainType.COAST must never overwrite inland cells beyond controlPoints.coast"
+			);
+
+			// Verify Modifier smoothly transitions Badlands erosionModifier (1.0 -> 0.3) across coast..inland
+			Modifier mod = Modifier.range(hm.levels().ground, hm.levels().ground(15), coastCp, inlandCp);
+			Cell coastSide = new Cell();
+			coastSide.terrain = TerrainType.COAST;
+			coastSide.height = hm.levels().ground(30);
+			coastSide.terrainRegionEdge = 1.0F;
+			coastSide.riverMask = 1.0F;
+			coastSide.controlPoint = coastCp - 1e-4F;
+
+			Cell badlandsEdge = new Cell();
+			badlandsEdge.terrain = TerrainType.BADLANDS;
+			badlandsEdge.height = hm.levels().ground(30);
+			badlandsEdge.terrainRegionEdge = 1.0F;
+			badlandsEdge.riverMask = 1.0F;
+			badlandsEdge.controlPoint = coastCp + 1e-4F;
+
+			Cell badlandsInland = new Cell();
+			badlandsInland.terrain = TerrainType.BADLANDS;
+			badlandsInland.height = hm.levels().ground(30);
+			badlandsInland.terrainRegionEdge = 1.0F;
+			badlandsInland.riverMask = 1.0F;
+			badlandsInland.controlPoint = inlandCp;
+
+			float mCoast = mod.modify(coastSide, 1.0F);
+			float mBadlandsEdge = mod.modify(badlandsEdge, 1.0F);
+			float mBadlandsInland = mod.modify(badlandsInland, 1.0F);
+
+			assertEquals(1.0F, mCoast, 1e-4F);
+			assertEquals(1.0F, mBadlandsEdge, 1e-3F, "Badlands erosion modifier must join COAST smoothly at controlPoints.coast");
+			assertEquals(0.3F, mBadlandsInland, 1e-4F, "Inland Badlands must reach full 0.3x erosion protection by controlPoints.inland");
 		}
 	}
 }
