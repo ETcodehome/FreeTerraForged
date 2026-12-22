@@ -144,18 +144,12 @@ public class ClimateModule {
 		x = warpedX * this.biomeFreq;
 		z = warpedZ * this.biomeFreq;
 		this.resolveRegion(cell, x, z, mask);
-		float centerX = cell.biomeRegionCenterX;
-		float centerZ = cell.biomeRegionCenterZ;
 		int cellX = (int) cell.biomeRegionX;
 		int cellZ = (int) cell.biomeRegionZ;
 		cell.biomeRegionId = this.cellValue(this.seed, cellX, cellZ);
-		int posX = NoiseUtil.floor(centerX / this.biomeFreq);
-		int posZ = NoiseUtil.floor(centerZ / this.biomeFreq);
 
-		// Constant per biome cell: only for things meant to be uniform across a region.
-		float regionEdge = this.continent.getLandValue(posX, posZ);
 		if (mask) {
-			this.modifyTerrain(cell, regionEdge);
+			this.modifyTerrain(cell, cell.controlPoint);
 		}
 
 		if (sampleClimate) {
@@ -297,7 +291,7 @@ public class ClimateModule {
 	}
 
 	private void modifyTerrain(Cell cell, float controlPoint) {
-		if (cell.terrain.isOverground() && !cell.terrain.overridesCoast() && controlPoint <= this.controlPoints.coastMarker()
+		if (cell.terrain.isOverground() && !cell.terrain.overridesCoast() && controlPoint <= this.controlPoints.coast
 			&& cell.terrain.getCategory() != TerrainCategory.ISLAND) {
 			cell.terrain = TerrainType.COAST;
 		}

@@ -1688,6 +1688,7 @@ public final class PresetValidationRunner {
 			// Stage 2: User opens PresetConfigScreen, customizes preset (terrain + island + erosion + USER_SELECTED spawn on 2D preview)
 			Preset userSpawnPreset = Presets.makeFTFDefault().copy();
 			userSpawnPreset.world().properties.worldHeight = 384;
+			userSpawnPreset.world().properties.oceanDepth = 96;
 			userSpawnPreset.world().continent.continentScale = 5555;
 			userSpawnPreset.world().properties.spawnType = SpawnType.USER_SELECTED;
 			userSpawnPreset.world().properties.spawnX = customSpawnX;

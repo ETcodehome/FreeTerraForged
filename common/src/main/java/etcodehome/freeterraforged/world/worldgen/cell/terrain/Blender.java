@@ -34,6 +34,7 @@ public class Blender implements CellPopulator {
 		}
 		if (select > this.blendUpper) {
 			this.upper.apply(cell, x, y);
+			cell.terrainRegionBlendRgb = -1;
 			return;
 		}
 		float alpha = Interpolation.LINEAR.apply((select - this.blendLower) / this.blendRange);
@@ -41,11 +42,15 @@ public class Blender implements CellPopulator {
 		float lowerHeight = cell.height;
 		float lowerWeirdness = cell.weirdness;
 		Terrain lowerType = cell.terrain;
+		int lowerBlendRgb = cell.terrainRegionBlendRgb;
 		this.upper.apply(cell, x, y);
 		float upperHeight = cell.height;
 		float upperWeirdness = cell.weirdness;
+		int lowerRgb = lowerBlendRgb >= 0 ? lowerBlendRgb : TerrainRegionColors.resolveRgb(lowerType);
+		int upperRgb = TerrainRegionColors.resolveRgb(cell.terrain);
 		cell.height = NoiseUtil.lerp(lowerHeight, upperHeight, alpha);
 		cell.weirdness = NoiseUtil.lerp(lowerWeirdness, upperWeirdness, alpha);
+		cell.terrainRegionBlendRgb = TerrainRegionColors.lerpRgb(lowerRgb, upperRgb, alpha);
 		if (select < this.midpoint) {
 			cell.terrain = lowerType;
 		}

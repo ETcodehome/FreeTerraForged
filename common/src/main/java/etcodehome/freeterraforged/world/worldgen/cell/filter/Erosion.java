@@ -743,7 +743,15 @@ public class Erosion implements Filter {
     }
 
     public static IntFunction<Erosion> factory(final GeneratorContext context) {
-        return new Factory(Seed.toInt(context.seed.root()), context.levels, context.preset != null ? context.preset.erosionFilters() : null);
+        float coastCp = context.preset != null ? context.preset.world().controlPoints.coast : Float.NEGATIVE_INFINITY;
+        float inlandCp = context.preset != null ? context.preset.world().controlPoints.inland : Float.NEGATIVE_INFINITY;
+        return new Factory(
+            Seed.toInt(context.seed.root()),
+            context.levels,
+            context.preset != null ? context.preset.erosionFilters() : null,
+            coastCp,
+            inlandCp
+        );
     }
 
     private static class Factory implements IntFunction<Erosion> {
@@ -753,9 +761,9 @@ public class Erosion implements Filter {
         private final Levels levels;
         private final ErosionFilterSettings settings;
 
-        private Factory(final int seed, final Levels levels, final ErosionFilterSettings settings) {
+        private Factory(final int seed, final Levels levels, final ErosionFilterSettings settings, final float coastCp, final float inlandCp) {
             this.seed = seed + SEED_OFFSET;
-            this.modifier = Modifier.range(levels.ground, levels.ground(ERODE_RAMP_LEVELS));
+            this.modifier = Modifier.range(levels.ground, levels.ground(ERODE_RAMP_LEVELS), coastCp, inlandCp);
             this.levels = levels;
             this.settings = settings;
         }

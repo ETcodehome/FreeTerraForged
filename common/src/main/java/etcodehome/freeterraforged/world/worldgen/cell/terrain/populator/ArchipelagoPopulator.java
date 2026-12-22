@@ -10,6 +10,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.IslandSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellPopulator;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainRegionColors;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
@@ -311,18 +312,36 @@ public class ArchipelagoPopulator implements CellPopulator {
         // Direct assignment without Math.max so negative continentalness values take effect
         cell.controlPoint = controlPoint(perturbedAlpha, shelfEnd, originalControlPoint);
 
+        boolean hasMountains = this.settings.mountainChance > 0.05F || vScale > 0.2F;
         if (cell.height <= this.levels.water) {
             if (perturbedAlpha >= 0.01F) {
                 cell.terrain = TerrainType.SHALLOW_OCEAN;
+                cell.terrainRegionBlendRgb = -1;
             }
         } else if (isMushroom) {
             cell.terrain = TerrainType.MUSHROOM_FIELDS;
+            cell.terrainRegionBlendRgb = -1;
         } else if (perturbedAlpha < dynamicBeachEnd) {
             cell.terrain = TerrainType.ISLAND_BEACH;
-        } else if (inlandAlpha > 0.4F && (this.settings.mountainChance > 0.05F || vScale > 0.2F)) {
-            cell.terrain = TerrainType.ISLAND_MOUNTAINS;
+            cell.terrainRegionBlendRgb = -1;
         } else {
-            cell.terrain = TerrainType.ISLAND;
+            if (inlandAlpha > 0.4F && hasMountains) {
+                cell.terrain = TerrainType.ISLAND_MOUNTAINS;
+            } else {
+                cell.terrain = TerrainType.ISLAND;
+            }
+            if (hasMountains) {
+                float mountainBlend = smoothStep(0.10F, 0.70F, inlandAlpha);
+                if (mountainBlend <= 0.0F || mountainBlend >= 1.0F) {
+                    cell.terrainRegionBlendRgb = -1;
+                } else {
+                    int islandRgb = TerrainRegionColors.resolveRgb(TerrainType.ISLAND);
+                    int mountainRgb = TerrainRegionColors.resolveRgb(TerrainType.ISLAND_MOUNTAINS);
+                    cell.terrainRegionBlendRgb = TerrainRegionColors.lerpRgb(islandRgb, mountainRgb, mountainBlend);
+                }
+            } else {
+                cell.terrainRegionBlendRgb = -1;
+            }
         }
 
         // --- WEIRDNESS & EROSION COMPUTATION ---

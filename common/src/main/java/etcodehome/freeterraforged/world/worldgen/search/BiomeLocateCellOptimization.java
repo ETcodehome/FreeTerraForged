@@ -543,12 +543,13 @@ final class BiomeLocateCellOptimization {
 			float w2 = ReferenceWeirdness.fromSediment(1.0F, raw.macroBiomeId);
 			long wMin = Climate.quantizeCoord(Math.min(w1, w2));
 			long wMax = Climate.quantizeCoord(Math.max(w1, w2));
+			boolean isIsland = raw.terrain.getCategory() == etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory.ISLAND;
 			boolean isMountain = raw.terrain.isMountain() || raw.terrain == TerrainType.ISLAND_MOUNTAINS;
 			boolean isCoast = !isMountain && raw.terrain != TerrainType.MUSHROOM_FIELDS && (
 				raw.terrain.isCoast()
 				|| raw.terrain == TerrainType.BEACH
 				|| raw.terrain == TerrainType.ISLAND_BEACH
-				|| raw.controlPoint <= this.context.heightmap.controlPoints().coast
+				|| (!isIsland && raw.controlPoint <= this.context.heightmap.controlPoints().coast)
 			);
 			if (isCoast) {
 				wMin = Math.min(wMin, -1500L);

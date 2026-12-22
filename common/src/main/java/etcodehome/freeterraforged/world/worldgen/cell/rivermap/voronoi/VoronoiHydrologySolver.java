@@ -972,7 +972,25 @@ public final class VoronoiHydrologySolver {
 
         tProfEnd = System.nanoTime();
 
-        // 4. Extract unbranched river reaches between heads, confluences, lakes, and outlets
+        // 4. Extract unbranched river reaches between heads, confluences, lakes, and outlets.
+        // Mark any node whose downstream path enters dry foreign-cluster buffer land so that when
+        // a downstream reach is dropped at a cluster seam, its upstream feeders are skipped cleanly
+        // too rather than left orphaned as dry dead-ends at the last confluence.
+        boolean[] drainsToForeign = null;
+        if (enforceOwnerCluster) {
+            drainsToForeign = new boolean[n];
+            for (int ti = qt - 1; ti >= 0; ti--) {
+                int u = topo[ti];
+                if (!isOcean[u] && isForeignBuffer[u]) {
+                    drainsToForeign[u] = true;
+                } else if (!isSeedExit[u]) {
+                    int d = activeDownstream[u];
+                    if (d >= 0 && drainsToForeign[d]) {
+                        drainsToForeign[u] = true;
+                    }
+                }
+            }
+        }
         tReachStart = System.nanoTime();
         List<RawReach> rawReaches = new ArrayList<>(256);
         boolean[] visitedEdge = new boolean[n];
@@ -987,6 +1005,7 @@ public final class VoronoiHydrologySolver {
         // Start points: stream heads (riverInDeg == 0) and confluences (riverInDeg >= 2)
         for (int start = 0; start < n; start++) {
             if (!isRiverNode[start]) continue;
+            if (drainsToForeign != null && drainsToForeign[start]) continue;
             boolean isStart = (riverInDeg[start] == 0) || (riverInDeg[start] >= 2);
             if (!isStart || visitedEdge[start]) continue;
 
@@ -1016,7 +1035,7 @@ public final class VoronoiHydrologySolver {
                 if (next < 0) {
                     break;
                 }
-                if (isForeignBuffer[next]) {
+                if (!isOcean[next] && isForeignBuffer[next]) {
                     hitForeignBoundary = true;
                     break;
                 }

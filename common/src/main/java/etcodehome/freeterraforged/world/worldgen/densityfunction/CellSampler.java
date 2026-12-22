@@ -428,12 +428,13 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				// Therefore, coastal/beach land above water that is not a carved river channel must evaluate to -0.15F.
 				boolean isHydrology = cell.erosionMask || cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
 				if (cell.height > heightmap.levels().water && !isHydrology) {
+					boolean isIsland = cell.terrain.getCategory() == TerrainCategory.ISLAND;
 					boolean isMountain = isElevatedCoastalMountain(cell, heightmap.levels(), heightmap.controlPoints());
 					boolean isCoast = !isMountain && cell.terrain != TerrainType.MUSHROOM_FIELDS && (
 						cell.terrain.isCoast()
 						|| cell.terrain == TerrainType.BEACH
 						|| cell.terrain == TerrainType.ISLAND_BEACH
-						|| cell.controlPoint <= heightmap.controlPoints().coast
+						|| (!isIsland && cell.controlPoint <= heightmap.controlPoints().coast)
 					);
 					if (isCoast) {
 						return -0.15F;
@@ -512,39 +513,6 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		}
 	}
 
-	/**
-	 * Maximum standing water depth (in blocks) for submerged non-hydrology continental terrain to
-	 * classify as a grounded sea-level wetland/marsh. Deeper non-hydrology submerged basins classify
-	 * as shallow/deep ocean instead of drowned land biomes.
-	 */
-	public static final int MAX_SHALLOW_WETLAND_DEPTH_BLOCKS = 4;
-
-	/**
-	 * High-erosion flatland threshold ({@code Erosion.LEVEL_6}) where shallow submerged terrain
-	 * qualifies as wetland regardless of moisture.
-	 */
-	public static final float WETLAND_HIGH_EROSION = 0.55F;
-
-	/**
-	 * Relaxed climate gate for humid lowland wetlands: regions with at least this moisture and
-	 * moderate flatland erosion ({@link #WETLAND_HUMID_MIN_EROSION}) also qualify as coastal/lowland
-	 * marshes, while arid/dry beaches and rugged/hilly coasts stay clean shallow ocean.
-	 */
-	public static final float WETLAND_MIN_MOISTURE = 0.20F;
-	public static final float WETLAND_HUMID_MIN_EROSION = 0.05F;
-
-	/**
-	 * Minimum temperature (non-frozen) required for shallow submerged wetland treatment.
-	 */
-	public static final float WETLAND_MIN_TEMPERATURE = -0.45F;
-
-	/**
-	 * Maximum true terrain slope (blocks of vertical change per horizontal block) allowed for a
-	 * sea-level wetland shelf. Steeper shorelines produce overly narrow shallow ribbons that
-	 * cannot host full swamp features, so they resolve to clean shallow ocean instead.
-	 */
-	public static final float MAX_WETLAND_SLOPE = 0.20F;
-
 	public static int submergedWaterDepthBlocks(Cell cell, Levels levels) {
 		if (cell.height > levels.water) {
 			return 0;
@@ -553,40 +521,10 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	}
 
 	/**
-	 * Returns whether a cell's natural macro-climate and terrain type belong to a broad wetland/swamp
-	 * region rather than a dry/beach/rugged/frozen coastline.
-	 */
-	public static boolean isNaturalWetlandCandidate(Cell cell, Levels levels) {
-		if (cell.height > levels.water) {
-			return false;
-		}
-		if (submergedWaterDepthBlocks(cell, levels) > MAX_SHALLOW_WETLAND_DEPTH_BLOCKS) {
-			return false;
-		}
-		if (cell.temperature < WETLAND_MIN_TEMPERATURE) {
-			return false;
-		}
-		boolean wetlandClimate = cell.erosion >= WETLAND_HIGH_EROSION
-				|| (cell.moisture >= WETLAND_MIN_MOISTURE && cell.erosion >= WETLAND_HUMID_MIN_EROSION);
-		if (!wetlandClimate) {
-			return false;
-		}
-		return !cell.terrain.isMountain()
-				&& cell.terrain.getCategory() != TerrainCategory.ISLAND
-				&& cell.terrain != TerrainType.MUSHROOM_FIELDS;
-	}
-
-	/**
 	 * Classifies submerged non-hydrology continental terrain ({@code cell.height <= levels.water}
-	 * with {@code cell.controlPoint > controlPoints.beach}):
-	 * <ul>
-	 *   <li>Shallow (1..{@value #MAX_SHALLOW_WETLAND_DEPTH_BLOCKS} blocks) inside a natural
-	 *       non-frozen wetland climate ({@code erosion >= 0.55F}, {@code temperature >= -0.45F})
-	 *       becomes a grounded sea-level {@link TerrainType#WETLAND} pinned at {@code levels.water}.</li>
-	 *   <li>All other submerged non-hydrology cells (non-wetland climates such as beaches/forests,
-	 *       or deeper basins &gt; {@value #MAX_SHALLOW_WETLAND_DEPTH_BLOCKS} blocks) become
-	 *       {@link TerrainType#SHALLOW_OCEAN} / {@link TerrainType#DEEP_OCEAN}.</li>
-	 * </ul>
+	 * with {@code cell.controlPoint > controlPoints.beach}) as {@link TerrainType#SHALLOW_OCEAN}
+	 * or {@link TerrainType#DEEP_OCEAN} based on water depth, preventing submerged coastal shelves
+	 * and basins from keeping drowned land biomes or being coerced into bare ocean swamps.
 	 */
 	public static void classifySubmergedInland(Cell cell, Levels levels, ControlPoints controlPoints) {
 		if (cell.height > levels.water || cell.controlPoint <= controlPoints.beach) {
@@ -599,14 +537,9 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		}
 
 		int waterDepth = submergedWaterDepthBlocks(cell, levels);
-		if (isNaturalWetlandCandidate(cell, levels)) {
-			cell.terrain = TerrainType.WETLAND;
-			cell.riverWaterLevel = levels.water;
-		} else {
-			float shallowBlocks = Math.min(22.0F, levels.oceanDepth * 0.40F);
-			cell.terrain = (waterDepth > shallowBlocks) ? TerrainType.DEEP_OCEAN : TerrainType.SHALLOW_OCEAN;
-			cell.riverWaterLevel = 0.0F;
-		}
+		float shallowBlocks = Math.min(22.0F, levels.oceanDepth * 0.40F);
+		cell.terrain = (waterDepth > shallowBlocks) ? TerrainType.DEEP_OCEAN : TerrainType.SHALLOW_OCEAN;
+		cell.riverWaterLevel = 0.0F;
 	}
 
 	/**
@@ -644,16 +577,13 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		// Smoothly interpolated based on height from max ocean depth up to water level.
 		// Ratio balance between C2 and C3 derived from max ocean depth setting.
 		// Excludes inland hydrology (rivers, lakes, wetlands) which belong to the continent.
-		// Submerged non-hydrology inland areas outside natural wetland shelves (e.g. non-swamp
-		// shorelines, narrow steep edges, or deep flooded basins) resolve to C3/C2 ocean biomes
-		// rather than drowned land biomes or artificial swamp fringes.
+		// Submerged non-hydrology continental areas resolve to C3/C2 ocean biomes
+		// rather than drowned land biomes or coerced ocean swamp blotches.
 		// ---------------------------------------------------------------------------------
 		boolean isSubmergedOceanInland = cell.height <= levels.water
 				&& !isHydrology
 				&& cell.terrain.getCategory() != TerrainCategory.ISLAND
-				&& cell.terrain != TerrainType.MUSHROOM_FIELDS
-				&& (cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean()
-					|| !isNaturalWetlandCandidate(cell, levels));
+				&& cell.terrain != TerrainType.MUSHROOM_FIELDS;
 		if (cell.height <= levels.water && !isHydrology && (cell.controlPoint <= beach || isSubmergedOceanInland)) {
 			float floorHeight = levels.water(-levels.oceanDepth);
 			float waterHeight = levels.water;
@@ -726,25 +656,30 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		boolean isMountain = isElevatedCoastalMountain(cell, levels, controlPoints);
 
 		// Standard oceanic islands (non-mushroom):
-		// Oceanic islands above water are beaches/shores (C4) and near-inland biomes (C5),
-		// capped at Near-Inland max (0.03F) so they never become deep continental interior.
+		// Island controlPoint runs downward from islandCoast (waterline) to islandInland (core),
+		// so islandT = 0.0 at the shoreline and 1.0 at the island interior.
+		// - ISLAND_BEACH stays in C4 Coast [-0.185F, -0.11F].
+		// - ISLAND and ISLAND_MOUNTAINS ramp smoothly from C4 (-0.185F) at islandCoast through
+		//   C5 Near-Inland [-0.11F, 0.03F] across the interior (with elevated island mountains
+		//   floored at C5 min -0.11F so vanilla never drops them to ocean), giving zero jump
+		//   across the ISLAND -> ISLAND_MOUNTAINS label threshold.
 		if (cell.terrain.getCategory() == TerrainCategory.ISLAND) {
-			if (isMountain) {
-				return Continentalness.NEAR_INLAND.min();
+			float islandT = (islandCoast > islandInland)
+				? NoiseUtil.clamp((islandCoast - cell.controlPoint) / (islandCoast - islandInland), 0.0F, 1.0F)
+				: 1.0F;
+			if (cell.terrain == TerrainType.ISLAND_BEACH || cell.terrain.isCoast()) {
+				return NoiseUtil.lerp(coastStart, Continentalness.COAST.max(), islandT);
 			}
-			if (cell.terrain.isCoast() || cell.terrain == TerrainType.ISLAND_BEACH || cell.controlPoint <= coast) {
-				if (coast <= beach) {
-					return Continentalness.COAST.mid();
+			float coastSplit = 0.25F;
+			if (islandT <= coastSplit) {
+				if (isMountain) {
+					return Continentalness.NEAR_INLAND.min();
 				}
-				float t = NoiseUtil.clamp((cell.controlPoint - beach) / (coast - beach), 0.0F, 1.0F);
-				return NoiseUtil.lerp(coastStart, Continentalness.COAST.max(), t);
+				float subT = islandT / coastSplit;
+				return NoiseUtil.lerp(coastStart, Continentalness.COAST.max(), subT);
 			}
-			// Island inland: C5 Near-Inland
-			if (inland <= coast) {
-				return Continentalness.NEAR_INLAND.mid();
-			}
-			float t = NoiseUtil.clamp((cell.controlPoint - coast) / (inland - coast), 0.0F, 1.0F);
-			return NoiseUtil.lerp(Continentalness.NEAR_INLAND.min(), Continentalness.NEAR_INLAND.max(), t);
+			float subT = (islandT - coastSplit) / (1.0F - coastSplit);
+			return NoiseUtil.lerp(Continentalness.NEAR_INLAND.min(), Continentalness.NEAR_INLAND.max(), subT);
 		}
 
 		// Continental mountains near coast: start at C5 (Near-Inland)

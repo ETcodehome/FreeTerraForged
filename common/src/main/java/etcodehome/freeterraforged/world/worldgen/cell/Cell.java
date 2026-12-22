@@ -48,6 +48,9 @@ public class Cell {
     public float terrainRegionEdge;
     public float terrainRegionCenterX;
     public float terrainRegionCenterZ;
+    /// Packed 0x00RRGGBB preview color blended from all contributing Voronoi terrain regions
+    /// (and mountain-chain transitions), or -1 when unblended.
+    public int terrainRegionBlendRgb = -1;
     public float biomeRegionId;
     public float biomeRegionEdge;
     public float biomeRegionCenterX;
@@ -97,6 +100,7 @@ public class Cell {
         this.terrainRegionEdge = other.terrainRegionEdge;
         this.terrainRegionCenterX = other.terrainRegionCenterX;
         this.terrainRegionCenterZ = other.terrainRegionCenterZ;
+        this.terrainRegionBlendRgb = other.terrainRegionBlendRgb;
         this.biomeRegionId = other.biomeRegionId;
         this.biomeRegionEdge = other.biomeRegionEdge;
         this.biomeRegionCenterX = other.biomeRegionCenterX;

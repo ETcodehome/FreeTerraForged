@@ -256,7 +256,9 @@ public class CliffRelaxation implements Filter {
      *             so their variation patterns do not line up.
      */
     public static IntFunction<CliffRelaxation> factory(final GeneratorContext context, final int salt) {
-        return new Factory(Seed.toInt(context.seed.root()) + SEED_OFFSET + salt * 31337, context.levels);
+        float coastCp = context.preset != null ? context.preset.world().controlPoints.coast : Float.NEGATIVE_INFINITY;
+        float inlandCp = context.preset != null ? context.preset.world().controlPoints.inland : Float.NEGATIVE_INFINITY;
+        return new Factory(Seed.toInt(context.seed.root()) + SEED_OFFSET + salt * 31337, context.levels, coastCp, inlandCp);
     }
 
     private static class Factory implements IntFunction<CliffRelaxation> {
@@ -264,9 +266,9 @@ public class CliffRelaxation implements Filter {
         private final Modifier modifier;
         private final Levels levels;
 
-        private Factory(final int seed, final Levels levels) {
+        private Factory(final int seed, final Levels levels, final float coastCp, final float inlandCp) {
             this.seed = seed;
-            this.modifier = Modifier.range(levels.ground, levels.ground(RELAX_RAMP_LEVELS));
+            this.modifier = Modifier.range(levels.ground, levels.ground(RELAX_RAMP_LEVELS), coastCp, inlandCp);
             this.levels = levels;
         }
 
