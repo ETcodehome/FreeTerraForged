@@ -174,15 +174,18 @@ public class ClimateModule {
 	}
 
 	/**
-	 * Computes spatially coherent biome erosion by combining:
+	 * Computes spatially coherent biome erosion purely from intrinsic formation shape plus broad
+	 * macro variation:
 	 * <ol>
-	 *   <li>The terrain populator's blended {@code cell.terrainErosion} baseline (mountains, plateaus,
-	 *       badlands, hills, plains)</li>
+	 *   <li>The terrain populator's blended {@code cell.terrainErosion}, which already maps each
+	 *       populator's unscaled {@code [0..1]} landform shape (mountain ridges, foothills, plateau
+	 *       tops, badlands mesas, rolling hills, plains) independently of {@code verticalScale} and
+	 *       continental uplift</li>
 	 *   <li>Internal low-frequency macro noise so all 7 vanilla erosion bands ({@code E0..E6}) remain
 	 *       naturally represented without exposing a contradictory 2D climate erosion map</li>
-	 *   <li>Smooth elevation anchors and bounds so alpine peak bands ({@code E0..E1 < -0.375}) only
-	 *       occur on elevated/mountainous terrain and swamp bands ({@code E6 >= 0.55}) only occur on
-	 *       genuinely low-lying basins</li>
+	 *   <li>Smooth formation-derived bounds so macro noise never pushes flatland/foothill formations
+	 *       into alpine {@code E0/E1} peaks or mountain summits into lowland bands, while restricting
+	 *       coastal/lowland {@code E6} swamps to low-lying flat basins near sea level</li>
 	 * </ol>
 	 */
 	private float computeHybridErosion(Cell cell, float macroNoise) {
@@ -192,32 +195,30 @@ public class ClimateModule {
 		float blocksAboveSea = this.levels.unit > 0.0F
 			? Math.max(0.0F, (cell.height - this.levels.water) / this.levels.unit)
 			: 0.0F;
-		float heightNorm = cell.height <= this.levels.ground
-			? 0.0F
-			: NoiseUtil.clamp(this.levels.getNormalizedInlandElevation(cell.height), 0.0F, 1.0F);
 
-		// Gently lift genuinely low-lying flat basins so E6 swamps form naturally near sea level
-		float lowBasin = 1.0F - smoothstep(8.0F, 26.0F, blocksAboveSea);
-		if (lowBasin > 0.0F && (cell.terrain == null || !cell.terrain.isMountain())) {
+		// Gently lift genuinely low-lying flatland basins near sea level so E6 swamps form naturally
+		// without turning mountains or uplifted highland tablelands into tropical swamps
+		float lowSeaBasin = 1.0F - smoothstep(16.0F, 40.0F, blocksAboveSea);
+		float flatFormation = smoothstep(-0.15F, 0.25F, terrainE);
+		float lowBasin = lowSeaBasin * flatFormation;
+		if (lowBasin > 0.0F) {
 			hybrid += lowBasin * LOW_BASIN_LIFT;
 		}
 
-		// Pull high-altitude terrain smoothly toward alpine E0 (-0.95) for mountain peaks/slopes
-		float alpinePull = smoothstep(0.16F, 0.42F, heightNorm);
-		if (alpinePull > 0.0F) {
-			hybrid = NoiseUtil.lerp(hybrid, -0.95F, alpinePull * 0.85F);
-		}
+		// Smooth formation floor: prevent macro noise from pushing flatlands, hills, or mountain
+		// foothills (terrainE >= -0.30) down into peak-capable E0/E1 (< -0.375), while leaving
+		// genuine mountain flanks and summits (terrainE < -0.35) fully open down to -1.0
+		float peakOpen = 1.0F - smoothstep(-0.55F, -0.30F, terrainE);
+		float minE = NoiseUtil.lerp(LOWLAND_MIN_EROSION, -1.0F, peakOpen);
 
-		// Smooth elevation floor based on normalized height: prevent peak-capable E0/E1 (< -0.375)
-		// on flat lowlands, shores, and low-relative-height uplifted plateaus
-		float elevationOpen = smoothstep(0.11F, 0.25F, heightNorm);
-		float minE = NoiseUtil.lerp(LOWLAND_MIN_EROSION, -1.0F, elevationOpen);
-
-		// Smooth elevation ceiling: restrict swamp-capable E6 (>= 0.55) to genuinely low terrain
-		// and keep high alpine summits out of lowland/windswept bands
-		float swampClose = smoothstep(16.0F, 36.0F, blocksAboveSea);
+		// Smooth ceiling: restrict E6 (>= 0.55) swamps to flat low-lying basins near sea level,
+		// and keep alpine mountain summits (terrainE < -0.55) out of lowland/windswept bands
+		float swampClose = Math.max(
+			smoothstep(16.0F, 40.0F, blocksAboveSea),
+			1.0F - flatFormation
+		);
 		float maxE = NoiseUtil.lerp(1.0F, ELEVATED_MAX_EROSION, swampClose);
-		float alpineCap = smoothstep(0.25F, 0.55F, heightNorm);
+		float alpineCap = 1.0F - smoothstep(-0.82F, -0.52F, terrainE);
 		maxE = NoiseUtil.lerp(maxE, ALPINE_MAX_EROSION, alpineCap);
 
 		return NoiseUtil.clamp(hybrid, minE, maxE);

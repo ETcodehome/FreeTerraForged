@@ -10,7 +10,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 public record OceanPopulator(Terrain terrainType, Noise height, float minHeight, Noise erosion, Noise weirdness) implements CellPopulator {
 	public OceanPopulator(Terrain terrainType, Noise height, float minHeight, ClimateParameterSampler climate) {
 		this(terrainType, height, minHeight,
-			Noises.map(climate.erosionSource(), -1.0F, 1.0F),
+			Noises.map(climate.erosionSource(), -0.35F, 1.0F),
 			Noises.map(climate.weirdnessSource(), -1.0F, 1.0F));
 	}
 

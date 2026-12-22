@@ -12,16 +12,22 @@ import com.mojang.datafixers.util.Pair;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings;
 import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.Populators;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.TerrainPopulator;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
+import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerrainBiomeRoleSelection;
+import etcodehome.freeterraforged.world.worldgen.util.Seed;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -400,11 +406,12 @@ class RiverTemperatureAnomalyTest {
                     int elevatedCells = 0;
                     int swampOnElevated = 0;
 
+                    int stride = Math.max(512, Math.round(512.0F * preset.terrain().general.globalHorizontalScale));
                     Cell cell = new Cell();
                     for (int gz = -16; gz <= 16; gz++) {
                         for (int gx = -16; gx <= 16; gx++) {
-                            int x = gx * 512;
-                            int z = gz * 512;
+                            int x = gx * stride;
+                            int z = gz * stride;
                             cell.reset();
                             hm.apply(cell, x, z, true);
                             if (cell.height <= lvl.water || isSubmergedRiver(cell, lvl)) {
@@ -458,6 +465,175 @@ class RiverTemperatureAnomalyTest {
             }
         } finally {
             PresetManager.PM.ingestFromPreset(Presets.makeFTFDefault());
+        }
+    }
+
+    @Test
+    @DisplayName("Identical prominence formations at sea level vs high continental uplift produce identical erosion, and flat uplifted plains do not become alpine peaks")
+    void testErosionDependsOnLocalProminenceNotAbsoluteUplift() {
+        Preset preset = Presets.makeTallMountains();
+        PresetManager.PM.ingestFromPreset(preset);
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, REPORTED_SEED)) {
+            Heightmap hm = ctx.heightmap;
+            Levels lvl = ctx.levels;
+
+            int testX = 1234;
+            int testZ = -5678;
+
+            // 1. Compare an identical 200-block prominence mountain at sea level (uplift=0) vs on high uplift (~Y=600)
+            Cell seaLevelMountain = new Cell();
+            seaLevelMountain.terrain = TerrainType.MOUNTAINS_1;
+            seaLevelMountain.terrainErosion = -0.45F;
+            seaLevelMountain.waterTable = 0.0F;
+            seaLevelMountain.upliftVerticalScale = 0.0F;
+            seaLevelMountain.continentSizeModifier = 1.0F;
+            seaLevelMountain.height = lvl.water + 200.0F * lvl.unit;
+            hm.applyClimate(seaLevelMountain, testX, testZ, true);
+
+            float highUpliftScale = 0.60F;
+            float highWaterTable = 0.90F;
+            float upliftHeight = ContinentalHydrology.getComplexWaterHeight(highWaterTable, highUpliftScale, 1.0F, lvl);
+            assertTrue(upliftHeight / lvl.unit > 250.0F,
+                "Expected substantial continental uplift for invariance test, got " + (upliftHeight / lvl.unit) + " blocks");
+
+            Cell upliftedMountain = new Cell();
+            upliftedMountain.terrain = TerrainType.MOUNTAINS_1;
+            upliftedMountain.terrainErosion = -0.45F;
+            upliftedMountain.waterTable = highWaterTable;
+            upliftedMountain.upliftVerticalScale = highUpliftScale;
+            upliftedMountain.continentSizeModifier = 1.0F;
+            upliftedMountain.height = lvl.water + upliftHeight + 200.0F * lvl.unit;
+            hm.applyClimate(upliftedMountain, testX, testZ, true);
+
+            assertEquals(seaLevelMountain.erosion, upliftedMountain.erosion, 1.0e-5F,
+                String.format(Locale.ROOT,
+                    "200-prominence mountain must have identical erosion at sea level (E=%.4f) and on high uplift (E=%.4f)",
+                    seaLevelMountain.erosion, upliftedMountain.erosion));
+            assertTrue(upliftedMountain.temperature < seaLevelMountain.temperature,
+                "Absolute elevation must still cool temperature on the uplifted mountain");
+
+            // 2. Compare a mid-flank (80-block prominence) mountain point at sea level vs high uplift
+            Cell seaFlank = new Cell();
+            seaFlank.terrain = TerrainType.MOUNTAINS_1;
+            seaFlank.terrainErosion = -0.30F;
+            seaFlank.waterTable = 0.0F;
+            seaFlank.upliftVerticalScale = 0.0F;
+            seaFlank.continentSizeModifier = 1.0F;
+            seaFlank.height = lvl.water + 80.0F * lvl.unit;
+            hm.applyClimate(seaFlank, testX, testZ, true);
+
+            Cell upliftedFlank = new Cell();
+            upliftedFlank.terrain = TerrainType.MOUNTAINS_1;
+            upliftedFlank.terrainErosion = -0.30F;
+            upliftedFlank.waterTable = highWaterTable;
+            upliftedFlank.upliftVerticalScale = highUpliftScale;
+            upliftedFlank.continentSizeModifier = 1.0F;
+            upliftedFlank.height = lvl.water + upliftHeight + 80.0F * lvl.unit;
+            hm.applyClimate(upliftedFlank, testX, testZ, true);
+
+            assertEquals(seaFlank.erosion, upliftedFlank.erosion, 1.0e-5F,
+                "80-prominence mountain flank must have identical erosion at sea level vs high uplift");
+
+            // 3. Flat plain sitting on high uplift (5-block prominence at ~Y=500+) must NOT be forced into E0/E1 alpine peaks
+            Cell upliftedFlatPlain = new Cell();
+            upliftedFlatPlain.terrain = TerrainType.PLAINS;
+            upliftedFlatPlain.terrainErosion = 0.20F;
+            upliftedFlatPlain.waterTable = highWaterTable;
+            upliftedFlatPlain.upliftVerticalScale = highUpliftScale;
+            upliftedFlatPlain.continentSizeModifier = 1.0F;
+            upliftedFlatPlain.height = lvl.water + upliftHeight + 5.0F * lvl.unit;
+            hm.applyClimate(upliftedFlatPlain, testX, testZ, true);
+
+            assertTrue(upliftedFlatPlain.erosion >= -0.35F,
+                "Flat plain on high continental uplift must not receive alpine E0/E1 erosion (< -0.375), got E="
+                    + upliftedFlatPlain.erosion);
+            assertTrue(upliftedFlatPlain.erosion <= 0.53F,
+                "Flat plain on high continental uplift must not receive tropical E6 swamp erosion (>= 0.55), got E="
+                    + upliftedFlatPlain.erosion);
+        } finally {
+            PresetManager.PM.ingestFromPreset(Presets.makeFTFDefault());
+        }
+    }
+
+    @Test
+    @DisplayName("100-block and 500-block mountain presets share identical formation-shape erosion zoning, and tall hills/plateaus do not become E0 peaks")
+    void testMountainErosionIsInvariantAcrossVerticalScales() {
+        Noise flatGround = Noises.constant(0.25F);
+        TerrainSettings.Terrain lowMtnSettings = new TerrainSettings.Terrain(1.0F, 1.0F, 0.65F, 1.0F);
+        TerrainSettings.Terrain megaMtnSettings = new TerrainSettings.Terrain(1.0F, 1.0F, 3.25F, 1.0F);
+
+        TerrainPopulator lowMtn = Populators.makeMountains(new Seed(1337L), flatGround, lowMtnSettings, 1.0F, 1.0F, false, false);
+        TerrainPopulator megaMtn = Populators.makeMountains(new Seed(1337L), flatGround, megaMtnSettings, 1.0F, 1.0F, false, false);
+
+        Cell lowCell = new Cell();
+        Cell megaCell = new Cell();
+        int summitE0Count = 0;
+        int foothillNonPeakCount = 0;
+        float minLowHeight = Float.MAX_VALUE;
+        float maxLowHeight = 0.0F;
+        float maxMegaHeight = 0.0F;
+
+        for (int gz = -20; gz <= 20; gz++) {
+            for (int gx = -20; gx <= 20; gx++) {
+                float x = gx * 48.0F;
+                float z = gz * 48.0F;
+                lowMtn.apply(lowCell.reset(), x, z);
+                megaMtn.apply(megaCell.reset(), x, z);
+
+                float lowRel = lowCell.height - 0.25F;
+                float megaRel = megaCell.height - 0.25F;
+                minLowHeight = Math.min(minLowHeight, lowRel);
+                maxLowHeight = Math.max(maxLowHeight, lowRel);
+                maxMegaHeight = Math.max(maxMegaHeight, megaRel);
+
+                assertEquals(lowCell.erosion, megaCell.erosion, 1.0e-5F,
+                    String.format(Locale.ROOT,
+                        "Mountain formation erosion at (%.0f, %.0f) must be identical across 100-block (E=%.4f) and 500-block (E=%.4f) vertical scales",
+                        x, z, lowCell.erosion, megaCell.erosion));
+
+                if (lowCell.erosion <= -0.78F) {
+                    summitE0Count++;
+                }
+            }
+        }
+
+        float foothillCutoff = minLowHeight + 0.18F * (maxLowHeight - minLowHeight);
+        for (int gz = -20; gz <= 20; gz++) {
+            for (int gx = -20; gx <= 20; gx++) {
+                lowMtn.apply(lowCell.reset(), gx * 48.0F, gz * 48.0F);
+                if (lowCell.height - 0.25F <= foothillCutoff && lowCell.erosion >= -0.35F) {
+                    foothillNonPeakCount++;
+                }
+            }
+        }
+
+        assertTrue(maxMegaHeight > maxLowHeight * 4.5F,
+            "Expected 5x vertical scale ratio between mega and low mountains");
+        assertTrue(summitE0Count > 20,
+            "Both 100-block and 500-block mountain summits must reach E0 peaks (<= -0.78), got " + summitE0Count);
+        assertTrue(foothillNonPeakCount > 20,
+            "Mountain valley foothills must stay in non-peak erosion bands (>= -0.35), got " + foothillNonPeakCount);
+
+        // Tall vertically scaled hills & plateaus (4.0x) must NEVER be forced into E0 alpine peaks
+        TerrainSettings.Terrain giantHillsSettings = new TerrainSettings.Terrain(1.0F, 1.0F, 4.0F, 1.0F);
+        TerrainPopulator giantHills = Populators.makeHills1(new Seed(1337L), flatGround, giantHillsSettings, 1.0F);
+        TerrainPopulator giantPlateau = Populators.makePlateau(new Seed(1337L), flatGround, giantHillsSettings, 1.0F);
+
+        for (int gz = -10; gz <= 10; gz++) {
+            for (int gx = -10; gx <= 10; gx++) {
+                float x = gx * 64.0F;
+                float z = gz * 64.0F;
+                giantHills.apply(lowCell.reset(), x, z);
+                assertTrue(lowCell.erosion > -0.78F,
+                    "4x scaled HILLS must not be misclassified as E0 alpine peaks, got E=" + lowCell.erosion);
+
+                giantPlateau.apply(megaCell.reset(), x, z);
+                assertTrue(megaCell.erosion > -0.78F,
+                    "4x scaled PLATEAU must not be misclassified as E0 alpine peaks, got E=" + megaCell.erosion);
+            }
         }
     }
 }
