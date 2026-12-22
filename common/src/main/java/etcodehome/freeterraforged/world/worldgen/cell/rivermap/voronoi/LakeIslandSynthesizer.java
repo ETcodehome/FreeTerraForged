@@ -286,7 +286,9 @@ final class LakeIslandSynthesizer {
             }
 
             // 3. Deterministic frequency roll driven by preset lakes.islandChance
-            long h = mixHash(seed, lake.id + 503, candX[bestCand], candZ[bestCand]);
+            // Hash strictly by world-space coordinates (not sequential lake.id) so unrelated
+            // lake retirement elsewhere in the cluster never re-rolls islands on unaffected lakes.
+            long h = mixHash(seed, 503, candX[bestCand], candZ[bestCand]);
             float roll = hashFloat01(h);
             float sizeBoost = cnt >= 24 ? 1.18F : 1.0F;
             float effectiveChance = Math.min(1.0F, islandChance * sizeBoost);
