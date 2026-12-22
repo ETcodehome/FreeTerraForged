@@ -165,9 +165,10 @@ public record Heightmap(
             weight *= waterFade;
         }
 
-        // Purely additive gentle bias: never overwrites or blats existing macro noise variation
+        // Purely additive gentle bias toward higher (more eroded) valley biomes:
+        // never overwrites or blats existing macro noise variation.
         float boost = weight * MAX_RIPARIAN_EROSION_BOOST;
-        cell.erosion = NoiseUtil.clamp(cell.erosion - boost, -1.0F, 1.0F);
+        cell.erosion = NoiseUtil.clamp(cell.erosion + boost, -1.0F, 1.0F);
     }
 
 	public void applyBiomeRegion(Cell cell, float x, float z) {
