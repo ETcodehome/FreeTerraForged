@@ -19,7 +19,6 @@ public final class PreviewDetails {
                     Component.translatable(FTFTranslationKeys.GUI_LABEL_PREVIEW_BIOME),
                     biomeId == null ? "" : biomeId
             );
-            case TRANSITION_POINTS -> new Detail(Component.literal("Category"), cell.terrain.getCategory().name());
             case TEMPERATURE -> value("Temperature", cell.temperature);
             case MOISTURE -> value("Moisture", cell.moisture);
             case EROSION -> value("Erosion", cell.erosion);

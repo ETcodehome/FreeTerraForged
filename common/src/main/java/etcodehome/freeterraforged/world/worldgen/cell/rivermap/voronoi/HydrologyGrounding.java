@@ -2345,7 +2345,7 @@ final class HydrologyGrounding {
                                     float st = t * t * (3.0F - 2.0F * t);
                                     // Match VoronoiRiverCarver's Zone-4 linear relaxation when clamped against tall canyons
                                     float compress = (kind == KIND_LAKE) ? 0.0F : Math.clamp((qSlopeRun / Math.max(1.0F, fadeW)) - 1.0F, 0.0F, 1.0F);
-                                    float profile = st + (t - st) * (compress * 0.95F);
+                                    float profile = st + (t - st) * (compress * 0.85F);
                                     // Exact lower envelope of VoronoiRiverCarver's gully factor (1.0 at t=0 and t=1!)
                                     float minGully = 1.0F - 0.11F * (1.0F - compress) * (1.0F - Math.abs(2.0F * t - 1.0F));
                                     float exactBlend = profile * minGully;
