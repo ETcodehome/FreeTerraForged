@@ -427,16 +427,17 @@ class RiverTemperatureAnomalyTest {
                             else if (e < 0.55F) bandCounts[5]++;
                             else bandCounts[6]++;
 
-                            float blocksAboveSea = (cell.height - lvl.water) / lvl.unit;
-                            float heightNorm = lvl.getNormalizedInlandElevation(cell.height);
+                            float prominenceBlocks = cell.terrainProminence >= 0.0F
+                                ? cell.terrainProminence / lvl.unit
+                                : Math.max(0.0F, (cell.height - lvl.water) / lvl.unit);
 
-                            if (blocksAboveSea <= 16.0F && heightNorm <= 0.10F) {
+                            if (prominenceBlocks <= 16.0F) {
                                 lowFlatlandCells++;
                                 if (e < -0.375F) {
                                     alpineOnLowFlatland++;
                                 }
                             }
-                            if (blocksAboveSea >= 40.0F) {
+                            if (prominenceBlocks >= 40.0F) {
                                 elevatedCells++;
                                 if (e >= 0.55F) {
                                     swampOnElevated++;
@@ -460,7 +461,7 @@ class RiverTemperatureAnomalyTest {
                     assertEquals(0, alpineOnLowFlatland,
                         "Peak-capable E0/E1 (< -0.375) must never occur on low flatlands: " + summary);
                     assertEquals(0, swampOnElevated,
-                        "Swamp-capable E6 (>= 0.55) must never occur on elevated terrain (>= 40 blocks above sea): " + summary);
+                        "Swamp-capable E6 (>= 0.55) must never occur on high-prominence terrain (>= 40 blocks above uplift baseline): " + summary);
                 }
             }
         } finally {
@@ -537,22 +538,61 @@ class RiverTemperatureAnomalyTest {
             assertEquals(seaFlank.erosion, upliftedFlank.erosion, 1.0e-5F,
                 "80-prominence mountain flank must have identical erosion at sea level vs high uplift");
 
-            // 3. Flat plain sitting on high uplift (5-block prominence at ~Y=500+) must NOT be forced into E0/E1 alpine peaks
+            // 3. Flat 0-to-5-block prominence basins at sea level vs high uplift must produce identical
+            //    erosion (100% uplift invariance across all bands including E6 wetlands/swamps), while
+            //    staying strictly out of alpine E0/E1 peaks.
+            Cell seaFlatPlain = new Cell();
+            seaFlatPlain.terrain = TerrainType.PLAINS;
+            seaFlatPlain.terrainErosion = 0.35F;
+            seaFlatPlain.waterTable = 0.0F;
+            seaFlatPlain.upliftVerticalScale = 0.0F;
+            seaFlatPlain.continentSizeModifier = 1.0F;
+            seaFlatPlain.height = lvl.water + 5.0F * lvl.unit;
+            hm.applyClimate(seaFlatPlain, testX, testZ, true);
+
             Cell upliftedFlatPlain = new Cell();
             upliftedFlatPlain.terrain = TerrainType.PLAINS;
-            upliftedFlatPlain.terrainErosion = 0.20F;
+            upliftedFlatPlain.terrainErosion = 0.35F;
             upliftedFlatPlain.waterTable = highWaterTable;
             upliftedFlatPlain.upliftVerticalScale = highUpliftScale;
             upliftedFlatPlain.continentSizeModifier = 1.0F;
             upliftedFlatPlain.height = lvl.water + upliftHeight + 5.0F * lvl.unit;
             hm.applyClimate(upliftedFlatPlain, testX, testZ, true);
 
+            assertEquals(seaFlatPlain.erosion, upliftedFlatPlain.erosion, 1.0e-5F,
+                String.format(Locale.ROOT,
+                    "Flat 5-prominence basin must have identical erosion at sea level (E=%.4f) and on high uplift (E=%.4f)",
+                    seaFlatPlain.erosion, upliftedFlatPlain.erosion));
             assertTrue(upliftedFlatPlain.erosion >= -0.35F,
                 "Flat plain on high continental uplift must not receive alpine E0/E1 erosion (< -0.375), got E="
                     + upliftedFlatPlain.erosion);
-            assertTrue(upliftedFlatPlain.erosion <= 0.53F,
-                "Flat plain on high continental uplift must not receive tropical E6 swamp erosion (>= 0.55), got E="
+            assertTrue(upliftedFlatPlain.erosion >= 0.55F,
+                "Flat low-prominence inland basin on uplift must still be eligible for E6 swamp/wetland erosion, got E="
                     + upliftedFlatPlain.erosion);
+
+            // 4. River carving through a 50-block hillside must NOT trigger lowBasin lift into E5/E6
+            Cell uncarvedHill = new Cell();
+            uncarvedHill.terrain = TerrainType.HILLS;
+            uncarvedHill.terrainErosion = 0.20F;
+            uncarvedHill.terrainProminence = 50.0F * lvl.unit;
+            uncarvedHill.waterTable = highWaterTable;
+            uncarvedHill.upliftVerticalScale = highUpliftScale;
+            uncarvedHill.continentSizeModifier = 1.0F;
+            uncarvedHill.height = lvl.water + upliftHeight + 50.0F * lvl.unit;
+            hm.applyClimate(uncarvedHill, testX, testZ, true);
+
+            Cell carvedHillBank = new Cell();
+            carvedHillBank.terrain = TerrainType.HILLS;
+            carvedHillBank.terrainErosion = 0.20F;
+            carvedHillBank.terrainProminence = 50.0F * lvl.unit;
+            carvedHillBank.waterTable = highWaterTable;
+            carvedHillBank.upliftVerticalScale = highUpliftScale;
+            carvedHillBank.continentSizeModifier = 1.0F;
+            carvedHillBank.height = lvl.water + upliftHeight; // carved down to local base by a river
+            hm.applyClimate(carvedHillBank, testX, testZ, true);
+
+            assertEquals(uncarvedHill.erosion, carvedHillBank.erosion, 1.0e-5F,
+                "Carving a valley through a 50-block hill must not trigger spurious lowBasin E5/E6 lift on its banks");
         } finally {
             PresetManager.PM.ingestFromPreset(Presets.makeFTFDefault());
         }

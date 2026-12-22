@@ -2,6 +2,12 @@ package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+import com.mojang.datafixers.util.Pair;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
@@ -9,13 +15,19 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.OverworldBiomeBuilder;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -185,6 +197,201 @@ public class AlluvialFloodplainTest {
         assertEquals(0, braidsOff, "bifurcationChance=0 must produce 0 floodplain braids");
         assertTrue(braidsOn > 10 && braidedZonesOn > 3,
                 "bifurcationChance=1 must generate criss-crossing floodplain braids (braids=" + braidsOn + ", zones=" + braidedZonesOn + ")");
+    }
+
+    @Test
+    @DisplayName("Regions around braided alluvial floodplains strongly favor swamplike/wetland biomes via climate parameters")
+    void testBraidedFloodplainsFavorSwamplikeBiomes() throws Exception {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Climate.ParameterList<ResourceKey<Biome>> overworldBiomes = buildVanillaOverworldParameterList();
+
+        Preset braidedPreset = Presets.makeFTFDefault();
+        braidedPreset.rivers().floodplains.chance = 0.60F;
+        braidedPreset.rivers().floodplains.bifurcationChance = 1.0F;
+
+        Preset unbraidedPreset = Presets.makeFTFDefault();
+        unbraidedPreset.rivers().floodplains.chance = 0.60F;
+        unbraidedPreset.rivers().floodplains.bifurcationChance = 0.0F;
+
+        HolderGetter<Noise> nBraided = braidedPreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+        HolderGetter<Noise> nUnbraided = unbraidedPreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        int braidDryWarm = 0;
+        int braidSwampWarm = 0;
+        int braidApronDryWarm = 0;
+        int braidApronSwampWarm = 0;
+        int braidHighBluffSamples = 0;
+        int braidHighBluffLeaky = 0;
+        int braidFrozenSamples = 0;
+        int braidFrozenSwampViolations = 0;
+        int braidRiverChannelSamples = 0;
+        double braidMoistureSum = 0.0;
+        double braidErosionSum = 0.0;
+
+        try (GeneratorContext ctx = new GeneratorContext(braidedPreset, nBraided, 42L)) {
+            Rivermap rm = findLandRivermap(ctx);
+            HydrologyGraph graph = rm.getHydrologyGraph();
+            Heightmap hm = ctx.heightmap;
+            float unit = ctx.levels.unit;
+            Cell cell = new Cell();
+
+            for (HydrologyGraph.FloodplainZone fp : graph.floodplains) {
+                if (fp.braidCount <= 0) continue;
+                int mid = fp.xs.length / 2;
+                float mx = fp.xs[mid];
+                float mz = fp.zs[mid];
+                float maxBenchY = fp.waterY[0] + 2.3F * unit;
+                float span = fp.peakHalfWidth * 1.45F;
+
+                for (float dz = -span; dz <= span; dz += 12.0F) {
+                    for (float dx = -span; dx <= span; dx += 12.0F) {
+                        float wx = mx + dx;
+                        float wz = mz + dz;
+                        cell.reset();
+                        hm.apply(cell, wx, wz, true);
+
+                        float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : ctx.levels.water;
+                        boolean submerged = cell.height <= ctx.levels.water
+                                || ((cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland())
+                                    && cell.height <= waterLevel);
+                        if (submerged) {
+                            if (cell.terrain.isRiver()) {
+                                braidRiverChannelSamples++;
+                                assertEquals(0.0F, cell.weirdness, 1.0e-5F,
+                                        "Submerged braided channels must retain valley weirdness=0.0");
+                            }
+                            continue;
+                        }
+
+                        float heightAboveMaxBenchBlocks = (cell.height - maxBenchY) / unit;
+                        if (heightAboveMaxBenchBlocks >= 18.5F) {
+                            braidHighBluffSamples++;
+                            if (cell.alluvialWetland > 1.0e-4F) {
+                                braidHighBluffLeaky++;
+                            }
+                            continue;
+                        }
+
+                        if (cell.alluvialWetland < 0.25F) {
+                            continue;
+                        }
+
+                        ResourceKey<Biome> biome = resolveVanillaBiome(overworldBiomes, cell, hm);
+                        boolean isSwamp = Biomes.SWAMP.equals(biome) || Biomes.MANGROVE_SWAMP.equals(biome);
+
+                        if (cell.temperature < -0.45F) {
+                            braidFrozenSamples++;
+                            if (isSwamp) {
+                                braidFrozenSwampViolations++;
+                            }
+                            continue;
+                        }
+
+                        if (cell.alluvialWetland >= 0.85F) {
+                            braidDryWarm++;
+                            if (isSwamp) braidSwampWarm++;
+                            braidMoistureSum += cell.moisture;
+                            braidErosionSum += cell.erosion;
+                        } else {
+                            braidApronDryWarm++;
+                            if (isSwamp) braidApronSwampWarm++;
+                        }
+                    }
+                }
+            }
+        }
+
+        int unbraidedDryWarm = 0;
+        int unbraidedSwampWarm = 0;
+        double unbraidedErosionSum = 0.0;
+        try (GeneratorContext ctx = new GeneratorContext(unbraidedPreset, nUnbraided, 42L)) {
+            Rivermap rm = findLandRivermap(ctx);
+            HydrologyGraph graph = rm.getHydrologyGraph();
+            Heightmap hm = ctx.heightmap;
+            Cell cell = new Cell();
+
+            for (HydrologyGraph.FloodplainZone fp : graph.floodplains) {
+                int mid = fp.xs.length / 2;
+                float mx = fp.xs[mid];
+                float mz = fp.zs[mid];
+                float span = fp.peakHalfWidth * 1.10F;
+
+                for (float dz = -span; dz <= span; dz += 12.0F) {
+                    for (float dx = -span; dx <= span; dx += 12.0F) {
+                        cell.reset();
+                        hm.apply(cell, mx + dx, mz + dz, true);
+
+                        float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : ctx.levels.water;
+                        boolean submerged = cell.height <= ctx.levels.water
+                                || ((cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland())
+                                    && cell.height <= waterLevel);
+                        if (submerged || cell.alluvialWetland < 0.35F || cell.temperature < -0.45F) {
+                            continue;
+                        }
+
+                        ResourceKey<Biome> biome = resolveVanillaBiome(overworldBiomes, cell, hm);
+                        unbraidedDryWarm++;
+                        unbraidedErosionSum += cell.erosion;
+                        if (Biomes.SWAMP.equals(biome) || Biomes.MANGROVE_SWAMP.equals(biome)) {
+                            unbraidedSwampWarm++;
+                        }
+                    }
+                }
+            }
+        }
+
+        double braidSwampRate = braidDryWarm > 0 ? (double) braidSwampWarm / braidDryWarm : 0.0;
+        double braidMeanMoisture = braidDryWarm > 0 ? braidMoistureSum / braidDryWarm : 0.0;
+        double braidMeanErosion = braidDryWarm > 0 ? braidErosionSum / braidDryWarm : 0.0;
+        double unbraidedSwampRate = unbraidedDryWarm > 0 ? (double) unbraidedSwampWarm / unbraidedDryWarm : 0.0;
+        double unbraidedMeanErosion = unbraidedDryWarm > 0 ? unbraidedErosionSum / unbraidedDryWarm : 0.0;
+
+        System.out.printf(
+                "[BraidedWetlandTest] braidedFloor=%d/%d (%.1f%% swamp, meanE=%.3f, meanH=%.3f) | "
+                        + "apron=%d/%d | unbraided=%d/%d (%.1f%% swamp, meanE=%.3f) | highBluffs=%d (leaky=%d) frozen=%d rivers=%d%n",
+                braidSwampWarm, braidDryWarm, braidSwampRate * 100.0, braidMeanErosion, braidMeanMoisture,
+                braidApronSwampWarm, braidApronDryWarm,
+                unbraidedSwampWarm, unbraidedDryWarm, unbraidedSwampRate * 100.0, unbraidedMeanErosion,
+                braidHighBluffSamples, braidHighBluffLeaky, braidFrozenSamples, braidRiverChannelSamples);
+
+        assertTrue(braidDryWarm >= 40, "Expected sufficient non-frozen braided floodplain floor samples, got " + braidDryWarm);
+        assertTrue(braidRiverChannelSamples > 0, "Expected active submerged braided river channel samples");
+        assertEquals(0, braidHighBluffLeaky,
+                "Alluvial wetland bias must fade to 0 on elevated bluffs/hills >= 18.5 blocks above floodplain bench");
+        assertEquals(0, braidFrozenSwampViolations,
+                "Frozen braided floodplains (T < -0.45) must respect temperature and never force warm swamps");
+
+        assertTrue(braidSwampRate >= 0.75,
+                String.format("Braided alluvial floodplain floor should strongly favor swamps/mangroves (>=75%%), got %.1f%% (%d/%d)",
+                        braidSwampRate * 100.0, braidSwampWarm, braidDryWarm));
+        assertTrue(braidMeanErosion >= 0.60,
+                "Braided alluvial floodplain mean erosion should sit solidly in E6 (>= 0.60), got " + braidMeanErosion);
+        assertTrue(braidMeanMoisture >= 0.35,
+                "Braided alluvial floodplain mean moisture should sit in humid H3/H4 (>= 0.35), got " + braidMeanMoisture);
+        assertTrue(braidMeanErosion > unbraidedMeanErosion + 0.12,
+                "Braided floodplains should have stronger wetland erosion affinity than unbraided floodplains ("
+                        + braidMeanErosion + " vs " + unbraidedMeanErosion + ")");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Climate.ParameterList<ResourceKey<Biome>> buildVanillaOverworldParameterList() throws Exception {
+        OverworldBiomeBuilder builder = new OverworldBiomeBuilder();
+        List<Pair<Climate.ParameterPoint, ResourceKey<Biome>>> entries = new ArrayList<>();
+        Method addBiomes = OverworldBiomeBuilder.class.getDeclaredMethod("addBiomes", Consumer.class);
+        addBiomes.setAccessible(true);
+        addBiomes.invoke(builder, (Consumer<Pair<Climate.ParameterPoint, ResourceKey<Biome>>>) entries::add);
+        return new Climate.ParameterList<>(entries);
+    }
+
+    private static ResourceKey<Biome> resolveVanillaBiome(
+            Climate.ParameterList<ResourceKey<Biome>> biomes,
+            Cell cell,
+            Heightmap hm
+    ) {
+        float c = CellSampler.Field.CONTINENT.readFinite(cell, hm);
+        float w = CellSampler.Field.WEIRDNESS.readFinite(cell, hm);
+        Climate.TargetPoint target = Climate.target(cell.temperature, cell.moisture, c, cell.erosion, 0.0F, w);
+        return biomes.findValue(target);
     }
 
     private static Rivermap findLandRivermap(GeneratorContext ctx) {

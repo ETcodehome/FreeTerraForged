@@ -391,6 +391,7 @@ public class ArchipelagoPopulator implements CellPopulator {
                 cell.weirdness = NoiseUtil.lerp(originalWeirdness, targetWeirdness, islandBlend);
                 cell.erosion = NoiseUtil.lerp(originalErosion, targetErosion, islandBlend);
             }
+            cell.terrainProminence = Math.max(0.0F, cell.height - this.levels.water);
         }
     }
 

@@ -580,64 +580,91 @@ public final class VoronoiRiverCarver {
         // t = bestSd / bluffFadeW is strictly continuous across segment bisectors (zero step jumps!).
         float maxBluffFade = Math.max(24.0F, fp.maxInfluenceRadius - maxBenchR);
         float bluffFadeW = Math.min(maxBluffFade, Math.max(fp.peakHalfWidth * 0.45F, heightDiffBlocks * bluffSlope));
+        float wetlandOuterFade = Math.min(maxBluffFade, Math.max(bluffFadeW, fp.peakHalfWidth * 0.85F));
 
-        if (bestSd >= bluffFadeW) {
+        if (bestSd >= wetlandOuterFade) {
             return;
         }
 
-        if (bestSd < 0.0F) {
-            // Smooth, gently undulating alluvial terrace with subtle scroll bars and coherent backswamp meadows
-            float frac = NoiseUtil.clamp(1.0F + bestSd / Math.max(1.0F, benchR), 0.0F, 1.0F);
-            float scrollBar = (float) Math.sin(dist * 0.085F + macro * 5.0F) * 0.30F * unit;
-            // Gentle backswamp swale dip across outer 45..88% of terrace
-            float backswamp = 0.0F;
-            if (frac > 0.45F && frac < 0.90F) {
-                float bt = (frac - 0.45F) / 0.45F;
-                backswamp = (float) Math.sin(bt * Math.PI) * 0.72F * unit;
-            }
-            float edgeRise = frac > 0.82F ? ((frac - 0.82F) / 0.18F) * 1.35F * unit : 0.0F;
-            float floorY = Math.max(
-                    localWaterY + 0.65F * unit,
-                    benchBaseY + scrollBar - backswamp + edgeRise
-            );
+        if (bestSd < bluffFadeW) {
+            if (bestSd < 0.0F) {
+                // Smooth, gently undulating alluvial terrace with subtle scroll bars and coherent backswamp meadows
+                float frac = NoiseUtil.clamp(1.0F + bestSd / Math.max(1.0F, benchR), 0.0F, 1.0F);
+                float scrollBar = (float) Math.sin(dist * 0.085F + macro * 5.0F) * 0.30F * unit;
+                // Gentle backswamp swale dip across outer 45..88% of terrace
+                float backswamp = 0.0F;
+                if (frac > 0.45F && frac < 0.90F) {
+                    float bt = (frac - 0.45F) / 0.45F;
+                    backswamp = (float) Math.sin(bt * Math.PI) * 0.72F * unit;
+                }
+                float edgeRise = frac > 0.82F ? ((frac - 0.82F) / 0.18F) * 1.35F * unit : 0.0F;
+                float floorY = Math.max(
+                        localWaterY + 0.65F * unit,
+                        benchBaseY + scrollBar - backswamp + edgeRise
+                );
 
-            if (floorY < cell.height) {
-                cell.height = floorY;
-                cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFloor);
-                cell.riverMask = Math.min(cell.riverMask, 0.20F + 0.36F * frac);
-                cell.moisture = Math.max(cell.moisture, 0.80F + 0.18F * (backswamp > 0.22F * unit ? 1.0F : 0.0F));
-                if (!cell.terrain.isRiver() && !cell.terrain.isLake()
-                        && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
-                    // Use coherent macro + medium noise so backswamp wetlands form natural 40-100 block meadows
-                    float marshField = macro * 0.70F + warpUnitZ * 0.30F;
-                    if (backswamp > 0.28F * unit && marshField < -0.06F) {
-                        cell.terrain = TerrainType.WETLAND;
-                    } else {
-                        cell.terrain = TerrainType.FLATS;
+                if (floorY < cell.height) {
+                    cell.height = floorY;
+                    cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFloor);
+                    cell.riverMask = Math.min(cell.riverMask, 0.20F + 0.36F * frac);
+                    cell.moisture = Math.max(cell.moisture, 0.80F + 0.18F * (backswamp > 0.22F * unit ? 1.0F : 0.0F));
+                    if (!cell.terrain.isRiver() && !cell.terrain.isLake()
+                            && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
+                        // Use coherent macro + medium noise so backswamp wetlands form natural 40-100 block meadows
+                        float marshField = macro * 0.70F + warpUnitZ * 0.30F;
+                        if (backswamp > 0.28F * unit && marshField < -0.06F) {
+                            cell.terrain = TerrainType.WETLAND;
+                        } else {
+                            cell.terrain = TerrainType.FLATS;
+                        }
                     }
                 }
+            } else {
+                // Smooth sweeping alluvial valley bluffs rising naturally into surrounding hillsides
+                float t = bestSd / Math.max(1.0F, bluffFadeW);
+                float st = t * t * (3.0F - 2.0F * t);
+                float gully = 1.0F + macro * 0.18F * (1.0F - Math.abs(2.0F * t - 1.0F));
+                float rimY = benchBaseY + 1.35F * unit;
+                float bluffY = lerp(rimY, cell.height, NoiseUtil.clamp(st * gully, 0.0F, 1.0F));
+                if (bluffY < cell.height) {
+                    cell.height = bluffY;
+                    cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFadeout);
+                    cell.riverMask = Math.min(cell.riverMask, 0.56F + 0.44F * st);
+                }
             }
-        } else {
-            // Smooth sweeping alluvial valley bluffs rising naturally into surrounding hillsides
-            float t = bestSd / Math.max(1.0F, bluffFadeW);
-            float st = t * t * (3.0F - 2.0F * t);
-            float gully = 1.0F + macro * 0.18F * (1.0F - Math.abs(2.0F * t - 1.0F));
-            float rimY = benchBaseY + 1.35F * unit;
-            float bluffY = lerp(rimY, cell.height, NoiseUtil.clamp(st * gully, 0.0F, 1.0F));
-            if (bluffY < cell.height) {
-                cell.height = bluffY;
-                cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFadeout);
-                cell.riverMask = Math.min(cell.riverMask, 0.56F + 0.44F * st);
+
+            // Carve any abandoned organic oxbow lakes nestled on this alluvial floodplain bench
+            // (do not gate on benchR * 0.96F, which would slice an oxbow's smooth rim taper abruptly!)
+            if (fp.oxbows.length > 0) {
+                float oxWx = rawX + warpUnitX * 13.0F;
+                float oxWz = rawZ + warpUnitZ * 13.0F;
+                for (HydrologyGraph.OxbowLake ox : fp.oxbows) {
+                    carveOxbowLake(cell, ox, rawX, rawZ, oxWx, oxWz, det);
+                }
             }
         }
 
-        // Carve any abandoned organic oxbow lakes nestled on this alluvial floodplain bench
-        // (do not gate on benchR * 0.96F, which would slice an oxbow's smooth rim taper abruptly!)
-        if (fp.oxbows.length > 0) {
-            float oxWx = rawX + warpUnitX * 13.0F;
-            float oxWz = rawZ + warpUnitZ * 13.0F;
-            for (HydrologyGraph.OxbowLake ox : fp.oxbows) {
-                carveOxbowLake(cell, ox, rawX, rawZ, oxWx, oxWz, det);
+        // Compute smooth, uplift-invariant alluvial wetland affinity across the valley floor and its
+        // low-lying surrounding apron (strictly bounded within maxBluffFade <= maxInfluenceRadius so
+        // bucket boundaries never clip it). Braided floodplains (braidCount > 0) receive full wetland
+        // affinity so the region around alluvial braids strongly favors swamps, mangroves, and modded
+        // wetland biomes purely through erosion & humidity parameters while respecting temperature.
+        float effWetlandFade = wetlandOuterFade * (0.82F + 0.18F * (macro + 0.5F));
+        if (bestSd < effWetlandFade) {
+            float horiz;
+            if (bestSd <= 0.0F) {
+                horiz = 1.0F;
+            } else {
+                float wt = bestSd / Math.max(1.0F, effWetlandFade);
+                horiz = 1.0F - wt * wt * (3.0F - 2.0F * wt);
+            }
+            float heightAboveBenchBlocks = Math.max(0.0F, (cell.height - benchBaseY) / unit);
+            float vertT = NoiseUtil.clamp((heightAboveBenchBlocks - 4.0F) / 14.0F, 0.0F, 1.0F);
+            float vert = 1.0F - vertT * vertT * (3.0F - 2.0F * vertT);
+            float braidStrength = fp.braidCount > 0 ? 1.0F : 0.40F;
+            float wetlandWeight = braidStrength * horiz * vert;
+            if (wetlandWeight > cell.alluvialWetland) {
+                cell.alluvialWetland = wetlandWeight;
             }
         }
     }

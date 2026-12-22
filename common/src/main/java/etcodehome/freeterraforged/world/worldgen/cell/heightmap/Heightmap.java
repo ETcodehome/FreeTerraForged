@@ -300,6 +300,7 @@ public record Heightmap(
 
         CellPopulator terrain = new ContinentLerper2(oceans, (cell, x, z) -> {
             land.apply(cell, x, z);
+            cell.terrainProminence = Math.max(0.0F, cell.height - levels.water);
             cell.upliftVerticalScale = world.continent.upliftVerticalScale;
             cell.height += ContinentalHydrology.getComplexWaterHeight(
                     cell.waterTable,

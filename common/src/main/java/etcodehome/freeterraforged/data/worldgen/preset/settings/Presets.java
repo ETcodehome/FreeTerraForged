@@ -57,14 +57,14 @@ public class Presets {
 								0.49942547F
 						),
 						new Properties(
-								SpawnType.USER_SELECTED,
+								SpawnType.CONTINENT_CENTER,
 								1024,
 								64,
 								63,
 								-53,
 								117,
-								-19213,
-								-393
+								0,
+								0
 						)
 				),
 				new SurfaceSettings(new SurfaceSettings.Scree(

@@ -3,6 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.cell.climate;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
@@ -28,6 +29,10 @@ public class ClimateModule {
 	private static final float LOWLAND_MIN_EROSION = -0.35F;
 	private static final float ELEVATED_MAX_EROSION = 0.53F;
 	private static final float ALPINE_MAX_EROSION = 0.05F;
+	private static final float ALLUVIAL_WETLAND_EROSION_CENTER = 0.74F;
+	private static final float ALLUVIAL_WETLAND_EROSION_VARIATION = 0.22F;
+	private static final float ALLUVIAL_WETLAND_MOISTURE_TARGET = 0.65F;
+	private static final float ALLUVIAL_WETLAND_MOISTURE_BLEND = 0.85F;
 
 	private int seed;
 	private float biomeFreq;
@@ -168,14 +173,23 @@ public class ClimateModule {
 
 			// convert from normalised 0-1 range to -1 to 1 range
 			cell.temperature = temp * 2.0F - 1.0F;
-			cell.moisture = moist * 2.0F - 1.0F;
+			float moistureVal = moist * 2.0F - 1.0F;
+			float alluvialW = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
+			if (alluvialW > 0.0F) {
+				// Alluvial braided floodplains sit on a shallow saturated water table:
+				// smoothly raise local humidity toward H3/H4 without erasing macro climate variation.
+				float wetTarget = Math.max(moistureVal, ALLUVIAL_WETLAND_MOISTURE_TARGET);
+				moistureVal = NoiseUtil.lerp(moistureVal, wetTarget, alluvialW * ALLUVIAL_WETLAND_MOISTURE_BLEND);
+			}
+			cell.moisture = moistureVal;
 			cell.erosion = this.computeHybridErosion(cell, rawErosion * 2.0F - 1.0F);
 		}
 	}
 
 	/**
-	 * Computes spatially coherent biome erosion purely from intrinsic formation shape plus broad
-	 * macro variation:
+	 * Computes spatially coherent biome erosion purely from intrinsic formation shape, local
+	 * pre-uplift landform prominence, and broad macro variation (100% invariant to absolute
+	 * continental uplift across all 7 bands {@code E0..E6}):
 	 * <ol>
 	 *   <li>The terrain populator's blended {@code cell.terrainErosion}, which already maps each
 	 *       populator's unscaled {@code [0..1]} landform shape (mountain ridges, foothills, plateau
@@ -183,26 +197,51 @@ public class ClimateModule {
 	 *       continental uplift</li>
 	 *   <li>Internal low-frequency macro noise so all 7 vanilla erosion bands ({@code E0..E6}) remain
 	 *       naturally represented without exposing a contradictory 2D climate erosion map</li>
-	 *   <li>Smooth formation-derived bounds so macro noise never pushes flatland/foothill formations
-	 *       into alpine {@code E0/E1} peaks or mountain summits into lowland bands, while restricting
-	 *       coastal/lowland {@code E6} swamps to low-lying flat basins near sea level</li>
+	 *   <li>Smooth formation-derived bounds and local pre-river prominence ({@code cell.terrainProminence})
+	 *       so flat, low-prominence basins anywhere on a continent (at sea level or on continental uplift)
+	 *       can naturally generate {@code E6} wetlands/swamps when temperature/moisture allow, while
+	 *       hills, plateaus, and mountains stay out of {@code E6} and flatlands never enter {@code E0/E1}</li>
 	 * </ol>
 	 */
 	private float computeHybridErosion(Cell cell, float macroNoise) {
 		float terrainE = NoiseUtil.clamp(cell.terrainErosion, -1.0F, 1.0F);
 		float hybrid = terrainE + macroNoise * MACRO_EROSION_AMPLITUDE;
 
-		float blocksAboveSea = this.levels.unit > 0.0F
-			? Math.max(0.0F, (cell.height - this.levels.water) / this.levels.unit)
-			: 0.0F;
+		float prominenceNorm;
+		if (cell.terrainProminence >= 0.0F) {
+			prominenceNorm = cell.terrainProminence;
+		} else {
+			float upliftHeight = ContinentalHydrology.getComplexWaterHeight(
+				cell.waterTable,
+				cell.upliftVerticalScale,
+				cell.continentSizeModifier,
+				this.levels
+			);
+			prominenceNorm = Math.max(0.0F, cell.height - (this.levels.water + upliftHeight));
+		}
+		float prominenceBlocks = this.levels.unit > 0.0F ? prominenceNorm / this.levels.unit : 0.0F;
 
-		// Gently lift genuinely low-lying flatland basins near sea level so E6 swamps form naturally
-		// without turning mountains or uplifted highland tablelands into tropical swamps
-		float lowSeaBasin = 1.0F - smoothstep(16.0F, 40.0F, blocksAboveSea);
+		// Gently lift genuinely low-prominence flatland basins (regardless of continental uplift
+		// elevation) so E6 swamps and inland flooded forests form naturally wherever local relief
+		// is flat and temperature/moisture support them; altitude cooling (modifyTemp) naturally
+		// turns cold high-uplift E6 basins into snowy_plains/taiga instead of tropical swamps.
+		float lowLocalBasin = 1.0F - smoothstep(8.0F, 26.0F, prominenceBlocks);
 		float flatFormation = smoothstep(-0.15F, 0.25F, terrainE);
-		float lowBasin = lowSeaBasin * flatFormation;
+		float lowBasin = lowLocalBasin * flatFormation;
 		if (lowBasin > 0.0F) {
 			hybrid += lowBasin * LOW_BASIN_LIFT;
+		}
+
+		// Broad braided alluvial floodplains are maximally eroded depositional basins (E6: [0.55, 1.00]).
+		// Blend smoothly toward an E6-centered target that retains macro variation so the region around
+		// alluvial braids strongly favors swamps/wetlands while keeping organic margins and occasional
+		// drier levee patches instead of a rigid biome stamp.
+		float alluvialW = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
+		if (alluvialW > 0.0F) {
+			float alluvialTarget = ALLUVIAL_WETLAND_EROSION_CENTER + macroNoise * ALLUVIAL_WETLAND_EROSION_VARIATION;
+			if (alluvialTarget > hybrid) {
+				hybrid = NoiseUtil.lerp(hybrid, alluvialTarget, alluvialW);
+			}
 		}
 
 		// Smooth formation floor: prevent macro noise from pushing flatlands, hills, or mountain
@@ -211,14 +250,15 @@ public class ClimateModule {
 		float peakOpen = 1.0F - smoothstep(-0.55F, -0.30F, terrainE);
 		float minE = NoiseUtil.lerp(LOWLAND_MIN_EROSION, -1.0F, peakOpen);
 
-		// Smooth ceiling: restrict E6 (>= 0.55) swamps to flat low-lying basins near sea level,
-		// and keep alpine mountain summits (terrainE < -0.55) out of lowland/windswept bands
+		// Smooth ceiling: restrict E6 (>= 0.55) swamps to flat low-prominence basins and alluvial
+		// floodplain floors (never on hills, plateaus, or mountain slopes), and keep alpine mountain
+		// summits (terrainE < -0.55) out of lowland/windswept bands
 		float swampClose = Math.max(
-			smoothstep(16.0F, 40.0F, blocksAboveSea),
+			smoothstep(16.0F, 36.0F, prominenceBlocks),
 			1.0F - flatFormation
-		);
+		) * (1.0F - alluvialW);
 		float maxE = NoiseUtil.lerp(1.0F, ELEVATED_MAX_EROSION, swampClose);
-		float alpineCap = 1.0F - smoothstep(-0.82F, -0.52F, terrainE);
+		float alpineCap = (1.0F - smoothstep(-0.82F, -0.52F, terrainE)) * (1.0F - alluvialW);
 		maxE = NoiseUtil.lerp(maxE, ALPINE_MAX_EROSION, alpineCap);
 
 		return NoiseUtil.clamp(hybrid, minE, maxE);
