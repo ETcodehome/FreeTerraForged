@@ -1,5 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 
+import java.util.Arrays;
+
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
@@ -31,6 +33,47 @@ public final class VoronoiRiverCarver {
     private final Noise microWarpZ;
     private final Noise detailNoise;
     private final Noise macroValleyNoise;
+
+    private static final ThreadLocal<ReachEvalScratch> REACH_SCRATCH = ThreadLocal.withInitial(ReachEvalScratch::new);
+
+    private static final class ReachEvalScratch {
+        int count;
+        HydrologyGraph.RiverReach[] reach = new HydrologyGraph.RiverReach[16];
+        int[] bestSeg = new int[16];
+        float[] dist = new float[16];
+        float[] z1 = new float[16];
+        float[] z2 = new float[16];
+        float[] localMaxInf = new float[16];
+        float[] targetWaterY = new float[16];
+        float[] carvedHeight = new float[16];
+        float[] maskVal = new float[16];
+        float[] projX = new float[16];
+        float[] projZ = new float[16];
+        float[] rwx = new float[16];
+        float[] rwz = new float[16];
+        RiverZone[] zoneTag = new RiverZone[16];
+
+        void ensureCapacity(int needed) {
+            if (needed <= reach.length) {
+                return;
+            }
+            int cap = Math.max(needed, reach.length * 2);
+            reach = Arrays.copyOf(reach, cap);
+            bestSeg = Arrays.copyOf(bestSeg, cap);
+            dist = Arrays.copyOf(dist, cap);
+            z1 = Arrays.copyOf(z1, cap);
+            z2 = Arrays.copyOf(z2, cap);
+            localMaxInf = Arrays.copyOf(localMaxInf, cap);
+            targetWaterY = Arrays.copyOf(targetWaterY, cap);
+            carvedHeight = Arrays.copyOf(carvedHeight, cap);
+            maskVal = Arrays.copyOf(maskVal, cap);
+            projX = Arrays.copyOf(projX, cap);
+            projZ = Arrays.copyOf(projZ, cap);
+            rwx = Arrays.copyOf(rwx, cap);
+            rwz = Arrays.copyOf(rwz, cap);
+            zoneTag = Arrays.copyOf(zoneTag, cap);
+        }
+    }
 
     public VoronoiRiverCarver(HydrologyGraph graph, Levels levels, RiverSettings settings, long seed) {
         this.graph = graph;
@@ -165,9 +208,11 @@ public final class VoronoiRiverCarver {
             }
             float[] sliceBounds = graph.getBucketReachSliceBoundsByIndex(bi);
             // Capture pre-reach terrain height once so overlapping mountain reaches evaluate their
-            // Zone-4 valley slopes against the true hillside and take min(carve_i), preventing
-            // sequential multiplicative over-carving when 4-8 reaches overlap the same ridge.
+            // Zone-4 valley slopes against the true hillside, then commit with C1 cross-reach
+            // bank protection so lower valleys never undercut higher mountain streams into waterslides.
             float preReachHeight = cell.height;
+            ReachEvalScratch scratch = REACH_SCRATCH.get();
+            scratch.count = 0;
             int reachEvalCount = 0;
             for (int p = 0, sb = 0; p < reachSlices.length; p += 3, sb += 5) {
                 if (x < sliceBounds[sb] || x > sliceBounds[sb + 2]
@@ -180,8 +225,11 @@ public final class VoronoiRiverCarver {
                 float warpSpan = reach.warpSpan;
                 float rwx = x + warpUnitX * warpSpan;
                 float rwz = z + warpUnitZ * warpSpan;
-                carveReach(cell, preReachHeight, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
+                evalReach(scratch, preReachHeight, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
                 reachEvalCount++;
+            }
+            if (scratch.count > 0) {
+                commitReaches(cell, preReachHeight, scratch);
             }
             if (perf) {
                 hm.carverReachCalls += reachEvalCount;
@@ -672,8 +720,8 @@ public final class VoronoiRiverCarver {
         return candidate < current;
     }
 
-    private void carveReach(
-            Cell cell,
+    private void evalReach(
+            ReachEvalScratch scratch,
             float preReachHeight,
             HydrologyGraph.RiverReach reach,
             int segStart,
@@ -936,10 +984,9 @@ public final class VoronoiRiverCarver {
             return;
         }
 
-        // Update continuous riparian mask (0 at riverbed, 1 outside valley)
+        // Continuous riparian mask (0 at riverbed, 1 outside valley)
         float valleyFrac = NoiseUtil.clamp((dist - zone1Radius) / Math.max(1.0F, zone4Radius - zone1Radius), 0.0F, 1.0F);
         float maskVal = valleyFrac * valleyFrac * (3.0F - 2.0F * valleyFrac);
-        cell.riverMask = Math.min(cell.riverMask, maskVal);
 
         float carvedHeight;
         RiverZone zoneTag;
@@ -995,47 +1042,146 @@ public final class VoronoiRiverCarver {
             }
         }
 
-        // At the very seaward mouth tip of a delta distributary where surrounding seabed is already
-        // open shallow ocean, keep carving the submerged mouth-bar trough while transitioning terrain
-        // naturally into ocean so channels open cleanly instead of terminating as blunt stubs.
-        boolean openSeaMouthTip = reach.distributary
-                && bestSeg >= n - 3
-                && cell.height < waterLevel - levels.unit * 1.25F
-                && (cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean());
+        int idx = scratch.count;
+        scratch.ensureCapacity(idx + 1);
+        scratch.reach[idx] = reach;
+        scratch.bestSeg[idx] = bestSeg;
+        scratch.dist[idx] = dist;
+        scratch.z1[idx] = zone1Radius;
+        scratch.z2[idx] = zone2Radius;
+        scratch.localMaxInf[idx] = localMaxInf;
+        scratch.targetWaterY[idx] = targetWaterY;
+        scratch.carvedHeight[idx] = carvedHeight;
+        scratch.maskVal[idx] = maskVal;
+        scratch.projX[idx] = bestProjX;
+        scratch.projZ[idx] = bestProjZ;
+        scratch.rwx[idx] = wx;
+        scratch.rwz[idx] = wz;
+        scratch.zoneTag[idx] = zoneTag;
+        scratch.count = idx + 1;
+    }
 
-        if (carvedHeight < cell.height) {
-            cell.height = carvedHeight;
-            cell.riverZone = pickStrongerZone(cell.riverZone, zoneTag);
+    private void commitReaches(Cell cell, float preReachHeight, ReachEvalScratch scratch) {
+        int count = scratch.count;
+        for (int a = 0; a < count; a++) {
+            HydrologyGraph.RiverReach reach = scratch.reach[a];
+            float distA = scratch.dist[a];
+            float z1A = scratch.z1[a];
+            float wyA = scratch.targetWaterY[a];
+            float carvedHeight = scratch.carvedHeight[a];
+            RiverZone zoneTag = scratch.zoneTag[a];
 
-            if (dist < zone1Radius && carvedHeight < targetWaterY && !openSeaMouthTip) {
+            cell.riverMask = Math.min(cell.riverMask, scratch.maskVal[a]);
+
+            // Cross-reach C1 bank & channel protection: when a lower-elevation reach's outer
+            // Zone-2/3/4 valley cone (distA >= z1A) overlaps a higher mountain reach's channel or
+            // supporting bank apron, smoothly lift the lower reach's valley wall so it never
+            // undercuts the higher river into a floating aqueduct/waterslide. Vanishes strictly
+            // before hOuter (< localMaxInf[h]) so zero bucket seams can ever form.
+            if (count > 1 && distA >= z1A) {
+                float dFromA = distA - z1A;
+                float liftedMax = carvedHeight;
+                for (int h = 0; h < count; h++) {
+                    if (h == a) {
+                        continue;
+                    }
+                    float wyH = scratch.targetWaterY[h];
+                    if (wyH <= wyA + levels.unit * 0.25F) {
+                        continue;
+                    }
+                    float safeFloor = Math.min(preReachHeight, wyH + levels.unit * 2.5F);
+                    if (carvedHeight >= safeFloor) {
+                        continue;
+                    }
+
+                    float distH = scratch.dist[h];
+                    float hOuter = Math.min(scratch.localMaxInf[h] - 2.0F, scratch.z2[h] + 112.0F);
+                    float hInner = Math.min(scratch.z2[h] + 12.0F, hOuter * 0.68F);
+                    if (distH >= hOuter || hOuter <= hInner + 1.0F) {
+                        continue;
+                    }
+
+                    float dFromH = Math.max(0.0F, distH - hInner);
+                    float denom = dFromH + dFromA;
+                    if (denom <= 1.0e-4F) {
+                        continue;
+                    }
+                    float u = dFromA / denom;
+                    float voronoiW = u * u * (3.0F - 2.0F * u);
+
+                    float ht = 1.0F - NoiseUtil.clamp((distH - hInner) / Math.max(1.0F, hOuter - hInner), 0.0F, 1.0F);
+                    float hEnv = ht * ht * (3.0F - 2.0F * ht);
+
+                    float dropBlocks = (wyH - wyA) / levels.unit;
+                    float dSpanRaw = NoiseUtil.clamp(Math.max(4.5F, dropBlocks * 1.45F), 4.5F, 56.0F);
+                    float dSpan = Math.min(dSpanRaw, Math.max(4.5F, denom * 0.85F));
+                    float dt = NoiseUtil.clamp(dFromA / dSpan, 0.0F, 1.0F);
+                    float distEnvA = dt * dt * (3.0F - 2.0F * dt);
+
+                    float protect = voronoiW * hEnv * distEnvA;
+                    if (protect > 0.0F) {
+                        float lifted = lerp(carvedHeight, safeFloor, protect);
+                        if (lifted > liftedMax) {
+                            liftedMax = lifted;
+                        }
+                    }
+                }
+                carvedHeight = liftedMax;
+            }
+
+            float[] xs = reach.xs;
+            float[] zs = reach.zs;
+            int n = xs.length;
+            int bestSeg = scratch.bestSeg[a];
+            int i0 = bestSeg;
+            int i1 = bestSeg + 1;
+
+            // At the very seaward mouth tip of a delta distributary where surrounding seabed is already
+            // open shallow ocean, keep carving the submerged mouth-bar trough while transitioning terrain
+            // naturally into ocean so channels open cleanly instead of terminating as blunt stubs.
+            boolean openSeaMouthTip = reach.distributary
+                    && bestSeg >= n - 3
+                    && cell.height < waterLevel - levels.unit * 1.25F
+                    && (cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean());
+
+            if (carvedHeight < cell.height) {
+                cell.height = carvedHeight;
+                cell.riverZone = pickStrongerZone(cell.riverZone, zoneTag);
+
+                if (distA < z1A && carvedHeight < wyA && !openSeaMouthTip) {
+                    boolean keepLake = cell.terrain.isLake()
+                            && (reach.endorheic || wyA >= cell.riverWaterLevel - levels.unit * 1.5F);
+                    if (!keepLake) {
+                        cell.terrain = TerrainType.RIVER;
+                        if (cell.riverWaterLevel <= 0.0F || wyA < cell.riverWaterLevel) {
+                            cell.riverWaterLevel = wyA;
+                        }
+                    }
+                    cell.erosionMask = true;
+                    cell.moisture = 1.0F;
+                    bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0],
+                            scratch.projX[a] - scratch.rwx[a], scratch.projZ[a] - scratch.rwz[a], distA, z1A);
+                }
+            } else if (distA < z1A && cell.height < wyA
+                    && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
+                // Existing valley floor is already below targetWaterY (e.g., entering a lake or confluence)
                 boolean keepLake = cell.terrain.isLake()
-                        && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 1.5F);
+                        && (reach.endorheic || wyA >= cell.riverWaterLevel - levels.unit * 1.5F);
                 if (!keepLake) {
                     cell.terrain = TerrainType.RIVER;
-                    if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
-                        cell.riverWaterLevel = targetWaterY;
+                    if (cell.riverWaterLevel <= 0.0F || wyA < cell.riverWaterLevel) {
+                        cell.riverWaterLevel = wyA;
                     }
                 }
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;
-                bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0], bestProjX - wx, bestProjZ - wz, dist, zone1Radius);
+                cell.riverZone = RiverZone.Riverbed;
+                bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0],
+                        scratch.projX[a] - scratch.rwx[a], scratch.projZ[a] - scratch.rwz[a], distA, z1A);
             }
-        } else if (dist < zone1Radius && cell.height < targetWaterY
-                && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
-            // Existing valley floor is already below targetWaterY (e.g., entering a lake or confluence)
-            boolean keepLake = cell.terrain.isLake()
-                    && (reach.endorheic || targetWaterY >= cell.riverWaterLevel - levels.unit * 1.5F);
-            if (!keepLake) {
-                cell.terrain = TerrainType.RIVER;
-                if (cell.riverWaterLevel <= 0.0F || targetWaterY < cell.riverWaterLevel) {
-                    cell.riverWaterLevel = targetWaterY;
-                }
-            }
-            cell.erosionMask = true;
-            cell.moisture = 1.0F;
-            cell.riverZone = RiverZone.Riverbed;
-            bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0], bestProjX - wx, bestProjZ - wz, dist, zone1Radius);
         }
+        // Clear reach object references to avoid retaining HydrologyGraph instances in ThreadLocal
+        Arrays.fill(scratch.reach, 0, count, null);
     }
 
     private void carveLake(
@@ -1089,24 +1235,35 @@ public final class VoronoiRiverCarver {
                 }
                 // Protect the lake's enclosing rim (rimGuard apron) from TerrainFilters (CliffRelaxation
                 // and Phacelle Erosion) eroding the dry shoreline below targetWaterY and leaving the lake
-                // floating behind stone gasket walls. Taper smoothly all the way to 1.0 at the outer rim
-                // boundary so riverMask never jumps discontinuously into riparian climate calculations.
+                // floating behind stone gasket walls — via an explicit height floor (cell.lakeRimFloor)
+                // rather than driving riverMask below 0.10 (which froze cliff relaxation on tall walls
+                // rising above the lake). Keep dry rim riverMask >= 0.15 so Modifier.modify leaves filter
+                // strength at 100%, while still tapering smoothly to 1.0 for riparian climate calculations.
                 float rwNorm = rw > 0.01F ? (rw - 0.01F) / 0.99F : 0.0F;
                 float rimProtect = Math.max(rwNorm, m >= 0.35F ? NoiseUtil.clamp((m - 0.35F) / 0.45F, 0.0F, 1.0F) : 0.0F);
-                if (rimProtect > 0.0F && cell.height < targetWaterY + levels.unit * 28.0F) {
-                    float hFade = 1.0F - NoiseUtil.clamp(
-                            (cell.height - (targetWaterY + levels.unit * 12.0F)) / (levels.unit * 16.0F), 0.0F, 1.0F);
-                    float effProtect = rimProtect * hFade;
-                    if (effProtect > 0.0F) {
-                        float lakeRimMask;
-                        if (effProtect >= 0.70F) {
-                            lakeRimMask = 0.002F;
-                        } else {
-                            float u = 1.0F - effProtect / 0.70F;
-                            float s = u * u * (3.0F - 2.0F * u);
-                            lakeRimMask = 0.002F + (s * s) * 0.998F;
+                if (rimProtect > 0.0F) {
+                    float floorOffsetBlocks = rimProtect >= 0.70F
+                            ? 1.0F
+                            : 1.0F - (1.0F - rimProtect / 0.70F) * 6.0F;
+                    float safeRimFloor = Math.min(cell.height, targetWaterY + levels.unit * floorOffsetBlocks);
+                    if (safeRimFloor > cell.lakeRimFloor) {
+                        cell.lakeRimFloor = safeRimFloor;
+                    }
+                    if (cell.height < targetWaterY + levels.unit * 28.0F) {
+                        float hFade = 1.0F - NoiseUtil.clamp(
+                                (cell.height - (targetWaterY + levels.unit * 12.0F)) / (levels.unit * 16.0F), 0.0F, 1.0F);
+                        float effProtect = rimProtect * hFade;
+                        if (effProtect > 0.0F) {
+                            float lakeRimMask;
+                            if (effProtect >= 0.70F) {
+                                lakeRimMask = 0.15F;
+                            } else {
+                                float u = 1.0F - effProtect / 0.70F;
+                                float s = u * u * (3.0F - 2.0F * u);
+                                lakeRimMask = 0.15F + (s * s) * 0.85F;
+                            }
+                            cell.riverMask = Math.min(cell.riverMask, lakeRimMask);
                         }
-                        cell.riverMask = Math.min(cell.riverMask, lakeRimMask);
                     }
                 }
             }

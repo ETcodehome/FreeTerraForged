@@ -46,12 +46,10 @@ public class ClimateNoiseTypeTest {
 			Preset preset = Presets.makeFTFDefault();
 			preset.climate().temperature.type = type;
 			preset.climate().moisture.type = type;
-			preset.climate().erosion.type = type;
 
 			Preset copied = preset.copy();
 			assertEquals(type, copied.climate().temperature.type, "Preset.copy() must preserve temperature.type");
 			assertEquals(type, copied.climate().moisture.type, "Preset.copy() must preserve moisture.type");
-			assertEquals(type, copied.climate().erosion.type, "Preset.copy() must preserve erosion.type");
 
 			JsonElement encoded = ClimateSettings.CODEC.encodeStart(JsonOps.INSTANCE, preset.climate())
 				.resultOrPartial(err -> fail("Failed encoding ClimateSettings for " + type + ": " + err))
@@ -61,31 +59,39 @@ public class ClimateNoiseTypeTest {
 				.orElseThrow();
 			assertEquals(type, decoded.temperature.type, "CODEC round-trip must preserve temperature.type");
 			assertEquals(type, decoded.moisture.type, "CODEC round-trip must preserve moisture.type");
-			assertEquals(type, decoded.erosion.type, "CODEC round-trip must preserve erosion.type");
 
 			JsonObject snapshot = EffectivePresetSnapshot.create(preset);
 			JsonObject climateJson = snapshot.getAsJsonObject("climate");
 			assertEquals(type.getSerializedName(), climateJson.getAsJsonObject("temperature").get("type").getAsString());
 			assertEquals(type.getSerializedName(), climateJson.getAsJsonObject("moisture").get("type").getAsString());
-			assertEquals(type.getSerializedName(), climateJson.getAsJsonObject("erosion").get("type").getAsString());
+			assertFalse(climateJson.has("erosion"), "EffectivePresetSnapshot must not expose removed 2D climate erosion");
 
 			Preset fromSnapshot = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, snapshot)
 				.resultOrPartial(err -> fail("Failed parsing snapshot for " + type + ": " + err))
 				.orElseThrow();
 			assertEquals(type, fromSnapshot.climate().temperature.type);
 			assertEquals(type, fromSnapshot.climate().moisture.type);
-			assertEquals(type, fromSnapshot.climate().erosion.type);
 		}
 	}
 
 	@Test
-	@DisplayName("Legacy climate JSON without type fields falls back to SIN temperature and SIMPLEX moisture/erosion")
+	@DisplayName("Legacy climate JSON without type fields and with deprecated erosion block decodes cleanly")
 	public void testLegacyClimateJsonDefaultsNoiseTypes() {
 		JsonObject snapshot = EffectivePresetSnapshot.create(Presets.makeFTFDefault());
 		JsonObject climateJson = snapshot.getAsJsonObject("climate");
 		climateJson.getAsJsonObject("temperature").remove("type");
 		climateJson.getAsJsonObject("moisture").remove("type");
-		climateJson.getAsJsonObject("erosion").remove("type");
+
+		// Simulate an older saved preset file that still carries a climate.erosion object
+		JsonObject legacyErosion = new JsonObject();
+		legacyErosion.addProperty("type", "SIMPLEX");
+		legacyErosion.addProperty("seedOffset", 0);
+		legacyErosion.addProperty("scale", 4);
+		legacyErosion.addProperty("falloff", 1);
+		legacyErosion.addProperty("min", 0.0F);
+		legacyErosion.addProperty("max", 1.0F);
+		legacyErosion.addProperty("bias", 0.0F);
+		climateJson.add("erosion", legacyErosion);
 
 		ClimateSettings decoded = ClimateSettings.CODEC.parse(JsonOps.INSTANCE, climateJson)
 			.resultOrPartial(err -> fail("Failed parsing legacy climate JSON: " + err))
@@ -93,7 +99,6 @@ public class ClimateNoiseTypeTest {
 
 		assertEquals(NoiseType.SIN, decoded.temperature.type);
 		assertEquals(NoiseType.SIMPLEX, decoded.moisture.type);
-		assertEquals(NoiseType.SIMPLEX, decoded.erosion.type);
 	}
 
 	@Test

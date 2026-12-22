@@ -111,17 +111,6 @@ public class Presets {
 								0.0011436855F,
 								-0.051594716F
 						),
-						// erosion
-						new RangeValue(
-								NoiseType.SIMPLEX,
-								-141998984,
-								4,
-								1,
-								0.0F,
-								1.0F,
-								0.0F,
-								-0.003447165F
-						),
 						new BiomeShape(
 								1280,
 								400,

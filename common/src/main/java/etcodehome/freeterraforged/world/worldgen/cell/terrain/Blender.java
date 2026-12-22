@@ -40,15 +40,18 @@ public class Blender implements CellPopulator {
 		float alpha = Interpolation.LINEAR.apply((select - this.blendLower) / this.blendRange);
 		this.lower.apply(cell, x, y);
 		float lowerHeight = cell.height;
+		float lowerErosion = cell.erosion;
 		float lowerWeirdness = cell.weirdness;
 		Terrain lowerType = cell.terrain;
 		int lowerBlendRgb = cell.terrainRegionBlendRgb;
 		this.upper.apply(cell, x, y);
 		float upperHeight = cell.height;
+		float upperErosion = cell.erosion;
 		float upperWeirdness = cell.weirdness;
 		int lowerRgb = lowerBlendRgb >= 0 ? lowerBlendRgb : TerrainRegionColors.resolveRgb(lowerType);
 		int upperRgb = TerrainRegionColors.resolveRgb(cell.terrain);
 		cell.height = NoiseUtil.lerp(lowerHeight, upperHeight, alpha);
+		cell.erosion = NoiseUtil.lerp(lowerErosion, upperErosion, alpha);
 		cell.weirdness = NoiseUtil.lerp(lowerWeirdness, upperWeirdness, alpha);
 		cell.terrainRegionBlendRgb = TerrainRegionColors.lerpRgb(lowerRgb, upperRgb, alpha);
 		if (select < this.midpoint) {

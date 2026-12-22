@@ -524,18 +524,6 @@
   "resourcePack.ftf_default_preset.name": "FreeTerraForged Default Preset",
   "freeterraforged.preset.metadata.description": "FreeTerraForged preset",
   "generator.freeterraforged.freeterraforged": "FTF Enhanced",
-  "freeterraforged.gui.slider.erosionScale": "Scale",
-  "freeterraforged.gui.slider.erosionScale.tooltip": "The horizontal scale",
-  "freeterraforged.gui.slider.erosionFalloff": "Falloff",
-  "freeterraforged.gui.slider.erosionFalloff.tooltip": "How quickly values transition from an extremity",
-  "freeterraforged.gui.slider.erosionMin": "Min",
-  "freeterraforged.gui.slider.erosionMin.tooltip": "The lower limit of the range",
-  "freeterraforged.gui.slider.erosionMax": "Max",
-  "freeterraforged.gui.slider.erosionMax.tooltip": "The upper limit of the range",
-  "freeterraforged.gui.slider.erosionOffsetBias": "Offset Bias",
-  "freeterraforged.gui.slider.erosionOffsetBias.tooltip": "The bias towards either end of the range",
-  "freeterraforged.gui.slider.erosionDistributionBias": "Distribution Bias",
-  "freeterraforged.gui.slider.erosionDistributionBias.tooltip": "Shifts the erosion distribution of the world while ensuring all biomes still spawn.",
   "freeterraforged.gui.button.climateNoiseType": "Noise Type",
   "freeterraforged.gui.button.climateNoiseType.tooltip": "Controls the underlying noise pattern used for climate sampling. Warning: non-default noise types do not spread values evenly from low to high, which can skew biome variety or make some biomes much rarer or more common."
 }

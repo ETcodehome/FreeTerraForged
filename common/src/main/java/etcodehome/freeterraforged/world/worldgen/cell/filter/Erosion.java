@@ -479,8 +479,12 @@ public class Erosion implements Filter {
                 final float deltaNormalized = limitedBlocks / this.worldHeight;
 
                 final float change = erosionFactor * deltaNormalized;
-                cell.heightErosion += change;
-                cell.height += change;
+                float nextHeight = cell.height + change;
+                if (cell.lakeRimFloor > 0.0F && nextHeight < cell.lakeRimFloor) {
+                    nextHeight = cell.lakeRimFloor;
+                }
+                cell.heightErosion += (nextHeight - cell.height);
+                cell.height = nextHeight;
             }
         }
 

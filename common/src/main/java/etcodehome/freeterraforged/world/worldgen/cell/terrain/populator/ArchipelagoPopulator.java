@@ -374,15 +374,22 @@ public class ArchipelagoPopulator implements CellPopulator {
             float weirdnessNoiseVal = this.islandWeirdness.compute(x, z, 0);
             float islandWeirdnessValue = NoiseUtil.clamp(baseWeirdness + weirdnessNoiseVal * 0.15F, -1.0F, 1.0F);
 
-            // 4. Smoothly interpolate weirdness and erosion to surrounding terrain weirdness (originalWeirdness)
+            // 4. Smoothly interpolate weirdness and erosion to surrounding terrain (originalWeirdness / originalErosion)
+            float targetBeachErosion = this.beachErosion.compute(x, z, 0);
+            float baseIslandErosion = this.islandErosion.compute(x, z, 0);
+            float targetIslandErosion = NoiseUtil.lerp(baseIslandErosion, Erosion.LEVEL_0.mid(), reliefRatio * reliefRatio);
+
             float beachBlend = smoothStep(shelfEnd, dynamicBeachEnd, perturbedAlpha);
             if (cell.terrain == TerrainType.ISLAND_BEACH) {
                 cell.weirdness = NoiseUtil.lerp(originalWeirdness, targetBeachWeirdness, beachBlend);
+                cell.erosion = NoiseUtil.lerp(originalErosion, targetBeachErosion, beachBlend);
             } else {
                 float targetWeirdness = NoiseUtil.lerp(targetBeachWeirdness, islandWeirdnessValue, inlandAlpha);
+                float targetErosion = NoiseUtil.lerp(targetBeachErosion, targetIslandErosion, inlandAlpha);
 
                 float islandBlend = NoiseUtil.lerp(beachBlend, 1.0F, inlandAlpha);
                 cell.weirdness = NoiseUtil.lerp(originalWeirdness, targetWeirdness, islandBlend);
+                cell.erosion = NoiseUtil.lerp(originalErosion, targetErosion, islandBlend);
             }
         }
     }

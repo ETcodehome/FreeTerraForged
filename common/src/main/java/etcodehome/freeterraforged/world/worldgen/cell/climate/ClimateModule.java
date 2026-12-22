@@ -20,6 +20,15 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 public class ClimateModule {
+	private static final int INTERNAL_EROSION_SEED_OFFSET = 0;
+	private static final int INTERNAL_EROSION_SCALE = 4;
+	private static final int INTERNAL_EROSION_FALLOFF = 1;
+	private static final float MACRO_EROSION_AMPLITUDE = 0.30F;
+	private static final float LOW_BASIN_LIFT = 0.28F;
+	private static final float LOWLAND_MIN_EROSION = -0.35F;
+	private static final float ELEVATED_MAX_EROSION = 0.53F;
+	private static final float ALPINE_MAX_EROSION = 0.05F;
+
 	private int seed;
 	private float biomeFreq;
 	private float warpStrength;
@@ -30,7 +39,6 @@ public class ClimateModule {
 	private Noise erosion;
 	private final boolean moistureUnwarped;
 	private final boolean temperatureUnwarped;
-	private final boolean erosionUnwarped;
 	private Noise macroBiomeNoise;
 	private Continent continent;
 	private ControlPoints controlPoints;
@@ -41,11 +49,10 @@ public class ClimateModule {
 		
 		float tempScaler = (float) climateSettings.temperature.scale;
 		float moistScaler = climateSettings.moisture.scale * 2.5F;
-		float erosionScaler = (float) climateSettings.erosion.scale;
 		float biomeFreq = 1.0F / biomeSize;
 		float moistureSize = moistScaler * biomeSize;
 		float temperatureSize = tempScaler * biomeSize;
-		float erosionSize = erosionScaler * biomeSize;
+		float erosionSize = INTERNAL_EROSION_SCALE * (float) biomeSize;
 		
 		int moistScale = Math.max(1, NoiseUtil.round(moistureSize * biomeFreq));
 		int tempScale = Math.max(1, NoiseUtil.round(temperatureSize * biomeFreq));
@@ -53,7 +60,6 @@ public class ClimateModule {
 		int warpScale = climateSettings.biomeShape.biomeWarpScale;
 		this.moistureUnwarped = climateSettings.moisture.type.isUnwarped();
 		this.temperatureUnwarped = climateSettings.temperature.type.isUnwarped();
-		this.erosionUnwarped = climateSettings.erosion.type.isUnwarped();
 		
 		this.continent = continent;
 		this.seed = seed.next();
@@ -110,23 +116,13 @@ public class ClimateModule {
 		Noise macroBiomeNoise = Noises.perlin(seed.next(), climateSettings.biomeShape.macroNoiseSize, 2);
 		this.macroBiomeNoise = macroBiomeNoise;
 
-		Seed erosionSeed = seed.offset(climateSettings.erosion.seedOffset);
-		Noise erosionSource;
-		if (climateSettings.erosion.type == ClimateSettings.RangeValue.NoiseType.SIMPLEX) {
-			erosionSource = Noises.simplex(erosionSeed.next(), erosionScale, 3);
-			erosionSource = Noises.clamp(erosionSource, 0.15F, 0.85F);
-			erosionSource = Noises.map(erosionSource, 0.0F, 1.0F);
-		} else if (climateSettings.erosion.type == ClimateSettings.RangeValue.NoiseType.SIN) {
-			erosionSource = new LegacyTemperature(1.0F / erosionScale, 1);
-		} else {
-			erosionSource = climateSettings.erosion.type.buildSource(erosionSeed.next(), erosionScale, 3);
-		}
-		Noise erosion = new LegacyMoisture(erosionSource, climateSettings.erosion.falloff);
-		erosion = climateSettings.erosion.apply(erosion);
-		if (!climateSettings.erosion.type.skipsExternalWarp()) {
-			erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 2), 1, erosionScale / 4.0F);
-			erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 6), 2, erosionScale / 12.0F);
-		}
+		Seed erosionSeed = seed.offset(INTERNAL_EROSION_SEED_OFFSET);
+		Noise erosionSource = Noises.simplex(erosionSeed.next(), erosionScale, 3);
+		erosionSource = Noises.clamp(erosionSource, 0.15F, 0.85F);
+		erosionSource = Noises.map(erosionSource, 0.0F, 1.0F);
+		Noise erosion = new LegacyMoisture(erosionSource, INTERNAL_EROSION_FALLOFF);
+		erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 2), 1, erosionScale / 4.0F);
+		erosion = Noises.warpPerlin(erosion, erosionSeed.next(), Math.max(1, erosionScale / 6), 2, erosionScale / 12.0F);
 		this.erosion = erosion;
 	}
 
@@ -168,15 +164,71 @@ public class ClimateModule {
 				: this.temperature.compute(x, z, 0);
 			float temp = this.modifyTemp(cell.height, rawTemp);
 
-			float erosion = this.erosionUnwarped
-				? this.erosion.compute(unwarpedX, unwarpedZ, 0)
-				: this.erosion.compute(x, z, 0);
+			float rawErosion = this.erosion.compute(x, z, 0);
 
 			// convert from normalised 0-1 range to -1 to 1 range
 			cell.temperature = temp * 2.0F - 1.0F;
 			cell.moisture = moist * 2.0F - 1.0F;
-			cell.erosion = erosion * 2.0F - 1.0F;
+			cell.erosion = this.computeHybridErosion(cell, rawErosion * 2.0F - 1.0F);
 		}
+	}
+
+	/**
+	 * Computes spatially coherent biome erosion by combining:
+	 * <ol>
+	 *   <li>The terrain populator's blended {@code cell.terrainErosion} baseline (mountains, plateaus,
+	 *       badlands, hills, plains)</li>
+	 *   <li>Internal low-frequency macro noise so all 7 vanilla erosion bands ({@code E0..E6}) remain
+	 *       naturally represented without exposing a contradictory 2D climate erosion map</li>
+	 *   <li>Smooth elevation anchors and bounds so alpine peak bands ({@code E0..E1 < -0.375}) only
+	 *       occur on elevated/mountainous terrain and swamp bands ({@code E6 >= 0.55}) only occur on
+	 *       genuinely low-lying basins</li>
+	 * </ol>
+	 */
+	private float computeHybridErosion(Cell cell, float macroNoise) {
+		float terrainE = NoiseUtil.clamp(cell.terrainErosion, -1.0F, 1.0F);
+		float hybrid = terrainE + macroNoise * MACRO_EROSION_AMPLITUDE;
+
+		float blocksAboveSea = this.levels.unit > 0.0F
+			? Math.max(0.0F, (cell.height - this.levels.water) / this.levels.unit)
+			: 0.0F;
+		float heightNorm = cell.height <= this.levels.ground
+			? 0.0F
+			: NoiseUtil.clamp(this.levels.getNormalizedInlandElevation(cell.height), 0.0F, 1.0F);
+
+		// Gently lift genuinely low-lying flat basins so E6 swamps form naturally near sea level
+		float lowBasin = 1.0F - smoothstep(8.0F, 26.0F, blocksAboveSea);
+		if (lowBasin > 0.0F && (cell.terrain == null || !cell.terrain.isMountain())) {
+			hybrid += lowBasin * LOW_BASIN_LIFT;
+		}
+
+		// Pull high-altitude terrain smoothly toward alpine E0 (-0.95) for mountain peaks/slopes
+		float alpinePull = smoothstep(0.16F, 0.42F, heightNorm);
+		if (alpinePull > 0.0F) {
+			hybrid = NoiseUtil.lerp(hybrid, -0.95F, alpinePull * 0.85F);
+		}
+
+		// Smooth elevation floor based on normalized height: prevent peak-capable E0/E1 (< -0.375)
+		// on flat lowlands, shores, and low-relative-height uplifted plateaus
+		float elevationOpen = smoothstep(0.11F, 0.25F, heightNorm);
+		float minE = NoiseUtil.lerp(LOWLAND_MIN_EROSION, -1.0F, elevationOpen);
+
+		// Smooth elevation ceiling: restrict swamp-capable E6 (>= 0.55) to genuinely low terrain
+		// and keep high alpine summits out of lowland/windswept bands
+		float swampClose = smoothstep(16.0F, 36.0F, blocksAboveSea);
+		float maxE = NoiseUtil.lerp(1.0F, ELEVATED_MAX_EROSION, swampClose);
+		float alpineCap = smoothstep(0.25F, 0.55F, heightNorm);
+		maxE = NoiseUtil.lerp(maxE, ALPINE_MAX_EROSION, alpineCap);
+
+		return NoiseUtil.clamp(hybrid, minE, maxE);
+	}
+
+	private static float smoothstep(float edge0, float edge1, float x) {
+		if (edge1 <= edge0) {
+			return x >= edge1 ? 1.0F : 0.0F;
+		}
+		float t = NoiseUtil.clamp((x - edge0) / (edge1 - edge0), 0.0F, 1.0F);
+		return t * t * (3.0F - 2.0F * t);
 	}
 
 	private float modifyTemp(float height, float rawTemp) {

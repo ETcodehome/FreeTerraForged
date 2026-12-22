@@ -117,7 +117,7 @@ public class Populators {
       	height = Noises.warpPerlin(height, seed.next(), 256, 1, 256.0F);
       	height = Noises.mul(height, 0.15F * verticalScale);
       	height = Noises.add(height, -0.02F);
-		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_2, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
+		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_3, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
       	return TerrainPopulator.make(TerrainType.PLAINS, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
     }
 
@@ -168,7 +168,7 @@ public class Populators {
 		height = Noises.warpPerlin(height, seed.next(), 400, 3, 200.0F);
 		height = Noises.mul(height, 0.6F * verticalScale);
 		height = applyHorizontalScale(height, settings.horizontalScale);
-		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_1, Erosion.LEVEL_5, EROSION_VARIATION_SCALE);
+		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_2, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
 		return TerrainPopulator.make(TerrainType.HILLS, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
 	}
 
@@ -188,7 +188,7 @@ public class Populators {
 
 		height = Noises.mul(height, 0.55F * verticalScale);
 		height = applyHorizontalScale(height, settings.horizontalScale);
-		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_1, Erosion.LEVEL_5, EROSION_VARIATION_SCALE);
+		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_2, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
 		return TerrainPopulator.make(TerrainType.HILLS, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
 	}
 
@@ -213,7 +213,7 @@ public class Populators {
 		height = Noises.warpPerlin(height, warpSeed, 300, 1, 100.0F);
 		height = Noises.mul(height, 0.4F);
 		height = applyHorizontalScale(height, settings.horizontalScale);
-		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_1, Erosion.LEVEL_5, EROSION_VARIATION_SCALE);
+		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_2, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
 		return TerrainPopulator.make(TerrainType.DALES, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
 	}
 
@@ -291,7 +291,7 @@ public class Populators {
 		height = Noises.mul(height, 0.5F);
 		height = applyHorizontalScale(height, settings.horizontalScale);
 
-		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_1, Erosion.LEVEL_5, EROSION_VARIATION_SCALE);
+		Noise climateErosion = parameterVariation(seed.offset(EROSION_VARIATION_SEED_OFFSET), Erosion.LEVEL_2, Erosion.LEVEL_4, EROSION_VARIATION_SCALE);
 		return TerrainPopulator.make(TerrainType.TORRIDONIAN, ground, height, climateErosion, DEFAULT_WEIRDNESS, settings);
 	}
 

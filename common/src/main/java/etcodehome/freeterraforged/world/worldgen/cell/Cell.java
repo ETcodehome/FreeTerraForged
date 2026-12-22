@@ -60,6 +60,10 @@ public class Cell {
     public float macroBiomeId;
     public float riverMask;
     public float riverWaterLevel = 0.0F;
+    /// Minimum normalized height floor for dry lake-rim cells so TerrainFilters (CliffRelaxation
+    /// and Phacelle Erosion) can freely relax cliffs above a lake without eroding the enclosing
+    /// shoreline rim below the lake's water surface (preventing floating lakes / gasket walls).
+    public float lakeRimFloor = 0.0F;
     public int continentX;
     public int continentZ;
     public float upliftVerticalScale;
@@ -121,6 +125,7 @@ public class Cell {
         this.moisture = other.moisture;
         this.continentSizeModifier = other.continentSizeModifier;
         this.riverWaterLevel = other.riverWaterLevel;
+        this.lakeRimFloor = other.lakeRimFloor;
         this.riverZone = other.riverZone;
         this.waterTable = other.waterTable;
         this.flowAngle = other.flowAngle;

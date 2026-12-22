@@ -67,9 +67,17 @@ record AdvancedTerrace(Noise source, Noise modulation, Noise mask, Noise slope, 
         return (value + modulation) / (this.source.maxValue() + this.modulation.maxValue());
     }
     
+    private static final float STEP_SMOOTH_HALF_WIDTH = 0.25F;
+
     private float getStepped(float value, int steps) {
-        value = (float) NoiseUtil.round(value * steps);
-        return value / steps;
+        float scaled = value * steps;
+        float base = (float) Math.floor(scaled);
+        float frac = scaled - base;
+        float t = NoiseUtil.clamp(
+                (frac - (0.5F - STEP_SMOOTH_HALF_WIDTH)) / (2.0F * STEP_SMOOTH_HALF_WIDTH),
+                0.0F, 1.0F);
+        float smoothStep = t * t * (3.0F - 2.0F * t);
+        return (base + smoothStep) / steps;
     }
     
     private float getSloped(float value, float stepped, float slope) {
