@@ -1089,20 +1089,25 @@ public final class VoronoiRiverCarver {
                 }
                 // Protect the lake's enclosing rim (rimGuard apron) from TerrainFilters (CliffRelaxation
                 // and Phacelle Erosion) eroding the dry shoreline below targetWaterY and leaving the lake
-                // floating behind stone gasket walls.
-                float rimProtect = Math.max(rw, m >= 0.35F ? NoiseUtil.clamp((m - 0.35F) / 0.45F, 0.0F, 1.0F) : 0.0F);
-                if (rimProtect > 0.01F && cell.height < targetWaterY + levels.unit * 28.0F) {
+                // floating behind stone gasket walls. Taper smoothly all the way to 1.0 at the outer rim
+                // boundary so riverMask never jumps discontinuously into riparian climate calculations.
+                float rwNorm = rw > 0.01F ? (rw - 0.01F) / 0.99F : 0.0F;
+                float rimProtect = Math.max(rwNorm, m >= 0.35F ? NoiseUtil.clamp((m - 0.35F) / 0.45F, 0.0F, 1.0F) : 0.0F);
+                if (rimProtect > 0.0F && cell.height < targetWaterY + levels.unit * 28.0F) {
                     float hFade = 1.0F - NoiseUtil.clamp(
                             (cell.height - (targetWaterY + levels.unit * 12.0F)) / (levels.unit * 16.0F), 0.0F, 1.0F);
                     float effProtect = rimProtect * hFade;
-                    float lakeRimMask;
-                    if (effProtect >= 0.70F) {
-                        lakeRimMask = 0.002F;
-                    } else {
-                        float u = 1.0F - effProtect / 0.70F;
-                        lakeRimMask = 0.002F + (u * u) * 0.15F;
+                    if (effProtect > 0.0F) {
+                        float lakeRimMask;
+                        if (effProtect >= 0.70F) {
+                            lakeRimMask = 0.002F;
+                        } else {
+                            float u = 1.0F - effProtect / 0.70F;
+                            float s = u * u * (3.0F - 2.0F * u);
+                            lakeRimMask = 0.002F + (s * s) * 0.998F;
+                        }
+                        cell.riverMask = Math.min(cell.riverMask, lakeRimMask);
                     }
-                    cell.riverMask = Math.min(cell.riverMask, lakeRimMask);
                 }
             }
             return;
