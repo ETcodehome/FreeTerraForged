@@ -128,8 +128,12 @@ final class FloodplainSynthesizer {
         for (ReachCandidate cand : candidates) {
             HydrologyGraph.RiverReach r = reaches[cand.reachIdx];
 
-            // Deterministic frequency roll biased toward larger trunk rivers
-            long h = mixHash(seed, cand.reachIdx, cand.midX, cand.midZ);
+            // Deterministic spatial frequency roll biased toward larger trunk rivers.
+            // Hash strictly by world-space reach coordinates (not sequential reachIdx) so
+            // pruning or reordering unrelated reaches elsewhere in the cluster never re-rolls
+            // floodplains, braids, or oxbows on unaffected rivers.
+            int spatialSalt = Float.floatToIntBits(r.xs[0]) ^ Integer.rotateLeft(Float.floatToIntBits(r.zs[0]), 16);
+            long h = mixHash(seed, spatialSalt, cand.midX, cand.midZ);
             float roll = hashFloat01(h);
             float orderFactor = switch (cand.strahlerOrder) {
                 case 2 -> 0.40F;

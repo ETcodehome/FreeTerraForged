@@ -89,8 +89,11 @@ final class DeltaSynthesizer {
             HydrologyGraph.RiverReach reach = outReaches.get(cand.reachIndex);
             int last = reach.xs.length - 1;
 
-            // Deterministic frequency roll boosted naturally for major high-order continental trunks
-            long mouthHash = mixHash(seed, cand.reachIndex, reach.xs[last], reach.zs[last]);
+            // Deterministic spatial frequency roll boosted naturally for major high-order continental trunks.
+            // Hash strictly by world-space mouth & reach-start coordinates (not sequential reachIndex)
+            // so pruning or reordering unrelated reaches elsewhere in the cluster never re-rolls deltas.
+            int spatialSalt = Float.floatToIntBits(reach.xs[0]) ^ Integer.rotateLeft(Float.floatToIntBits(reach.zs[0]), 16);
+            long mouthHash = mixHash(seed, spatialSalt, reach.xs[last], reach.zs[last]);
             float roll = hashFloat01(mouthHash);
             float orderBoost = switch (cand.strahlerOrder) {
                 case 1 -> 0.55F;
