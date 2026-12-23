@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.mixin;
 
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.tabs.Tab;
@@ -20,10 +19,6 @@ public abstract class MixinCreateWorldScreenWorldTab {
 	@Shadow
 	@Final
 	private EditBox seedEdit;
-
-	@Shadow
-	@Final
-	private Button customizeTypeButton;
 
 	@Unique
 	private boolean ftf$recreatingFtfWorld;
@@ -47,11 +42,7 @@ public abstract class MixinCreateWorldScreenWorldTab {
 
 	@Unique
 	private void ftf$syncFtfWorldControls(CreateWorldScreen screen, WorldCreationUiState uiState) {
-		boolean ftfSelected = this.ftf$isFtfWorldType(uiState.getWorldType());
-		if (ftfSelected) {
-			this.customizeTypeButton.active = !((CreateWorldScreenAccessor) (Object) screen).freeterraforged$isRecreated();
-		}
-		// Changing world types replaces selected dimensions, so keep a recreated FTF preset intact.
+		// Changing world types replaces selected dimensions, so keep a recreated FTF world on FTF.
 		if (this.ftf$recreatingFtfWorld) {
 			((Tab) (Object) this).visitChildren(widget -> {
 				if (widget instanceof CycleButton<?> cycleButton

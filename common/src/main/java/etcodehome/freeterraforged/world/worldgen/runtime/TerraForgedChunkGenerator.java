@@ -164,6 +164,14 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 				: new TerraForgedChunkGenerator(this.selectedBiomeSource, this.generatorSettings());
 	}
 
+	TerraForgedChunkGenerator withGeneratorSettings(Holder<NoiseGeneratorSettings> settings) {
+		Objects.requireNonNull(settings, "settings");
+		if (this.generatorSettings() == settings && this.dimensionBiomeSource.isEmpty()) {
+			return this;
+		}
+		return new TerraForgedChunkGenerator(this.selectedBiomeSource, settings);
+	}
+
 	public Optional<BiomeSourcePlanInput> acquisitionBiomePlanInput() {
 		return this.acquisitionBiomePlanInput;
 	}

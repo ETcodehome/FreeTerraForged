@@ -7,6 +7,8 @@ public final class FTFTranslationKeys {
 	public static final String GUI_BUTTON_RENAME = resolve("gui.button.rename");
 	public static final String GUI_TOAST_PRESET_RENAMED = resolve("gui.toast.preset_renamed");
 	public static final String GUI_TOAST_PRESET_CREATED = resolve("gui.toast.preset_created");
+	public static final String GUI_TOAST_PRESET_RECREATED_TITLE = resolve("gui.toast.preset_recreated.title");
+	public static final String GUI_TOAST_PRESET_RECREATED = resolve("gui.toast.preset_recreated");
 	public static final String GUI_SELECT_PRESET_NO_SELECTION = resolve("gui.select_preset.no_selection");
 	public static final String GUI_SELECT_PRESET_TEMPLATE_DESC = resolve("gui.select_preset.template_desc");
 	public static final String GUI_SELECT_PRESET_CUSTOM_DESC = resolve("gui.select_preset.custom_desc");
