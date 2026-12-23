@@ -90,6 +90,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 	@Override
 	public void init() {
 		super.init();
+		this.screen.resetPreviewNavigation();
 
 		// Change screen "Next" button label to "Edit"
 		this.screen.nextButton.setMessage(Component.translatable(FTFTranslationKeys.GUI_BUTTON_EDIT));

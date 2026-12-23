@@ -1,0 +1,660 @@
+package etcodehome.freeterraforged.client.gui.screen.presetconfig;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import org.joml.Matrix4f;
+
+import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
+import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.inventory.tooltip.TooltipRenderUtil;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.util.Mth;
+
+/**
+ * Renders a native Minecraft-styled hover tooltip for a biome validation row,
+ * including a 6D Parallel Coordinates Plot of its multi-noise {@code Climate.ParameterPoint}
+ * intervals and a compact two-column numeric parameter readout.
+ */
+final class BiomeParameterTooltipRenderer {
+	private static final int TOOLTIP_Z = 400;
+	private static final int PADDING_X = 6;
+	private static final int PADDING_Y = 5;
+	private static final int LINE_HEIGHT = 10;
+	private static final int SECTION_GAP = 4;
+	private static final int PLOT_LEFT_GUTTER = 30;
+	private static final int PLOT_RIGHT_MARGIN = 10;
+	private static final int PLOT_AXIS_HEADER_H = 11;
+	private static final int PLOT_CANVAS_H = 74;
+	private static final int PLOT_TOTAL_H = PLOT_AXIS_HEADER_H + PLOT_CANVAS_H + 3;
+	private static final int MIN_CONTENT_WIDTH = 248;
+	private static final int MAX_CONTENT_WIDTH = 300;
+	private static final int MAX_PLOTTED_POLYLINES = 48;
+	private static final int MAX_ENVELOPE_POINTS = 8;
+
+	private BiomeParameterTooltipRenderer() {
+	}
+
+	static void render(
+		GuiGraphics graphics,
+		Font font,
+		PresetValidationSession.BiomeRow row,
+		int mouseX,
+		int mouseY,
+		int screenWidth,
+		int screenHeight
+	) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+		BiomeParameterProfile profile = entry.profile();
+
+		// Build header & metadata text lines
+		Component titleLine = entry.displayName().copy().withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE);
+		Component idLine = formatBiomeIdLine(entry);
+		Component statusLine = formatStatusLine(entry, result);
+		Component roleLine = formatRoleAndProviderLine(entry, profile);
+		Component replacementLine = formatReplacementLine(profile);
+		Component panHintLine = BiomeValidationTableWidget.isCheckmarkClickable(row)
+			? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PAN_HINT)
+				.withStyle(ChatFormatting.GREEN, ChatFormatting.ITALIC)
+			: null;
+
+		List<Component> topLines = new ArrayList<>();
+		topLines.add(idLine);
+		topLines.add(statusLine);
+		if (roleLine != null) {
+			topLines.add(roleLine);
+		}
+		if (replacementLine != null) {
+			topLines.add(replacementLine);
+		}
+
+		// Compute numeric range lines (3 rows x 2 columns)
+		String[][] tableCells = null;
+		Component plotHeader = null;
+		Component offsetLine = null;
+		Component noParamsLine = null;
+		if (profile.hasParameters()) {
+			int pointCount = profile.points().size();
+			plotHeader = pointCount == 1
+				? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE)
+					.withStyle(ChatFormatting.AQUA)
+				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER, pointCount)
+					.withStyle(ChatFormatting.AQUA);
+
+			if (profile.hasNonZeroOffset()) {
+				String minStr = BiomeParameterProfile.formatCoord(profile.minOffset());
+				String maxStr = BiomeParameterProfile.formatCoord(profile.maxOffset());
+				offsetLine = minStr.equals(maxStr)
+					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET, minStr)
+						.withStyle(ChatFormatting.GRAY)
+					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET_RANGE, minStr, maxStr)
+						.withStyle(ChatFormatting.GRAY);
+			}
+
+			BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+			tableCells = new String[3][2];
+			for (int r = 0; r < 3; r++) {
+				BiomeParameterProfile.Axis leftAxis = axes[r];
+				BiomeParameterProfile.Axis rightAxis = axes[r + 3];
+				tableCells[r][0] = Component.translatable(leftAxis.shortKey()).getString()
+					+ ": " + profile.formatAxisSummary(leftAxis);
+				tableCells[r][1] = Component.translatable(rightAxis.shortKey()).getString()
+					+ ": " + profile.formatAxisSummary(rightAxis);
+			}
+		} else {
+			noParamsLine = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_NO_PARAMS)
+				.withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC);
+		}
+
+		// Measure required tooltip content width
+		int contentWidth = MIN_CONTENT_WIDTH;
+		contentWidth = Math.max(contentWidth, 12 + font.width(titleLine));
+		for (Component line : topLines) {
+			contentWidth = Math.max(contentWidth, font.width(line));
+		}
+		if (plotHeader != null) {
+			contentWidth = Math.max(contentWidth, font.width(plotHeader));
+		}
+		if (offsetLine != null) {
+			contentWidth = Math.max(contentWidth, font.width(offsetLine));
+		}
+		if (noParamsLine != null) {
+			contentWidth = Math.max(contentWidth, font.width(noParamsLine));
+		}
+		if (panHintLine != null) {
+			contentWidth = Math.max(contentWidth, font.width(panHintLine));
+		}
+		int leftColMax = 0;
+		if (tableCells != null) {
+			int rightColMax = 0;
+			for (int r = 0; r < 3; r++) {
+				leftColMax = Math.max(leftColMax, font.width(tableCells[r][0]));
+				rightColMax = Math.max(rightColMax, font.width(tableCells[r][1]));
+			}
+			contentWidth = Math.max(contentWidth, leftColMax + 12 + rightColMax);
+		}
+		int maxAllowedWidth = Math.max(160, Math.min(MAX_CONTENT_WIDTH, screenWidth - 20));
+		contentWidth = Math.min(Math.max(MIN_CONTENT_WIDTH, contentWidth), maxAllowedWidth);
+
+		// Measure total content height
+		int contentHeight = LINE_HEIGHT; // Title line
+		contentHeight += topLines.size() * LINE_HEIGHT;
+		contentHeight += SECTION_GAP + 1 + SECTION_GAP; // Divider
+		if (profile.hasParameters()) {
+			contentHeight += LINE_HEIGHT; // Plot header
+			contentHeight += 2 + PLOT_TOTAL_H; // 6D Parallel Coordinates Plot
+			if (offsetLine != null) {
+				contentHeight += 2 + LINE_HEIGHT;
+			}
+			contentHeight += SECTION_GAP + 3 * LINE_HEIGHT; // 2-column numeric summary
+		} else {
+			contentHeight += LINE_HEIGHT;
+		}
+		if (panHintLine != null) {
+			contentHeight += SECTION_GAP + LINE_HEIGHT;
+		}
+
+		int boxW = contentWidth + PADDING_X * 2;
+		int boxH = contentHeight + PADDING_Y * 2;
+
+		// Position tooltip cleanly inside screen bounds
+		int boxX = mouseX + 12;
+		if (boxX + boxW + 4 > screenWidth) {
+			boxX = Math.max(4, mouseX - 12 - boxW);
+		}
+		int boxY = mouseY - 12;
+		if (boxY + boxH + 4 > screenHeight) {
+			boxY = Math.max(4, screenHeight - boxH - 4);
+		}
+		if (boxY < 4) {
+			boxY = 4;
+		}
+
+		graphics.pose().pushPose();
+		graphics.pose().translate(0.0F, 0.0F, TOOLTIP_Z);
+
+		// Render authentic Minecraft tooltip background
+		TooltipRenderUtil.renderTooltipBackground(graphics, boxX, boxY, boxW, boxH, 0);
+
+		int x = boxX + PADDING_X;
+		int y = boxY + PADDING_Y;
+
+		// Swatch + Title
+		int swatchColor = entry.previewColorArgb();
+		graphics.fill(x, y, x + 8, y + 8, 0xFF000000);
+		graphics.fill(x + 1, y + 1, x + 7, y + 7, swatchColor);
+		graphics.drawString(font, titleLine, x + 11, y, 0xFFFFFFFF, true);
+		y += LINE_HEIGHT;
+
+		for (Component line : topLines) {
+			graphics.drawString(font, line, x, y, 0xFFCCCCCC, true);
+			y += LINE_HEIGHT;
+		}
+
+		// Divider
+		y += SECTION_GAP;
+		graphics.fill(x, y, x + contentWidth, y + 1, 0x55FFFFFF);
+		y += 1 + SECTION_GAP;
+
+		if (profile.hasParameters()) {
+			graphics.drawString(font, plotHeader, x, y, 0xFF55FFFF, true);
+			y += LINE_HEIGHT + 2;
+
+			renderParallelCoordinatesPlot(
+				graphics, font, profile, brightenForDarkPlot(swatchColor),
+				x, y, contentWidth, PLOT_TOTAL_H
+			);
+			y += PLOT_TOTAL_H;
+
+			if (offsetLine != null) {
+				y += 2;
+				graphics.drawString(font, offsetLine, x, y, 0xFFAAAAAA, true);
+				y += LINE_HEIGHT;
+			}
+
+			y += SECTION_GAP;
+			int rightColX = x + Math.max(contentWidth / 2 + 4, leftColMax + 10);
+			BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+			for (int r = 0; r < 3; r++) {
+				drawParameterCell(graphics, font, x, y, axes[r], profile);
+				drawParameterCell(graphics, font, rightColX, y, axes[r + 3], profile);
+				y += LINE_HEIGHT;
+			}
+		} else {
+			graphics.drawString(font, noParamsLine, x, y, 0xFFAAAAAA, true);
+			y += LINE_HEIGHT;
+		}
+		if (panHintLine != null) {
+			y += SECTION_GAP;
+			graphics.drawString(font, panHintLine, x, y, 0xFF86EFAC, true);
+		}
+
+		graphics.pose().popPose();
+	}
+
+	private static void drawParameterCell(
+		GuiGraphics graphics,
+		Font font,
+		int x,
+		int y,
+		BiomeParameterProfile.Axis axis,
+		BiomeParameterProfile profile
+	) {
+		String label = Component.translatable(axis.shortKey()).getString() + ": ";
+		String summary = profile.formatAxisSummary(axis);
+		graphics.drawString(font, label, x, y, 0xFF9AA3B5, false);
+		graphics.drawString(font, summary, x + font.width(label), y, 0xFFE6ECF5, false);
+	}
+
+	private static void renderParallelCoordinatesPlot(
+		GuiGraphics graphics,
+		Font font,
+		BiomeParameterProfile profile,
+		int baseColorArgb,
+		int x,
+		int y,
+		int width,
+		int height
+	) {
+		int canvasX = x + PLOT_LEFT_GUTTER;
+		int canvasY = y + PLOT_AXIS_HEADER_H;
+		int canvasW = Math.max(60, width - PLOT_LEFT_GUTTER - PLOT_RIGHT_MARGIN);
+		int canvasH = Math.max(36, height - PLOT_AXIS_HEADER_H - 3);
+
+		// Recessed plot canvas background & frame
+		graphics.fill(canvasX, canvasY, canvasX + canvasW, canvasY + canvasH, 0xD80A0C12);
+		graphics.fill(canvasX, canvasY, canvasX + canvasW, canvasY + 1, 0xFF3E4558);
+		graphics.fill(canvasX, canvasY + canvasH - 1, canvasX + canvasW, canvasY + canvasH, 0xFF3E4558);
+		graphics.fill(canvasX, canvasY, canvasX + 1, canvasY + canvasH, 0xFF3E4558);
+		graphics.fill(canvasX + canvasW - 1, canvasY, canvasX + canvasW, canvasY + canvasH, 0xFF3E4558);
+
+		float plotMin = profile.plotMin();
+		float plotMax = profile.plotMax();
+		int innerTop = canvasY + 4;
+		int innerBottom = canvasY + canvasH - 4;
+
+		// Horizontal reference lines & left Y-axis tick labels
+		drawHorizontalReference(graphics, font, canvasX, canvasW, innerTop, innerBottom, plotMin, plotMax, plotMax, 0x22708098, true);
+		if (plotMax > 1.05F) {
+			drawHorizontalReference(graphics, font, canvasX, canvasW, innerTop, innerBottom, plotMin, plotMax, 1.0F, 0x2A708098, false);
+		}
+		if (plotMin < 0.0F && plotMax > 0.0F) {
+			drawHorizontalReference(graphics, font, canvasX, canvasW, innerTop, innerBottom, plotMin, plotMax, 0.0F, 0x668CA0C0, true);
+		}
+		if (plotMin < -1.05F) {
+			drawHorizontalReference(graphics, font, canvasX, canvasW, innerTop, innerBottom, plotMin, plotMax, -1.0F, 0x2A708098, false);
+		}
+		drawHorizontalReference(graphics, font, canvasX, canvasW, innerTop, innerBottom, plotMin, plotMax, plotMin, 0x22708098, true);
+
+		// Compute 6 vertical axis X positions
+		BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+		float[] axisXs = new float[axes.length];
+		int axisPadX = 10;
+		float usableW = Math.max(1.0F, canvasW - axisPadX * 2);
+		for (int i = 0; i < axes.length; i++) {
+			axisXs[i] = canvasX + axisPadX + (usableW * i) / (axes.length - 1);
+			int ix = Math.round(axisXs[i]);
+			graphics.fill(ix, canvasY + 1, ix + 1, canvasY + canvasH - 1, 0xFF4F5A72);
+
+			String axisLabel = Component.translatable(axes[i].shortKey()).getString();
+			int labelW = font.width(axisLabel);
+			int labelX = Mth.clamp(ix - labelW / 2, x, x + width - labelW);
+			graphics.drawString(font, axisLabel, labelX, y, 0xFFD2DAE8, false);
+		}
+
+		List<BiomeParameterProfile.PointSample> allPoints = profile.points();
+		List<BiomeParameterProfile.PointSample> plotted = selectRepresentativePoints(allPoints, MAX_PLOTTED_POLYLINES);
+
+		int baseR = (baseColorArgb >>> 16) & 0xFF;
+		int baseG = (baseColorArgb >>> 8) & 0xFF;
+		int baseB = baseColorArgb & 0xFF;
+
+		// Vector batch for translucent interval envelopes + connecting polylines
+		Matrix4f pose = graphics.pose().last().pose();
+		VertexConsumer buffer = graphics.bufferSource().getBuffer(RenderType.gui());
+
+		// 1. Soft translucent interval ribbons when point count is small (shows exact 6D hyper-boxes!)
+		if (plotted.size() <= MAX_ENVELOPE_POINTS) {
+			int ribbonAlpha = plotted.size() <= 2 ? 42 : 24;
+			for (int p = 0; p < plotted.size(); p++) {
+				BiomeParameterProfile.PointSample sample = plotted.get(p);
+				int[] rgb = shiftPointColor(baseR, baseG, baseB, p, plotted.size());
+				for (int i = 0; i < axes.length - 1; i++) {
+					BiomeParameterProfile.Span a = sample.axes().get(i);
+					BiomeParameterProfile.Span b = sample.axes().get(i + 1);
+					float ayTop = valueToY(a.max(), plotMin, plotMax, innerTop, innerBottom);
+					float ayBot = valueToY(a.min(), plotMin, plotMax, innerTop, innerBottom);
+					float byTop = valueToY(b.max(), plotMin, plotMax, innerTop, innerBottom);
+					float byBot = valueToY(b.min(), plotMin, plotMax, innerTop, innerBottom);
+					if (ayBot - ayTop < 1.5F) {
+						ayTop -= 0.75F;
+						ayBot += 0.75F;
+					}
+					if (byBot - byTop < 1.5F) {
+						byTop -= 0.75F;
+						byBot += 0.75F;
+					}
+					drawQuad(
+						pose, buffer,
+						axisXs[i], ayTop,
+						axisXs[i], ayBot,
+						axisXs[i + 1], byBot,
+						axisXs[i + 1], byTop,
+						rgb[0], rgb[1], rgb[2], ribbonAlpha
+					);
+				}
+			}
+		}
+
+		// 2. Parallel coordinate polylines connecting each parameter point across all 6 axes
+		int lineAlpha = computePolylineAlpha(plotted.size());
+		float halfThickness = plotted.size() <= 8 ? 0.75F : 0.55F;
+		for (int p = 0; p < plotted.size(); p++) {
+			BiomeParameterProfile.PointSample sample = plotted.get(p);
+			int[] rgb = shiftPointColor(baseR, baseG, baseB, p, plotted.size());
+			for (int i = 0; i < axes.length - 1; i++) {
+				float y0 = valueToY(sample.axes().get(i).mid(), plotMin, plotMax, innerTop, innerBottom);
+				float y1 = valueToY(sample.axes().get(i + 1).mid(), plotMin, plotMax, innerTop, innerBottom);
+				drawSegment(pose, buffer, axisXs[i], y0, axisXs[i + 1], y1, halfThickness, rgb[0], rgb[1], rgb[2], lineAlpha);
+			}
+		}
+
+		graphics.flush();
+
+		// 3. Merged interval bars directly on each axis (exact full coverage across ALL parameter points)
+		int spanColor = 0xE6000000 | (baseR << 16) | (baseG << 8) | baseB;
+		for (int i = 0; i < axes.length; i++) {
+			int ix = Math.round(axisXs[i]);
+			for (BiomeParameterProfile.Span span : profile.mergedSpans(axes[i])) {
+				int yTop = Math.round(valueToY(span.max(), plotMin, plotMax, innerTop, innerBottom));
+				int yBot = Math.round(valueToY(span.min(), plotMin, plotMax, innerTop, innerBottom));
+				if (yBot - yTop < 2) {
+					int mid = (yTop + yBot) / 2;
+					graphics.fill(ix - 2, mid - 1, ix + 3, mid + 2, 0xFFFFFFFF);
+					graphics.fill(ix - 1, mid, ix + 2, mid + 1, spanColor);
+				} else {
+					graphics.fill(ix - 1, yTop, ix + 2, yBot + 1, spanColor);
+					// Crisp end-cap ticks
+					graphics.fill(ix - 2, yTop, ix + 3, yTop + 1, 0xD0FFFFFF);
+					graphics.fill(ix - 2, yBot, ix + 3, yBot + 1, 0xD0FFFFFF);
+				}
+			}
+		}
+
+		// 4. Parameter point nodes along each axis
+		int nodeAlpha = plotted.size() <= 16 ? 245 : 175;
+		int nodeColor = (nodeAlpha << 24) | 0xFFFFFF;
+		for (BiomeParameterProfile.PointSample sample : plotted) {
+			for (int i = 0; i < axes.length; i++) {
+				int ix = Math.round(axisXs[i]);
+				int iy = Math.round(valueToY(sample.axes().get(i).mid(), plotMin, plotMax, innerTop, innerBottom));
+				graphics.fill(ix - 1, iy - 1, ix + 2, iy + 2, nodeColor);
+			}
+		}
+	}
+
+	private static void drawHorizontalReference(
+		GuiGraphics graphics,
+		Font font,
+		int canvasX,
+		int canvasW,
+		int innerTop,
+		int innerBottom,
+		float plotMin,
+		float plotMax,
+		float value,
+		int lineColor,
+		boolean showLabel
+	) {
+		int py = Math.round(valueToY(value, plotMin, plotMax, innerTop, innerBottom));
+		graphics.fill(canvasX + 1, py, canvasX + canvasW - 1, py + 1, lineColor);
+		if (showLabel) {
+			String tick = BiomeParameterProfile.formatAxisTick(value);
+			int tickW = font.width(tick);
+			graphics.drawString(font, tick, canvasX - tickW - 3, py - 3, 0xFF8C96AA, false);
+		}
+	}
+
+	private static float valueToY(float value, float min, float max, int topY, int bottomY) {
+		float clamped = Mth.clamp(value, min, max);
+		float normalized = (clamped - min) / Math.max(1.0e-5F, max - min);
+		return bottomY - normalized * (bottomY - topY);
+	}
+
+	private static void drawSegment(
+		Matrix4f pose,
+		VertexConsumer buffer,
+		float x0,
+		float y0,
+		float x1,
+		float y1,
+		float halfWidth,
+		int r,
+		int g,
+		int b,
+		int a
+	) {
+		float dx = x1 - x0;
+		float dy = y1 - y0;
+		float len = (float) Math.sqrt(dx * dx + dy * dy);
+		if (len < 1.0e-4F) {
+			return;
+		}
+		float nx = (-dy / len) * halfWidth;
+		float ny = (dx / len) * halfWidth;
+		drawQuad(
+			pose, buffer,
+			x0 + nx, y0 + ny,
+			x0 - nx, y0 - ny,
+			x1 - nx, y1 - ny,
+			x1 + nx, y1 + ny,
+			r, g, b, a
+		);
+	}
+
+	private static void drawQuad(
+		Matrix4f pose,
+		VertexConsumer buffer,
+		float x0,
+		float y0,
+		float x1,
+		float y1,
+		float x2,
+		float y2,
+		float x3,
+		float y3,
+		int r,
+		int g,
+		int b,
+		int a
+	) {
+		buffer.addVertex(pose, x0, y0, 0.0F).setColor(r, g, b, a);
+		buffer.addVertex(pose, x1, y1, 0.0F).setColor(r, g, b, a);
+		buffer.addVertex(pose, x2, y2, 0.0F).setColor(r, g, b, a);
+		buffer.addVertex(pose, x3, y3, 0.0F).setColor(r, g, b, a);
+	}
+
+	private static List<BiomeParameterProfile.PointSample> selectRepresentativePoints(
+		List<BiomeParameterProfile.PointSample> points,
+		int limit
+	) {
+		if (points.size() <= limit) {
+			return points;
+		}
+		List<BiomeParameterProfile.PointSample> sampled = new ArrayList<>(limit);
+		double step = (double) points.size() / (double) limit;
+		for (int i = 0; i < limit; i++) {
+			int index = Math.min(points.size() - 1, (int) Math.floor(i * step));
+			sampled.add(points.get(index));
+		}
+		return sampled;
+	}
+
+	private static int computePolylineAlpha(int count) {
+		if (count <= 2) {
+			return 230;
+		}
+		if (count <= 6) {
+			return 185;
+		}
+		if (count <= 16) {
+			return 135;
+		}
+		return 95;
+	}
+
+	private static int brightenForDarkPlot(int argb) {
+		int r = (argb >>> 16) & 0xFF;
+		int g = (argb >>> 8) & 0xFF;
+		int b = argb & 0xFF;
+		// Ensure vibrant contrast on dark tooltip canvas
+		float lum = (0.299F * r + 0.587F * g + 0.114F * b) / 255.0F;
+		if (lum < 0.48F) {
+			float boost = (0.55F - lum) / Math.max(0.01F, 1.0F - lum);
+			r = Mth.clamp(Math.round(r + (255 - r) * boost), 0, 255);
+			g = Mth.clamp(Math.round(g + (255 - g) * boost), 0, 255);
+			b = Mth.clamp(Math.round(b + (255 - b) * boost), 0, 255);
+		}
+		return 0xFF000000 | (r << 16) | (g << 8) | b;
+	}
+
+	private static int[] shiftPointColor(int r, int g, int b, int index, int total) {
+		if (total <= 1) {
+			return new int[] { r, g, b };
+		}
+		// Subtle warm/cool tint variation per parameter point so overlapping lines remain distinct
+		float t = (float) index / (float) (total - 1) - 0.5F;
+		int nr = Mth.clamp(Math.round(r + t * 44.0F), 40, 255);
+		int ng = Mth.clamp(Math.round(g - Math.abs(t) * 20.0F + 14.0F), 40, 255);
+		int nb = Mth.clamp(Math.round(b - t * 44.0F), 40, 255);
+		return new int[] { nr, ng, nb };
+	}
+
+	private static Component formatBiomeIdLine(BiomeParameterProfile.CatalogEntry entry) {
+		if (entry.modded()) {
+			return Component.literal(entry.id().toString())
+				.withStyle(ChatFormatting.AQUA)
+				.append(Component.literal("  "))
+				.append(Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_MODDED, entry.id().getNamespace())
+					.withStyle(ChatFormatting.DARK_AQUA));
+		}
+		return Component.literal(entry.id().toString()).withStyle(ChatFormatting.DARK_GRAY);
+	}
+
+	private static Component formatStatusLine(
+		BiomeParameterProfile.CatalogEntry entry,
+		PresetValidationSession.RowResult result
+	) {
+		if (!entry.dimension().isOverworld()) {
+			return Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_STATE_NON_OVERWORLD,
+				entry.dimension().dimensionDisplayName()
+			).withStyle(ChatFormatting.LIGHT_PURPLE);
+		}
+		return switch (result.status()) {
+			case QUEUED -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_QUEUED)
+				.withStyle(ChatFormatting.GRAY);
+			case RUNNING_QUICK -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_RUNNING_QUICK)
+				.withStyle(ChatFormatting.YELLOW);
+			case NEEDS_REVISIT -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NEEDS_REVISIT)
+				.withStyle(ChatFormatting.GOLD);
+			case RUNNING_REVISIT -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_RUNNING_REVISIT)
+				.withStyle(ChatFormatting.YELLOW);
+			case PASSED -> {
+				BlockPos pos = result.foundPos();
+				if (pos != null) {
+					yield Component.translatable(
+						FTFTranslationKeys.GUI_VALIDATION_STATE_PASSED,
+						pos.getX(),
+						pos.getY(),
+						pos.getZ(),
+						String.format(Locale.ROOT, "%,d", result.distanceBlocks())
+					).withStyle(ChatFormatting.GREEN);
+				}
+				yield Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_PASSED, 0, 0, 0, "0")
+					.withStyle(ChatFormatting.GREEN);
+			}
+			case TIMED_OUT -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_STATE_TIMED_OUT,
+				String.format(Locale.ROOT, "%.1f", Math.max(result.elapsedMillis(), PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS) / 1000.0D)
+			).withStyle(ChatFormatting.RED);
+			case NOT_FOUND -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NOT_FOUND)
+				.withStyle(ChatFormatting.RED);
+			case IMPOSSIBLE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE)
+				.withStyle(ChatFormatting.RED);
+			case NON_OVERWORLD -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_STATE_NON_OVERWORLD,
+				entry.dimension().dimensionDisplayName()
+			).withStyle(ChatFormatting.LIGHT_PURPLE);
+		};
+	}
+
+	private static Component formatRoleAndProviderLine(
+		BiomeParameterProfile.CatalogEntry entry,
+		BiomeParameterProfile profile
+	) {
+		List<Component> parts = new ArrayList<>();
+		Set<BiomePlacementPlan.Role> roles = profile.placementRoles();
+		if (!roles.isEmpty()) {
+			String roleText = roles.stream()
+				.sorted()
+				.map(BiomeParameterTooltipRenderer::roleLabel)
+				.collect(Collectors.joining(" + "));
+			parts.add(Component.literal(roleText).withStyle(ChatFormatting.GRAY));
+		}
+		if (profile.providerDomainCount() > 0 && entry.dimension().isOverworld()) {
+			parts.add(Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PROVIDERS,
+				profile.providerDomainCount()
+			).withStyle(ChatFormatting.DARK_GRAY));
+		}
+		if (parts.isEmpty()) {
+			return null;
+		}
+		MutableComponent combined = Component.empty();
+		for (int i = 0; i < parts.size(); i++) {
+			if (i > 0) {
+				combined.append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY));
+			}
+			combined.append(parts.get(i));
+		}
+		return combined;
+	}
+
+	private static Component formatReplacementLine(BiomeParameterProfile profile) {
+		BiomeParameterProfile.ReplacementSummary rep = profile.replacement();
+		return switch (rep.kind()) {
+			case NONE -> null;
+			case REMOVED -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REMOVED)
+				.withStyle(ChatFormatting.GOLD);
+			case REPLACED_BY -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REPLACED_BY,
+				rep.targetBiomeId() != null ? rep.targetBiomeId().toString() : "?"
+			).withStyle(ChatFormatting.GOLD);
+			case INHERITS_REPLACED -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REPLACES,
+				rep.inheritedCount()
+			).withStyle(ChatFormatting.YELLOW);
+		};
+	}
+
+	private static String roleLabel(BiomePlacementPlan.Role role) {
+		return switch (role) {
+			case SURFACE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_SURFACE).getString();
+			case SHALLOW_CAVE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_SHALLOW_CAVE).getString();
+			case DEEP_CAVE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_DEEP_CAVE).getString();
+			case UNKNOWN -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_UNKNOWN).getString();
+		};
+	}
+}

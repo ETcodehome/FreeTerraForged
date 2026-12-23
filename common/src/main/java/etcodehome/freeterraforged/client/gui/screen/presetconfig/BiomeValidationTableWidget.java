@@ -1,0 +1,538 @@
+package etcodehome.freeterraforged.client.gui.screen.presetconfig;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import org.jetbrains.annotations.Nullable;
+
+import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractScrollWidget;
+import net.minecraft.client.gui.narration.NarratedElementType;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+
+/**
+ * Scrollable multi-column table displaying biome locate validation results:
+ * Status icon (green check / red cross / spinner / non-overworld marker), Biome name & flags,
+ * Time to find, and Distance from spawn.
+ */
+final class BiomeValidationTableWidget extends AbstractScrollWidget {
+	private static final int HEADER_HEIGHT = 18;
+	private static final int ROW_HEIGHT = 20;
+	private static final int STATUS_COL_WIDTH = 34;
+	private static final int TIME_COL_WIDTH = 68;
+	private static final int DISTANCE_COL_WIDTH = 92;
+
+	private final Font font;
+	private final Supplier<List<PresetValidationSession.BiomeRow>> rowSupplier;
+	private final Consumer<PresetValidationSession.BiomeRow> onCheckmarkClick;
+	private PresetValidationPage.FilterMode filterMode = PresetValidationPage.FilterMode.ALL;
+	private String searchQuery = "";
+	private List<PresetValidationSession.BiomeRow> visibleRows = List.of();
+	@Nullable
+	private PresetValidationSession.BiomeRow hoveredRow;
+	private boolean hoveringCheckmark;
+
+	BiomeValidationTableWidget(
+		int x,
+		int y,
+		int width,
+		int height,
+		Font font,
+		Supplier<List<PresetValidationSession.BiomeRow>> rowSupplier,
+		Consumer<PresetValidationSession.BiomeRow> onCheckmarkClick
+	) {
+		super(x, y, width, height, Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TABLE_NARRATION));
+		this.font = font;
+		this.rowSupplier = rowSupplier;
+		this.onCheckmarkClick = onCheckmarkClick;
+	}
+
+	void setFilter(PresetValidationPage.FilterMode mode, String query) {
+		this.setFilter(mode, query, true);
+	}
+
+	void setFilter(PresetValidationPage.FilterMode mode, String query, boolean resetScroll) {
+		this.filterMode = mode;
+		this.searchQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+		this.refreshVisibleRows();
+		if (resetScroll) {
+			this.setScrollAmount(0.0D);
+		}
+	}
+
+	@Nullable
+	PresetValidationSession.BiomeRow hoveredRow() {
+		return this.hoveredRow;
+	}
+
+	boolean hoveringCheckmark() {
+		return this.hoveringCheckmark;
+	}
+
+	double currentScrollAmount() {
+		return this.scrollAmount();
+	}
+
+	void restoreScrollAmount(double scroll) {
+		this.setScrollAmount(scroll);
+	}
+
+	static boolean isCheckmarkClickable(PresetValidationSession.BiomeRow row) {
+		if (row == null) {
+			return false;
+		}
+		PresetValidationSession.RowResult result = row.result();
+		return result.status() == PresetValidationSession.RowStatus.PASSED && result.foundPos() != null;
+	}
+
+	@Nullable
+	private PresetValidationSession.BiomeRow checkmarkRowAt(double mouseX, double mouseY) {
+		int x = this.getX();
+		int y = this.getY();
+		int colStatusLeft = x + 1;
+		int colStatusRight = colStatusLeft + STATUS_COL_WIDTH;
+		int bodyTop = y + 1 + HEADER_HEIGHT;
+		int bodyBottom = y + this.getHeight() - 1;
+		if (mouseX < colStatusLeft || mouseX >= colStatusRight || mouseY < bodyTop || mouseY >= bodyBottom) {
+			return null;
+		}
+		int index = (int) Math.floor((mouseY - bodyTop + this.scrollAmount()) / (double) ROW_HEIGHT);
+		if (index < 0 || index >= this.visibleRows.size()) {
+			return null;
+		}
+		PresetValidationSession.BiomeRow row = this.visibleRows.get(index);
+		return isCheckmarkClickable(row) ? row : null;
+	}
+
+	@Override
+	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+		if (button == 0) {
+			PresetValidationSession.BiomeRow target = this.checkmarkRowAt(mouseX, mouseY);
+			if (target != null) {
+				Minecraft.getInstance().getSoundManager().play(
+					SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F)
+				);
+				this.onCheckmarkClick.accept(target);
+				return true;
+			}
+		}
+		return super.mouseClicked(mouseX, mouseY, button);
+	}
+
+	private void refreshVisibleRows() {
+		List<PresetValidationSession.BiomeRow> all = this.rowSupplier.get();
+		if (all.isEmpty()) {
+			this.visibleRows = List.of();
+			return;
+		}
+		List<PresetValidationSession.BiomeRow> filtered = new ArrayList<>(all.size());
+		for (PresetValidationSession.BiomeRow row : all) {
+			if (this.matchesFilter(row)) {
+				filtered.add(row);
+			}
+		}
+		this.visibleRows = filtered;
+	}
+
+	private boolean matchesFilter(PresetValidationSession.BiomeRow row) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+		boolean modeMatch = switch (this.filterMode) {
+			case ALL -> true;
+			case OVERWORLD -> entry.dimension().isOverworld();
+			case FAILED -> entry.dimension().isOverworld() && result.status().isFailed();
+			case MODDED -> entry.modded();
+			case NON_OVERWORLD -> !entry.dimension().isOverworld();
+		};
+		if (!modeMatch) {
+			return false;
+		}
+		if (this.searchQuery.isEmpty()) {
+			return true;
+		}
+		if (entry.id().toString().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
+			return true;
+		}
+		if (entry.displayName().getString().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
+			return true;
+		}
+		return !entry.dimension().isOverworld()
+			&& entry.dimension().dimensionDisplayName().getString().toLowerCase(Locale.ROOT).contains(this.searchQuery);
+	}
+
+	@Override
+	protected int getInnerHeight() {
+		return HEADER_HEIGHT + Math.max(1, this.visibleRows.size()) * ROW_HEIGHT;
+	}
+
+	@Override
+	protected double scrollRate() {
+		return ROW_HEIGHT * 1.5D;
+	}
+
+	@Override
+	protected void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+		// Handled cleanly in renderWidget so header remains pinned while rows scroll underneath
+	}
+
+	@Override
+	public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+		this.refreshVisibleRows();
+		// Clamp scroll amount if filtered list shrank
+		if (this.scrollAmount() > this.getMaxScrollAmount()) {
+			this.setScrollAmount(this.getMaxScrollAmount());
+		}
+
+		int x = this.getX();
+		int y = this.getY();
+		int w = this.getWidth();
+		int h = this.getHeight();
+
+		// Table container background & crisp border
+		graphics.fill(x, y, x + w, y + h, 0xCC0D0F14);
+		graphics.fill(x, y, x + w, y + 1, 0xFF555D70);
+		graphics.fill(x, y + h - 1, x + w, y + h, 0xFF333844);
+		graphics.fill(x, y, x + 1, y + h, 0xFF555D70);
+		graphics.fill(x + w - 1, y, x + w, y + h, 0xFF333844);
+
+		int contentW = Math.max(120, w - 2);
+		int colStatusX = x + 1;
+		int colBiomeX = colStatusX + STATUS_COL_WIDTH;
+		int distColW = contentW < 340 ? 74 : DISTANCE_COL_WIDTH;
+		int timeColW = contentW < 340 ? 54 : TIME_COL_WIDTH;
+		int colDistX = x + 1 + contentW - distColW;
+		int colTimeX = colDistX - timeColW;
+		int biomeColW = Math.max(60, colTimeX - colBiomeX);
+
+		// Sticky Header Row
+		int headerY = y + 1;
+		graphics.fill(x + 1, headerY, x + w - 1, headerY + HEADER_HEIGHT, 0xFF1A1E28);
+		graphics.fill(x + 1, headerY + HEADER_HEIGHT - 1, x + w - 1, headerY + HEADER_HEIGHT, 0xFF454E63);
+
+		Component statusHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_STATUS);
+		Component biomeHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_BIOME);
+		Component timeHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_TIME);
+		Component distHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_DISTANCE);
+
+		int headerTextY = headerY + (HEADER_HEIGHT - 8) / 2;
+		int statusHeaderW = this.font.width(statusHeader);
+		graphics.drawString(
+			this.font, statusHeader,
+			colStatusX + Math.max(2, (STATUS_COL_WIDTH - statusHeaderW) / 2),
+			headerTextY, 0xFFB8C2D6, false
+		);
+		graphics.drawString(this.font, biomeHeader, colBiomeX + 4, headerTextY, 0xFFB8C2D6, false);
+		graphics.drawString(
+			this.font, timeHeader,
+			colTimeX + timeColW - this.font.width(timeHeader) - 6,
+			headerTextY, 0xFFB8C2D6, false
+		);
+		graphics.drawString(
+			this.font, distHeader,
+			colDistX + distColW - this.font.width(distHeader) - 6,
+			headerTextY, 0xFFB8C2D6, false
+		);
+
+		// Scrollable body area
+		int bodyTop = headerY + HEADER_HEIGHT;
+		int bodyBottom = y + h - 1;
+		this.hoveredRow = null;
+		this.hoveringCheckmark = false;
+
+		graphics.enableScissor(x + 1, bodyTop, x + w - 1, bodyBottom);
+		if (this.visibleRows.isEmpty()) {
+			Component emptyMsg = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TABLE_EMPTY);
+			int msgW = this.font.width(emptyMsg);
+			graphics.drawString(
+				this.font, emptyMsg,
+				x + (w - msgW) / 2,
+				bodyTop + Math.max(12, (bodyBottom - bodyTop) / 2 - 4),
+				0xFF8A94A8, false
+			);
+		} else {
+			int scrollPx = (int) this.scrollAmount();
+			boolean mouseInBody = mouseX >= x + 1 && mouseX < x + 1 + contentW
+				&& mouseY >= bodyTop && mouseY < bodyBottom;
+			boolean mouseInStatusCol = mouseInBody && mouseX >= colStatusX && mouseX < colBiomeX;
+
+			int firstVisible = Math.max(0, scrollPx / ROW_HEIGHT);
+			int lastVisible = Math.min(this.visibleRows.size() - 1, (scrollPx + (bodyBottom - bodyTop)) / ROW_HEIGHT + 1);
+
+			for (int i = firstVisible; i <= lastVisible; i++) {
+				PresetValidationSession.BiomeRow row = this.visibleRows.get(i);
+				int rowY = bodyTop + i * ROW_HEIGHT - scrollPx;
+				boolean hovered = mouseInBody && mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
+				boolean checkmarkHovered = hovered && mouseInStatusCol && isCheckmarkClickable(row);
+				if (hovered) {
+					this.hoveredRow = row;
+					this.hoveringCheckmark = checkmarkHovered;
+				}
+				this.renderRow(
+					graphics, row, i,
+					x + 1, rowY, contentW,
+					colStatusX, colBiomeX, biomeColW,
+					colTimeX, timeColW,
+					colDistX, distColW,
+					hovered,
+					checkmarkHovered
+				);
+			}
+		}
+		graphics.disableScissor();
+		this.renderDecorations(graphics);
+	}
+
+	private void renderRow(
+		GuiGraphics graphics,
+		PresetValidationSession.BiomeRow row,
+		int index,
+		int rowLeft,
+		int rowY,
+		int rowWidth,
+		int colStatusX,
+		int colBiomeX,
+		int biomeColW,
+		int colTimeX,
+		int timeColW,
+		int colDistX,
+		int distColW,
+		boolean hovered,
+		boolean checkmarkHovered
+	) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+
+		int bg;
+		if (hovered) {
+			bg = 0xCC283248;
+		} else if (!entry.dimension().isOverworld()) {
+			bg = (index & 1) == 0 ? 0xAA171320 : 0xAA1C1628;
+		} else {
+			bg = (index & 1) == 0 ? 0xAA12151C : 0xAA171B24;
+		}
+		graphics.fill(rowLeft, rowY, rowLeft + rowWidth, rowY + ROW_HEIGHT, bg);
+		graphics.fill(rowLeft, rowY + ROW_HEIGHT - 1, rowLeft + rowWidth, rowY + ROW_HEIGHT, 0x22FFFFFF);
+
+		// 1. Status Icon Column (clickable button pill on passed biomes to pan previews)
+		int iconCx = colStatusX + STATUS_COL_WIDTH / 2;
+		int iconCy = rowY + ROW_HEIGHT / 2;
+		if (checkmarkHovered) {
+			int bx0 = colStatusX + 4;
+			int bx1 = colBiomeX - 4;
+			int by0 = rowY + 2;
+			int by1 = rowY + ROW_HEIGHT - 3;
+			graphics.fill(bx0, by0, bx1, by1, 0x444ADE80);
+			graphics.fill(bx0, by0, bx1, by0 + 1, 0xCC86EFAC);
+			graphics.fill(bx0, by1 - 1, bx1, by1, 0xCC86EFAC);
+			graphics.fill(bx0, by0, bx0 + 1, by1, 0xCC86EFAC);
+			graphics.fill(bx1 - 1, by0, bx1, by1, 0xCC86EFAC);
+			drawCheckmark(graphics, iconCx, iconCy, 0xFFBBF7D0);
+		} else {
+			drawStatusIcon(graphics, result.status(), iconCx, iconCy);
+		}
+
+		// 2. Biome Column (swatch + localized name + optional ID + Non-Overworld badge)
+		int textY = rowY + (ROW_HEIGHT - 8) / 2;
+		int cursorX = colBiomeX + 4;
+		int rightLimit = colBiomeX + biomeColW - 4;
+
+		// Swatch
+		graphics.fill(cursorX, textY, cursorX + 8, textY + 8, 0xFF000000);
+		graphics.fill(cursorX + 1, textY + 1, cursorX + 7, textY + 7, entry.previewColorArgb());
+		cursorX += 12;
+
+		// Non-Overworld Flag Pill (right-aligned inside biome column so it's unmistakable)
+		if (!entry.dimension().isOverworld()) {
+			Component badge = entry.dimension().nonOverworldBadge();
+			String badgeText = badge.getString();
+			int badgeW = this.font.width(badgeText) + 8;
+			int badgeX = Math.max(cursorX + 36, rightLimit - badgeW);
+			if (badgeX + badgeW <= rightLimit + 2) {
+				graphics.fill(badgeX, rowY + 3, badgeX + badgeW, rowY + ROW_HEIGHT - 4, 0xDD3B204F);
+				graphics.fill(badgeX, rowY + 3, badgeX + badgeW, rowY + 4, 0xFF9E64D9);
+				graphics.fill(badgeX, rowY + ROW_HEIGHT - 5, badgeX + badgeW, rowY + ROW_HEIGHT - 4, 0xFF6B3FA0);
+				graphics.drawString(this.font, badgeText, badgeX + 4, textY, 0xFFE5C4FF, false);
+				rightLimit = badgeX - 6;
+			}
+		}
+
+		// Biome display name + muted namespace:id
+		int nameColor = !entry.dimension().isOverworld()
+			? 0xFFC8BDD6
+			: (result.status().isFailed() ? 0xFFFFB4B4 : 0xFFF2F5FA);
+		String displayName = entry.displayName().getString();
+		int availableNameW = Math.max(20, rightLimit - cursorX);
+		String renderedName = ellipsize(this.font, displayName, availableNameW);
+		graphics.drawString(this.font, renderedName, cursorX, textY, nameColor, false);
+		int afterNameX = cursorX + this.font.width(renderedName) + 5;
+
+		// Render resource ID / modded namespace if room remains
+		int remainingW = rightLimit - afterNameX;
+		if (remainingW >= 42) {
+			String idStr = entry.id().toString();
+			String renderedId = ellipsize(this.font, idStr, remainingW);
+			int idColor = entry.modded() ? 0xFF67C8EB : 0xFF6F7A8F;
+			graphics.drawString(this.font, renderedId, afterNameX, textY, idColor, false);
+		}
+
+		// 3. Time Column
+		String timeStr = formatTime(result);
+		int timeColor = timeColor(result.status());
+		graphics.drawString(
+			this.font, timeStr,
+			colTimeX + timeColW - this.font.width(timeStr) - 6,
+			textY, timeColor, false
+		);
+
+		// 4. Distance Column
+		String distStr = formatDistance(result);
+		int distColor = result.status() == PresetValidationSession.RowStatus.PASSED ? 0xFFDCE4F2 : 0xFF6A7385;
+		graphics.drawString(
+			this.font, distStr,
+			colDistX + distColW - this.font.width(distStr) - 6,
+			textY, distColor, false
+		);
+	}
+
+	private static void drawStatusIcon(
+		GuiGraphics graphics,
+		PresetValidationSession.RowStatus status,
+		int cx,
+		int cy
+	) {
+		switch (status) {
+			case PASSED -> drawCheckmark(graphics, cx, cy, 0xFF4ADE80);
+			case TIMED_OUT, NOT_FOUND, IMPOSSIBLE -> drawCross(graphics, cx, cy, 0xFFF87171);
+			case RUNNING_QUICK, RUNNING_REVISIT -> drawAnimatedDots(graphics, cx, cy, 0xFFFACC15);
+			case NEEDS_REVISIT -> drawRevisitClock(graphics, cx, cy, 0xFFFB923C);
+			case NON_OVERWORLD -> drawNonOverworldDiamond(graphics, cx, cy, 0xFFC084FC);
+			case QUEUED -> graphics.fill(cx - 1, cy - 1, cx + 2, cy + 2, 0xFF64748B);
+		}
+	}
+
+	/** Crisp pixel-art green checkmark centered at (cx, cy). */
+	private static void drawCheckmark(GuiGraphics graphics, int cx, int cy, int color) {
+		// Short descending stroke (left to bottom)
+		graphics.fill(cx - 4, cy, cx - 2, cy + 2, color);
+		graphics.fill(cx - 3, cy + 1, cx - 1, cy + 3, color);
+		graphics.fill(cx - 2, cy + 2, cx, cy + 4, color);
+		// Long ascending stroke (bottom to top-right)
+		graphics.fill(cx - 1, cy + 1, cx + 1, cy + 3, color);
+		graphics.fill(cx, cy, cx + 2, cy + 2, color);
+		graphics.fill(cx + 1, cy - 1, cx + 3, cy + 1, color);
+		graphics.fill(cx + 2, cy - 2, cx + 4, cy, color);
+		graphics.fill(cx + 3, cy - 3, cx + 5, cy - 1, color);
+	}
+
+	/** Crisp pixel-art red cross (X) centered at (cx, cy). */
+	private static void drawCross(GuiGraphics graphics, int cx, int cy, int color) {
+		for (int d = -3; d <= 3; d++) {
+			graphics.fill(cx + d - 1, cy + d, cx + d + 1, cy + d + 1, color);
+			graphics.fill(cx + d - 1, cy - d, cx + d + 1, cy - d + 1, color);
+		}
+	}
+
+	private static void drawAnimatedDots(GuiGraphics graphics, int cx, int cy, int color) {
+		int phase = (int) ((Util.getMillis() / 220L) % 3L);
+		int dim = (color & 0x00FFFFFF) | 0x55000000;
+		graphics.fill(cx - 5, cy - 1, cx - 3, cy + 1, phase == 0 ? color : dim);
+		graphics.fill(cx - 1, cy - 1, cx + 1, cy + 1, phase == 1 ? color : dim);
+		graphics.fill(cx + 3, cy - 1, cx + 5, cy + 1, phase == 2 ? color : dim);
+	}
+
+	private static void drawRevisitClock(GuiGraphics graphics, int cx, int cy, int color) {
+		// Small outlined square/clock dot indicating queued for 30s revisit pass
+		graphics.fill(cx - 3, cy - 3, cx + 4, cy - 2, color);
+		graphics.fill(cx - 3, cy + 3, cx + 4, cy + 4, color);
+		graphics.fill(cx - 3, cy - 2, cx - 2, cy + 3, color);
+		graphics.fill(cx + 3, cy - 2, cx + 4, cy + 3, color);
+		graphics.fill(cx, cy - 2, cx + 1, cy + 1, color);
+		graphics.fill(cx, cy, cx + 2, cy + 1, color);
+	}
+
+	private static void drawNonOverworldDiamond(GuiGraphics graphics, int cx, int cy, int color) {
+		graphics.fill(cx, cy - 3, cx + 1, cy + 4, color);
+		graphics.fill(cx - 1, cy - 2, cx + 2, cy + 3, color);
+		graphics.fill(cx - 2, cy - 1, cx + 3, cy + 2, color);
+		graphics.fill(cx - 3, cy, cx + 4, cy + 1, color);
+		graphics.fill(cx - 1, cy - 1, cx + 2, cy + 2, 0xFF1E132B);
+	}
+
+	private static String formatTime(PresetValidationSession.RowResult result) {
+		return switch (result.status()) {
+			case QUEUED, NON_OVERWORLD -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+			case RUNNING_QUICK, RUNNING_REVISIT -> "…";
+			case NEEDS_REVISIT -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TIME_TIMEOUT,
+				String.format(Locale.ROOT, "%.1f", PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS / 1000.0D)
+			).getString();
+			case TIMED_OUT -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TIME_TIMEOUT,
+				String.format(Locale.ROOT, "%.1f", Math.max(result.elapsedMillis(), PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS) / 1000.0D)
+			).getString();
+			case PASSED, NOT_FOUND, IMPOSSIBLE -> formatElapsed(result.elapsedMillis());
+		};
+	}
+
+	static String formatElapsed(long millis) {
+		if (millis < 0L) {
+			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+		}
+		if (millis < 1000L) {
+			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TIME_MS, millis).getString();
+		}
+		return Component.translatable(
+			FTFTranslationKeys.GUI_VALIDATION_TIME_S,
+			String.format(Locale.ROOT, "%.2f", millis / 1000.0D)
+		).getString();
+	}
+
+	private static String formatDistance(PresetValidationSession.RowResult result) {
+		if (result.status() == PresetValidationSession.RowStatus.PASSED && result.distanceBlocks() >= 0L) {
+			return Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_DISTANCE_BLOCKS,
+				String.format(Locale.ROOT, "%,d", result.distanceBlocks())
+			).getString();
+		}
+		return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+	}
+
+	private static int timeColor(PresetValidationSession.RowStatus status) {
+		return switch (status) {
+			case PASSED -> 0xFF86EFAC;
+			case TIMED_OUT, NOT_FOUND, IMPOSSIBLE -> 0xFFFCA5A5;
+			case NEEDS_REVISIT, RUNNING_QUICK, RUNNING_REVISIT -> 0xFFFDE047;
+			case QUEUED, NON_OVERWORLD -> 0xFF6A7385;
+		};
+	}
+
+	private static String ellipsize(Font font, String text, int maxWidth) {
+		if (maxWidth <= 0) {
+			return "";
+		}
+		if (font.width(text) <= maxWidth) {
+			return text;
+		}
+		String ellipsis = "…";
+		int ellipsisW = font.width(ellipsis);
+		if (ellipsisW >= maxWidth) {
+			return ellipsis;
+		}
+		return font.plainSubstrByWidth(text, maxWidth - ellipsisW) + ellipsis;
+	}
+
+	@Override
+	protected void updateWidgetNarration(NarrationElementOutput output) {
+		output.add(NarratedElementType.TITLE, this.getMessage());
+	}
+}

@@ -186,6 +186,18 @@ final class BiomePreview implements AutoCloseable {
 		return this.resolver.biomeLocateQuery(valid);
 	}
 
+	etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan plan() {
+		return this.resolver.plan();
+	}
+
+	etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan biomePlacement() {
+		return this.resolver.biomePlacement();
+	}
+
+	java.util.Set<Holder<Biome>> possibleBiomes() {
+		return this.resolver.possibleBiomes();
+	}
+
     static int hatchPhase(int worldX, int worldZ, int zoom) {
         if (zoom < 1) {
             throw new IllegalArgumentException("Preview zoom must be positive");

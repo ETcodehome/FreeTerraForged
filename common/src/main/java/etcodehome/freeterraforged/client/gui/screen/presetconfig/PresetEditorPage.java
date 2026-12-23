@@ -28,9 +28,6 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 	Slider zoom3D;
 	CycleButton<RenderMode> renderMode2D;
 	CycleButton<RenderMode> renderMode3D;
-	private int previewNavigationX;
-	private int previewNavigationZ;
-	private boolean previewNavigated;
 	protected PresetEntry preset;
 
 	// Static persistent state containers
@@ -54,7 +51,11 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 	}
 
 	protected void regenerate() {
-		this.screen.previewRequestKeys().invalidatePreset();
+		this.screen.onPresetMutated();
+		this.refreshPreviewsOnly();
+	}
+
+	protected void refreshPreviewsOnly() {
 		if (this.preview2D != null) {
 			this.preview2D.cancelPendingSearch();
 		}
@@ -70,7 +71,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 
 	@Override
 	public void regeneratePreviews() {
-		this.regenerate();
+		this.refreshPreviewsOnly();
 	}
 
 	@Override
@@ -131,29 +132,27 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 
 	@Override
 	public int previewNavigationX() {
-		return this.previewNavigationX;
+		return this.screen.previewNavigationX();
 	}
 
 	@Override
 	public int previewNavigationZ() {
-		return this.previewNavigationZ;
+		return this.screen.previewNavigationZ();
 	}
 
 	@Override
 	public boolean previewNavigated() {
-		return this.previewNavigated;
+		return this.screen.previewNavigated();
 	}
 
 	@Override
 	public void setPreviewNavigation(int x, int z) {
-		this.previewNavigationX = x;
-		this.previewNavigationZ = z;
-		this.previewNavigated = true;
+		this.screen.setPreviewNavigation(x, z);
 	}
 
 	@Override
 	public void resetPreviewNavigation() {
-		this.previewNavigated = false;
+		this.screen.resetPreviewNavigation();
 	}
 
 	@Override
@@ -316,7 +315,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 				@Override
 				public void coordinates(int x, int z) {
 					PresetEditorPage.this.setPreviewNavigation(x, z);
-					PresetEditorPage.this.regenerate();
+					PresetEditorPage.this.refreshPreviewsOnly();
 					PresetEditorPage.this.previewNavigation.succeeded();
 				}
 

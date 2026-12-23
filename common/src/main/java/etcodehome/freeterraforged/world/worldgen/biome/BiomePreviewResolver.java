@@ -29,6 +29,7 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.ClimateDepthFunction;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.PreviewGrid;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementConfigSnapshot;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementPlan;
@@ -61,7 +62,17 @@ public final class BiomePreviewResolver implements AutoCloseable {
 	private final WorldgenPlan plan;
 	private final WorldgenBiomeSelection.Executable biomeSelection;
 	private final BiomePlacementPlan biomePlacement;
+	private final PreviewRequest request;
+	private final WorldgenProviderCatalog providers;
 	private final RequestOwnedBiomeSource sourceLifecycle;
+	private volatile LocateRuntime locateRuntime;
+
+	private record LocateRuntime(
+		WorldgenBiomeSelection.Executable selection,
+		BiomePlacementPlan placement,
+		Climate.Sampler sampler
+	) {
+	}
 
 	private BiomePreviewResolver(
 		GeneratorContext generatorContext,
@@ -71,6 +82,8 @@ public final class BiomePreviewResolver implements AutoCloseable {
 		WorldgenPlan plan,
 		WorldgenBiomeSelection.Executable biomeSelection,
 		BiomePlacementPlan biomePlacement,
+		PreviewRequest request,
+		WorldgenProviderCatalog providers,
 		RequestOwnedBiomeSource sourceLifecycle
 	) {
 		this.generatorContext = generatorContext;
@@ -80,6 +93,8 @@ public final class BiomePreviewResolver implements AutoCloseable {
 		this.plan = plan;
 		this.biomeSelection = biomeSelection;
 		this.biomePlacement = biomePlacement;
+		this.request = request;
+		this.providers = providers;
 		this.sourceLifecycle = sourceLifecycle;
 	}
 
@@ -236,7 +251,7 @@ public final class BiomePreviewResolver implements AutoCloseable {
 			);
 			return new BiomePreviewResolver(
 				generatorContext, preset, previewGenerator, sampler, plan,
-				biomeSelection, biomePlacement, sourceResult.owned()
+				biomeSelection, biomePlacement, request, providers, sourceResult.owned()
 			);
 		} catch (Throwable failure) {
 			try {
@@ -507,6 +522,14 @@ public final class BiomePreviewResolver implements AutoCloseable {
 		return this.plan;
 	}
 
+	public BiomePlacementPlan biomePlacement() {
+		return this.biomePlacement;
+	}
+
+	public Set<Holder<Biome>> possibleBiomes() {
+		return this.biomeSelection.possibleBiomes();
+	}
+
 	public boolean supportsParallelTileQueries() {
 		return this.biomeSelection.supportsIsolatedParallelRead();
 	}
@@ -522,13 +545,60 @@ public final class BiomePreviewResolver implements AutoCloseable {
 	}
 
 	public BiomeLocateSearch.Query biomeLocateQuery(BooleanSupplier valid) {
+		LocateRuntime runtime = this.ensureLocateRuntime(valid);
 		return new FTFBiomeLocateQuery(
-			this.biomeSelection,
+			runtime.selection(),
 			this.generatorContext,
-			this.sampler,
-			this.biomePlacement,
+			runtime.sampler(),
+			runtime.placement(),
 			valid
 		);
+	}
+
+	private LocateRuntime ensureLocateRuntime(BooleanSupplier valid) {
+		LocateRuntime existing = this.locateRuntime;
+		if (existing != null) {
+			return existing;
+		}
+		synchronized (this) {
+			existing = this.locateRuntime;
+			if (existing != null) {
+				return existing;
+			}
+			BooleanSupplier cancelled = () -> !valid.getAsBoolean();
+			WorldgenPlan locatePlan = this.providers.inAcquisitionSession(
+				cancelled,
+				() -> MinecraftWorldgenPlanCompiler.compile(
+					this.request, this.providers, WorldgenCompilationPurpose.BIOME_LOCATE, cancelled
+				)
+			);
+			checkCancellation(cancelled);
+			WorldgenBiomeSelection.Executable locateSelection = WorldgenBiomeSelection.prepare(locatePlan);
+			BiomePlacementPlan locatePlacement = BiomePlacementPlan.compile(
+				locatePlan, this.preset, locateSelection.possibleBiomes()
+			);
+			Climate.Sampler locateSampler = decorateSampler(
+				new Climate.Sampler(
+					cell(this.generatorContext, CellSampler.Field.TEMPERATURE),
+					cell(this.generatorContext, CellSampler.Field.MOISTURE),
+					cell(this.generatorContext, CellSampler.Field.CONTINENT),
+					cell(this.generatorContext, CellSampler.Field.EROSION),
+					new ClimateDepthFunction(
+						() -> this.generatorContext.lookup,
+						this.preset.world().properties.worldDepth,
+						this.preset.world().properties.worldHeight
+					),
+					cell(this.generatorContext, CellSampler.Field.WEIRDNESS),
+					this.generator.generatorSettings().value().spawnTarget()
+				),
+				this.preset,
+				this.generatorContext,
+				locatePlan
+			);
+			LocateRuntime created = new LocateRuntime(locateSelection, locatePlacement, locateSampler);
+			this.locateRuntime = created;
+			return created;
+		}
 	}
 
 	private static int surfaceY(Cell cell, Levels levels) {

@@ -1,0 +1,290 @@
+package etcodehome.freeterraforged.client.gui.screen.presetconfig;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+import etcodehome.freeterraforged.platform.ConfigUtil;
+import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
+import net.minecraft.core.BlockPos;
+
+/**
+ * Formats and writes plain-text preset biome validation reports to the FTF exports directory.
+ */
+final class PresetValidationReportExporter {
+	private static final DateTimeFormatter FILE_TIMESTAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
+	private static final DateTimeFormatter DISPLAY_TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
+
+	private PresetValidationReportExporter() {
+	}
+
+	static Path defaultExportDirectory() {
+		return ConfigUtil.ftf("exports");
+	}
+
+	static String sanitizeFileSegment(String rawName) {
+		if (rawName == null || rawName.isBlank()) {
+			return "preset";
+		}
+		String sanitized = rawName.trim().replaceAll("[^A-Za-z0-9._-]+", "_");
+		sanitized = sanitized.replaceAll("_+", "_").replaceAll("^[_.-]+|[_.-]+$", "");
+		if (sanitized.isEmpty()) {
+			return "preset";
+		}
+		return sanitized.length() > 48 ? sanitized.substring(0, 48) : sanitized;
+	}
+
+	static String buildFileName(String presetName, LocalDateTime timestamp) {
+		Objects.requireNonNull(timestamp, "timestamp");
+		return "validation_" + sanitizeFileSegment(presetName) + "_" + timestamp.format(FILE_TIMESTAMP) + ".txt";
+	}
+
+	static Path writeReport(
+		Path directory,
+		String presetName,
+		String seedText,
+		long numericSeed,
+		PresetValidationSession.ProgressSnapshot progress,
+		List<PresetValidationSession.BiomeRow> rows,
+		LocalDateTime timestamp
+	) throws IOException {
+		Objects.requireNonNull(directory, "directory");
+		Files.createDirectories(directory);
+		Path outputFile = directory.resolve(buildFileName(presetName, timestamp));
+		String report = formatPlainTextReport(presetName, seedText, numericSeed, progress, rows, timestamp);
+		Files.writeString(outputFile, report, StandardCharsets.UTF_8);
+		return outputFile;
+	}
+
+	static String formatPlainTextReport(
+		String presetName,
+		String seedText,
+		long numericSeed,
+		PresetValidationSession.ProgressSnapshot progress,
+		List<PresetValidationSession.BiomeRow> rows,
+		LocalDateTime timestamp
+	) {
+		Objects.requireNonNull(progress, "progress");
+		Objects.requireNonNull(rows, "rows");
+		Objects.requireNonNull(timestamp, "timestamp");
+
+		List<PresetValidationSession.BiomeRow> overworldRows = new ArrayList<>();
+		List<PresetValidationSession.BiomeRow> nonOverworldRows = new ArrayList<>();
+		List<PresetValidationSession.BiomeRow> failedRows = new ArrayList<>();
+		int moddedCount = 0;
+
+		for (PresetValidationSession.BiomeRow row : rows) {
+			if (row.entry().modded()) {
+				moddedCount++;
+			}
+			if (row.entry().dimension().isOverworld()) {
+				overworldRows.add(row);
+				if (row.result().status().isFailed()) {
+					failedRows.add(row);
+				}
+			} else {
+				nonOverworldRows.add(row);
+			}
+		}
+
+		String safePresetName = (presetName == null || presetName.isBlank()) ? "Unnamed" : presetName;
+		String safeSeedText = (seedText == null || seedText.isBlank()) ? Long.toString(numericSeed) : seedText.trim();
+		String seedDisplay = safeSeedText.equals(Long.toString(numericSeed))
+			? safeSeedText
+			: safeSeedText + " (" + numericSeed + ")";
+
+		StringBuilder sb = new StringBuilder(4096);
+		sb.append("FreeTerraForged Preset Biome Validation Report\n");
+		sb.append("==============================================\n");
+		sb.append("Timestamp: ").append(timestamp.format(DISPLAY_TIMESTAMP)).append('\n');
+		sb.append("Preset: ").append(safePresetName).append('\n');
+		sb.append("Seed: ").append(seedDisplay).append('\n');
+		if (progress.spawnOrigin() != null) {
+			BlockPos origin = progress.spawnOrigin();
+			sb.append("Spawn Origin: (")
+				.append(origin.getX()).append(", ")
+				.append(origin.getY()).append(", ")
+				.append(origin.getZ()).append(")\n");
+		}
+		sb.append("Validation Phase: ").append(progress.phase().name()).append('\n');
+		sb.append("Elapsed Time: ").append(formatDuration(progress.totalElapsedMillis())).append('\n');
+		sb.append("Total Active Biomes Detected: ").append(rows.size())
+			.append(" (Modded: ").append(moddedCount).append(")\n");
+		sb.append("Overworld Biomes: ").append(overworldRows.size())
+			.append(" | Passed: ").append(progress.passedCount())
+			.append(" | Failed: ").append(progress.failedCount())
+			.append(" | Pending: ").append(Math.max(0, overworldRows.size() - progress.passedCount() - progress.failedCount()))
+			.append('\n');
+		sb.append("Non-Overworld Biomes: ").append(nonOverworldRows.size()).append('\n');
+
+		sb.append('\n');
+		sb.append("Overworld Biomes\n");
+		sb.append("----------------\n");
+		if (overworldRows.isEmpty()) {
+			sb.append("(none)\n");
+		} else {
+			for (PresetValidationSession.BiomeRow row : overworldRows) {
+				appendOverworldRow(sb, row);
+			}
+		}
+
+		if (!failedRows.isEmpty()) {
+			sb.append('\n');
+			sb.append("Failed Overworld Biomes Summary\n");
+			sb.append("-------------------------------\n");
+			for (PresetValidationSession.BiomeRow row : failedRows) {
+				sb.append("- ")
+					.append(row.entry().id())
+					.append(" [").append(row.result().status().name()).append(']')
+					.append(" time=").append(formatRowTime(row.result()))
+					.append(" | ").append(formatProfileSummary(row.entry().profile()))
+					.append('\n');
+			}
+		}
+
+		if (!nonOverworldRows.isEmpty()) {
+			sb.append('\n');
+			sb.append("Non-Overworld Biomes (Flagged)\n");
+			sb.append("------------------------------\n");
+			for (PresetValidationSession.BiomeRow row : nonOverworldRows) {
+				appendNonOverworldRow(sb, row);
+			}
+		}
+
+		return sb.toString();
+	}
+
+	private static void appendOverworldRow(StringBuilder sb, PresetValidationSession.BiomeRow row) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+		String statusTag = switch (result.status()) {
+			case PASSED -> "PASS";
+			case TIMED_OUT -> "TIMEOUT";
+			case NOT_FOUND -> "NOT_FOUND";
+			case IMPOSSIBLE -> "UNREACHABLE";
+			case NEEDS_REVISIT -> "REVISIT";
+			case RUNNING_QUICK, RUNNING_REVISIT -> "RUNNING";
+			case QUEUED -> "QUEUED";
+			case NON_OVERWORLD -> "NON_OVERWORLD";
+		};
+		String coords = result.foundPos() == null
+			? "N/A"
+			: "(" + result.foundPos().getX() + ", " + result.foundPos().getY() + ", " + result.foundPos().getZ() + ")";
+		String distance = result.status() == PresetValidationSession.RowStatus.PASSED && result.distanceBlocks() >= 0L
+			? result.distanceBlocks() + " blocks"
+			: "N/A";
+		String source = entry.modded() ? "mod:" + entry.id().getNamespace() : "vanilla";
+		String roles = formatRoles(entry.profile());
+
+		sb.append(String.format(
+			Locale.ROOT,
+			"[%-11s] %-40s | %-18s | time=%-8s | dist=%-13s | pos=%-22s | roles=%-14s | %s\n",
+			statusTag,
+			entry.id().toString(),
+			source,
+			formatRowTime(result),
+			distance,
+			coords,
+			roles,
+			formatProfileSummary(entry.profile())
+		));
+	}
+
+	private static void appendNonOverworldRow(StringBuilder sb, PresetValidationSession.BiomeRow row) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		String dimTag = formatDimensionTag(entry.dimension());
+		String source = entry.modded() ? "mod:" + entry.id().getNamespace() : "vanilla";
+		sb.append(String.format(
+			Locale.ROOT,
+			"[NON-OVERWORLD: %-24s] %-40s | %-18s | %s\n",
+			dimTag,
+			entry.id().toString(),
+			source,
+			formatProfileSummary(entry.profile())
+		));
+	}
+
+	private static String formatDimensionTag(BiomeParameterProfile.DimensionClassification dim) {
+		return switch (dim.kind()) {
+			case OVERWORLD -> "Overworld";
+			case NETHER -> "Nether";
+			case END -> "The End";
+			case VOID -> "Void";
+			case CUSTOM_DIMENSION -> dim.dimensionId() != null ? dim.dimensionId().toString() : "Custom";
+			case NON_OVERWORLD -> "Other";
+		};
+	}
+
+	private static String formatRoles(BiomeParameterProfile profile) {
+		if (profile.placementRoles().isEmpty()) {
+			return "none";
+		}
+		return profile.placementRoles().stream()
+			.sorted()
+			.map(BiomeParameterProfileRoleName::label)
+			.collect(Collectors.joining("+"));
+	}
+
+	private static String formatProfileSummary(BiomeParameterProfile profile) {
+		if (!profile.hasParameters()) {
+			return "params=none";
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.append("pts=").append(profile.points().size());
+		sb.append(" T=").append(profile.formatAxisSummary(BiomeParameterProfile.Axis.TEMPERATURE));
+		sb.append(" H=").append(profile.formatAxisSummary(BiomeParameterProfile.Axis.HUMIDITY));
+		sb.append(" C=").append(profile.formatAxisSummary(BiomeParameterProfile.Axis.CONTINENTALNESS));
+		sb.append(" E=").append(profile.formatAxisSummary(BiomeParameterProfile.Axis.EROSION));
+		sb.append(" D=").append(profile.formatAxisSummary(BiomeParameterProfile.Axis.DEPTH));
+		sb.append(" W=").append(profile.formatAxisSummary(BiomeParameterProfile.Axis.WEIRDNESS));
+		if (profile.hasNonZeroOffset()) {
+			sb.append(" off=").append(BiomeParameterProfile.formatCoord(profile.minOffset()));
+			if (Math.abs(profile.maxOffset() - profile.minOffset()) > 0.0005F) {
+				sb.append("..").append(BiomeParameterProfile.formatCoord(profile.maxOffset()));
+			}
+		}
+		return sb.toString();
+	}
+
+	private static String formatRowTime(PresetValidationSession.RowResult result) {
+		return switch (result.status()) {
+			case QUEUED, NON_OVERWORLD, RUNNING_QUICK, RUNNING_REVISIT -> "N/A";
+			case NEEDS_REVISIT -> String.format(Locale.ROOT, ">%.1fs", PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS / 1000.0D);
+			case TIMED_OUT -> String.format(
+				Locale.ROOT,
+				">%.1fs",
+				Math.max(result.elapsedMillis(), PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS) / 1000.0D
+			);
+			case PASSED, NOT_FOUND, IMPOSSIBLE -> formatDuration(result.elapsedMillis());
+		};
+	}
+
+	private static String formatDuration(long millis) {
+		if (millis < 0L) {
+			return "N/A";
+		}
+		if (millis < 1000L) {
+			return millis + "ms";
+		}
+		return String.format(Locale.ROOT, "%.2fs", millis / 1000.0D);
+	}
+
+	private static final class BiomeParameterProfileRoleName {
+		private static String label(BiomePlacementPlan.Role role) {
+			return switch (role) {
+				case SURFACE -> "surface";
+				case SHALLOW_CAVE -> "shallow_cave";
+				case DEEP_CAVE -> "deep_cave";
+				case UNKNOWN -> "dynamic";
+			};
+		}
+	}
+}

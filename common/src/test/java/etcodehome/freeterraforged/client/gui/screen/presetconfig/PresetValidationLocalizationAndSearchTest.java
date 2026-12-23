@@ -1,0 +1,264 @@
+package etcodehome.freeterraforged.client.gui.screen.presetconfig;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
+import etcodehome.freeterraforged.registries.FTFRegistries;
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeTags;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.ClimateDepthFunction;
+import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
+import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenCompilationPurpose;
+import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenFacet;
+import etcodehome.freeterraforged.world.worldgen.search.LocateSearchExecutors;
+import etcodehome.freeterraforged.world.worldgen.search.ParallelFirstSearch;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.QuartPos;
+import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class PresetValidationLocalizationAndSearchTest {
+	@BeforeAll
+	static void bootstrapMinecraft() {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+	}
+
+	@Test
+	@DisplayName("All GUI_VALIDATION_* translation keys are present and non-blank in en_us.json")
+	void allValidationTranslationKeysExistInEnUs() throws Exception {
+		JsonObject lang;
+		try (InputStream stream = FTFTranslationKeys.class.getResourceAsStream("/assets/freeterraforged/lang/en_us.json")) {
+			assertNotNull(stream, "Expected en_us.json on test classpath");
+			try (InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+				lang = JsonParser.parseReader(reader).getAsJsonObject();
+			}
+		}
+
+		List<String> missing = new ArrayList<>();
+		int checked = 0;
+		for (Field field : FTFTranslationKeys.class.getDeclaredFields()) {
+			if (!Modifier.isStatic(field.getModifiers()) || field.getType() != String.class) {
+				continue;
+			}
+			if (!field.getName().startsWith("GUI_VALIDATION_")) {
+				continue;
+			}
+			checked++;
+			String key = (String) field.get(null);
+			if (!lang.has(key) || lang.get(key).getAsString().isBlank()) {
+				missing.add(field.getName() + " (" + key + ")");
+			}
+		}
+
+		assertTrue(checked >= 50, "Expected at least 50 GUI_VALIDATION_* translation keys, found " + checked);
+		assertTrue(missing.isEmpty(), "Missing validation keys in en_us.json: " + missing);
+	}
+
+	@Test
+	@DisplayName("Two-pass timeout constants satisfy <2s quick pass and <=30s revisit pass")
+	void timeoutConstantsMeetSpecification() {
+		assertTrue(
+			PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS > 0L
+				&& PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS < 2_000L,
+			"Quick pass timeout must be strictly <2s, got " + PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS + "ms"
+		);
+		assertEquals(
+			30_000L,
+			PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS,
+			"Revisit pass timeout should be 30s"
+		);
+	}
+
+	@Test
+	@DisplayName("ParallelFirstSearch.findFirstWithTimeoutMillis stops promptly within sub-second budget")
+	void parallelFirstSearchSupportsMillisecondTimeout() throws Exception {
+		long startNanos = System.nanoTime();
+		ParallelFirstSearch.Result<String> result = ParallelFirstSearch.<String>findFirstWithTimeoutMillis(
+			0,
+			0,
+			() -> (tile, control) -> {
+				while (!control.stopped()) {
+					Thread.onSpinWait();
+				}
+				return new ParallelFirstSearch.TileResult<>(null, 1L);
+			},
+			LocateSearchExecutors.parallel(),
+			1,
+			150L
+		).get(5L, TimeUnit.SECONDS);
+		long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+		assertTrue(result.timedOut(), "Expected search to time out");
+		assertNull(result.match());
+		assertTrue(elapsedMillis < 2_000L, "Expected 150ms timeout to finish well under 2s, took " + elapsedMillis + "ms");
+	}
+
+	@Test
+	@DisplayName("Only passed biomes with a found world position expose a clickable preview-pan checkmark")
+	void checkmarkClickableOnlyForPassedBiomesWithPosition() {
+		BiomeParameterProfile emptyProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(), 0, java.util.Set.of(), BiomeParameterProfile.ReplacementSummary.NONE
+		);
+		Holder<Biome> dummyHolder = Holder.direct(null);
+		var entry = new BiomeParameterProfile.CatalogEntry(
+			dummyHolder,
+			ResourceLocation.fromNamespaceAndPath("minecraft", "plains"),
+			Component.literal("Plains"),
+			0xFF86B14B,
+			false,
+			new BiomeParameterProfile.DimensionClassification(
+				BiomeParameterProfile.DimensionKind.OVERWORLD, null
+			),
+			emptyProfile
+		);
+
+		var passedWithPos = new PresetValidationSession.BiomeRow(
+			entry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.PASSED, 25L, 400L, new BlockPos(300, 64, -264), false
+			)
+		);
+		var passedNoPos = new PresetValidationSession.BiomeRow(
+			entry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.PASSED, 25L, 400L, null, false
+			)
+		);
+		var timedOut = new PresetValidationSession.BiomeRow(
+			entry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.TIMED_OUT, 30_000L, -1L, null, true
+			)
+		);
+		var nonOverworld = new PresetValidationSession.BiomeRow(
+			entry,
+			PresetValidationSession.RowResult.NON_OVERWORLD
+		);
+
+		assertTrue(BiomeValidationTableWidget.isCheckmarkClickable(passedWithPos));
+		assertFalse(BiomeValidationTableWidget.isCheckmarkClickable(passedNoPos));
+		assertFalse(BiomeValidationTableWidget.isCheckmarkClickable(timedOut));
+		assertFalse(BiomeValidationTableWidget.isCheckmarkClickable(nonOverworld));
+		assertFalse(BiomeValidationTableWidget.isCheckmarkClickable(null));
+	}
+
+	@Test
+	@DisplayName("BIOME_LOCATE purpose and ClimateDepthFunction resolve shallow and deep underground biomes (lush_caves, dripstone_caves, deep_dark)")
+	void previewLocateDepthFunctionResolvesUndergroundBiomes() {
+		// 1. Verify BIOME_LOCATE compiles the same 6 lightweight biome facets as BIOME_PREVIEW while staying distinct
+		assertEquals(WorldgenCompilationPurpose.BIOME_PREVIEW.facets(), WorldgenCompilationPurpose.BIOME_LOCATE.facets());
+		assertNotEquals(WorldgenCompilationPurpose.BIOME_PREVIEW, WorldgenCompilationPurpose.BIOME_LOCATE);
+		assertFalse(WorldgenCompilationPurpose.BIOME_LOCATE.includes(WorldgenFacet.STRUCTURES));
+		assertFalse(WorldgenCompilationPurpose.BIOME_LOCATE.includes(WorldgenFacet.PLACED_FEATURES));
+
+		// 2. Verify ClimateDepthFunction + UndergroundBiomeBanding resolve all vanilla cave biomes underground
+		HolderLookup.Provider vanilla = VanillaRegistries.createLookup();
+		HolderLookup.RegistryLookup<Biome> biomeLookup = vanilla.lookupOrThrow(Registries.BIOME);
+		MappedRegistry<Biome> biomeRegistry = new MappedRegistry<>(Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
+		biomeLookup.listElements().forEach(ref ->
+			biomeRegistry.register(ref.key(), ref.value(), RegistrationInfo.BUILT_IN)
+		);
+		biomeRegistry.freeze();
+
+		var overworldParams = vanilla.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+			.getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
+			.value()
+			.parameters();
+
+		RegistryAccess.Frozen registries = new RegistryAccess.ImmutableRegistryAccess(List.of(biomeRegistry)).freeze();
+		Preset preset = Presets.makeFTFDefault();
+		HolderLookup.Provider previewLookups = preset.buildPreviewLookups(registries);
+		HolderGetter<Noise> noises = previewLookups.lookupOrThrow(FTFRegistries.NOISE);
+
+		try (GeneratorContext genCtx = GeneratorContext.makeUncached(preset, noises, 12345L, IPreviewHandler.FACTOR, 0, 1)) {
+			Climate.Sampler locateSampler = new Climate.Sampler(
+				new CellSampler(() -> genCtx.lookup, CellSampler.Field.TEMPERATURE),
+				new CellSampler(() -> genCtx.lookup, CellSampler.Field.MOISTURE),
+				new CellSampler(() -> genCtx.lookup, CellSampler.Field.CONTINENT),
+				new CellSampler(() -> genCtx.lookup, CellSampler.Field.EROSION),
+				new ClimateDepthFunction(
+					() -> genCtx.lookup,
+					preset.world().properties.worldDepth,
+					preset.world().properties.worldHeight
+				),
+				new CellSampler(() -> genCtx.lookup, CellSampler.Field.WEIRDNESS),
+				List.of()
+			);
+
+			var layout = UndergroundBiomeBanding.apply(
+				preset,
+				overworldParams,
+				12345L,
+				(point, value) -> UndergroundBiomeBanding.classify(point, UndergroundBiomeTags.isCave(value)),
+				UndergroundBiomeTags::isCave
+			);
+
+			java.util.Set<ResourceKey<Biome>> foundCaves = new java.util.HashSet<>();
+			int minY = -preset.world().properties.worldDepth;
+			for (int bx = -2048; bx <= 2048 && foundCaves.size() < 3; bx += 64) {
+				for (int bz = -2048; bz <= 2048 && foundCaves.size() < 3; bz += 64) {
+					int qx = QuartPos.fromBlock(bx);
+					int qz = QuartPos.fromBlock(bz);
+					for (int by = minY + 4; by <= 32; by += 12) {
+						int qy = QuartPos.fromBlock(by);
+						Climate.TargetPoint target = locateSampler.sample(qx, qy, qz);
+						if (!layout.appliesAt(target)) {
+							continue;
+						}
+						float cov = UndergroundBiomeSurfaceProtection.coverageFactor(locateSampler, target, qx, qy, qz);
+						if (cov <= 0.0F) {
+							continue;
+						}
+						Holder<Biome> resolved = layout.findValue(target, qx, qy, qz, cov, locateSampler::sample);
+						resolved.unwrapKey().ifPresent(key -> {
+							if (key.equals(Biomes.LUSH_CAVES)
+								|| key.equals(Biomes.DRIPSTONE_CAVES)
+								|| key.equals(Biomes.DEEP_DARK)) {
+								foundCaves.add(key);
+							}
+						});
+					}
+				}
+			}
+
+			assertTrue(foundCaves.contains(Biomes.LUSH_CAVES), "Expected lush_caves to resolve with ClimateDepthFunction");
+			assertTrue(foundCaves.contains(Biomes.DRIPSTONE_CAVES), "Expected dripstone_caves to resolve with ClimateDepthFunction");
+			assertTrue(foundCaves.contains(Biomes.DEEP_DARK), "Expected deep_dark to resolve with ClimateDepthFunction");
+		}
+	}
+}
