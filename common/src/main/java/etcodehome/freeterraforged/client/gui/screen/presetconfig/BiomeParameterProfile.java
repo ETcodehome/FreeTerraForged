@@ -216,8 +216,9 @@ final class BiomeParameterProfile {
 	enum BiomeSubcategory {
 		OVERWORLD(0, "overworld", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES),
 		SUBSURFACE(1, "subsurface", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES),
-		OTHER_DIMENSION(2, "other_dimensions", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES),
-		LEGACY(3, "legacy", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES);
+		RESCUED(2, "rescued", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_RESCUED_BIOMES),
+		OTHER_DIMENSION(3, "other_dimensions", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES),
+		LEGACY(4, "legacy", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES);
 
 		private final int order;
 		private final String key;
@@ -282,6 +283,8 @@ final class BiomeParameterProfile {
 	private final List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules;
 	private final boolean parametersInheritedFromParent;
 	private final List<ResourceLocation> parameterParentBiomes;
+	@Nullable
+	private final WorldgenPlans.SplitRescueAttribution splitRescue;
 
 	private BiomeParameterProfile(
 		List<PointSample> points,
@@ -296,7 +299,8 @@ final class BiomeParameterProfile {
 		BiomeShadowAnalyzer.ShadowDiagnosis shadow,
 		List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules,
 		boolean parametersInheritedFromParent,
-		List<ResourceLocation> parameterParentBiomes
+		List<ResourceLocation> parameterParentBiomes,
+		@Nullable WorldgenPlans.SplitRescueAttribution splitRescue
 	) {
 		this.points = points;
 		this.mergedAxisSpans = mergedAxisSpans;
@@ -311,6 +315,7 @@ final class BiomeParameterProfile {
 		this.placementRules = placementRules == null ? List.of() : List.copyOf(placementRules);
 		this.parametersInheritedFromParent = parametersInheritedFromParent;
 		this.parameterParentBiomes = parameterParentBiomes == null ? List.of() : List.copyOf(parameterParentBiomes);
+		this.splitRescue = splitRescue;
 	}
 
 	static BiomeParameterProfile fromParameterPoints(
@@ -359,6 +364,30 @@ final class BiomeParameterProfile {
 		List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules,
 		boolean parametersInheritedFromParent,
 		List<ResourceLocation> parameterParentBiomes
+	) {
+		return fromParameterPoints(
+			rawPoints,
+			providerDomainCount,
+			placementRoles,
+			replacement,
+			shadow,
+			placementRules,
+			parametersInheritedFromParent,
+			parameterParentBiomes,
+			null
+		);
+	}
+
+	static BiomeParameterProfile fromParameterPoints(
+		List<Climate.ParameterPoint> rawPoints,
+		int providerDomainCount,
+		Set<BiomePlacementPlan.Role> placementRoles,
+		ReplacementSummary replacement,
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow,
+		List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules,
+		boolean parametersInheritedFromParent,
+		List<ResourceLocation> parameterParentBiomes,
+		@Nullable WorldgenPlans.SplitRescueAttribution splitRescue
 	) {
 		LinkedHashSet<Climate.ParameterPoint> deduplicated = new LinkedHashSet<>(rawPoints);
 		List<PointSample> samples = new ArrayList<>(deduplicated.size());
@@ -420,7 +449,8 @@ final class BiomeParameterProfile {
 			shadow,
 			placementRules,
 			parametersInheritedFromParent,
-			parameterParentBiomes
+			parameterParentBiomes,
+			splitRescue
 		);
 	}
 
@@ -541,6 +571,11 @@ final class BiomeParameterProfile {
 		return this.parameterParentBiomes;
 	}
 
+	@Nullable
+	WorldgenPlans.SplitRescueAttribution splitRescue() {
+		return this.splitRescue;
+	}
+
 	static String formatCoord(float value) {
 		if (Math.abs(value) < 0.0005F) {
 			return "0.00";
@@ -592,6 +627,9 @@ final class BiomeParameterProfile {
 		}
 		if (!dimension.isOverworld()) {
 			return BiomeSubcategory.OTHER_DIMENSION;
+		}
+		if (profile != null && profile.splitRescue() != null) {
+			return BiomeSubcategory.RESCUED;
 		}
 		if (caveTagged) {
 			return BiomeSubcategory.SUBSURFACE;
@@ -793,6 +831,10 @@ final class BiomeParameterProfile {
 			BiomeShadowAnalyzer.analyze(overworldPlan);
 
 		// 3. Build unified holder list from Registries.BIOME + possibleOverworldBiomes
+		Map<ResourceLocation, WorldgenPlans.SplitRescueAttribution> splitRescueByBiome = new HashMap<>();
+		for (WorldgenPlans.SplitRescueAttribution rescue : overworldPlan.selectionDecoration().splitRescues()) {
+			splitRescueByBiome.putIfAbsent(rescue.biomeId(), rescue);
+		}
 		Set<ResourceLocation> possibleOverworldIds = new HashSet<>();
 		for (Holder<Biome> possible : possibleOverworldBiomes) {
 			possible.unwrapKey().ifPresent(key -> possibleOverworldIds.add(key.location()));
@@ -901,7 +943,8 @@ final class BiomeParameterProfile {
 				shadowDiagnosis,
 				rulesForBiome,
 				inheritedFromParent,
-				parentBiomeIds
+				parentBiomeIds,
+				dimension.isOverworld() ? splitRescueByBiome.get(id) : null
 			);
 			BiomeSubcategory subcategory = classifySubcategory(
 				dimension,

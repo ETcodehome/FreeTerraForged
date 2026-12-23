@@ -435,7 +435,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 						float elevBlocks = (cell.height - heightmap.levels().water) / Math.max(1.0e-6F, heightmap.levels().unit);
 						float cliffT = NoiseUtil.clamp(
 							(elevBlocks - COASTAL_CLIFF_MIN_ELEVATION_BLOCKS)
-								/ (COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS - COASTAL_CLIFF_MIN_ELEVATION_BLOCKS),
+								/ (COASTAL_CLIFF_PEAK_ELEVATION_BLOCKS - COASTAL_CLIFF_MIN_ELEVATION_BLOCKS),
 							0.0F,
 							1.0F
 						);
@@ -562,17 +562,21 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	 * Minimum elevation (in blocks above {@code levels.water}) at which rugged coastal terrain
 	 * ({@code erosion <= -0.22}) inside the {@code C4} coast band transitions from beach weirdness
 	 * ({@code -0.15}) to cliff weirdness ({@code |W| in [0.42, 2/3]}) while remaining in {@code C4 Coast}.
+	 * Reaches {@code PEAK_MAGNITUDE (2/3)} by {@link #COASTAL_CLIFF_PEAK_ELEVATION_BLOCKS} so upper
+	 * coastal cliff faces ({@code 15..36} blocks) comfortably cover high-weirdness coastal cliff niches
+	 * such as {@code terralith:basalt_cliffs} ({@code W <= -0.57}).
 	 */
 	private static final float COASTAL_CLIFF_MIN_ELEVATION_BLOCKS = 8.0F;
+	private static final float COASTAL_CLIFF_PEAK_ELEVATION_BLOCKS = 20.0F;
 	private static final float COASTAL_CLIFF_MAX_EROSION = -0.22F;
 
 	/**
 	 * Minimum elevation (in blocks above {@code levels.water}) required for coastal mountain terrain
 	 * inside the {@code C4} coast band ({@code controlPoint <= coast}) to bypass coastal cliff/shore
-	 * biomes and jump to {@code C5 Near-Inland}. Retaining coastal cliff faces between 8 and 32 blocks
-	 * in {@code C4} lets coastal cliff biomes (e.g. basalt/frozen/granite cliffs) resolve naturally.
+	 * biomes and jump to {@code C5 Near-Inland}. Retaining coastal cliff faces between 8 and 36 blocks
+	 * in {@code C4} lets coastal cliff biomes (e.g. basalt/frozen/granite/white cliffs) resolve naturally.
 	 */
-	private static final float COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS = 32.0F;
+	private static final float COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS = 36.0F;
 
 	static boolean isCoastalCliff(Cell cell, Levels levels, ControlPoints controlPoints) {
 		if (cell.height <= levels.water

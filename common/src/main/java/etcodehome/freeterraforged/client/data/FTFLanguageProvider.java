@@ -489,6 +489,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_PROVIDER_MINECRAFT, "Minecraft");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES, "Overworld biomes");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES, "Subsurface biomes");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_RESCUED_BIOMES, "Rescued biomes");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES, "Other dimension biomes");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES, "Legacy / deprecated / defective biomes");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_PASSED_TOTAL, "%s/%s");
@@ -542,6 +543,8 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_MISSING_PARENT, "Missing parent");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_CLIMATE, "Climate: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_DEFECTIVE, "Defective");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_MOD_CONFLICT, "Mod Conflict");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_RESCUED, "Rescued");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_RULE_UNMATCHED, "Rule: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_OVERWORLD, "Overworld");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_NETHER, "Nether");
@@ -571,6 +574,9 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE, "Climate range unreachable in this preset:");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE, "Defective biome definition: climate values outside expected range");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL, "This mod's biome definition specifies climate bounds outside Minecraft's expected Overworld value ranges and cannot generate naturally (upstream mod defect).");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_PARENT_CRITERION, "Mod conflict: %s criterion cannot match parent %s in this modpack");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_RESCUED_CONFLICT, "Rescued from split conflict: %s displaced from %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_RESCUED_RESOLUTION, "Resolution: Cooperatively shared 50/50 on %s cells matching rule criteria");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT, "Parent %s spawned, but %s criteria/proportion did not trigger within r=%s blocks");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED, "Placed via %s (%s), but placement criteria did not match within r=%s blocks");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RARE, "Unshadowed & climate-reachable, but not hit within r=%s blocks (rare or narrow niche)");

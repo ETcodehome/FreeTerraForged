@@ -894,7 +894,10 @@ public final class MinecraftWorldgenPlanCompiler {
 		} else if (mechanisms.stages().isEmpty()) {
 			finalized = policy;
 		} else {
-			CapabilityState state = mechanisms.descriptor().state() == CapabilityState.PROVIDER_CONTRACT
+			WorldgenPlans.SelectionDecoration rescuedMechanisms = SplitBiomeRescueAnalyzer.decorateIfNeeded(
+				plan.providerSelection(), mechanisms, plan.owner().seed()
+			);
+			CapabilityState state = rescuedMechanisms.descriptor().state() == CapabilityState.PROVIDER_CONTRACT
 				? CapabilityState.PROVIDER_CONTRACT
 				: CapabilityState.NORMALIZED;
 			PlanDescriptor descriptor = new PlanDescriptor(
@@ -905,7 +908,7 @@ public final class MinecraftWorldgenPlanCompiler {
 				"Mechanism decorators execute in declared order before FTF's final selection policy",
 				Optional.empty()
 			);
-			finalized = mechanisms.append(policy, descriptor);
+			finalized = rescuedMechanisms.append(policy, descriptor);
 		}
 
 		WorldgenQueryMode queryMode = mechanisms.stages().isEmpty()

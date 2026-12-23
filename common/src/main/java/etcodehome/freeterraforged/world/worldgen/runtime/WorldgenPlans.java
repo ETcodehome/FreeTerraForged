@@ -572,17 +572,70 @@ public final class WorldgenPlans {
 		}
 	}
 
+	/**
+	 * Axis-level conflict detail for a biome rescued from an upstream climate split
+	 * (e.g., Terralith splitting vanilla {@code minecraft:swamp} {@code H=[-1.00..1.00]} into
+	 * {@code terralith:orchid_swamp} {@code H=[-1.00..-0.10]} and {@code minecraft:swamp}
+	 * {@code H=[-0.10..1.00]} while a downstream rule requires {@code H <= -0.35}).
+	 */
+	public record RescuedAxisDetail(
+		int axisIndex,
+		float requiredMin,
+		float requiredMax,
+		float activeParentMin,
+		float activeParentMax,
+		float vanillaParentMin,
+		float vanillaParentMax
+	) {
+		public RescuedAxisDetail {
+			if (axisIndex < 0 || axisIndex > 5) {
+				throw new IllegalArgumentException("Climate axis index must be in [0..5]: " + axisIndex);
+			}
+		}
+	}
+
+	/**
+	 * Immutable attribution metadata for a downstream biome automatically rescued from an
+	 * upstream cross-mod climate range split via cooperative 50/50 sharing on the displaced slice.
+	 */
+	public record SplitRescueAttribution(
+		ResourceLocation biomeId,
+		ResourceLocation ruleId,
+		SelectionRuleKind ruleKind,
+		ResourceLocation originalParentBiome,
+		Set<ResourceLocation> displacedOwnerBiomes,
+		List<ClimateAxisBound> ruleBounds,
+		List<RescuedAxisDetail> conflictingAxes,
+		@org.jetbrains.annotations.Nullable String criterionSummary
+	) {
+		public SplitRescueAttribution {
+			biomeId = Objects.requireNonNull(biomeId, "biomeId");
+			ruleId = Objects.requireNonNull(ruleId, "ruleId");
+			ruleKind = Objects.requireNonNull(ruleKind, "ruleKind");
+			originalParentBiome = Objects.requireNonNull(originalParentBiome, "originalParentBiome");
+			displacedOwnerBiomes = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(
+				Objects.requireNonNull(displacedOwnerBiomes, "displacedOwnerBiomes")
+			));
+			ruleBounds = List.copyOf(Objects.requireNonNull(ruleBounds, "ruleBounds"));
+			conflictingAxes = List.copyOf(Objects.requireNonNull(conflictingAxes, "conflictingAxes"));
+			if (criterionSummary != null && criterionSummary.isBlank()) {
+				criterionSummary = null;
+			}
+		}
+	}
+
 	public record SelectionDecoration(
 		PlanDescriptor descriptor,
 		List<SelectionDecoratorStage> stages,
 		Set<Holder<Biome>> possibleOutputs,
-		List<SelectionRuleProvenance> provenance
+		List<SelectionRuleProvenance> provenance,
+		List<SplitRescueAttribution> splitRescues
 	) implements DomainPlan {
 		public SelectionDecoration(
 			PlanDescriptor descriptor,
 			List<SelectionDecoratorStage> stages
 		) {
-			this(descriptor, stages, Set.of(), List.of());
+			this(descriptor, stages, Set.of(), List.of(), List.of());
 		}
 
 		public SelectionDecoration(
@@ -590,7 +643,16 @@ public final class WorldgenPlans {
 			List<SelectionDecoratorStage> stages,
 			Set<Holder<Biome>> possibleOutputs
 		) {
-			this(descriptor, stages, possibleOutputs, List.of());
+			this(descriptor, stages, possibleOutputs, List.of(), List.of());
+		}
+
+		public SelectionDecoration(
+			PlanDescriptor descriptor,
+			List<SelectionDecoratorStage> stages,
+			Set<Holder<Biome>> possibleOutputs,
+			List<SelectionRuleProvenance> provenance
+		) {
+			this(descriptor, stages, possibleOutputs, provenance, List.of());
 		}
 
 		public SelectionDecoration {
@@ -602,6 +664,7 @@ public final class WorldgenPlans {
 				.toList();
 			possibleOutputs = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(possibleOutputs));
 			provenance = List.copyOf(Objects.requireNonNull(provenance, "provenance"));
+			splitRescues = List.copyOf(Objects.requireNonNull(splitRescues, "splitRescues"));
 			Set<ResourceLocation> ids = new HashSet<>();
 			if (stages.stream().anyMatch(stage -> !ids.add(stage.id()))) {
 				throw new IllegalArgumentException("Selection decorator stage IDs must be unique");
@@ -624,7 +687,9 @@ public final class WorldgenPlans {
 			outputs.addAll(next.possibleOutputs);
 			List<SelectionRuleProvenance> combinedProvenance = new java.util.ArrayList<>(this.provenance);
 			combinedProvenance.addAll(next.provenance);
-			return new SelectionDecoration(descriptor, combined, outputs, combinedProvenance);
+			List<SplitRescueAttribution> combinedRescues = new java.util.ArrayList<>(this.splitRescues);
+			combinedRescues.addAll(next.splitRescues);
+			return new SelectionDecoration(descriptor, combined, outputs, combinedProvenance, combinedRescues);
 		}
 
 		public Holder<Biome> apply(

@@ -29,6 +29,7 @@ final class BiomeConflictDiagnosis {
 		OVERWRITTEN_BY_RULE,
 		SHADOWED_IN_TABLE,
 		DEFECTIVE_BIOME_DEFINITION,
+		PARENT_CRITERION_CONFLICT,
 		MISSING_PARENT,
 		CLIMATE_UNREACHABLE,
 		DECORATOR_CRITERIA_UNMATCHED,
@@ -119,12 +120,35 @@ final class BiomeConflictDiagnosis {
 		}
 
 		String formatExpectedCompact() {
-			String req = Math.abs(this.requiredMax - this.requiredMin) <= 0.0005F
-				? BiomeParameterProfile.formatCoord(this.requiredMin)
-				: BiomeParameterProfile.formatCoord(this.requiredMin) + ".." + BiomeParameterProfile.formatCoord(this.requiredMax);
+			String req = formatRequiredRange();
 			String exp = BiomeParameterProfile.formatCoord(this.observedMin)
 				+ ".." + BiomeParameterProfile.formatCoord(this.observedMax);
-			return "[" + req + "] outside expected [" + exp + "]";
+			return req + " outside expected [" + exp + "]";
+		}
+
+		String formatParentCompact() {
+			String req = formatRequiredRange();
+			String parent = BiomeParameterProfile.formatCoord(this.observedMin)
+				+ ".." + BiomeParameterProfile.formatCoord(this.observedMax);
+			return req + " vs parent [" + parent + "]";
+		}
+
+		private String formatRequiredRange() {
+			boolean finiteMin = Float.isFinite(this.requiredMin);
+			boolean finiteMax = Float.isFinite(this.requiredMax);
+			if (finiteMin && finiteMax) {
+				String req = Math.abs(this.requiredMax - this.requiredMin) <= 0.0005F
+					? BiomeParameterProfile.formatCoord(this.requiredMin)
+					: BiomeParameterProfile.formatCoord(this.requiredMin) + ".." + BiomeParameterProfile.formatCoord(this.requiredMax);
+				return "[" + req + "]";
+			}
+			if (finiteMin) {
+				return ">= " + BiomeParameterProfile.formatCoord(this.requiredMin);
+			}
+			if (finiteMax) {
+				return "<= " + BiomeParameterProfile.formatCoord(this.requiredMax);
+			}
+			return "[any]";
 		}
 	}
 
@@ -315,6 +339,26 @@ final class BiomeConflictDiagnosis {
 			);
 		}
 
+		// 2c. Cross-mod parent-criterion conflict: every placement rule's required climate bounds are
+		// strictly disjoint from its parent biome's active 6D multi-noise parameters in this modpack
+		// (e.g. Terralith splitting minecraft:swamp to H >= -0.10 while Regions Unexplored fungal_fen requires H <= -0.35).
+		List<AxisMismatch> parentCriterionConflicts = findParentCriterionDisjointAxes(profile, catalogById);
+		if (!parentCriterionConflicts.isEmpty()) {
+			PlacementRuleSummary primaryRule = profile.placementRules().getFirst();
+			return new Diagnosis(
+				ConflictKind.PARENT_CRITERION_CONFLICT,
+				primaryRule.shortMechanismName(),
+				null,
+				primaryRule.ruleId(),
+				primaryRule,
+				List.of(),
+				primaryRule.targetBiomes(),
+				parentCriterionConflicts,
+				sweepRadiusBlocks,
+				List.of()
+			);
+		}
+
 		// 3. Target-dependent placement rule (Biolith replacement/sub-biome, Lithostitched partial/full)
 		List<PlacementRuleSummary> rules = profile.placementRules();
 		boolean onlyDecoratorPlaced = !rules.isEmpty() && (!profile.hasDirectParameters());
@@ -474,6 +518,113 @@ final class BiomeConflictDiagnosis {
 			0,
 			List.of()
 		);
+	}
+
+	/**
+	 * Detects cross-mod parent-criterion conflicts where a decorator-placed biome (no direct 6D
+	 * parameters) has placement rules whose required climate criteria never overlap any active
+	 * 6D parameter point of their target parent biome(s) in the current modpack.
+	 */
+	static List<AxisMismatch> findParentCriterionDisjointAxes(
+		@Nullable BiomeParameterProfile profile,
+		@Nullable Map<ResourceLocation, BiomeParameterProfile.CatalogEntry> catalogById
+	) {
+		if (profile == null || profile.hasDirectParameters() || profile.placementRules().isEmpty()) {
+			return List.of();
+		}
+		BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+		List<AxisMismatch> firstRuleMismatches = new ArrayList<>();
+
+		for (PlacementRuleSummary rule : profile.placementRules()) {
+			if (rule.targetBiomes().isEmpty() || rule.requiredClimateBounds().isEmpty()) {
+				return List.of();
+			}
+			List<BiomeParameterProfile.PointSample> parentPoints = new ArrayList<>();
+			for (ResourceLocation targetId : rule.targetBiomes()) {
+				BiomeParameterProfile.CatalogEntry parentEntry = catalogById != null ? catalogById.get(targetId) : null;
+				if (parentEntry != null && parentEntry.profile().hasDirectParameters()) {
+					parentPoints.addAll(parentEntry.profile().points());
+				} else if (profile.parametersInheritedFromParent()
+					&& profile.parameterParentBiomes().contains(targetId)
+					&& !profile.points().isEmpty()) {
+					parentPoints.addAll(profile.points());
+				} else {
+					// Parent itself is dynamic or unavailable — cannot prove static disjointness
+					return List.of();
+				}
+			}
+			if (parentPoints.isEmpty()) {
+				return List.of();
+			}
+
+			// If ANY active parent 6D box satisfies ALL bounds of this rule simultaneously, the rule is reachable
+			for (BiomeParameterProfile.PointSample sample : parentPoints) {
+				boolean sampleMatchesAll = true;
+				for (WorldgenPlans.ClimateAxisBound bound : rule.requiredClimateBounds()) {
+					BiomeParameterProfile.Span span = sample.axes().get(bound.axisIndex());
+					if (!intervalsOverlap(span.min(), span.max(), bound.min(), bound.max())) {
+						sampleMatchesAll = false;
+						break;
+					}
+				}
+				if (sampleMatchesAll) {
+					return List.of();
+				}
+			}
+
+			// No parent point satisfied the rule: report every individual axis whose bound is disjoint from the parent union
+			List<AxisMismatch> ruleMismatches = new ArrayList<>();
+			for (WorldgenPlans.ClimateAxisBound bound : rule.requiredClimateBounds()) {
+				int a = bound.axisIndex();
+				float parentMin = Float.POSITIVE_INFINITY;
+				float parentMax = Float.NEGATIVE_INFINITY;
+				boolean anyOverlaps = false;
+				for (BiomeParameterProfile.PointSample sample : parentPoints) {
+					BiomeParameterProfile.Span span = sample.axes().get(a);
+					if (span.min() < parentMin) parentMin = span.min();
+					if (span.max() > parentMax) parentMax = span.max();
+					if (intervalsOverlap(span.min(), span.max(), bound.min(), bound.max())) {
+						anyOverlaps = true;
+					}
+				}
+				if (!anyOverlaps && Float.isFinite(parentMin) && Float.isFinite(parentMax)) {
+					ruleMismatches.add(new AxisMismatch(
+						axes[a], bound.min(), bound.max(), parentMin, parentMax
+					));
+				}
+			}
+			if (ruleMismatches.isEmpty()) {
+				// Each axis overlaps individually on different parent boxes, but no single parent box satisfies all simultaneously
+				WorldgenPlans.ClimateAxisBound firstBound = rule.requiredClimateBounds().getFirst();
+				int a = firstBound.axisIndex();
+				float parentMin = Float.POSITIVE_INFINITY;
+				float parentMax = Float.NEGATIVE_INFINITY;
+				for (BiomeParameterProfile.PointSample sample : parentPoints) {
+					BiomeParameterProfile.Span span = sample.axes().get(a);
+					if (span.min() < parentMin) parentMin = span.min();
+					if (span.max() > parentMax) parentMax = span.max();
+				}
+				if (Float.isFinite(parentMin) && Float.isFinite(parentMax)) {
+					ruleMismatches.add(new AxisMismatch(
+						axes[a], firstBound.min(), firstBound.max(), parentMin, parentMax
+					));
+				}
+			}
+			if (firstRuleMismatches.isEmpty()) {
+				firstRuleMismatches.addAll(ruleMismatches);
+			}
+		}
+		return List.copyOf(firstRuleMismatches);
+	}
+
+	private static boolean intervalsOverlap(float aMin, float aMax, float bMin, float bMax) {
+		if (Float.isFinite(bMax) && bMax + CLIMATE_TOLERANCE < aMin) {
+			return false;
+		}
+		if (Float.isFinite(bMin) && bMin - CLIMATE_TOLERANCE > aMax) {
+			return false;
+		}
+		return true;
 	}
 
 	/**

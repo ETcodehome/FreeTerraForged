@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
@@ -483,7 +484,7 @@ class BiomeConflictDiagnosisTest {
 			List.of(new WorldgenPlans.ClimateAxisBound(5, 0.80F, 0.95F))
 		);
 		BiomeParameterProfile validSubProfile = BiomeParameterProfile.fromParameterPoints(
-			List.of(box(-0.45F, 0.55F, -1.0F, 1.0F, -0.20F, -0.11F, -0.38F, 1.0F, 0.0F, 0.0F, -1.0F, 0.40F)),
+			List.of(box(-0.45F, 0.55F, -1.0F, 1.0F, -0.20F, -0.11F, -0.38F, 1.0F, 0.0F, 0.0F, -1.0F, 1.0F)),
 			1, Set.of(BiomePlacementPlan.Role.UNKNOWN), BiomeParameterProfile.ReplacementSummary.NONE,
 			BiomeShadowAnalyzer.ShadowDiagnosis.NONE, List.of(validButNarrow), true, List.of(beach)
 		);
@@ -496,6 +497,206 @@ class BiomeConflictDiagnosisTest {
 			List.of(), narrowerWorld, Set.of(beach), 114_688
 		);
 		assertEquals(BiomeConflictDiagnosis.ConflictKind.CLIMATE_UNREACHABLE, narrowDiag.kind());
+	}
+
+	@Test
+	@DisplayName("Detects cross-mod PARENT_CRITERION_CONFLICT (e.g. fungal_fen humidity <= -0.35 vs Terralith minecraft:swamp H >= -0.10)")
+	void detectsParentCriterionDisjointConflictWithoutFalsePositives() {
+		ResourceLocation swampId = ResourceLocation.fromNamespaceAndPath("minecraft", "swamp");
+		ResourceLocation fungalFenId = ResourceLocation.fromNamespaceAndPath("regions_unexplored", "fungal_fen");
+		ResourceLocation plainsId = ResourceLocation.fromNamespaceAndPath("minecraft", "plains");
+		ResourceLocation grasslandId = ResourceLocation.fromNamespaceAndPath("regions_unexplored", "grassland");
+
+		// Parent minecraft:swamp narrowed by Terralith to H=[-0.10..1.00]
+		BiomeParameterProfile swampProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-0.45F, 0.20F, -0.10F, 1.00F, -0.20F, 1.00F, -0.22F, 1.00F, 0.0F, 0.0F, -1.0F, 1.0F)),
+			1, Set.of(BiomePlacementPlan.Role.SURFACE), BiomeParameterProfile.ReplacementSummary.NONE
+		);
+		BiomeParameterProfile.CatalogEntry swampEntry = catalogEntry(swampId, swampProfile);
+
+		// fungal_fen requires humidity <= -0.35 & temperature [-0.45..-0.10] on minecraft:swamp -> disjoint!
+		BiomeConflictDiagnosis.PlacementRuleSummary fungalRule = new BiomeConflictDiagnosis.PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_REPLACE_PARTIAL,
+			fungalFenId,
+			List.of(swampId),
+			-1.0F,
+			"priority=1000 & region=regions_unexplored:swamps & humidity <= -0.35 & temperature [-0.45..-0.10]",
+			List.of(
+				new WorldgenPlans.ClimateAxisBound(1, Float.NEGATIVE_INFINITY, -0.35F),
+				new WorldgenPlans.ClimateAxisBound(0, -0.45F, -0.10F)
+			)
+		);
+		BiomeParameterProfile fungalProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-0.45F, 0.20F, -0.10F, 1.00F, -0.20F, 1.00F, -0.22F, 1.00F, 0.0F, 0.0F, -1.0F, 1.0F)),
+			1, Set.of(BiomePlacementPlan.Role.UNKNOWN), BiomeParameterProfile.ReplacementSummary.NONE,
+			BiomeShadowAnalyzer.ShadowDiagnosis.NONE, List.of(fungalRule), true, List.of(swampId)
+		);
+		BiomeParameterProfile.CatalogEntry fungalEntry = catalogEntry(fungalFenId, fungalProfile);
+
+		Map<ResourceLocation, BiomeParameterProfile.CatalogEntry> catalogMap = Map.of(
+			swampId, swampEntry,
+			fungalFenId, fungalEntry
+		);
+		List<BiomeConflictDiagnosis.AxisMismatch> disjoint = BiomeConflictDiagnosis.findParentCriterionDisjointAxes(
+			fungalProfile, catalogMap
+		);
+		assertEquals(1, disjoint.size(), "Expected single humidity conflict, got " + disjoint);
+		assertEquals(BiomeParameterProfile.Axis.HUMIDITY, disjoint.getFirst().axis());
+		assertEquals("<= -0.35 vs parent [-0.10..1.00]", disjoint.getFirst().formatParentCompact());
+
+		MultiBiomeOutwardSweep.ObservedClimateBounds fullWorld = observedBounds(
+			-1.0F, 1.0F, -1.0F, 1.0F, -1.2F, 1.0F, -1.0F, 1.0F, 0.0F, 1.5F, -0.66F, 0.66F
+		);
+		BiomeConflictDiagnosis.Diagnosis diag = BiomeConflictDiagnosis.diagnose(
+			fungalEntry, List.of(), fullWorld, Set.of(swampId), 114_688, catalogMap
+		);
+		assertEquals(BiomeConflictDiagnosis.ConflictKind.PARENT_CRITERION_CONFLICT, diag.kind());
+
+		PresetValidationSession.BiomeRow row = new PresetValidationSession.BiomeRow(
+			fungalEntry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.NOT_FOUND, 120_000L, -1L, null, false, diag
+			)
+		);
+		PresetValidationSession.ProgressSnapshot progress = new PresetValidationSession.ProgressSnapshot(
+			PresetValidationSession.Phase.COMPLETE, 1, 1, 0, 0, 0, 1, 0, null, null, new BlockPos(0, 63, 0), 120_000L
+		);
+		String report = PresetValidationReportExporter.formatPlainTextReport(
+			"Test", "123", 123L, progress, List.of(row), LocalDateTime.of(2026, 12, 23, 21, 45, 0)
+		);
+		assertTrue(
+			report.contains("Cause: Mod conflict: Lithostitched partial replacement criterion cannot match parent minecraft:swamp in this modpack"),
+			"Missing parent-criterion conflict cause:\n" + report
+		);
+		assertTrue(
+			report.contains("Conflicting axis: humidity <= -0.35 vs parent [-0.10..1.00]"),
+			"Missing conflicting axis line:\n" + report
+		);
+
+		// Non-conflicting rule (grassland: temperature >= 0.20 on plains T=[-0.45..0.55]) must NOT flag a conflict
+		BiomeParameterProfile plainsProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-0.45F, 0.55F, -1.00F, 0.10F, -0.20F, 1.00F, -1.00F, 1.00F, 0.0F, 0.0F, -1.0F, 1.0F)),
+			1, Set.of(BiomePlacementPlan.Role.SURFACE), BiomeParameterProfile.ReplacementSummary.NONE
+		);
+		BiomeConflictDiagnosis.PlacementRuleSummary grasslandRule = new BiomeConflictDiagnosis.PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_REPLACE_PARTIAL,
+			grasslandId,
+			List.of(plainsId),
+			-1.0F,
+			"priority=1000 & region=regions_unexplored:plains & temperature >= 0.20",
+			List.of(new WorldgenPlans.ClimateAxisBound(0, 0.20F, Float.POSITIVE_INFINITY))
+		);
+		BiomeParameterProfile grasslandProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-0.45F, 0.55F, -1.00F, 0.10F, -0.20F, 1.00F, -1.00F, 1.00F, 0.0F, 0.0F, -1.0F, 1.0F)),
+			1, Set.of(BiomePlacementPlan.Role.UNKNOWN), BiomeParameterProfile.ReplacementSummary.NONE,
+			BiomeShadowAnalyzer.ShadowDiagnosis.NONE, List.of(grasslandRule), true, List.of(plainsId)
+		);
+		assertTrue(
+			BiomeConflictDiagnosis.findParentCriterionDisjointAxes(
+				grasslandProfile, Map.of(plainsId, catalogEntry(plainsId, plainsProfile))
+			).isEmpty(),
+			"Overlapping grassland rule (T >= 0.20 vs plains [-0.45..0.55]) must not be flagged as conflicting"
+		);
+	}
+
+	@Test
+	@DisplayName("Classifies rescued biomes under Rescued biomes category, counts them as PASS, and exports conflict + resolution")
+	void rescuedBiomeClassifiesUnderRescuedCategoryAndCountsAsPass() {
+		ResourceLocation fungalFenId = ResourceLocation.fromNamespaceAndPath("regions_unexplored", "fungal_fen");
+		ResourceLocation swampId = ResourceLocation.fromNamespaceAndPath("minecraft", "swamp");
+		ResourceLocation orchidSwampId = ResourceLocation.fromNamespaceAndPath("terralith", "orchid_swamp");
+
+		WorldgenPlans.SplitRescueAttribution rescue = new WorldgenPlans.SplitRescueAttribution(
+			fungalFenId,
+			fungalFenId,
+			WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_REPLACE_PARTIAL,
+			swampId,
+			Set.of(orchidSwampId),
+			List.of(
+				new WorldgenPlans.ClimateAxisBound(1, Float.NEGATIVE_INFINITY, -0.35F),
+				new WorldgenPlans.ClimateAxisBound(0, -0.45F, -0.10F)
+			),
+			List.of(new WorldgenPlans.RescuedAxisDetail(
+				1, Float.NEGATIVE_INFINITY, -0.35F, -0.10F, 1.00F, -1.00F, 1.00F
+			)),
+			"priority=1000 & region=regions_unexplored:swamps & humidity <= -0.35 & temperature [-0.45..-0.10]"
+		);
+		BiomeParameterProfile profile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-0.45F, 0.20F, -0.10F, 1.00F, -0.20F, 1.00F, -0.22F, 1.00F, 0.0F, 0.0F, -1.0F, 1.0F)),
+			1,
+			Set.of(BiomePlacementPlan.Role.UNKNOWN),
+			BiomeParameterProfile.ReplacementSummary.NONE,
+			BiomeShadowAnalyzer.ShadowDiagnosis.NONE,
+			List.of(),
+			true,
+			List.of(swampId),
+			rescue
+		);
+
+		BiomeParameterProfile.DimensionClassification owDim = new BiomeParameterProfile.DimensionClassification(
+			BiomeParameterProfile.DimensionKind.OVERWORLD, net.minecraft.world.level.dimension.LevelStem.OVERWORLD.location()
+		);
+		assertEquals(
+			BiomeParameterProfile.BiomeSubcategory.RESCUED,
+			BiomeParameterProfile.classifySubcategory(owDim, false, Set.of(BiomePlacementPlan.Role.UNKNOWN), profile, true, false)
+		);
+
+		BiomeParameterProfile.CatalogEntry entry = new BiomeParameterProfile.CatalogEntry(
+			net.minecraft.core.Holder.Reference.createStandAlone(
+				null,
+				net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.BIOME, fungalFenId)
+			),
+			fungalFenId,
+			Component.literal("Fungal Fen"),
+			0xFF55AA44,
+			true,
+			owDim,
+			BiomeParameterProfile.BiomeSubcategory.RESCUED,
+			profile
+		);
+		PresetValidationSession.BiomeRow row = new PresetValidationSession.BiomeRow(
+			entry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.PASSED, 850L, 4_200L, new BlockPos(3_000, 68, -2_900), false
+			)
+		);
+		assertFalse(row.isLegacy());
+		assertFalse(row.defaultCollapsedSubcategory(), "Rescued biomes subcategory should start expanded");
+		assertTrue(row.isPassed(), "Found rescued biome must count as a PASS");
+		assertFalse(row.isFailed());
+
+		List<ValidationTreeModel.GroupNode> groups = ValidationTreeModel.build(List.of(row));
+		assertEquals(1, groups.size());
+		assertEquals(1, groups.getFirst().summary().overworldTotal());
+		assertEquals(1, groups.getFirst().summary().passed());
+		assertEquals(0, groups.getFirst().summary().failed());
+		assertEquals("rescued", groups.getFirst().children().getFirst().nodeId().substring(
+			groups.getFirst().children().getFirst().nodeId().lastIndexOf(':') + 1
+		));
+
+		List<Component> hoverLines = BiomeParameterTooltipRenderer.buildFailureTooltipLines(row);
+		assertTrue(hoverLines.size() >= 3, "Passed rescued row tooltip must show conflict, axis, and resolution: " + hoverLines);
+		assertTrue(hoverLines.stream().anyMatch(c -> c.getString().contains("<= -0.35 vs parent [-0.10..1.00] (vanilla [-1.00..1.00])")));
+		assertTrue(hoverLines.stream().anyMatch(c ->
+			c.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc
+				&& tc.getKey().equals(etcodehome.freeterraforged.client.data.FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_RESCUED_RESOLUTION)
+				&& tc.getArgs().length == 1
+				&& "terralith:orchid_swamp".equals(tc.getArgs()[0])
+		), "Expected rescued resolution tooltip line with terralith:orchid_swamp, got " + hoverLines);
+
+		PresetValidationSession.ProgressSnapshot progress = new PresetValidationSession.ProgressSnapshot(
+			PresetValidationSession.Phase.COMPLETE, 1, 1, 0, 0, 1, 0, 0, null, null, new BlockPos(0, 63, 0), 2_000L
+		);
+		String report = PresetValidationReportExporter.formatPlainTextReport(
+			"Test", "123", 123L, progress, List.of(row), LocalDateTime.of(2026, 12, 23, 22, 30, 0)
+		);
+		assertTrue(report.contains("Rescued: 1"), "Missing Rescued header count:\n" + report);
+		assertTrue(report.contains("> Rescued biomes (1/1 passed)"), "Missing Rescued biomes subcategory:\n" + report);
+		assertTrue(report.contains("rescued_from=minecraft:swamp via terralith:orchid_swamp"), "Missing inline rescue tag:\n" + report);
+		assertTrue(report.contains("Rescued Biomes Summary"), "Missing Rescued Biomes Summary section:\n" + report);
+		assertTrue(report.contains("Conflict: Upstream climate split displaced minecraft:swamp to terralith:orchid_swamp"), "Missing Conflict line:\n" + report);
+		assertTrue(report.contains("Conflicting axis: humidity <= -0.35 vs parent [-0.10..1.00] (vanilla [-1.00..1.00])"), "Missing Conflicting axis line:\n" + report);
+		assertTrue(report.contains("Resolution: Cooperatively shared 50/50 on terralith:orchid_swamp cells matching rule criteria"), "Missing Resolution line:\n" + report);
 	}
 
 	private static MultiBiomeOutwardSweep.ObservedClimateBounds observedBounds(

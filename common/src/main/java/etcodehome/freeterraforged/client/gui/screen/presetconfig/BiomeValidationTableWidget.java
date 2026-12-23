@@ -1091,6 +1091,13 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 				0xDD423114, 0xFFEAB308, 0xFF926E14, 0xFFFDE68A
 			);
 		}
+		if (entry.profile().splitRescue() != null
+			&& (result.status() == PresetValidationSession.RowStatus.PASSED || !result.status().isFailed())) {
+			return new RowBadge(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_RESCUED).getString(),
+				0xDD0F2E3D, 0xFF38BDF8, 0xFF0369A1, 0xFFBAE6FD
+			);
+		}
 		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
 		if (conflict != null && conflict.hasConflict() && result.status() != PresetValidationSession.RowStatus.PASSED) {
 			RowBadge conflictBadge = resolveConflictBadge(conflict);
@@ -1155,6 +1162,10 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			case DEFECTIVE_BIOME_DEFINITION -> new RowBadge(
 				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_DEFECTIVE).getString(),
 				0xDD4C161D, 0xFFEF4444, 0xFF991B1B, 0xFFFECACA
+			);
+			case PARENT_CRITERION_CONFLICT -> new RowBadge(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_MOD_CONFLICT).getString(),
+				0xDD4C161D, 0xFFF97316, 0xFF9A3412, 0xFFFED7AA
 			);
 			case DECORATOR_CRITERIA_UNMATCHED -> {
 				String mech = conflict.primaryRule() != null ? conflict.primaryRule().shortMechanismName() : "Rule";

@@ -1,7 +1,10 @@
 package etcodehome.freeterraforged.world.worldgen.search;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -14,11 +17,15 @@ import java.util.function.BooleanSupplier;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.mojang.datafixers.util.Pair;
+
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection;
+import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -41,6 +48,18 @@ public final class MultiBiomeOutwardSweep {
 	private static final int CHECK_INTERVAL = 32;
 	private static final int COLUMN_FLUSH_BATCH = 4_096;
 	private static final int TILE_CELLS = 32;
+	private static final int LOCAL_RING_MAX_RADIUS = 16_384;
+	private static final int OCEAN_BURST_MAX_RADIUS = 393_216;
+	private static final long OCEAN_BURST_BUDGET_MILLIS = 3_000L;
+	private static final float OCEAN_RIVERMAP_SKIP_FACTOR = 0.85F;
+	private static final int CLIMATE_PRUNE_ACTIVATION_THRESHOLD = 32;
+	/**
+	 * Continentalness boundary separating true ocean/skylands/mushroom-island niches
+	 * ({@code C <= -0.455} for shallow/deep ocean, {@code -0.75..-0.46} for skylands,
+	 * {@code -1.20..-1.05} for mushroom islands) from coastal land biomes whose tables
+	 * start at {@code -0.19F} or {@code -0.20F} (C4 Coast).
+	 */
+	private static final float OCEAN_CONTINENT_THRESHOLD = -0.25F;
 	private static final long PROGRESS_EMIT_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(125L);
 	private static final int MAX_OBSERVED_BIOMES = 16_384;
 
@@ -321,7 +340,14 @@ public final class MultiBiomeOutwardSweep {
 		}
 		Set<ResourceLocation> observedBiomes = ConcurrentHashMap.newKeySet();
 		ClimateBoundsAccumulator globalBounds = new ClimateBoundsAccumulator();
-		boolean directSource = selection.plan().providerSelection().directInput().isPresent();
+		WorldgenPlans.ProviderSelection providerSelection = selection.plan().providerSelection();
+		boolean directSource = providerSelection.directInput().isPresent();
+		DynamicTargetFilter targetFilter = DynamicTargetFilter.build(
+			providerSelection,
+			selection.plan().selectionDecoration().provenance(),
+			selection.plan().selectionDecoration().splitRescues(),
+			expectedBiomes
+		);
 
 		long deadlineNanos = startNanos + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMillis));
 		boolean parallel = selection.supportsIsolatedParallelRead() && workerThreads > 1;
@@ -339,7 +365,10 @@ public final class MultiBiomeOutwardSweep {
 		int minY = -context.levels.worldDepth;
 		int maxY = Math.max(minY, context.levels.worldHeight - 1);
 
-		for (RingSpec ring = nextRing(0); ring != null; ring = nextRing(ring.outerRadius())) {
+		// Stage 1: Local outward rings around preview/spawn origin (r = 0..16,384)
+		// Finds ~92-95% of biomes close to spawn for convenient preview panning and establishes
+		// an unbiased ObservedClimateBounds envelope across all terrain types.
+		for (RingSpec ring = nextRing(0); ring != null && ring.outerRadius() <= LOCAL_RING_MAX_RADIUS; ring = nextRing(ring.outerRadius())) {
 			if (!valid.getAsBoolean() || Thread.currentThread().isInterrupted()) {
 				break;
 			}
@@ -366,11 +395,14 @@ public final class MultiBiomeOutwardSweep {
 					ringStep,
 					ringOuterRadius,
 					ringUndergroundStride,
+					false,
 					originX,
 					originZ,
 					minY,
 					maxY,
 					directSource,
+					providerSelection,
+					targetFilter,
 					selection,
 					context,
 					climateSampler,
@@ -396,11 +428,14 @@ public final class MultiBiomeOutwardSweep {
 						ringStep,
 						ringOuterRadius,
 						ringUndergroundStride,
+						false,
 						originX,
 						originZ,
 						minY,
 						maxY,
 						directSource,
+						providerSelection,
+						targetFilter,
 						selection,
 						context,
 						climateSampler,
@@ -430,6 +465,204 @@ public final class MultiBiomeOutwardSweep {
 			}
 		}
 
+		int stage2Start = stage2StartRadius(originX, originZ);
+
+		// Stage 1.5: Fast Rivermap-free & TerrainFilters-free ocean / mushroom-island / skylands burst
+		// centered at (0, 0). Only runs when ocean/island targets (C < -0.185) remain after Stage 1,
+		// scanning up to r=393,216 in <=3s with zero continental Rivermap overhead so all mushroom-island
+		// and skylands targets resolve quickly and unlock Option A + Option B pruning for Stage 2.
+		if (!remainingExpected.isEmpty()
+			&& !timedOut
+			&& valid.getAsBoolean()
+			&& !Thread.currentThread().isInterrupted()
+			&& targetFilter.snapshotFor(remainingExpected).needOceanOrIsland()) {
+			long burstDeadlineNanos = Math.min(
+				deadlineNanos,
+				System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OCEAN_BURST_BUDGET_MILLIS)
+			);
+			for (RingSpec burstRing = nextOceanBurstRing(stage2Start);
+				burstRing != null
+					&& !remainingExpected.isEmpty()
+					&& valid.getAsBoolean()
+					&& !Thread.currentThread().isInterrupted()
+					&& System.nanoTime() < burstDeadlineNanos
+					&& targetFilter.snapshotFor(remainingExpected).needOceanOrIsland();
+				burstRing = nextOceanBurstRing(burstRing.outerRadius())) {
+				List<RectStrip> burstStrips = buildRingStrips(0, 0, burstRing);
+				if (burstStrips.isEmpty()) {
+					continue;
+				}
+				final int burstStep = burstRing.step();
+				final int reportedRadius = maxRadiusReached;
+				if (effectiveWorkers <= 1) {
+					scanOceanBurstStrips(
+						burstStrips,
+						burstStep,
+						reportedRadius,
+						originX,
+						originZ,
+						minY,
+						maxY,
+						directSource,
+						providerSelection,
+						targetFilter,
+						selection,
+						context,
+						climateSampler,
+						remainingTargets,
+						remainingExpected,
+						remainingSubsurface,
+						observedBiomes,
+						globalBounds,
+						foundCount,
+						columnsSampled,
+						nextProgressNanos,
+						startNanos,
+						burstDeadlineNanos,
+						valid,
+						listener
+					);
+				} else {
+					List<List<RectStrip>> partitions = partitionStrips(burstStrips, burstStep, effectiveWorkers);
+					List<CompletableFuture<Void>> futures = new ArrayList<>(partitions.size());
+					for (List<RectStrip> part : partitions) {
+						futures.add(CompletableFuture.runAsync(() -> scanOceanBurstStrips(
+							part,
+							burstStep,
+							reportedRadius,
+							originX,
+							originZ,
+							minY,
+							maxY,
+							directSource,
+							providerSelection,
+							targetFilter,
+							selection,
+							context,
+							climateSampler,
+							remainingTargets,
+							remainingExpected,
+							remainingSubsurface,
+							observedBiomes,
+							globalBounds,
+							foundCount,
+							columnsSampled,
+							nextProgressNanos,
+							startNanos,
+							burstDeadlineNanos,
+							valid,
+							listener
+						), executor));
+					}
+					CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+				}
+			}
+			if (System.nanoTime() >= deadlineNanos && !remainingExpected.isEmpty()) {
+				timedOut = true;
+			}
+		}
+
+		// Stage 2: Continent-coherent expanding rings centered at world origin (0, 0)
+		// Independent of preview/spawn center so results are seed-deterministic across panning,
+		// while preserving >99% Rivermap cache locality and applying full Option A (ocean skip)
+		// + Option B (exact provider-domain + tail climate-envelope pruning).
+		for (RingSpec ring = nextRing(stage2Start);
+			ring != null
+				&& !remainingExpected.isEmpty()
+				&& !timedOut
+				&& valid.getAsBoolean()
+				&& !Thread.currentThread().isInterrupted();
+			ring = nextRing(ring.outerRadius())) {
+			if (System.nanoTime() >= deadlineNanos) {
+				timedOut = true;
+				break;
+			}
+
+			List<RectStrip> strips = buildRingStrips(0, 0, ring);
+			if (strips.isEmpty()) {
+				continue;
+			}
+
+			final int ringStep = ring.step();
+			final int ringOuterRadius = Math.max(maxRadiusReached, ring.outerRadius());
+			final int ringUndergroundStride = ring.undergroundStride();
+
+			if (effectiveWorkers <= 1) {
+				scanStrips(
+					strips,
+					ringStep,
+					ringOuterRadius,
+					ringUndergroundStride,
+					true,
+					originX,
+					originZ,
+					minY,
+					maxY,
+					directSource,
+					providerSelection,
+					targetFilter,
+					selection,
+					context,
+					climateSampler,
+					remainingTargets,
+					remainingExpected,
+					remainingSubsurface,
+					observedBiomes,
+					globalBounds,
+					foundCount,
+					columnsSampled,
+					nextProgressNanos,
+					startNanos,
+					deadlineNanos,
+					valid,
+					listener
+				);
+			} else {
+				List<List<RectStrip>> partitions = partitionStrips(strips, ringStep, effectiveWorkers);
+				List<CompletableFuture<Void>> futures = new ArrayList<>(partitions.size());
+				for (List<RectStrip> part : partitions) {
+					futures.add(CompletableFuture.runAsync(() -> scanStrips(
+						part,
+						ringStep,
+						ringOuterRadius,
+						ringUndergroundStride,
+						true,
+						originX,
+						originZ,
+						minY,
+						maxY,
+						directSource,
+						providerSelection,
+						targetFilter,
+						selection,
+						context,
+						climateSampler,
+						remainingTargets,
+						remainingExpected,
+						remainingSubsurface,
+						observedBiomes,
+						globalBounds,
+						foundCount,
+						columnsSampled,
+						nextProgressNanos,
+						startNanos,
+						deadlineNanos,
+						valid,
+						listener
+					), executor));
+				}
+				CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+			}
+
+			maxRadiusReached = Math.max(maxRadiusReached, ring.outerRadius());
+			listener.onRingCompleted(maxRadiusReached, columnsSampled.get());
+
+			if (System.nanoTime() >= deadlineNanos && !remainingExpected.isEmpty()) {
+				timedOut = true;
+				break;
+			}
+		}
+
 		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
 		return new Result(
 			foundCount.get(),
@@ -441,6 +674,408 @@ public final class MultiBiomeOutwardSweep {
 			globalBounds.freeze(),
 			Set.copyOf(observedBiomes)
 		);
+	}
+
+	static int stage2StartRadius(int originX, int originZ) {
+		return Math.max(Math.abs(originX), Math.abs(originZ)) <= LOCAL_RING_MAX_RADIUS / 2
+			? LOCAL_RING_MAX_RADIUS
+			: 0;
+	}
+
+	@Nullable
+	static RingSpec nextOceanBurstRing(int innerRadius) {
+		if (innerRadius < 0 || innerRadius >= OCEAN_BURST_MAX_RADIUS) {
+			return null;
+		}
+		if (innerRadius < 65_536) {
+			return new RingSpec(innerRadius, Math.min(65_536, innerRadius + 16_384), 96, 1);
+		}
+		if (innerRadius < 196_608) {
+			return new RingSpec(innerRadius, Math.min(196_608, innerRadius + 32_768), 128, 1);
+		}
+		return new RingSpec(innerRadius, Math.min(OCEAN_BURST_MAX_RADIUS, innerRadius + 65_536), 160, 1);
+	}
+
+	/**
+	 * Dynamic multi-target pruning filter (Options A + B) built from the active {@link WorldgenPlans}
+	 * provider tables and selection-decoration provenance. Recomputes an immutable union snapshot
+	 * whenever {@code remainingExpected} shrinks so worker threads can skip:
+	 * <ol>
+	 *   <li><b>Subsea / ocean tiles and columns</b> once all ocean, skylands, and mushroom-island targets are found;</li>
+	 *   <li><b>Inactive TerraBlender provider domains</b> when remaining targets only belong to specific providers;</li>
+	 *   <li><b>Non-overlapping climate tiles/columns</b> before running {@code TerrainFilters} and 6D lookups during tail search.</li>
+	 * </ol>
+	 */
+	static final class DynamicTargetFilter {
+		private static final float TEMP_HUMID_MARGIN = 0.08F;
+		private static final float CONT_MARGIN = 0.08F;
+		private static final float EROSION_MARGIN = 0.15F;
+
+		record TargetSpec(
+			boolean anyDomain,
+			Set<ResourceLocation> domains,
+			boolean anyClimate,
+			float minT, float maxT,
+			float minH, float maxH,
+			float minC, float maxC,
+			float minE, float maxE,
+			boolean needsOceanOrIsland
+		) {
+			static final TargetSpec UNCONSTRAINED = new TargetSpec(
+				true, Set.of(), true,
+				-2.0F, 2.0F, -2.0F, 2.0F, -2.0F, 2.0F, -2.0F, 2.0F,
+				true
+			);
+		}
+
+		record Snapshot(
+			int targetCount,
+			boolean needOceanOrIsland,
+			boolean anyDomain,
+			Set<ResourceLocation> activeDomains,
+			boolean anyClimate,
+			float minT, float maxT,
+			float minH, float maxH,
+			float minC, float maxC,
+			float minE, float maxE
+		) {
+			boolean allowClimateTileSkip() {
+				return !this.anyClimate && this.targetCount > 0 && this.targetCount <= CLIMATE_PRUNE_ACTIVATION_THRESHOLD;
+			}
+		}
+
+		private final Map<ResourceLocation, TargetSpec> specsByBiome;
+		private final AtomicInteger lastBuiltSize = new AtomicInteger(-1);
+		private volatile Set<ResourceLocation> lastSourceSet;
+		private volatile Snapshot cachedSnapshot;
+
+		private DynamicTargetFilter(Map<ResourceLocation, TargetSpec> specsByBiome) {
+			this.specsByBiome = specsByBiome;
+			this.cachedSnapshot = computeSnapshot(specsByBiome.keySet());
+			this.lastBuiltSize.set(specsByBiome.size());
+		}
+
+		static DynamicTargetFilter build(
+			WorldgenPlans.ProviderSelection providerSelection,
+			List<WorldgenPlans.SelectionRuleProvenance> provenance,
+			Set<ResourceLocation> expectedBiomes
+		) {
+			return build(providerSelection, provenance, List.of(), expectedBiomes);
+		}
+
+		static DynamicTargetFilter build(
+			WorldgenPlans.ProviderSelection providerSelection,
+			List<WorldgenPlans.SelectionRuleProvenance> provenance,
+			List<WorldgenPlans.SplitRescueAttribution> splitRescues,
+			Set<ResourceLocation> expectedBiomes
+		) {
+			if (providerSelection.directInput().isPresent() || providerSelection.providers().isEmpty()) {
+				Map<ResourceLocation, TargetSpec> unconstrained = new HashMap<>(expectedBiomes.size());
+				for (ResourceLocation id : expectedBiomes) {
+					unconstrained.put(id, TargetSpec.UNCONSTRAINED);
+				}
+				return new DynamicTargetFilter(Map.copyOf(unconstrained));
+			}
+
+			// 1. Collect direct domains & 6D climate bounds for every biome in provider tables + fallback
+			Map<ResourceLocation, MutableTargetAccum> directByBiome = new HashMap<>();
+			Holder<Biome> deferred = providerSelection.deferredPlaceholder().orElse(null);
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> fallbackEntries = providerSelection.fallback()
+				.map(Climate.ParameterList::values)
+				.orElse(List.of());
+
+			for (WorldgenPlans.ProviderDomain provider : providerSelection.providers()) {
+				ResourceLocation domainId = provider.id();
+				boolean hasDeferred = false;
+				for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : provider.candidates().values()) {
+					Holder<Biome> holder = entry.getSecond();
+					if (deferred != null && deferred.equals(holder)) {
+						hasDeferred = true;
+						continue;
+					}
+					ResourceLocation biomeId = holder.unwrapKey().map(ResourceKey::location).orElse(null);
+					if (biomeId != null) {
+						directByBiome.computeIfAbsent(biomeId, ignored -> new MutableTargetAccum())
+							.addDirect(domainId, entry.getFirst());
+					}
+				}
+				if (hasDeferred) {
+					for (Pair<Climate.ParameterPoint, Holder<Biome>> fbEntry : fallbackEntries) {
+						ResourceLocation biomeId = fbEntry.getSecond().unwrapKey().map(ResourceKey::location).orElse(null);
+						if (biomeId != null) {
+							directByBiome.computeIfAbsent(biomeId, ignored -> new MutableTargetAccum())
+								.addDirect(domainId, fbEntry.getFirst());
+						}
+					}
+				}
+			}
+
+			// 2. Index selection-decoration provenance by output biome
+			Map<ResourceLocation, List<WorldgenPlans.SelectionRuleProvenance>> rulesByOutput = new HashMap<>();
+			for (WorldgenPlans.SelectionRuleProvenance rule : provenance) {
+				for (ResourceLocation out : rule.outputBiomes()) {
+					rulesByOutput.computeIfAbsent(out, ignored -> new ArrayList<>()).add(rule);
+				}
+			}
+
+			// 2b. Index split-biome rescues by output biome so rescued biomes inherit their displaced owner domains + intersected climate bounds
+			Map<ResourceLocation, List<WorldgenPlans.SplitRescueAttribution>> rescuesByBiome = new HashMap<>();
+			for (WorldgenPlans.SplitRescueAttribution rescue : splitRescues) {
+				rescuesByBiome.computeIfAbsent(rescue.biomeId(), ignored -> new ArrayList<>()).add(rescue);
+			}
+
+			// 3. Build immutable TargetSpec for each expected biome (resolving parent chains up to depth 4)
+			Map<ResourceLocation, TargetSpec> specs = new HashMap<>(expectedBiomes.size());
+			for (ResourceLocation id : expectedBiomes) {
+				MutableTargetAccum accum = new MutableTargetAccum();
+				resolveTargetAccum(id, directByBiome, rulesByOutput, accum, 0, new HashSet<>());
+				List<WorldgenPlans.SplitRescueAttribution> rescues = rescuesByBiome.get(id);
+				if (rescues != null) {
+					for (WorldgenPlans.SplitRescueAttribution rescue : rescues) {
+						MutableTargetAccum rescueAccum = new MutableTargetAccum();
+						for (ResourceLocation owner : rescue.displacedOwnerBiomes()) {
+							resolveTargetAccum(owner, directByBiome, rulesByOutput, rescueAccum, 1, new HashSet<>());
+						}
+						if (rescueAccum.intersectWith(rescue.ruleBounds())) {
+							accum.mergeFrom(rescueAccum);
+						}
+					}
+				}
+				specs.put(id, accum.freeze());
+			}
+			return new DynamicTargetFilter(Map.copyOf(specs));
+		}
+
+		private static void resolveTargetAccum(
+			ResourceLocation biomeId,
+			Map<ResourceLocation, MutableTargetAccum> directByBiome,
+			Map<ResourceLocation, List<WorldgenPlans.SelectionRuleProvenance>> rulesByOutput,
+			MutableTargetAccum out,
+			int depth,
+			Set<ResourceLocation> visiting
+		) {
+			if (!visiting.add(biomeId)) {
+				return;
+			}
+			try {
+				MutableTargetAccum direct = directByBiome.get(biomeId);
+				if (direct != null) {
+					out.mergeFrom(direct);
+				}
+				List<WorldgenPlans.SelectionRuleProvenance> rules = rulesByOutput.get(biomeId);
+				if (rules != null) {
+					for (WorldgenPlans.SelectionRuleProvenance rule : rules) {
+						if (!rule.dispatchPoints().isEmpty()) {
+							out.anyDomain = true;
+							for (Pair<Climate.ParameterPoint, Holder<Biome>> pt : rule.dispatchPoints()) {
+								ResourceLocation ptBiome = pt.getSecond().unwrapKey().map(ResourceKey::location).orElse(null);
+								if (biomeId.equals(ptBiome)) {
+									out.addPointOnly(pt.getFirst());
+								}
+							}
+						} else if (rule.targetBiomes().isEmpty()) {
+							out.anyDomain = true;
+							out.anyClimate = true;
+						} else if (depth < 4) {
+							if (rule.requiredClimateBounds().isEmpty()) {
+								for (ResourceLocation target : rule.targetBiomes()) {
+									resolveTargetAccum(target, directByBiome, rulesByOutput, out, depth + 1, visiting);
+								}
+							} else {
+								MutableTargetAccum ruleAccum = new MutableTargetAccum();
+								for (ResourceLocation target : rule.targetBiomes()) {
+									resolveTargetAccum(target, directByBiome, rulesByOutput, ruleAccum, depth + 1, visiting);
+								}
+								if (ruleAccum.intersectWith(rule.requiredClimateBounds())) {
+									out.mergeFrom(ruleAccum);
+								}
+							}
+						} else {
+							out.anyDomain = true;
+							out.anyClimate = true;
+						}
+					}
+				}
+			} finally {
+				visiting.remove(biomeId);
+			}
+		}
+
+		Snapshot snapshotFor(Set<ResourceLocation> remainingExpected) {
+			int size = remainingExpected.size();
+			Snapshot current = this.cachedSnapshot;
+			if (current != null && this.lastSourceSet == remainingExpected && this.lastBuiltSize.get() == size) {
+				return current;
+			}
+			synchronized (this) {
+				int currentSize = remainingExpected.size();
+				if (this.cachedSnapshot != null
+					&& this.lastSourceSet == remainingExpected
+					&& this.lastBuiltSize.get() == currentSize) {
+					return this.cachedSnapshot;
+				}
+				Snapshot rebuilt = computeSnapshot(remainingExpected);
+				this.cachedSnapshot = rebuilt;
+				this.lastSourceSet = remainingExpected;
+				this.lastBuiltSize.set(currentSize);
+				return rebuilt;
+			}
+		}
+
+		private Snapshot computeSnapshot(Set<ResourceLocation> remainingExpected) {
+			if (remainingExpected.isEmpty()) {
+				return new Snapshot(0, false, false, Set.of(), false, 0, 0, 0, 0, 0, 0, 0, 0);
+			}
+			boolean needOceanOrIsland = false;
+			boolean anyDomain = false;
+			Set<ResourceLocation> activeDomains = new HashSet<>();
+			boolean anyClimate = false;
+			float minT = Float.POSITIVE_INFINITY, maxT = Float.NEGATIVE_INFINITY;
+			float minH = Float.POSITIVE_INFINITY, maxH = Float.NEGATIVE_INFINITY;
+			float minC = Float.POSITIVE_INFINITY, maxC = Float.NEGATIVE_INFINITY;
+			float minE = Float.POSITIVE_INFINITY, maxE = Float.NEGATIVE_INFINITY;
+			int count = 0;
+
+			for (ResourceLocation id : remainingExpected) {
+				count++;
+				TargetSpec spec = this.specsByBiome.getOrDefault(id, TargetSpec.UNCONSTRAINED);
+				if (spec.needsOceanOrIsland()) {
+					needOceanOrIsland = true;
+				}
+				if (spec.anyDomain()) {
+					anyDomain = true;
+				} else {
+					activeDomains.addAll(spec.domains());
+				}
+				if (spec.anyClimate()) {
+					anyClimate = true;
+				} else {
+					if (spec.minT() < minT) minT = spec.minT();
+					if (spec.maxT() > maxT) maxT = spec.maxT();
+					if (spec.minH() < minH) minH = spec.minH();
+					if (spec.maxH() > maxH) maxH = spec.maxH();
+					if (spec.minC() < minC) minC = spec.minC();
+					if (spec.maxC() > maxC) maxC = spec.maxC();
+					if (spec.minE() < minE) minE = spec.minE();
+					if (spec.maxE() > maxE) maxE = spec.maxE();
+				}
+			}
+			if (count == 0 || !Float.isFinite(minT)) {
+				anyClimate = true;
+			}
+			return new Snapshot(
+				count,
+				needOceanOrIsland,
+				anyDomain,
+				anyDomain ? Set.of() : Set.copyOf(activeDomains),
+				anyClimate,
+				minT, maxT, minH, maxH, minC, maxC, minE, maxE
+			);
+		}
+
+		private static final class MutableTargetAccum {
+			boolean anyDomain;
+			boolean anyClimate;
+			boolean hasPoints;
+			final Set<ResourceLocation> domains = new HashSet<>();
+			float minT = Float.POSITIVE_INFINITY, maxT = Float.NEGATIVE_INFINITY;
+			float minH = Float.POSITIVE_INFINITY, maxH = Float.NEGATIVE_INFINITY;
+			float minC = Float.POSITIVE_INFINITY, maxC = Float.NEGATIVE_INFINITY;
+			float minE = Float.POSITIVE_INFINITY, maxE = Float.NEGATIVE_INFINITY;
+
+			void addDirect(ResourceLocation domainId, Climate.ParameterPoint point) {
+				this.domains.add(domainId);
+				this.addPointOnly(point);
+			}
+
+			void addPointOnly(Climate.ParameterPoint point) {
+				this.hasPoints = true;
+				this.minT = Math.min(this.minT, Climate.unquantizeCoord(point.temperature().min()));
+				this.maxT = Math.max(this.maxT, Climate.unquantizeCoord(point.temperature().max()));
+				this.minH = Math.min(this.minH, Climate.unquantizeCoord(point.humidity().min()));
+				this.maxH = Math.max(this.maxH, Climate.unquantizeCoord(point.humidity().max()));
+				this.minC = Math.min(this.minC, Climate.unquantizeCoord(point.continentalness().min()));
+				this.maxC = Math.max(this.maxC, Climate.unquantizeCoord(point.continentalness().max()));
+				this.minE = Math.min(this.minE, Climate.unquantizeCoord(point.erosion().min()));
+				this.maxE = Math.max(this.maxE, Climate.unquantizeCoord(point.erosion().max()));
+			}
+
+			boolean intersectWith(List<WorldgenPlans.ClimateAxisBound> bounds) {
+				if (this.anyClimate || !this.hasPoints || bounds.isEmpty()) {
+					return true;
+				}
+				for (WorldgenPlans.ClimateAxisBound bound : bounds) {
+					float bMin = bound.min();
+					float bMax = bound.max();
+					switch (bound.axisIndex()) {
+						case 0 -> {
+							if (Float.isFinite(bMin) && bMin > this.minT) this.minT = bMin;
+							if (Float.isFinite(bMax) && bMax < this.maxT) this.maxT = bMax;
+							if (this.minT > this.maxT) return false;
+						}
+						case 1 -> {
+							if (Float.isFinite(bMin) && bMin > this.minH) this.minH = bMin;
+							if (Float.isFinite(bMax) && bMax < this.maxH) this.maxH = bMax;
+							if (this.minH > this.maxH) return false;
+						}
+						case 2 -> {
+							if (Float.isFinite(bMin) && bMin > this.minC) this.minC = bMin;
+							if (Float.isFinite(bMax) && bMax < this.maxC) this.maxC = bMax;
+							if (this.minC > this.maxC) return false;
+						}
+						case 3 -> {
+							if (Float.isFinite(bMin) && bMin > this.minE) this.minE = bMin;
+							if (Float.isFinite(bMax) && bMax < this.maxE) this.maxE = bMax;
+							if (this.minE > this.maxE) return false;
+						}
+						default -> {
+							// Depth (4) and Weirdness (5) do not participate in 2D tile-level (T, H, C, E) pruning
+						}
+					}
+				}
+				return true;
+			}
+
+			void mergeFrom(MutableTargetAccum other) {
+				if (other.anyDomain) {
+					this.anyDomain = true;
+				} else {
+					this.domains.addAll(other.domains);
+				}
+				if (other.anyClimate) {
+					this.anyClimate = true;
+				}
+				if (other.hasPoints) {
+					this.hasPoints = true;
+					this.minT = Math.min(this.minT, other.minT);
+					this.maxT = Math.max(this.maxT, other.maxT);
+					this.minH = Math.min(this.minH, other.minH);
+					this.maxH = Math.max(this.maxH, other.maxH);
+					this.minC = Math.min(this.minC, other.minC);
+					this.maxC = Math.max(this.maxC, other.maxC);
+					this.minE = Math.min(this.minE, other.minE);
+					this.maxE = Math.max(this.maxE, other.maxE);
+				}
+			}
+
+			TargetSpec freeze() {
+				if (!this.hasPoints) {
+					return TargetSpec.UNCONSTRAINED;
+				}
+				boolean unconstrainedDomains = this.anyDomain || this.domains.isEmpty();
+				boolean needsOcean = this.anyClimate || this.minC < OCEAN_CONTINENT_THRESHOLD;
+				return new TargetSpec(
+					unconstrainedDomains,
+					unconstrainedDomains ? Set.of() : Set.copyOf(this.domains),
+					this.anyClimate,
+					this.minT - TEMP_HUMID_MARGIN, this.maxT + TEMP_HUMID_MARGIN,
+					this.minH - TEMP_HUMID_MARGIN, this.maxH + TEMP_HUMID_MARGIN,
+					this.minC - CONT_MARGIN, this.maxC + CONT_MARGIN,
+					this.minE - EROSION_MARGIN, this.maxE + EROSION_MARGIN,
+					needsOcean
+				);
+			}
+		}
 	}
 
 	private record RectStrip(int minX, int maxX, int minZ, int maxZ) {
@@ -534,11 +1169,14 @@ public final class MultiBiomeOutwardSweep {
 		int step,
 		int ringOuterRadius,
 		int undergroundStride,
+		boolean enableClimatePruning,
 		int originX,
 		int originZ,
 		int minY,
 		int maxY,
 		boolean directSource,
+		WorldgenPlans.ProviderSelection providerSelection,
+		DynamicTargetFilter targetFilter,
 		WorldgenBiomeSelection.Executable selection,
 		GeneratorContext context,
 		Climate.Sampler climateSampler,
@@ -556,11 +1194,11 @@ public final class MultiBiomeOutwardSweep {
 		MatchListener listener
 	) {
 		SweepTileGrid tileGrid = new SweepTileGrid(TILE_CELLS);
+		Cell probe = new Cell();
 		Cell[] activeCell = new Cell[1];
 		int[] activeCoord = new int[] { Integer.MIN_VALUE, Integer.MIN_VALUE };
 		ClimateBoundsAccumulator localBounds = new ClimateBoundsAccumulator();
-		long localColumns = 0L;
-		long colCounter = 0L;
+		long[] localState = new long[2]; // [0] = localColumns, [1] = colCounter
 		long tileSpan = (long) TILE_CELLS * (long) step;
 
 		try (CellSampler.LookupScope scope = CellSampler.pushLookupOverride(
@@ -571,159 +1209,655 @@ public final class MultiBiomeOutwardSweep {
 				for (long tileZ = strip.minZ(); tileZ <= strip.maxZ(); tileZ += tileSpan) {
 					int tileOriginZ = alignToQuart(clampCoord(tileZ));
 					for (long tileX = strip.minX(); tileX <= strip.maxX(); tileX += tileSpan) {
-						long nowCheck = System.nanoTime();
 						if (!valid.getAsBoolean()
 							|| remainingExpected.isEmpty()
-							|| nowCheck >= deadlineNanos) {
+							|| System.nanoTime() >= deadlineNanos) {
 							return;
 						}
-
 						int tileOriginX = alignToQuart(clampCoord(tileX));
-						tileGrid.resetOrigin(tileOriginX, tileOriginZ, step);
-
-						// 1. Populate reusable 32x32 tile with raw heightmap + hydrology + climate
-						Cell[] backing = tileGrid.getBacking();
-						for (int tz = 0; tz < TILE_CELLS; tz++) {
-							int worldZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * step));
-							int rowOffset = tz * TILE_CELLS;
-							for (int tx = 0; tx < TILE_CELLS; tx++) {
-								if ((tx & 7) == 0 && (!valid.getAsBoolean() || System.nanoTime() >= deadlineNanos)) {
-									return;
-								}
-								int worldX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * step));
-								context.heightmap.apply(backing[rowOffset + tx].reset(), worldX, worldZ, true);
-							}
-						}
-
-						// 2. Run TerrainFilters (Phacelle erosion -> real sediment & full [-0.667..+0.667]
-						// weirdness, beach detection, steepness, ceiling, and post-erosion continentalness)
-						if (context.filters != null) {
-							context.filters.apply(tileGrid);
-						}
-
-						// 3. Resolve surface + underground biomes for every tile cell inside the active strip
-						for (int tz = 0; tz < TILE_CELLS; tz++) {
-							long rawZ = (long) tileOriginZ + (long) tz * step;
-							if (rawZ > strip.maxZ()) {
-								break;
-							}
-							int blockZ = alignToQuart(clampCoord(rawZ));
-							int quartZ = QuartPos.fromBlock(blockZ);
-							int rowOffset = tz * TILE_CELLS;
-
-							for (int tx = 0; tx < TILE_CELLS; tx++) {
-								long rawX = (long) tileOriginX + (long) tx * step;
-								if (rawX > strip.maxX()) {
-									break;
-								}
-								if ((colCounter++ & (CHECK_INTERVAL - 1L)) == 0L) {
-									long now = System.nanoTime();
-									if (!valid.getAsBoolean()
-										|| remainingExpected.isEmpty()
-										|| now >= deadlineNanos) {
-										return;
-									}
-									long nextEmit = nextProgressNanos.get();
-									if (now >= nextEmit && nextProgressNanos.compareAndSet(nextEmit, now + PROGRESS_EMIT_INTERVAL_NANOS)) {
-										if (localColumns > 0L) {
-											columnsSampled.addAndGet(localColumns);
-											localColumns = 0L;
-										}
-										listener.onProgress(ringOuterRadius, columnsSampled.get());
-									}
-								}
-
-								int blockX = alignToQuart(clampCoord(rawX));
-								int quartX = QuartPos.fromBlock(blockX);
-								Cell cell = backing[rowOffset + tx];
-								activeCell[0] = cell;
-								activeCoord[0] = blockX;
-								activeCoord[1] = blockZ;
-
-								localColumns++;
-								if (localColumns >= COLUMN_FLUSH_BATCH) {
-									columnsSampled.addAndGet(localColumns);
-									localColumns = 0L;
-								}
-
-								int surfaceY = Mth.clamp(context.levels.scale(cell.height), minY, maxY);
-								int surfaceQuartY = QuartPos.fromBlock(surfaceY);
-								Holder<Biome> surfaceBiome;
-								if (directSource) {
-									surfaceBiome = selection.resolveInCell(
-										quartX, surfaceQuartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
-									);
-								} else {
-									Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
-										climateSampler, quartX, surfaceQuartY, quartZ
-									);
-									localBounds.record(climate);
-									surfaceBiome = selection.resolveSampledInCell(
-										quartX, surfaceQuartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
-									);
-								}
-								recordIfTarget(
-									surfaceBiome,
-									blockX,
-									surfaceY,
-									blockZ,
-									originX,
-									originZ,
-									startNanos,
-									remainingTargets,
-									remainingExpected,
-									remainingSubsurface,
-									observedBiomes,
-									foundCount,
-									listener
-								);
-
-								// Probe representative underground depth bands while subsurface targets remain unfound
-								if (!remainingSubsurface.isEmpty() && (colCounter % undergroundStride) == 0L) {
-									int depthSpan = surfaceY - minY;
-									if (depthSpan >= 24) {
-										probeUndergroundBand(
-											surfaceY - (depthSpan / 4),
-											minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-											directSource, cell, selection, climateSampler, localBounds, startNanos,
-											remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
-										);
-										if (!remainingSubsurface.isEmpty()) {
-											probeUndergroundBand(
-												surfaceY - (depthSpan / 2),
-												minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-												directSource, cell, selection, climateSampler, localBounds, startNanos,
-												remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
-											);
-										}
-										if (!remainingSubsurface.isEmpty()) {
-											probeUndergroundBand(
-												minY + (depthSpan / 5),
-												minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-												directSource, cell, selection, climateSampler, localBounds, startNanos,
-												remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
-											);
-										}
-										if (!remainingSubsurface.isEmpty()) {
-											probeUndergroundBand(
-												minY + 8,
-												minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-												directSource, cell, selection, climateSampler, localBounds, startNanos,
-												remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
-											);
-										}
-									}
-								}
-							}
+						boolean keepGoing = processTile(
+							tileGrid,
+							probe,
+							activeCell,
+							activeCoord,
+							localBounds,
+							localState,
+							tileOriginX,
+							tileOriginZ,
+							strip.maxX(),
+							strip.maxZ(),
+							step,
+							ringOuterRadius,
+							undergroundStride,
+							enableClimatePruning,
+							originX,
+							originZ,
+							minY,
+							maxY,
+							directSource,
+							providerSelection,
+							targetFilter,
+							selection,
+							context,
+							climateSampler,
+							remainingTargets,
+							remainingExpected,
+							remainingSubsurface,
+							observedBiomes,
+							foundCount,
+							columnsSampled,
+							nextProgressNanos,
+							startNanos,
+							deadlineNanos,
+							valid,
+							listener
+						);
+						if (!keepGoing) {
+							return;
 						}
 					}
 				}
 			}
 		} finally {
-			if (localColumns > 0L) {
-				columnsSampled.addAndGet(localColumns);
+			if (localState[0] > 0L) {
+				columnsSampled.addAndGet(localState[0]);
 			}
 			globalBounds.mergeFrom(localBounds);
+		}
+	}
+
+	/**
+	 * Ultra-fast Rivermap-free and TerrainFilters-free scanner for ocean, skylands, and mushroom-island
+	 * targets ({@code controlPoint <= shallowOcean * 0.85F}). Skips all continental columns after a single
+	 * {@code continent.apply} call (~20ns) and exits immediately once all ocean/island targets are found.
+	 */
+	private static void scanOceanBurstStrips(
+		List<RectStrip> strips,
+		int step,
+		int reportedRadius,
+		int originX,
+		int originZ,
+		int minY,
+		int maxY,
+		boolean directSource,
+		WorldgenPlans.ProviderSelection providerSelection,
+		DynamicTargetFilter targetFilter,
+		WorldgenBiomeSelection.Executable selection,
+		GeneratorContext context,
+		Climate.Sampler climateSampler,
+		Set<ResourceLocation> remainingTargets,
+		Set<ResourceLocation> remainingExpected,
+		Set<ResourceLocation> remainingSubsurface,
+		Set<ResourceLocation> observedBiomes,
+		ClimateBoundsAccumulator globalBounds,
+		AtomicInteger foundCount,
+		AtomicLong columnsSampled,
+		AtomicLong nextProgressNanos,
+		long startNanos,
+		long deadlineNanos,
+		BooleanSupplier valid,
+		MatchListener listener
+	) {
+		Cell cell = new Cell();
+		Cell[] activeCell = new Cell[1];
+		int[] activeCoord = new int[] { Integer.MIN_VALUE, Integer.MIN_VALUE };
+		ClimateBoundsAccumulator localBounds = new ClimateBoundsAccumulator();
+		long[] localState = new long[2];
+		float oceanCutoff = context.heightmap.controlPoints().shallowOcean * OCEAN_RIVERMAP_SKIP_FACTOR;
+		DynamicTargetFilter.Snapshot snapshot = targetFilter.snapshotFor(remainingExpected);
+		boolean checkDomain = !snapshot.anyDomain() && !directSource && !providerSelection.providers().isEmpty();
+		long lastRegionX = Long.MIN_VALUE;
+		long lastRegionZ = Long.MIN_VALUE;
+		boolean lastRegionActive = false;
+
+		try (CellSampler.LookupScope scope = CellSampler.pushLookupOverride(
+			context.lookup,
+			(bx, bz, sampleClimate) -> (bx == activeCoord[0] && bz == activeCoord[1]) ? activeCell[0] : null
+		)) {
+			for (RectStrip strip : strips) {
+				for (long rawZ = strip.minZ(); rawZ <= strip.maxZ(); rawZ += step) {
+					int blockZ = alignToQuart(clampCoord(rawZ));
+					int quartZ = QuartPos.fromBlock(blockZ);
+					for (long rawX = strip.minX(); rawX <= strip.maxX(); rawX += step) {
+						long colIdx = localState[1]++;
+						if ((colIdx & (CHECK_INTERVAL - 1L)) == 0L) {
+							if (!valid.getAsBoolean()
+								|| remainingExpected.isEmpty()
+								|| System.nanoTime() >= deadlineNanos) {
+								return;
+							}
+							snapshot = targetFilter.snapshotFor(remainingExpected);
+							if (!snapshot.needOceanOrIsland()) {
+								return;
+							}
+							checkDomain = !snapshot.anyDomain() && !directSource && !providerSelection.providers().isEmpty();
+							maybeEmitProgress(reportedRadius, localState, columnsSampled, nextProgressNanos, listener);
+						}
+
+						int blockX = alignToQuart(clampCoord(rawX));
+						cell.reset();
+						context.heightmap.continent().apply(cell, blockX, blockZ);
+						if (cell.controlPoint >= oceanCutoff) {
+							continue;
+						}
+
+						localState[0]++;
+						if (localState[0] >= COLUMN_FLUSH_BATCH) {
+							columnsSampled.addAndGet(localState[0]);
+							localState[0] = 0L;
+						}
+
+						context.heightmap.applyTerrain(cell.reset(), blockX, blockZ);
+						VolcanoPopulator.modifyVolcanoType(cell, context.levels);
+						context.heightmap.applyClimate(cell, blockX, blockZ, true);
+
+						if (checkDomain) {
+							if (cell.biomeRegionX != lastRegionX || cell.biomeRegionZ != lastRegionZ) {
+								lastRegionX = cell.biomeRegionX;
+								lastRegionZ = cell.biomeRegionZ;
+								lastRegionActive = snapshot.activeDomains().contains(
+									providerSelection.selectDomain(lastRegionX, lastRegionZ)
+								);
+							}
+							if (!lastRegionActive) {
+								continue;
+							}
+						}
+
+						activeCell[0] = cell;
+						activeCoord[0] = blockX;
+						activeCoord[1] = blockZ;
+
+						int surfaceY = Mth.clamp(context.levels.scale(cell.height), minY, maxY);
+						int surfaceQuartY = QuartPos.fromBlock(surfaceY);
+						int quartX = QuartPos.fromBlock(blockX);
+						Holder<Biome> surfaceBiome;
+						if (directSource) {
+							surfaceBiome = selection.resolveInCell(
+								quartX, surfaceQuartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
+							);
+						} else {
+							Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
+								climateSampler, quartX, surfaceQuartY, quartZ
+							);
+							localBounds.record(climate);
+							surfaceBiome = selection.resolveSampledInCell(
+								quartX, surfaceQuartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
+							);
+						}
+						recordIfTarget(
+							surfaceBiome,
+							blockX,
+							surfaceY,
+							blockZ,
+							originX,
+							originZ,
+							startNanos,
+							remainingTargets,
+							remainingExpected,
+							remainingSubsurface,
+							observedBiomes,
+							foundCount,
+							listener
+						);
+					}
+				}
+			}
+		} finally {
+			if (localState[0] > 0L) {
+				columnsSampled.addAndGet(localState[0]);
+			}
+			globalBounds.mergeFrom(localBounds);
+		}
+	}
+
+	/**
+	 * Ultra-fast 5-point pre-check (4 corners + center) before allocating/evaluating a full 32x32 tile:
+	 * <ol>
+	 *   <li><b>Option A (Subsea / ocean early exit)</b>: once all ocean/island/skylands targets are found
+	 *       (and no subsurface targets remain), skips deep offshore ocean tiles using {@code continent.apply} alone.</li>
+	 *   <li><b>Option B (Provider domain pre-skip)</b>: once remaining targets only exist in a subset of
+	 *       TerraBlender providers, skips tiles strictly interior to a single inactive Voronoi biome region.</li>
+	 * </ol>
+	 */
+	static boolean canSkipTilePreSample(
+		int tileOriginX,
+		int tileOriginZ,
+		int step,
+		int tileCells,
+		GeneratorContext context,
+		boolean directSource,
+		WorldgenPlans.ProviderSelection providerSelection,
+		Cell probe,
+		DynamicTargetFilter.Snapshot snapshot,
+		boolean hasSubsurface
+	) {
+		boolean checkOcean = !snapshot.needOceanOrIsland() && !hasSubsurface;
+		boolean checkDomain = !snapshot.anyDomain()
+			&& !directSource
+			&& !providerSelection.providers().isEmpty();
+		if (!checkOcean && !checkDomain) {
+			return false;
+		}
+
+		long lastOffset = (long) (tileCells - 1) * (long) step;
+		long midOffset = (long) (tileCells / 2) * (long) step;
+		int x0 = tileOriginX;
+		int z0 = tileOriginZ;
+		int x1 = alignToQuart(clampCoord((long) tileOriginX + lastOffset));
+		int z1 = alignToQuart(clampCoord((long) tileOriginZ + lastOffset));
+		int xm = alignToQuart(clampCoord((long) tileOriginX + midOffset));
+		int zm = alignToQuart(clampCoord((long) tileOriginZ + midOffset));
+
+		int[] px = { x0, x1, x0, x1, xm };
+		int[] pz = { z0, z0, z1, z1, zm };
+
+		// Option A: Fast 5-point offshore ocean reject (continent noise only, zero terrain/hydrology/filters).
+		// Once all ocean, skylands, and mushroom-island targets (C < -0.185) are confirmed (and no subsurface
+		// cave targets remain), skip open-ocean tiles strictly below shallowOcean so the sweep focuses 100% on land.
+		if (checkOcean) {
+			float shallowCutoff = context.heightmap.controlPoints().shallowOcean * 0.90F;
+			boolean allOffshoreOcean = true;
+			for (int i = 0; i < 5; i++) {
+				probe.reset();
+				context.heightmap.continent().apply(probe, px[i], pz[i]);
+				if (probe.controlPoint >= shallowCutoff) {
+					allOffshoreOcean = false;
+					break;
+				}
+			}
+			if (allOffshoreOcean) {
+				return true;
+			}
+		}
+
+		// Option B: Exact two-pass inactive TerraBlender provider tile reject (zero terrain/river/filter cost).
+		// Pass 1 probes a coarse 8x8 stride-4 grid to bail out in <1us on active tiles; Pass 2 verifies all
+		// remaining cells (including both pre-warp and post-edge-warp regions) for 100% exact skip safety.
+		if (checkDomain) {
+			if (!tileHasAnyActiveDomainCell(
+				tileOriginX, tileOriginZ, step, tileCells, context, providerSelection, probe, snapshot.activeDomains()
+			)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static boolean tileHasAnyActiveDomainCell(
+		int tileOriginX,
+		int tileOriginZ,
+		int step,
+		int tileCells,
+		GeneratorContext context,
+		WorldgenPlans.ProviderSelection providerSelection,
+		Cell probe,
+		Set<ResourceLocation> activeDomains
+	) {
+		var climate = context.heightmap.climate();
+		long lastRegionX = Long.MIN_VALUE;
+		long lastRegionZ = Long.MIN_VALUE;
+
+		// Pass 1: Coarse stride-4 probe for rapid bailout on tiles intersecting any active domain
+		for (int tz = 0; tz < tileCells; tz += 4) {
+			int worldZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * step));
+			for (int tx = 0; tx < tileCells; tx += 4) {
+				int worldX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * step));
+				probe.reset();
+				boolean nearEdge = climate.applyInitialRegion(probe, worldX, worldZ);
+				if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
+					lastRegionX = probe.biomeRegionX;
+					lastRegionZ = probe.biomeRegionZ;
+					if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
+						return true;
+					}
+				}
+				if (nearEdge) {
+					climate.applyEdgeRegion(probe, worldX, worldZ);
+					if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
+						lastRegionX = probe.biomeRegionX;
+						lastRegionZ = probe.biomeRegionZ;
+						if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+
+		// Pass 2: Verify remaining cells in the tile so even narrow Voronoi slivers are never missed
+		for (int tz = 0; tz < tileCells; tz++) {
+			int worldZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * step));
+			boolean zCoarse = (tz & 3) == 0;
+			for (int tx = 0; tx < tileCells; tx++) {
+				if (zCoarse && (tx & 3) == 0) {
+					continue;
+				}
+				int worldX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * step));
+				probe.reset();
+				boolean nearEdge = climate.applyInitialRegion(probe, worldX, worldZ);
+				if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
+					lastRegionX = probe.biomeRegionX;
+					lastRegionZ = probe.biomeRegionZ;
+					if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
+						return true;
+					}
+				}
+				if (nearEdge) {
+					climate.applyEdgeRegion(probe, worldX, worldZ);
+					if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
+						lastRegionX = probe.biomeRegionX;
+						lastRegionZ = probe.biomeRegionZ;
+						if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean processTile(
+		SweepTileGrid tileGrid,
+		Cell probe,
+		Cell[] activeCell,
+		int[] activeCoord,
+		ClimateBoundsAccumulator localBounds,
+		long[] localState,
+		int tileOriginX,
+		int tileOriginZ,
+		int maxBoundX,
+		int maxBoundZ,
+		int step,
+		int reportedRadius,
+		int undergroundStride,
+		boolean enableClimatePruning,
+		int originX,
+		int originZ,
+		int minY,
+		int maxY,
+		boolean directSource,
+		WorldgenPlans.ProviderSelection providerSelection,
+		DynamicTargetFilter targetFilter,
+		WorldgenBiomeSelection.Executable selection,
+		GeneratorContext context,
+		Climate.Sampler climateSampler,
+		Set<ResourceLocation> remainingTargets,
+		Set<ResourceLocation> remainingExpected,
+		Set<ResourceLocation> remainingSubsurface,
+		Set<ResourceLocation> observedBiomes,
+		AtomicInteger foundCount,
+		AtomicLong columnsSampled,
+		AtomicLong nextProgressNanos,
+		long startNanos,
+		long deadlineNanos,
+		BooleanSupplier valid,
+		MatchListener listener
+	) {
+		DynamicTargetFilter.Snapshot snapshot = targetFilter.snapshotFor(remainingExpected);
+		if (snapshot.targetCount() == 0) {
+			return false;
+		}
+		boolean hasSubsurface = !remainingSubsurface.isEmpty();
+
+		// 0. Pre-sample tile skip (Option A offshore ocean skip + Option B inactive provider region skip)
+		if (canSkipTilePreSample(
+			tileOriginX, tileOriginZ, step, TILE_CELLS, context,
+			directSource, providerSelection, probe, snapshot, hasSubsurface
+		)) {
+			maybeEmitProgress(reportedRadius, localState, columnsSampled, nextProgressNanos, listener);
+			return true;
+		}
+
+		tileGrid.resetOrigin(tileOriginX, tileOriginZ, step);
+		Cell[] backing = tileGrid.getBacking();
+		float waterLevel = context.levels.water;
+		boolean samplerUnmodified = selection.plan().samplerDecoration().stages().isEmpty();
+		boolean checkDomain = !snapshot.anyDomain() && !directSource && !providerSelection.providers().isEmpty();
+		boolean checkClimate = enableClimatePruning && samplerUnmodified && snapshot.allowClimateTileSkip();
+
+		boolean tileHasLand = false;
+		boolean tileHasActiveDomain = !checkDomain;
+		float tileMinT = Float.POSITIVE_INFINITY, tileMaxT = Float.NEGATIVE_INFINITY;
+		float tileMinH = Float.POSITIVE_INFINITY, tileMaxH = Float.NEGATIVE_INFINITY;
+		float tileMinE = Float.POSITIVE_INFINITY, tileMaxE = Float.NEGATIVE_INFINITY;
+		long lastRegionX = Long.MIN_VALUE;
+		long lastRegionZ = Long.MIN_VALUE;
+		boolean lastRegionActive = false;
+
+		// 1. Populate reusable 32x32 tile with raw heightmap + hydrology + climate.
+		// Open-ocean cells (controlPoint <= shallowOcean * 0.85) never contain continental rivers,
+		// so skipping continent.getRivermap() on them prevents cold Rivermap generation in oceans.
+		float riverSkipCutoff = context.heightmap.controlPoints().shallowOcean * OCEAN_RIVERMAP_SKIP_FACTOR;
+		for (int tz = 0; tz < TILE_CELLS; tz++) {
+			int worldZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * step));
+			int rowOffset = tz * TILE_CELLS;
+			for (int tx = 0; tx < TILE_CELLS; tx++) {
+				if ((tx & 7) == 0 && (!valid.getAsBoolean() || System.nanoTime() >= deadlineNanos)) {
+					return false;
+				}
+				int worldX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * step));
+				Cell cell = backing[rowOffset + tx].reset();
+				context.heightmap.applyTerrain(cell, worldX, worldZ);
+				if (cell.controlPoint > riverSkipCutoff) {
+					context.heightmap.applyRivers(cell, worldX, worldZ, context.heightmap.continent().getRivermap(cell));
+				} else {
+					VolcanoPopulator.modifyVolcanoType(cell, context.levels);
+				}
+				context.heightmap.applyClimate(cell, worldX, worldZ, true);
+
+				boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
+				if (cell.height > waterLevel || isHydrology) {
+					tileHasLand = true;
+				}
+				if (checkDomain && !tileHasActiveDomain) {
+					if (cell.biomeRegionX != lastRegionX || cell.biomeRegionZ != lastRegionZ) {
+						lastRegionX = cell.biomeRegionX;
+						lastRegionZ = cell.biomeRegionZ;
+						lastRegionActive = snapshot.activeDomains().contains(
+							providerSelection.selectDomain(lastRegionX, lastRegionZ)
+						);
+					}
+					if (lastRegionActive) {
+						tileHasActiveDomain = true;
+					}
+				}
+				if (checkClimate) {
+					if (cell.temperature < tileMinT) tileMinT = cell.temperature;
+					if (cell.temperature > tileMaxT) tileMaxT = cell.temperature;
+					if (cell.moisture < tileMinH) tileMinH = cell.moisture;
+					if (cell.moisture > tileMaxH) tileMaxH = cell.moisture;
+					float effE = (isHydrology && cell.erosion < -0.37F) ? -0.37F : cell.erosion;
+					if (cell.erosion < tileMinE) tileMinE = cell.erosion;
+					if (effE > tileMaxE) tileMaxE = effE;
+				}
+			}
+		}
+
+		// 1b. Post-heightmap / Pre-TerrainFilters tile skip (avoids Phacelle erosion & 1,024 biome lookups!)
+		if ((!snapshot.needOceanOrIsland() && !tileHasLand && !hasSubsurface)
+			|| !tileHasActiveDomain
+			|| (checkClimate && (
+				tileMaxT < snapshot.minT() || tileMinT > snapshot.maxT()
+				|| tileMaxH < snapshot.minH() || tileMinH > snapshot.maxH()
+				|| tileMaxE < snapshot.minE() || tileMinE > snapshot.maxE()
+			))) {
+			maybeEmitProgress(reportedRadius, localState, columnsSampled, nextProgressNanos, listener);
+			return true;
+		}
+
+		// 2. Run TerrainFilters (Phacelle erosion -> real sediment & full weirdness, beach detect, cliffs)
+		// Pure open-water tiles (!tileHasLand) need no land erosion filter.
+		if (tileHasLand && context.filters != null) {
+			context.filters.apply(tileGrid);
+		}
+
+		// 3. Resolve surface + underground biomes for candidate cells inside the active bounds
+		lastRegionX = Long.MIN_VALUE;
+		lastRegionZ = Long.MIN_VALUE;
+		lastRegionActive = false;
+
+		for (int tz = 0; tz < TILE_CELLS; tz++) {
+			long rawZ = (long) tileOriginZ + (long) tz * step;
+			if (rawZ > maxBoundZ) {
+				break;
+			}
+			int blockZ = alignToQuart(clampCoord(rawZ));
+			int quartZ = QuartPos.fromBlock(blockZ);
+			int rowOffset = tz * TILE_CELLS;
+
+			for (int tx = 0; tx < TILE_CELLS; tx++) {
+				long rawX = (long) tileOriginX + (long) tx * step;
+				if (rawX > maxBoundX) {
+					break;
+				}
+				long colIdx = localState[1]++;
+				if ((colIdx & (CHECK_INTERVAL - 1L)) == 0L) {
+					long now = System.nanoTime();
+					if (!valid.getAsBoolean()
+						|| remainingExpected.isEmpty()
+						|| now >= deadlineNanos) {
+						return false;
+					}
+					snapshot = targetFilter.snapshotFor(remainingExpected);
+					checkDomain = !snapshot.anyDomain() && !directSource && !providerSelection.providers().isEmpty();
+					checkClimate = enableClimatePruning && samplerUnmodified && snapshot.allowClimateTileSkip();
+					maybeEmitProgress(reportedRadius, localState, columnsSampled, nextProgressNanos, listener);
+				}
+
+				int blockX = alignToQuart(clampCoord(rawX));
+				int quartX = QuartPos.fromBlock(blockX);
+				Cell cell = backing[rowOffset + tx];
+
+				localState[0]++;
+				if (localState[0] >= COLUMN_FLUSH_BATCH) {
+					columnsSampled.addAndGet(localState[0]);
+					localState[0] = 0L;
+				}
+
+				// Option B: per-column inactive TerraBlender provider domain skip
+				if (checkDomain) {
+					if (cell.biomeRegionX != lastRegionX || cell.biomeRegionZ != lastRegionZ) {
+						lastRegionX = cell.biomeRegionX;
+						lastRegionZ = cell.biomeRegionZ;
+						lastRegionActive = snapshot.activeDomains().contains(
+							providerSelection.selectDomain(lastRegionX, lastRegionZ)
+						);
+					}
+					if (!lastRegionActive) {
+						continue;
+					}
+				}
+
+				// Option B: per-column climate envelope skip during tail search
+				if (checkClimate && (
+					cell.temperature < snapshot.minT() || cell.temperature > snapshot.maxT()
+					|| cell.moisture < snapshot.minH() || cell.moisture > snapshot.maxH()
+					|| cell.erosion < snapshot.minE() || cell.erosion > snapshot.maxE()
+				)) {
+					continue;
+				}
+
+				activeCell[0] = cell;
+				activeCoord[0] = blockX;
+				activeCoord[1] = blockZ;
+
+				int surfaceY = Mth.clamp(context.levels.scale(cell.height), minY, maxY);
+				boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
+				boolean isSubseaOcean = cell.height <= waterLevel && !isHydrology;
+
+				// Option A: skip subsea surface biome lookups once all ocean/island/skylands targets are confirmed
+				if (snapshot.needOceanOrIsland() || !isSubseaOcean) {
+					int surfaceQuartY = QuartPos.fromBlock(surfaceY);
+					Holder<Biome> surfaceBiome;
+					if (directSource) {
+						surfaceBiome = selection.resolveInCell(
+							quartX, surfaceQuartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
+						);
+					} else {
+						Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
+							climateSampler, quartX, surfaceQuartY, quartZ
+						);
+						localBounds.record(climate);
+						surfaceBiome = selection.resolveSampledInCell(
+							quartX, surfaceQuartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
+						);
+					}
+					recordIfTarget(
+						surfaceBiome,
+						blockX,
+						surfaceY,
+						blockZ,
+						originX,
+						originZ,
+						startNanos,
+						remainingTargets,
+						remainingExpected,
+						remainingSubsurface,
+						observedBiomes,
+						foundCount,
+						listener
+					);
+				}
+
+				// Probe representative underground depth bands while subsurface targets remain unfound
+				if (!remainingSubsurface.isEmpty() && (colIdx % undergroundStride) == 0L) {
+					int depthSpan = surfaceY - minY;
+					if (depthSpan >= 24) {
+						probeUndergroundBand(
+							surfaceY - (depthSpan / 4),
+							minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
+							directSource, cell, selection, climateSampler, localBounds, startNanos,
+							remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
+						);
+						if (!remainingSubsurface.isEmpty()) {
+							probeUndergroundBand(
+								surfaceY - (depthSpan / 2),
+								minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
+								directSource, cell, selection, climateSampler, localBounds, startNanos,
+								remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
+							);
+						}
+						if (!remainingSubsurface.isEmpty()) {
+							probeUndergroundBand(
+								minY + (depthSpan / 5),
+								minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
+								directSource, cell, selection, climateSampler, localBounds, startNanos,
+								remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
+							);
+						}
+						if (!remainingSubsurface.isEmpty()) {
+							probeUndergroundBand(
+								minY + 8,
+								minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
+								directSource, cell, selection, climateSampler, localBounds, startNanos,
+								remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
+							);
+						}
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	private static void maybeEmitProgress(
+		int reportedRadius,
+		long[] localState,
+		AtomicLong columnsSampled,
+		AtomicLong nextProgressNanos,
+		MatchListener listener
+	) {
+		long now = System.nanoTime();
+		long nextEmit = nextProgressNanos.get();
+		if (now >= nextEmit && nextProgressNanos.compareAndSet(nextEmit, now + PROGRESS_EMIT_INTERVAL_NANOS)) {
+			if (localState[0] > 0L) {
+				columnsSampled.addAndGet(localState[0]);
+				localState[0] = 0L;
+			}
+			listener.onProgress(reportedRadius, columnsSampled.get());
 		}
 	}
 

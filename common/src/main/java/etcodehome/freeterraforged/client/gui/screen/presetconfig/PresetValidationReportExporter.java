@@ -79,6 +79,7 @@ final class PresetValidationReportExporter {
 		List<PresetValidationSession.BiomeRow> overworldRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> surfaceRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> subsurfaceRows = new ArrayList<>();
+		List<PresetValidationSession.BiomeRow> rescuedRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> nonOverworldRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> legacyRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> failedRows = new ArrayList<>();
@@ -96,6 +97,10 @@ final class PresetValidationReportExporter {
 				case SUBSURFACE -> {
 					overworldRows.add(row);
 					subsurfaceRows.add(row);
+				}
+				case RESCUED -> {
+					overworldRows.add(row);
+					rescuedRows.add(row);
 				}
 				case OTHER_DIMENSION -> nonOverworldRows.add(row);
 				case LEGACY -> legacyRows.add(row);
@@ -130,7 +135,11 @@ final class PresetValidationReportExporter {
 			.append(" (Modded: ").append(moddedCount).append(")\n");
 		sb.append("Overworld Biomes: ").append(overworldRows.size())
 			.append(" (Surface: ").append(surfaceRows.size())
-			.append(", Subsurface: ").append(subsurfaceRows.size()).append(')')
+			.append(", Subsurface: ").append(subsurfaceRows.size());
+		if (!rescuedRows.isEmpty()) {
+			sb.append(", Rescued: ").append(rescuedRows.size());
+		}
+		sb.append(')')
 			.append(" | Passed: ").append(progress.passedCount())
 			.append(" | Failed: ").append(progress.failedCount())
 			.append(" | Pending: ").append(Math.max(0, overworldRows.size() - progress.passedCount() - progress.failedCount()))
@@ -155,6 +164,15 @@ final class PresetValidationReportExporter {
 			sb.append("-------------------------------\n");
 			for (PresetValidationSession.BiomeRow row : failedRows) {
 				appendFailedSummaryEntry(sb, row);
+			}
+		}
+
+		if (!rescuedRows.isEmpty()) {
+			sb.append('\n');
+			sb.append("Rescued Biomes Summary\n");
+			sb.append("----------------------\n");
+			for (PresetValidationSession.BiomeRow row : rescuedRows) {
+				appendRescuedSummaryEntry(sb, row);
 			}
 		}
 
@@ -238,6 +256,7 @@ final class PresetValidationReportExporter {
 		String label = switch (node.nodeId().substring(node.nodeId().lastIndexOf(':') + 1)) {
 			case "overworld" -> "Overworld biomes";
 			case "subsurface" -> "Subsurface biomes";
+			case "rescued" -> "Rescued biomes";
 			case "other_dimensions" -> "Other dimension biomes";
 			case "legacy" -> "Legacy / deprecated / defective biomes";
 			default -> node.label().getString();
@@ -272,7 +291,7 @@ final class PresetValidationReportExporter {
 		String source = entry.modded() ? "mod:" + entry.id().getNamespace() : "vanilla";
 		String roles = formatRoles(entry.profile());
 		String share = formatRowRegionShare(entry.profile().shadow());
-		String shadowNote = formatShadowNote(entry.profile().shadow(), result);
+		String shadowNote = formatShadowNote(entry.profile(), result);
 
 		sb.append(String.format(
 			Locale.ROOT,
@@ -298,15 +317,23 @@ final class PresetValidationReportExporter {
 	}
 
 	private static String formatShadowNote(
-		BiomeShadowAnalyzer.ShadowDiagnosis shadow,
+		BiomeParameterProfile profile,
 		PresetValidationSession.RowResult result
 	) {
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow = profile.shadow();
 		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
 		if (conflict != null && conflict.hasConflict()) {
 			String conflictText = formatConflictNote(conflict);
 			if (!conflictText.isEmpty()) {
 				return conflictText;
 			}
+		}
+		var rescue = profile.splitRescue();
+		if (rescue != null) {
+			String owners = rescue.displacedOwnerBiomes().stream()
+				.map(Object::toString)
+				.collect(Collectors.joining(","));
+			return "rescued_from=" + rescue.originalParentBiome() + " via " + owners;
 		}
 		if (shadow == null || shadow.kind() == BiomeShadowAnalyzer.ShadowKind.NONE) {
 			return "";
@@ -338,12 +365,78 @@ final class PresetValidationReportExporter {
 		return "";
 	}
 
+	private static void appendRescuedSummaryEntry(StringBuilder sb, PresetValidationSession.BiomeRow row) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+		BiomeParameterProfile profile = entry.profile();
+		var rescue = profile.splitRescue();
+		String status = result.status() == PresetValidationSession.RowStatus.PASSED ? "PASS" : result.status().name();
+		sb.append("- ").append(entry.id())
+			.append(" [").append(status).append("]")
+			.append(" share=").append(formatRowRegionShare(profile.shadow()))
+			.append(" | time=").append(formatRowTime(result));
+		if (result.status() == PresetValidationSession.RowStatus.PASSED && result.distanceBlocks() >= 0L) {
+			sb.append(" | dist=").append(result.distanceBlocks()).append(" blocks");
+		}
+		if (result.foundPos() != null) {
+			BlockPos pos = result.foundPos();
+			sb.append(" | pos=(").append(pos.getX()).append(", ").append(pos.getY()).append(", ").append(pos.getZ()).append(')');
+		}
+		sb.append(" | ").append(formatProfileSummary(profile)).append('\n');
+
+		if (rescue != null) {
+			String owners = rescue.displacedOwnerBiomes().stream()
+				.map(Object::toString)
+				.collect(Collectors.joining(", "));
+			sb.append("    Conflict: Upstream climate split displaced ")
+				.append(rescue.originalParentBiome())
+				.append(" to ").append(owners)
+				.append(" [rule=").append(rescue.ruleId()).append("]\n");
+			BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+			for (var detail : rescue.conflictingAxes()) {
+				String req = formatRescuedBoundRange(detail.requiredMin(), detail.requiredMax());
+				String active = Float.isFinite(detail.activeParentMin()) && Float.isFinite(detail.activeParentMax())
+					? "[" + BiomeParameterProfile.formatCoord(detail.activeParentMin()) + ".."
+						+ BiomeParameterProfile.formatCoord(detail.activeParentMax()) + "]"
+					: "none";
+				String vanilla = "[" + BiomeParameterProfile.formatCoord(detail.vanillaParentMin()) + ".."
+					+ BiomeParameterProfile.formatCoord(detail.vanillaParentMax()) + "]";
+				sb.append("    Conflicting axis: ")
+					.append(axes[detail.axisIndex()].name().toLowerCase(Locale.ROOT))
+					.append(' ').append(req)
+					.append(" vs parent ").append(active)
+					.append(" (vanilla ").append(vanilla).append(")\n");
+			}
+			sb.append("    Resolution: Cooperatively shared 50/50 on ")
+				.append(owners)
+				.append(" cells matching rule criteria\n");
+			if (rescue.criterionSummary() != null && !rescue.criterionSummary().isBlank()) {
+				sb.append("    Criterion: ").append(rescue.criterionSummary()).append('\n');
+			}
+		}
+	}
+
+	private static String formatRescuedBoundRange(float min, float max) {
+		boolean finiteMin = Float.isFinite(min);
+		boolean finiteMax = Float.isFinite(max);
+		if (finiteMin && finiteMax) {
+			return "[" + BiomeParameterProfile.formatCoord(min) + ".." + BiomeParameterProfile.formatCoord(max) + "]";
+		}
+		if (finiteMin) {
+			return ">= " + BiomeParameterProfile.formatCoord(min);
+		}
+		if (finiteMax) {
+			return "<= " + BiomeParameterProfile.formatCoord(max);
+		}
+		return "[any]";
+	}
+
 	private static void appendFailedSummaryEntry(StringBuilder sb, PresetValidationSession.BiomeRow row) {
 		BiomeParameterProfile profile = row.entry().profile();
 		PresetValidationSession.RowResult result = row.result();
 		BiomeShadowAnalyzer.ShadowDiagnosis shadow = profile.shadow();
 		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
-		String shadowNote = formatShadowNote(shadow, result);
+		String shadowNote = formatShadowNote(profile, result);
 
 		sb.append("- ")
 			.append(row.entry().id())
@@ -365,11 +458,18 @@ final class PresetValidationReportExporter {
 		// 2. Blocking climate axes (6D table or placement-rule criterion bounds)
 		if (conflict != null && !conflict.climateMismatches().isEmpty()) {
 			boolean defective = conflict.kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION;
+			boolean parentConflict = conflict.kind() == BiomeConflictDiagnosis.ConflictKind.PARENT_CRITERION_CONFLICT;
 			for (BiomeConflictDiagnosis.AxisMismatch mismatch : conflict.climateMismatches()) {
-				sb.append(defective ? "    Out-of-range axis: " : "    Blocking axis: ")
+				String prefix = defective
+					? "    Out-of-range axis: "
+					: (parentConflict ? "    Conflicting axis: " : "    Blocking axis: ");
+				String formatted = defective
+					? mismatch.formatExpectedCompact()
+					: (parentConflict ? mismatch.formatParentCompact() : mismatch.formatCompact());
+				sb.append(prefix)
 					.append(mismatch.axis().name().toLowerCase(Locale.ROOT))
 					.append(' ')
-					.append(defective ? mismatch.formatExpectedCompact() : mismatch.formatCompact())
+					.append(formatted)
 					.append('\n');
 			}
 		}
@@ -472,6 +572,15 @@ final class PresetValidationReportExporter {
 					? "Defective biome definition: placement rule climate values lie outside Minecraft's expected Overworld range (via "
 						+ conflict.primaryRule().mechanismDisplayName() + " " + conflict.primaryRule().ruleId() + ")"
 					: "Defective biome definition: 6D climate parameters lie outside Minecraft's expected Overworld range";
+				case PARENT_CRITERION_CONFLICT -> {
+					String mech = conflict.primaryRule() != null
+						? conflict.primaryRule().mechanismDisplayName()
+						: "decorator";
+					String parents = conflict.presentParents().isEmpty()
+						? "?"
+						: conflict.presentParents().stream().map(Object::toString).collect(Collectors.joining(", "));
+					yield "Mod conflict: " + mech + " criterion cannot match parent " + parents + " in this modpack";
+				}
 				case DECORATOR_CRITERIA_UNMATCHED -> {
 					String mech = conflict.primaryRule() != null
 						? conflict.primaryRule().mechanismDisplayName()
@@ -521,6 +630,10 @@ final class PresetValidationReportExporter {
 				+ criterionSuffix;
 			case DEFECTIVE_BIOME_DEFINITION -> "defective_definition=" + conflict.climateMismatches().stream()
 				.map(m -> m.axis().name().toLowerCase(Locale.ROOT) + " " + m.formatExpectedCompact())
+				.collect(Collectors.joining("; "))
+				+ criterionSuffix;
+			case PARENT_CRITERION_CONFLICT -> "parent_criterion_conflict=" + conflict.climateMismatches().stream()
+				.map(m -> m.axis().name().toLowerCase(Locale.ROOT) + " " + m.formatParentCompact())
 				.collect(Collectors.joining("; "))
 				+ criterionSuffix;
 			case DECORATOR_CRITERIA_UNMATCHED -> "rule_unmatched="

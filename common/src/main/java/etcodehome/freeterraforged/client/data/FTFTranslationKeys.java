@@ -254,6 +254,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_PROVIDER_MINECRAFT = resolve("gui.validation.provider.minecraft");
 	public static final String GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES = resolve("gui.validation.subcategory.overworld_biomes");
 	public static final String GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES = resolve("gui.validation.subcategory.subsurface_biomes");
+	public static final String GUI_VALIDATION_SUBCATEGORY_RESCUED_BIOMES = resolve("gui.validation.subcategory.rescued_biomes");
 	public static final String GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES = resolve("gui.validation.subcategory.other_dimension_biomes");
 	public static final String GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES = resolve("gui.validation.subcategory.legacy_biomes");
 	public static final String GUI_VALIDATION_GROUP_COUNT_PASSED_TOTAL = resolve("gui.validation.group.count.passed_total");
@@ -307,6 +308,8 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_BADGE_MISSING_PARENT = resolve("gui.validation.badge.missing_parent");
 	public static final String GUI_VALIDATION_BADGE_CLIMATE = resolve("gui.validation.badge.climate");
 	public static final String GUI_VALIDATION_BADGE_DEFECTIVE = resolve("gui.validation.badge.defective");
+	public static final String GUI_VALIDATION_BADGE_MOD_CONFLICT = resolve("gui.validation.badge.mod_conflict");
+	public static final String GUI_VALIDATION_BADGE_RESCUED = resolve("gui.validation.badge.rescued");
 	public static final String GUI_VALIDATION_BADGE_RULE_UNMATCHED = resolve("gui.validation.badge.rule_unmatched");
 	public static final String GUI_VALIDATION_DIM_OVERWORLD = resolve("gui.validation.dim.overworld");
 	public static final String GUI_VALIDATION_DIM_NETHER = resolve("gui.validation.dim.nether");
@@ -336,6 +339,9 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE = resolve("gui.validation.tooltip.conflict.climate");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE = resolve("gui.validation.tooltip.conflict.defective");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL = resolve("gui.validation.tooltip.conflict.defective.detail");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_PARENT_CRITERION = resolve("gui.validation.tooltip.conflict.parent_criterion");
+	public static final String GUI_VALIDATION_TOOLTIP_RESCUED_CONFLICT = resolve("gui.validation.tooltip.rescued.conflict");
+	public static final String GUI_VALIDATION_TOOLTIP_RESCUED_RESOLUTION = resolve("gui.validation.tooltip.rescued.resolution");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT = resolve("gui.validation.tooltip.conflict.rule_parent_present");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED = resolve("gui.validation.tooltip.conflict.rule_unmatched");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RARE = resolve("gui.validation.tooltip.conflict.rare");

@@ -130,6 +130,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 	static final class BiomeRow implements ValidationTreeModel.ValidationItem {
 		private static final int ACCENT_OVERWORLD = 0xFF34D399;
 		private static final int ACCENT_SUBSURFACE = 0xFFF59E0B;
+		private static final int ACCENT_RESCUED = 0xFF38BDF8;
 		private static final int ACCENT_OTHER_DIM = 0xFFC084FC;
 		private static final int ACCENT_LEGACY = 0xFF64748B;
 
@@ -188,6 +189,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			return switch (this.entry.subcategory()) {
 				case OVERWORLD -> ACCENT_OVERWORLD;
 				case SUBSURFACE -> ACCENT_SUBSURFACE;
+				case RESCUED -> ACCENT_RESCUED;
 				case OTHER_DIMENSION -> ACCENT_OTHER_DIM;
 				case LEGACY -> ACCENT_LEGACY;
 			};
@@ -527,7 +529,8 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			int overworldTotal = activeOverworldRows.size();
 			AtomicInteger passedCount = new AtomicInteger(0);
 			AtomicInteger failedCount = new AtomicInteger(0);
-			int workerThreads = LocateSearchSettings.DEFAULT_WORKER_THREADS;
+			int availableCores = Runtime.getRuntime().availableProcessors();
+			int workerThreads = Math.max(1, Math.min(LocateSearchSettings.DEFAULT_WORKER_THREADS, availableCores - 2));
 
 			var allProvenance = biomePreview.plan().selectionDecoration().provenance();
 			Set<ResourceLocation> sweepTargets = new HashSet<>();
@@ -544,7 +547,13 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 					row.update(new RowResult(RowStatus.RUNNING_QUICK, -1L, -1L, null, false));
 					sweepTargets.add(biomeId);
 					boolean overwritten = BiomeConflictDiagnosis.findUnconditionalOverwrite(biomeId, allProvenance) != null;
-					if (!row.entry().profile().shadow().isFullyShadowed() && !overwritten) {
+					boolean parentCriterionConflict = row.entry().profile().splitRescue() == null
+						&& !BiomeConflictDiagnosis.findParentCriterionDisjointAxes(
+							row.entry().profile(), catalogById
+						).isEmpty();
+					if (!row.entry().profile().shadow().isFullyShadowed()
+						&& !overwritten
+						&& !parentCriterionConflict) {
 						sweepExpected.add(biomeId);
 					}
 					if (row.entry().subcategory() == BiomeParameterProfile.BiomeSubcategory.SUBSURFACE) {
