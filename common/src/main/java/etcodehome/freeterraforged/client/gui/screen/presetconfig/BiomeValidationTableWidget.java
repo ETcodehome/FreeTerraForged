@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -22,6 +23,7 @@ import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 
 /**
@@ -44,10 +46,14 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 	private final Supplier<PresetValidationSession> sessionSupplier;
 	private final Map<String, Boolean> collapsedOverrides;
 	private final Map<String, Boolean> searchCollapsedOverrides = new HashMap<>();
+	private final Set<ResourceLocation> expandedBiomes;
 	private final Consumer<PresetValidationSession.BiomeRow> onCheckmarkClick;
 	private PresetValidationPage.FilterMode filterMode = PresetValidationPage.FilterMode.ALL;
 	private String searchQuery = "";
 	private List<ValidationTreeModel.VisibleEntry> visibleEntries = List.of();
+	private int[] entryTops = new int[0];
+	private int[] entryHeights = new int[0];
+	private int totalRowsHeight = 0;
 	@Nullable
 	private PresetValidationSession.BiomeRow hoveredRow;
 	private boolean hoveringCheckmark;
@@ -60,12 +66,14 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		Font font,
 		Supplier<PresetValidationSession> sessionSupplier,
 		Map<String, Boolean> collapsedOverrides,
+		Set<ResourceLocation> expandedBiomes,
 		Consumer<PresetValidationSession.BiomeRow> onCheckmarkClick
 	) {
 		super(x, y, width, height, Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TABLE_NARRATION));
 		this.font = font;
 		this.sessionSupplier = sessionSupplier;
 		this.collapsedOverrides = Objects.requireNonNull(collapsedOverrides, "collapsedOverrides");
+		this.expandedBiomes = Objects.requireNonNull(expandedBiomes, "expandedBiomes");
 		this.onCheckmarkClick = onCheckmarkClick;
 	}
 
@@ -111,8 +119,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		return result.status() == PresetValidationSession.RowStatus.PASSED && result.foundPos() != null;
 	}
 
-	@Nullable
-	private ValidationTreeModel.VisibleEntry entryAt(double mouseX, double mouseY) {
+	private int entryIndexAt(double mouseX, double mouseY) {
 		int x = this.getX();
 		int y = this.getY();
 		int contentLeft = x + 1;
@@ -120,40 +127,104 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		int bodyTop = y + 1 + HEADER_HEIGHT;
 		int bodyBottom = y + this.getHeight() - 1;
 		if (mouseX < contentLeft || mouseX >= contentRight || mouseY < bodyTop || mouseY >= bodyBottom) {
-			return null;
+			return -1;
 		}
-		int index = (int) Math.floor((mouseY - bodyTop + this.scrollAmount()) / (double) ROW_HEIGHT);
-		if (index < 0 || index >= this.visibleEntries.size()) {
-			return null;
+		int localY = (int) Math.floor(mouseY - bodyTop + this.scrollAmount());
+		return findEntryIndexAtY(this.entryTops, this.entryHeights, localY);
+	}
+
+	/** Binary-searches the prefix-sum layout array for the entry covering {@code localY}, or {@code -1}. */
+	static int findEntryIndexAtY(int[] tops, int[] heights, int localY) {
+		int count = tops.length;
+		if (count == 0 || localY < 0) {
+			return -1;
 		}
-		return this.visibleEntries.get(index);
+		int lo = 0;
+		int hi = count - 1;
+		while (lo <= hi) {
+			int mid = (lo + hi) >>> 1;
+			int top = tops[mid];
+			int bottom = top + heights[mid];
+			if (localY < top) {
+				hi = mid - 1;
+			} else if (localY >= bottom) {
+				lo = mid + 1;
+			} else {
+				return mid;
+			}
+		}
+		return -1;
+	}
+
+	/** Binary-searches the first entry whose bottom edge extends past {@code scrollPx}. */
+	static int findFirstVisibleIndex(int[] tops, int[] heights, int scrollPx) {
+		int count = tops.length;
+		if (count == 0) {
+			return 0;
+		}
+		int lo = 0;
+		int hi = count - 1;
+		int ans = count;
+		while (lo <= hi) {
+			int mid = (lo + hi) >>> 1;
+			if (tops[mid] + heights[mid] > scrollPx) {
+				ans = mid;
+				hi = mid - 1;
+			} else {
+				lo = mid + 1;
+			}
+		}
+		return ans;
 	}
 
 	@Override
 	public boolean mouseClicked(double mouseX, double mouseY, int button) {
 		if (button == 0) {
-			ValidationTreeModel.VisibleEntry hit = this.entryAt(mouseX, mouseY);
-			if (hit instanceof ValidationTreeModel.GroupHeaderEntry header) {
-				this.toggleGroupCollapsed(header);
-				Minecraft.getInstance().getSoundManager().play(
-					SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F)
-				);
-				return true;
-			}
-			if (hit instanceof ValidationTreeModel.ItemEntry itemEntry
-				&& itemEntry.item() instanceof PresetValidationSession.BiomeRow biomeRow) {
-				int colStatusLeft = this.getX() + 1;
-				int colStatusRight = colStatusLeft + STATUS_COL_WIDTH;
-				if (mouseX >= colStatusLeft && mouseX < colStatusRight && isCheckmarkClickable(biomeRow)) {
+			int index = this.entryIndexAt(mouseX, mouseY);
+			if (index >= 0 && index < this.visibleEntries.size()) {
+				ValidationTreeModel.VisibleEntry hit = this.visibleEntries.get(index);
+				if (hit instanceof ValidationTreeModel.GroupHeaderEntry header) {
+					this.toggleGroupCollapsed(header);
 					Minecraft.getInstance().getSoundManager().play(
 						SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F)
 					);
-					this.onCheckmarkClick.accept(biomeRow);
 					return true;
+				}
+				if (hit instanceof ValidationTreeModel.ItemEntry itemEntry
+					&& itemEntry.item() instanceof PresetValidationSession.BiomeRow biomeRow) {
+					int bodyTop = this.getY() + 1 + HEADER_HEIGHT;
+					int rowHeaderTop = bodyTop + this.entryTops[index] - (int) this.scrollAmount();
+					boolean inHeaderBand = mouseY >= rowHeaderTop && mouseY < rowHeaderTop + ROW_HEIGHT;
+					if (inHeaderBand) {
+						int colStatusLeft = this.getX() + 1;
+						int colStatusRight = colStatusLeft + STATUS_COL_WIDTH;
+						if (mouseX >= colStatusLeft && mouseX < colStatusRight && isCheckmarkClickable(biomeRow)) {
+							Minecraft.getInstance().getSoundManager().play(
+								SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F)
+							);
+							this.onCheckmarkClick.accept(biomeRow);
+							return true;
+						}
+						this.toggleBiomeExpanded(biomeRow.entry().id());
+						Minecraft.getInstance().getSoundManager().play(
+							SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F)
+						);
+						return true;
+					}
 				}
 			}
 		}
 		return super.mouseClicked(mouseX, mouseY, button);
+	}
+
+	private void toggleBiomeExpanded(ResourceLocation biomeId) {
+		if (!this.expandedBiomes.remove(biomeId)) {
+			this.expandedBiomes.add(biomeId);
+		}
+		this.rebuildRowMetrics();
+		if (this.scrollAmount() > this.getMaxScrollAmount()) {
+			this.setScrollAmount(this.getMaxScrollAmount());
+		}
 	}
 
 	private void toggleGroupCollapsed(ValidationTreeModel.GroupHeaderEntry header) {
@@ -174,6 +245,9 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		List<PresetValidationSession.BiomeRow> all = session != null ? session.rows() : List.of();
 		if (all.isEmpty()) {
 			this.visibleEntries = List.of();
+			this.entryTops = new int[0];
+			this.entryHeights = new int[0];
+			this.totalRowsHeight = 0;
 			return;
 		}
 		List<PresetValidationSession.BiomeRow> filtered = new ArrayList<>(all.size());
@@ -187,6 +261,36 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		// (including default-collapsed Legacy subcategories) so search hits are immediately visible.
 		boolean autoExpand = !this.searchQuery.isEmpty() && this.searchCollapsedOverrides.isEmpty();
 		this.visibleEntries = ValidationTreeModel.flattenWithOverrides(roots, this.activeCollapsedMap(), autoExpand);
+		this.rebuildRowMetrics();
+	}
+
+	private void rebuildRowMetrics() {
+		int count = this.visibleEntries.size();
+		if (count == 0) {
+			this.entryTops = new int[0];
+			this.entryHeights = new int[0];
+			this.totalRowsHeight = 0;
+			return;
+		}
+		if (this.entryTops.length != count) {
+			this.entryTops = new int[count];
+			this.entryHeights = new int[count];
+		}
+		int contentW = Math.max(120, this.getWidth() - 2);
+		int cursorY = 0;
+		for (int i = 0; i < count; i++) {
+			this.entryTops[i] = cursorY;
+			int h = ROW_HEIGHT;
+			ValidationTreeModel.VisibleEntry entry = this.visibleEntries.get(i);
+			if (entry instanceof ValidationTreeModel.ItemEntry itemEntry
+				&& itemEntry.item() instanceof PresetValidationSession.BiomeRow biomeRow
+				&& this.expandedBiomes.contains(biomeRow.entry().id())) {
+				h += BiomeParameterTooltipRenderer.measureInlineDetailHeight(this.font, biomeRow, contentW);
+			}
+			this.entryHeights[i] = h;
+			cursorY += h;
+		}
+		this.totalRowsHeight = cursorY;
 	}
 
 	private boolean matchesFilter(PresetValidationSession.BiomeRow row) {
@@ -257,7 +361,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 
 	@Override
 	protected int getInnerHeight() {
-		return HEADER_HEIGHT + Math.max(1, this.visibleEntries.size()) * ROW_HEIGHT;
+		return HEADER_HEIGHT + Math.max(ROW_HEIGHT, this.totalRowsHeight);
 	}
 
 	@Override
@@ -379,20 +483,23 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			}
 		} else {
 			int scrollPx = (int) this.scrollAmount();
+			int bodyHeight = Math.max(0, bodyBottom - bodyTop);
 			boolean mouseInBody = mouseX >= x + 1 && mouseX < x + 1 + contentW
 				&& mouseY >= bodyTop && mouseY < bodyBottom;
 			boolean mouseInStatusCol = mouseInBody && mouseX >= colStatusX && mouseX < colBiomeX;
 
-			int firstVisible = Math.max(0, scrollPx / ROW_HEIGHT);
-			int lastVisible = Math.min(
-				this.visibleEntries.size() - 1,
-				(scrollPx + (bodyBottom - bodyTop)) / ROW_HEIGHT + 1
-			);
+			int firstVisible = findFirstVisibleIndex(this.entryTops, this.entryHeights, scrollPx);
+			int viewportBottomLocal = scrollPx + bodyHeight;
 
-			for (int i = firstVisible; i <= lastVisible; i++) {
+			for (int i = firstVisible; i < this.visibleEntries.size(); i++) {
+				int entryTopLocal = this.entryTops[i];
+				if (entryTopLocal >= viewportBottomLocal) {
+					break;
+				}
+				int entryH = this.entryHeights[i];
+				int rowY = bodyTop + entryTopLocal - scrollPx;
 				ValidationTreeModel.VisibleEntry entry = this.visibleEntries.get(i);
-				int rowY = bodyTop + i * ROW_HEIGHT - scrollPx;
-				boolean hovered = mouseInBody && mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
+				boolean headerHovered = mouseInBody && mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
 
 				if (entry instanceof ValidationTreeModel.GroupHeaderEntry header) {
 					this.renderGroupHeader(
@@ -401,12 +508,13 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 						x + 1,
 						rowY,
 						contentW,
-						hovered
+						headerHovered
 					);
 				} else if (entry instanceof ValidationTreeModel.ItemEntry itemEntry
 					&& itemEntry.item() instanceof PresetValidationSession.BiomeRow biomeRow) {
-					boolean checkmarkHovered = hovered && mouseInStatusCol && isCheckmarkClickable(biomeRow);
-					if (hovered) {
+					boolean expanded = entryH > ROW_HEIGHT;
+					boolean checkmarkHovered = headerHovered && mouseInStatusCol && isCheckmarkClickable(biomeRow);
+					if (headerHovered) {
 						this.hoveredRow = biomeRow;
 						this.hoveringCheckmark = checkmarkHovered;
 					}
@@ -427,9 +535,21 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 						timeColW,
 						colDistX,
 						distColW,
-						hovered,
-						checkmarkHovered
+						headerHovered,
+						checkmarkHovered,
+						expanded
 					);
+					if (expanded) {
+						BiomeParameterTooltipRenderer.renderInlineDetail(
+							graphics,
+							this.font,
+							biomeRow,
+							x + 1,
+							rowY + ROW_HEIGHT,
+							contentW,
+							entryH - ROW_HEIGHT
+						);
+					}
 				}
 			}
 		}
@@ -713,7 +833,8 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		int colDistX,
 		int distColW,
 		boolean hovered,
-		boolean checkmarkHovered
+		boolean checkmarkHovered,
+		boolean expanded
 	) {
 		BiomeParameterProfile.CatalogEntry entry = row.entry();
 		PresetValidationSession.RowResult result = row.result();
@@ -722,6 +843,8 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		int bg;
 		if (hovered) {
 			bg = 0xCC283248;
+		} else if (expanded) {
+			bg = 0xCC1E2638;
 		} else if (legacyDeprecated) {
 			bg = (indexInGroup & 1) == 0 ? 0xAA0E1015 : 0xAA12151C;
 		} else if (!entry.dimension().isOverworld()) {
@@ -730,7 +853,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			bg = (indexInGroup & 1) == 0 ? 0xAA12151C : 0xAA171B24;
 		}
 		graphics.fill(rowLeft, rowY, rowLeft + rowWidth, rowY + ROW_HEIGHT, bg);
-		graphics.fill(rowLeft, rowY + ROW_HEIGHT - 1, rowLeft + rowWidth, rowY + ROW_HEIGHT, 0x22FFFFFF);
+		graphics.fill(rowLeft, rowY + ROW_HEIGHT - 1, rowLeft + rowWidth, rowY + ROW_HEIGHT, expanded ? 0x447B9ACC : 0x22FFFFFF);
 
 		// Subtle vertical hierarchy rail linking leaf rows to parent category
 		int railX = rowLeft + Math.max(0, depth - 2) * 10 + 5;
@@ -756,10 +879,17 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			drawStatusIcon(graphics, result.status(), iconCx, iconCy);
 		}
 
-		// 2. Biome Column (swatch + localized name + optional ID + status badge)
+		// 2. Biome Column (expand chevron + swatch + localized name + optional ID + status badge)
 		int textY = rowY + (ROW_HEIGHT - 8) / 2;
-		int cursorX = colBiomeX + 8;
+		int cursorX = colBiomeX + 5;
 		int rightLimit = colBiomeX + biomeColW - 4;
+
+		// Expand/collapse chevron for inline biome detail drawer
+		int chevronColor = expanded
+			? 0xFF7DD3FC
+			: (hovered ? 0xFFDCE4F2 : 0xFF6B768C);
+		drawChevron(graphics, cursorX + 3, rowY + ROW_HEIGHT / 2, !expanded, chevronColor);
+		cursorX += 10;
 
 		// Swatch (desaturated & dimmed for legacy/deprecated placeholders)
 		int swatchArgb = legacyDeprecated ? dimAndDesaturate(entry.previewColorArgb()) : entry.previewColorArgb();

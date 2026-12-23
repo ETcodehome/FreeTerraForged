@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -100,17 +101,36 @@ final class BiomeConflictDiagnosis {
 		List<ResourceLocation> missingParents,
 		List<ResourceLocation> presentParents,
 		List<AxisMismatch> climateMismatches,
-		int sweepRadiusBlocks
+		int sweepRadiusBlocks,
+		List<String> parentBlockReasons
 	) {
 		static final Diagnosis NONE = new Diagnosis(
-			ConflictKind.NONE, null, null, null, null, List.of(), List.of(), List.of(), 0
+			ConflictKind.NONE, null, null, null, null, List.of(), List.of(), List.of(), 0, List.of()
 		);
+
+		Diagnosis(
+			ConflictKind kind,
+			@Nullable String culpritProvider,
+			@Nullable ResourceLocation overwritingBiome,
+			@Nullable ResourceLocation ruleId,
+			@Nullable PlacementRuleSummary primaryRule,
+			List<ResourceLocation> missingParents,
+			List<ResourceLocation> presentParents,
+			List<AxisMismatch> climateMismatches,
+			int sweepRadiusBlocks
+		) {
+			this(
+				kind, culpritProvider, overwritingBiome, ruleId, primaryRule,
+				missingParents, presentParents, climateMismatches, sweepRadiusBlocks, List.of()
+			);
+		}
 
 		Diagnosis {
 			kind = Objects.requireNonNull(kind, "kind");
 			missingParents = List.copyOf(Objects.requireNonNull(missingParents, "missingParents"));
 			presentParents = List.copyOf(Objects.requireNonNull(presentParents, "presentParents"));
 			climateMismatches = List.copyOf(Objects.requireNonNull(climateMismatches, "climateMismatches"));
+			parentBlockReasons = List.copyOf(Objects.requireNonNull(parentBlockReasons, "parentBlockReasons"));
 		}
 
 		boolean hasConflict() {
@@ -162,12 +182,46 @@ final class BiomeConflictDiagnosis {
 		Set<ResourceLocation> observedBiomes,
 		int sweepRadiusBlocks
 	) {
+		return diagnose(entry, allProvenance, observedClimate, observedBiomes, sweepRadiusBlocks, Map.of());
+	}
+
+	/**
+	 * Produces a root-cause diagnosis for an active Overworld biome that did not spawn during the sweep,
+	 * optionally propagating why missing parent biomes themselves failed to spawn.
+	 */
+	static Diagnosis diagnose(
+		BiomeParameterProfile.CatalogEntry entry,
+		List<WorldgenPlans.SelectionRuleProvenance> allProvenance,
+		MultiBiomeOutwardSweep.ObservedClimateBounds observedClimate,
+		Set<ResourceLocation> observedBiomes,
+		int sweepRadiusBlocks,
+		Map<ResourceLocation, BiomeParameterProfile.CatalogEntry> catalogById
+	) {
 		Objects.requireNonNull(entry, "entry");
 		BiomeParameterProfile profile = entry.profile();
 		BiomeShadowAnalyzer.ShadowDiagnosis shadow = profile.shadow();
 		ResourceLocation biomeId = entry.id();
 
-		// 1. Unconditional downstream overwrite (Lithostitched replace_fully or 100% Biolith replacement)
+		// 1a. FTF BiomeReplacementPlan direct replacement
+		BiomeParameterProfile.ReplacementSummary replacement = profile.replacement();
+		if (replacement.kind() == BiomeParameterProfile.ReplacementKind.REPLACED_BY
+			&& replacement.targetBiomeId() != null) {
+			ResourceLocation winner = replacement.targetBiomeId();
+			return new Diagnosis(
+				ConflictKind.OVERWRITTEN_BY_RULE,
+				winner.getNamespace(),
+				winner,
+				ResourceLocation.fromNamespaceAndPath("freeterraforged", "biome_replacement"),
+				null,
+				List.of(),
+				List.of(),
+				List.of(),
+				sweepRadiusBlocks,
+				List.of()
+			);
+		}
+
+		// 1b. Unconditional downstream overwrite (Lithostitched replace_fully or 100% Biolith replacement)
 		WorldgenPlans.SelectionRuleProvenance overwrite = findUnconditionalOverwrite(biomeId, allProvenance);
 		if (overwrite != null) {
 			ResourceLocation winner = overwrite.outputBiomes().stream()
@@ -184,7 +238,8 @@ final class BiomeConflictDiagnosis {
 				List.of(),
 				List.of(),
 				List.of(),
-				sweepRadiusBlocks
+				sweepRadiusBlocks,
+				List.of()
 			);
 		}
 
@@ -199,7 +254,8 @@ final class BiomeConflictDiagnosis {
 				List.of(),
 				List.of(),
 				List.of(),
-				sweepRadiusBlocks
+				sweepRadiusBlocks,
+				List.of()
 			);
 		}
 
@@ -223,6 +279,9 @@ final class BiomeConflictDiagnosis {
 				}
 				PlacementRuleSummary primaryRule = rules.getFirst();
 				if (present.isEmpty()) {
+					List<String> parentReasons = diagnoseMissingParents(
+						missing, allProvenance, observedClimate, catalogById
+					);
 					return new Diagnosis(
 						ConflictKind.MISSING_PARENT,
 						primaryRule.shortMechanismName(),
@@ -232,7 +291,8 @@ final class BiomeConflictDiagnosis {
 						missing,
 						List.of(),
 						List.of(),
-						sweepRadiusBlocks
+						sweepRadiusBlocks,
+						parentReasons
 					);
 				}
 				return new Diagnosis(
@@ -244,7 +304,8 @@ final class BiomeConflictDiagnosis {
 					missing,
 					present,
 					List.of(),
-					sweepRadiusBlocks
+					sweepRadiusBlocks,
+					List.of()
 				);
 			}
 		}
@@ -379,6 +440,65 @@ final class BiomeConflictDiagnosis {
 			}
 		}
 		return List.copyOf(mismatches);
+	}
+
+	private static List<String> diagnoseMissingParents(
+		List<ResourceLocation> missingParents,
+		List<WorldgenPlans.SelectionRuleProvenance> allProvenance,
+		@Nullable MultiBiomeOutwardSweep.ObservedClimateBounds observedClimate,
+		@Nullable Map<ResourceLocation, BiomeParameterProfile.CatalogEntry> catalogById
+	) {
+		if (missingParents.isEmpty()) {
+			return List.of();
+		}
+		List<String> reasons = new ArrayList<>();
+		int inspected = 0;
+		for (ResourceLocation parentId : missingParents) {
+			if (inspected >= 3) {
+				break;
+			}
+			WorldgenPlans.SelectionRuleProvenance parentOverwrite = findUnconditionalOverwrite(parentId, allProvenance);
+			if (parentOverwrite != null) {
+				ResourceLocation winner = parentOverwrite.outputBiomes().stream()
+					.filter(id -> !id.equals(parentId))
+					.findFirst()
+					.orElse(null);
+				reasons.add(parentId + " overwritten by " + (winner != null ? winner : parentOverwrite.ruleId()));
+				inspected++;
+				continue;
+			}
+			BiomeParameterProfile.CatalogEntry parentEntry = catalogById != null ? catalogById.get(parentId) : null;
+			if (parentEntry == null) {
+				continue;
+			}
+			BiomeParameterProfile parentProfile = parentEntry.profile();
+			if (parentProfile.replacement().kind() == BiomeParameterProfile.ReplacementKind.REMOVED) {
+				reasons.add(parentId + " removed by active plan");
+				inspected++;
+				continue;
+			}
+			if (parentProfile.replacement().kind() == BiomeParameterProfile.ReplacementKind.REPLACED_BY
+				&& parentProfile.replacement().targetBiomeId() != null) {
+				reasons.add(parentId + " replaced by " + parentProfile.replacement().targetBiomeId());
+				inspected++;
+				continue;
+			}
+			BiomeShadowAnalyzer.ShadowDiagnosis parentShadow = parentProfile.shadow();
+			if (parentShadow != null && parentShadow.isFullyShadowed()) {
+				String provider = parentShadow.primaryProviderNamespace() != null
+					? parentShadow.primaryProviderNamespace()
+					: "another mod";
+				reasons.add(parentId + " shadowed 100% by " + provider);
+				inspected++;
+				continue;
+			}
+			List<AxisMismatch> parentClimate = findUnreachableClimateAxes(parentProfile, observedClimate);
+			if (!parentClimate.isEmpty()) {
+				reasons.add(parentId + " climate unreachable (" + parentClimate.getFirst().axis().name().toLowerCase(Locale.ROOT) + ")");
+				inspected++;
+			}
+		}
+		return List.copyOf(reasons);
 	}
 
 	static String formatProportionPercent(float proportion) {

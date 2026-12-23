@@ -226,6 +226,147 @@ class BiomeConflictDiagnosisTest {
 		assertTrue(report.contains("missing_parent=minecraft:swamp"), "Report missing parent diagnosis:\n" + report);
 	}
 
+	@Test
+	@DisplayName("Propagates parent-chain root cause when a missing parent biome was itself shadowed or overwritten")
+	void propagatesParentBlockReasons() {
+		ResourceLocation fungalFen = ResourceLocation.fromNamespaceAndPath("regions_unexplored", "fungal_fen");
+		ResourceLocation swamp = ResourceLocation.fromNamespaceAndPath("minecraft", "swamp");
+		ResourceLocation terralithSwamp = ResourceLocation.fromNamespaceAndPath("terralith", "orchid_swamp");
+
+		BiomeShadowAnalyzer.ShadowDiagnosis parentShadowed = new BiomeShadowAnalyzer.ShadowDiagnosis(
+			BiomeShadowAnalyzer.ShadowKind.FULLY_SHADOWED,
+			1.0F,
+			0.0F,
+			0,
+			1,
+			List.of(new BiomeShadowAnalyzer.ShadowContributor("terralith", List.of(terralithSwamp), 10)),
+			List.of()
+		);
+		BiomeParameterProfile.CatalogEntry swampEntry = catalogEntry(
+			swamp,
+			BiomeParameterProfile.fromParameterPoints(
+				List.of(box(-0.2F, 0.3F, 0.1F, 0.6F, 0.0F, 0.3F, 0.4F, 0.8F, 0.0F, 0.0F, -0.4F, 0.4F)),
+				1,
+				Set.of(BiomePlacementPlan.Role.SURFACE),
+				BiomeParameterProfile.ReplacementSummary.NONE,
+				parentShadowed
+			)
+		);
+
+		BiomeConflictDiagnosis.PlacementRuleSummary rule = new BiomeConflictDiagnosis.PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind.BIOLITH_REPLACEMENT,
+			ResourceLocation.fromNamespaceAndPath("regions_unexplored", "fungal_fen_rule"),
+			List.of(swamp),
+			0.20F
+		);
+		BiomeParameterProfile.CatalogEntry fenEntry = catalogEntry(
+			fungalFen,
+			BiomeParameterProfile.fromParameterPoints(
+				List.of(box(-0.2F, 0.3F, 0.1F, 0.6F, 0.0F, 0.3F, 0.4F, 0.8F, 0.0F, 0.0F, -0.4F, 0.4F)),
+				1,
+				Set.of(BiomePlacementPlan.Role.UNKNOWN),
+				BiomeParameterProfile.ReplacementSummary.NONE,
+				BiomeShadowAnalyzer.ShadowDiagnosis.NONE,
+				List.of(rule),
+				true,
+				List.of(swamp)
+			)
+		);
+
+		BiomeConflictDiagnosis.Diagnosis diag = BiomeConflictDiagnosis.diagnose(
+			fenEntry,
+			List.of(),
+			MultiBiomeOutwardSweep.ObservedClimateBounds.EMPTY,
+			Set.of(),
+			65_536,
+			java.util.Map.of(swamp, swampEntry, fungalFen, fenEntry)
+		);
+		assertEquals(BiomeConflictDiagnosis.ConflictKind.MISSING_PARENT, diag.kind());
+		assertEquals(1, diag.parentBlockReasons().size());
+		assertTrue(
+			diag.parentBlockReasons().getFirst().contains("minecraft:swamp shadowed 100% by terralith"),
+			"Expected parent shadow chain reason, got: " + diag.parentBlockReasons()
+		);
+	}
+
+	@Test
+	@DisplayName("Lightweight hover tooltip contains only concise failure strings for flagged rows and stays empty for healthy rows")
+	void failureHoverTooltipContainsOnlyConciseFailureStrings() {
+		ResourceLocation beachSub = ResourceLocation.fromNamespaceAndPath("regions_unexplored", "grassy_beach");
+		ResourceLocation beach = ResourceLocation.fromNamespaceAndPath("minecraft", "beach");
+		Climate.ParameterPoint weirdBox = box(-0.3F, 0.3F, -0.3F, 0.3F, 0.0F, 0.5F, -0.2F, 0.2F, 0.0F, 0.0F, -0.93F, -0.40F);
+
+		BiomeParameterProfile.CatalogEntry climateEntry = catalogEntry(
+			ResourceLocation.fromNamespaceAndPath("modded", "weird_biome"),
+			BiomeParameterProfile.fromParameterPoints(
+				List.of(weirdBox), 1, Set.of(BiomePlacementPlan.Role.SURFACE), BiomeParameterProfile.ReplacementSummary.NONE
+			)
+		);
+		MultiBiomeOutwardSweep.ObservedClimateBounds worldBounds = observedBounds(
+			-0.8F, 0.8F, -0.8F, 0.8F, -0.5F, 0.8F, -0.8F, 0.8F, 0.0F, 0.5F, -0.37F, 0.37F
+		);
+		BiomeConflictDiagnosis.Diagnosis climateDiag = BiomeConflictDiagnosis.diagnose(
+			climateEntry, List.of(), worldBounds, Set.of(), 114_688
+		);
+		PresetValidationSession.BiomeRow climateRow = new PresetValidationSession.BiomeRow(
+			climateEntry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.NOT_FOUND, 120_000L, -1L, null, false, climateDiag
+			)
+		);
+		List<Component> climateTooltip = BiomeParameterTooltipRenderer.buildFailureTooltipLines(climateRow);
+		assertEquals(1, climateTooltip.size(), "Climate failure tooltip should contain only the mismatch line(s)");
+		assertTrue(climateTooltip.getFirst().getString().contains("[-0.93..-0.40] vs world [-0.37..0.37]"),
+			"Unexpected climate tooltip: " + climateTooltip.getFirst().getString());
+
+		// Decorator criteria unmatched row
+		BiomeConflictDiagnosis.PlacementRuleSummary subRule = new BiomeConflictDiagnosis.PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind.BIOLITH_SUB_BIOME,
+			ResourceLocation.fromNamespaceAndPath("regions_unexplored", "grassy_beach_sub"),
+			List.of(beach),
+			0.15F
+		);
+		BiomeParameterProfile.CatalogEntry subEntry = catalogEntry(
+			beachSub,
+			BiomeParameterProfile.fromParameterPoints(
+				List.of(weirdBox), 1, Set.of(BiomePlacementPlan.Role.UNKNOWN),
+				BiomeParameterProfile.ReplacementSummary.NONE, BiomeShadowAnalyzer.ShadowDiagnosis.NONE,
+				List.of(subRule), true, List.of(beach)
+			)
+		);
+		BiomeConflictDiagnosis.Diagnosis subDiag = BiomeConflictDiagnosis.diagnose(
+			subEntry, List.of(), worldBounds, Set.of(beach), 114_688
+		);
+		PresetValidationSession.BiomeRow subRow = new PresetValidationSession.BiomeRow(
+			subEntry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.NOT_FOUND, 120_000L, -1L, null, false, subDiag
+			)
+		);
+		List<Component> subTooltip = BiomeParameterTooltipRenderer.buildFailureTooltipLines(subRow);
+		assertEquals(1, subTooltip.size());
+		var contents = assertInstanceOf(
+			net.minecraft.network.chat.contents.TranslatableContents.class,
+			subTooltip.getFirst().getContents()
+		);
+		assertEquals(
+			etcodehome.freeterraforged.client.data.FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT,
+			contents.getKey()
+		);
+		assertEquals("minecraft:beach", String.valueOf(contents.getArgs()[0]));
+		assertEquals("Biolith sub-biome", String.valueOf(contents.getArgs()[1]));
+		assertEquals("114,688", String.valueOf(contents.getArgs()[2]));
+
+		// Healthy passed row -> empty tooltip
+		PresetValidationSession.BiomeRow passedRow = new PresetValidationSession.BiomeRow(
+			climateEntry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.PASSED, 250L, 1_200L, new BlockPos(800, 64, 900), false
+			)
+		);
+		assertTrue(BiomeParameterTooltipRenderer.buildFailureTooltipLines(passedRow).isEmpty());
+	}
+
 	private static BiomeParameterProfile.CatalogEntry catalogEntry(ResourceLocation id, BiomeParameterProfile profile) {
 		return new BiomeParameterProfile.CatalogEntry(
 			Holder.direct(null),

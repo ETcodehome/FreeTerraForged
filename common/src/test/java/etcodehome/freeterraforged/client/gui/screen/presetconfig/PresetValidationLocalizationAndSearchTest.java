@@ -288,7 +288,7 @@ class PresetValidationLocalizationAndSearchTest {
 	}
 
 	@Test
-	@DisplayName("MultiBiomeOutwardSweep expands dynamically to world border without gaps with a 10s fixed sweep budget")
+	@DisplayName("MultiBiomeOutwardSweep expands dynamically to world border without gaps with a 120s sweep budget")
 	void multiBiomeSweepRingScheduleIsMonotonicAndWide() {
 		MultiBiomeOutwardSweep.RingSpec ring = MultiBiomeOutwardSweep.nextRing(0);
 		assertNotNull(ring);
@@ -306,6 +306,31 @@ class PresetValidationLocalizationAndSearchTest {
 		}
 		assertTrue(count > 20, "Expected progressive multi-ring schedule, got " + count);
 		assertEquals(net.minecraft.world.level.Level.MAX_LEVEL_SIZE - 1, prevOuter, "Schedule must expand all the way to world border");
-		assertEquals(10_000L, PresetValidationSession.UNIFIED_SWEEP_TIMEOUT_MILLIS);
+		assertEquals(120_000L, PresetValidationSession.UNIFIED_SWEEP_TIMEOUT_MILLIS);
+	}
+
+	@Test
+	@DisplayName("Variable-height table layout binary search accurately maps hit-testing and viewport culling")
+	void variableHeightTableLayoutBinarySearchIsExact() {
+		// Row 0: 20px [0..20), Row 1 (expanded): 160px [20..180), Row 2: 20px [180..200), Row 3 (expanded): 140px [200..340)
+		int[] tops = new int[] { 0, 20, 180, 200 };
+		int[] heights = new int[] { 20, 160, 20, 140 };
+
+		assertEquals(-1, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, -1));
+		assertEquals(0, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 0));
+		assertEquals(0, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 19));
+		assertEquals(1, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 20));
+		assertEquals(1, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 179));
+		assertEquals(2, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 180));
+		assertEquals(3, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 250));
+		assertEquals(3, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 339));
+		assertEquals(-1, BiomeValidationTableWidget.findEntryIndexAtY(tops, heights, 340));
+
+		assertEquals(0, BiomeValidationTableWidget.findFirstVisibleIndex(tops, heights, 0));
+		assertEquals(1, BiomeValidationTableWidget.findFirstVisibleIndex(tops, heights, 20));
+		assertEquals(1, BiomeValidationTableWidget.findFirstVisibleIndex(tops, heights, 179));
+		assertEquals(2, BiomeValidationTableWidget.findFirstVisibleIndex(tops, heights, 180));
+		assertEquals(3, BiomeValidationTableWidget.findFirstVisibleIndex(tops, heights, 200));
+		assertEquals(4, BiomeValidationTableWidget.findFirstVisibleIndex(tops, heights, 340));
 	}
 }

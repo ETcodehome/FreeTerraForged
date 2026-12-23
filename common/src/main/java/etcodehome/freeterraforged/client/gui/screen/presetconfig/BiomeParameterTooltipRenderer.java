@@ -44,8 +44,407 @@ final class BiomeParameterTooltipRenderer {
 	private static final int MAX_CONTENT_WIDTH = 300;
 	private static final int MAX_PLOTTED_POLYLINES = 48;
 	private static final int MAX_CROWDING_BIOME_LINES = 8;
+	private static final int INLINE_PAD_LEFT = 14;
+	private static final int INLINE_PAD_RIGHT = 10;
+	private static final int INLINE_PAD_Y = 7;
+	private static final int INLINE_MAX_PLOT_WIDTH = 400;
+
+	private record InlineDetailLayout(
+		List<FormattedCharSequence> wrappedTopLines,
+		@Nullable Component plotHeader,
+		@Nullable Component offsetLine,
+		List<FormattedCharSequence> wrappedNoParamsLines,
+		@Nullable Component panHintLine,
+		boolean twoColumnParams,
+		int leftColMax,
+		int totalHeight
+	) {
+	}
 
 	private BiomeParameterTooltipRenderer() {
+	}
+
+	/**
+	 * Builds a lightweight tooltip containing ONLY the concise failure / rule-violation strings
+	 * for a completed biome row (empty for healthy passing rows or in-progress rows) so users can
+	 * quickly review flagged violations on hover without expanding every row.
+	 */
+	static List<Component> buildFailureTooltipLines(PresetValidationSession.BiomeRow row) {
+		if (row == null) {
+			return List.of();
+		}
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+		if (!entry.dimension().isOverworld()
+			|| result.status() == PresetValidationSession.RowStatus.QUEUED
+			|| result.status().isInProgress()) {
+			return List.of();
+		}
+
+		BiomeParameterProfile profile = entry.profile();
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow = profile.shadow();
+		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
+		List<Component> lines = new ArrayList<>();
+
+		// Healthy passed rows get no tooltip unless flagged with a significant partial-shadow warning badge
+		if (result.status() == PresetValidationSession.RowStatus.PASSED) {
+			if (shadow != null
+				&& shadow.kind() == BiomeShadowAnalyzer.ShadowKind.PARTIALLY_SHADOWED
+				&& shadow.inTableShadowRatio() >= 0.50F
+				&& !shadow.inTableShadowers().isEmpty()) {
+				String providers = formatContributorProviders(shadow.inTableShadowers());
+				lines.add(
+					Component.translatable(
+						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL,
+						shadow.shadowPercent(),
+						providers
+					).withStyle(ChatFormatting.YELLOW)
+				);
+				String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
+				if (!winners.isEmpty()) {
+					lines.add(
+						Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+							.withStyle(ChatFormatting.GRAY)
+					);
+				}
+			}
+			return List.copyOf(lines);
+		}
+
+		// Replacement rule violation (Removed / Replaced by FTF)
+		Component replacementLine = formatReplacementLine(profile);
+		boolean alreadyReportedAsOverwrite = conflict != null
+			&& conflict.kind() == BiomeConflictDiagnosis.ConflictKind.OVERWRITTEN_BY_RULE;
+		if (replacementLine != null && !alreadyReportedAsOverwrite) {
+			lines.add(replacementLine);
+		}
+
+		// Primary conflict diagnosis strings
+		if (conflict != null && conflict.hasConflict()) {
+			switch (conflict.kind()) {
+				case CLIMATE_UNREACHABLE -> {
+					for (BiomeConflictDiagnosis.AxisMismatch mismatch : conflict.climateMismatches()) {
+						String axisShort = Component.translatable(mismatch.axis().shortKey()).getString();
+						lines.add(
+							Component.literal("• " + axisShort + " " + mismatch.formatCompact())
+								.withStyle(ChatFormatting.YELLOW)
+						);
+					}
+				}
+				case OVERWRITTEN_BY_RULE, DECORATOR_CRITERIA_UNMATCHED, RARE_NOT_REACHED -> {
+					lines.add(formatConflictHeadline(conflict));
+				}
+				case MISSING_PARENT -> {
+					lines.add(formatConflictHeadline(conflict));
+					for (String reason : conflict.parentBlockReasons()) {
+						lines.add(Component.literal("• " + reason).withStyle(ChatFormatting.YELLOW));
+					}
+				}
+				case SHADOWED_IN_TABLE -> {
+					if (shadow != null && !shadow.inTableShadowers().isEmpty()) {
+						String providers = formatContributorProviders(shadow.inTableShadowers());
+						lines.add(
+							Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_FULL, providers)
+								.withStyle(ChatFormatting.GOLD)
+						);
+						String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
+						if (!winners.isEmpty()) {
+							lines.add(
+								Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+									.withStyle(ChatFormatting.GRAY)
+							);
+						}
+					}
+				}
+				case REGION_CROWDED -> {
+					if (shadow != null && !shadow.regionCrowders().isEmpty()) {
+						String crowders = formatContributorProviders(shadow.regionCrowders());
+						lines.add(
+							Component.translatable(
+								FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_SHARE,
+								shadow.regionWeightPercent(),
+								shadow.winningDomainCount(),
+								shadow.totalDomainCount()
+							).withStyle(ChatFormatting.GRAY)
+						);
+						lines.add(
+							Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, crowders)
+								.withStyle(ChatFormatting.GOLD)
+						);
+						lines.addAll(formatCrowdingBiomeLines(shadow.regionCrowders()));
+					}
+				}
+				case NONE -> {
+				}
+			}
+		} else if (result.status().isFailed()) {
+			// Fallback for failed rows without a structured ConflictDiagnosis (e.g. legacy shadowing/crowding)
+			if (shadow != null && shadow.isInTableShadowed() && !shadow.inTableShadowers().isEmpty()) {
+				String providers = formatContributorProviders(shadow.inTableShadowers());
+				lines.add(
+					shadow.isFullyShadowed()
+						? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_FULL, providers)
+							.withStyle(ChatFormatting.GOLD)
+						: Component.translatable(
+							FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL,
+							shadow.shadowPercent(),
+							providers
+						).withStyle(ChatFormatting.YELLOW)
+				);
+				String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
+				if (!winners.isEmpty()) {
+					lines.add(
+						Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+							.withStyle(ChatFormatting.GRAY)
+					);
+				}
+			} else if (shadow != null && shadow.isRegionCrowded() && !shadow.regionCrowders().isEmpty()) {
+				String crowders = formatContributorProviders(shadow.regionCrowders());
+				lines.add(
+					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, crowders)
+						.withStyle(ChatFormatting.GOLD)
+				);
+				lines.addAll(formatCrowdingBiomeLines(shadow.regionCrowders()));
+			}
+		}
+
+		return List.copyOf(lines);
+	}
+
+	/**
+	 * Measures the pixel height needed to render the biome's inline collapsible detail drawer
+	 * inside a table body of {@code panelWidth} pixels.
+	 */
+	static int measureInlineDetailHeight(
+		Font font,
+		PresetValidationSession.BiomeRow row,
+		int panelWidth
+	) {
+		return computeInlineLayout(font, row, panelWidth).totalHeight();
+	}
+
+	/**
+	 * Renders the biome's complete diagnostics, placement rules, conflict attribution, crowding list,
+	 * and 6D Parallel Coordinates Plot inside an inline collapsible drawer card underneath its row.
+	 */
+	static void renderInlineDetail(
+		GuiGraphics graphics,
+		Font font,
+		PresetValidationSession.BiomeRow row,
+		int panelX,
+		int panelY,
+		int panelWidth,
+		int panelHeight
+	) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+		BiomeParameterProfile profile = entry.profile();
+		InlineDetailLayout layout = computeInlineLayout(font, row, panelWidth);
+
+		// Recessed drawer card with left biome/status accent rail
+		int accentColor = resolveInlineAccentColor(entry, result);
+		graphics.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, 0xE610151F);
+		graphics.fill(panelX, panelY, panelX + panelWidth, panelY + 1, 0xFF283247);
+		graphics.fill(panelX, panelY + panelHeight - 1, panelX + panelWidth, panelY + panelHeight, 0xFF2C364B);
+		graphics.fill(panelX + 6, panelY + 3, panelX + 8, panelY + panelHeight - 3, accentColor);
+
+		int contentX = panelX + INLINE_PAD_LEFT;
+		int contentW = Math.max(120, panelWidth - INLINE_PAD_LEFT - INLINE_PAD_RIGHT);
+		int y = panelY + INLINE_PAD_Y;
+
+		for (FormattedCharSequence line : layout.wrappedTopLines()) {
+			graphics.drawString(font, line, contentX, y, 0xFFCFD8E6, false);
+			y += LINE_HEIGHT;
+		}
+
+		// Divider
+		y += SECTION_GAP;
+		graphics.fill(contentX, y, contentX + contentW, y + 1, 0x447B8AA8);
+		y += 1 + SECTION_GAP;
+
+		if (profile.hasParameters()) {
+			if (layout.plotHeader() != null) {
+				graphics.drawString(font, layout.plotHeader(), contentX, y, 0xFF55FFFF, false);
+				y += LINE_HEIGHT + 2;
+			}
+
+			int plotW = Math.min(contentW, INLINE_MAX_PLOT_WIDTH);
+			renderParallelCoordinatesPlot(
+				graphics, font, profile, brightenForDarkPlot(entry.previewColorArgb()),
+				contentX, y, plotW, PLOT_TOTAL_H
+			);
+			y += PLOT_TOTAL_H;
+
+			if (layout.offsetLine() != null) {
+				y += 2;
+				graphics.drawString(font, layout.offsetLine(), contentX, y, 0xFFAAAAAA, false);
+				y += LINE_HEIGHT;
+			}
+
+			y += SECTION_GAP;
+			BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+			if (layout.twoColumnParams()) {
+				int rightColX = contentX + Math.max(Math.min(contentW, INLINE_MAX_PLOT_WIDTH) / 2 + 4, layout.leftColMax() + 12);
+				for (int r = 0; r < 3; r++) {
+					drawParameterCell(graphics, font, contentX, y, axes[r], profile);
+					drawParameterCell(graphics, font, rightColX, y, axes[r + 3], profile);
+					y += LINE_HEIGHT;
+				}
+			} else {
+				for (BiomeParameterProfile.Axis axis : axes) {
+					drawParameterCell(graphics, font, contentX, y, axis, profile);
+					y += LINE_HEIGHT;
+				}
+			}
+		} else {
+			for (FormattedCharSequence line : layout.wrappedNoParamsLines()) {
+				graphics.drawString(font, line, contentX, y, 0xFFAAAAAA, false);
+				y += LINE_HEIGHT;
+			}
+		}
+
+		if (layout.panHintLine() != null) {
+			y += SECTION_GAP;
+			graphics.drawString(font, layout.panHintLine(), contentX, y, 0xFF86EFAC, false);
+		}
+	}
+
+	private static int resolveInlineAccentColor(
+		BiomeParameterProfile.CatalogEntry entry,
+		PresetValidationSession.RowResult result
+	) {
+		if (!entry.dimension().isOverworld()) {
+			return 0xFFC084FC;
+		}
+		if (result.status() == PresetValidationSession.RowStatus.PASSED) {
+			return 0xFF4ADE80;
+		}
+		if (result.status().isFailed()) {
+			return 0xFFF87171;
+		}
+		return brightenForDarkPlot(entry.previewColorArgb());
+	}
+
+	private static InlineDetailLayout computeInlineLayout(
+		Font font,
+		PresetValidationSession.BiomeRow row,
+		int panelWidth
+	) {
+		BiomeParameterProfile.CatalogEntry entry = row.entry();
+		PresetValidationSession.RowResult result = row.result();
+		BiomeParameterProfile profile = entry.profile();
+		int contentWidth = Math.max(120, panelWidth - INLINE_PAD_LEFT - INLINE_PAD_RIGHT);
+
+		List<Component> topLines = new ArrayList<>();
+		topLines.add(formatBiomeIdLine(entry));
+		topLines.add(formatStatusLine(entry, result));
+		if (entry.dimension().isOverworld() && result.status() == PresetValidationSession.RowStatus.IMPOSSIBLE) {
+			topLines.add(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL)
+					.withStyle(ChatFormatting.GRAY)
+			);
+		}
+		Component roleLine = formatRoleAndProviderLine(entry, profile);
+		if (roleLine != null) {
+			topLines.add(roleLine);
+		}
+		appendPlacementRuleLines(topLines, profile);
+		Component replacementLine = formatReplacementLine(profile);
+		if (replacementLine != null) {
+			topLines.add(replacementLine);
+		}
+		appendConflictLines(topLines, result.conflict());
+		appendShadowLines(topLines, entry, result, profile.shadow());
+
+		List<FormattedCharSequence> wrappedTop = new ArrayList<>(topLines.size());
+		for (Component line : topLines) {
+			wrappedTop.addAll(font.split(line, contentWidth));
+		}
+
+		Component plotHeader = null;
+		Component offsetLine = null;
+		List<FormattedCharSequence> wrappedNoParams = List.of();
+		boolean twoColumn = true;
+		int leftColMax = 0;
+
+		if (profile.hasParameters()) {
+			int pointCount = profile.points().size();
+			if (profile.parametersInheritedFromParent() && !profile.parameterParentBiomes().isEmpty()) {
+				String parentLabel = profile.parameterParentBiomes().getFirst().toString()
+					+ (profile.parameterParentBiomes().size() > 1
+						? " +" + (profile.parameterParentBiomes().size() - 1)
+						: "");
+				plotHeader = Component.translatable(
+					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER,
+					pointCount,
+					parentLabel
+				).withStyle(ChatFormatting.AQUA);
+			} else {
+				plotHeader = pointCount == 1
+					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE)
+						.withStyle(ChatFormatting.AQUA)
+					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER, pointCount)
+						.withStyle(ChatFormatting.AQUA);
+			}
+
+			if (profile.hasNonZeroOffset()) {
+				String minStr = BiomeParameterProfile.formatCoord(profile.minOffset());
+				String maxStr = BiomeParameterProfile.formatCoord(profile.maxOffset());
+				offsetLine = minStr.equals(maxStr)
+					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET, minStr)
+						.withStyle(ChatFormatting.GRAY)
+					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET_RANGE, minStr, maxStr)
+						.withStyle(ChatFormatting.GRAY);
+			}
+
+			BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+			int rightColMax = 0;
+			for (int r = 0; r < 3; r++) {
+				String leftStr = Component.translatable(axes[r].shortKey()).getString()
+					+ ": " + profile.formatAxisSummary(axes[r]);
+				String rightStr = Component.translatable(axes[r + 3].shortKey()).getString()
+					+ ": " + profile.formatAxisSummary(axes[r + 3]);
+				leftColMax = Math.max(leftColMax, font.width(leftStr));
+				rightColMax = Math.max(rightColMax, font.width(rightStr));
+			}
+			twoColumn = (leftColMax + 14 + rightColMax) <= contentWidth;
+		} else {
+			Component noParams = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_NO_PARAMS)
+				.withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC);
+			wrappedNoParams = font.split(noParams, contentWidth);
+		}
+
+		Component panHint = BiomeValidationTableWidget.isCheckmarkClickable(row)
+			? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PAN_HINT)
+				.withStyle(ChatFormatting.GREEN, ChatFormatting.ITALIC)
+			: null;
+
+		int h = INLINE_PAD_Y * 2;
+		h += wrappedTop.size() * LINE_HEIGHT;
+		h += SECTION_GAP + 1 + SECTION_GAP;
+		if (profile.hasParameters()) {
+			h += LINE_HEIGHT + 2 + PLOT_TOTAL_H;
+			if (offsetLine != null) {
+				h += 2 + LINE_HEIGHT;
+			}
+			h += SECTION_GAP + (twoColumn ? 3 : 6) * LINE_HEIGHT;
+		} else {
+			h += wrappedNoParams.size() * LINE_HEIGHT;
+		}
+		if (panHint != null) {
+			h += SECTION_GAP + LINE_HEIGHT;
+		}
+
+		return new InlineDetailLayout(
+			wrappedTop,
+			plotHeader,
+			offsetLine,
+			wrappedNoParams,
+			panHint,
+			twoColumn,
+			leftColMax,
+			h
+		);
 	}
 
 	static void render(
@@ -755,6 +1154,14 @@ final class BiomeParameterTooltipRenderer {
 				String axisShort = Component.translatable(mismatch.axis().shortKey()).getString();
 				out.add(
 					Component.literal("  • " + axisShort + ": " + mismatch.formatCompact())
+						.withStyle(ChatFormatting.YELLOW)
+				);
+			}
+		} else if (conflict.kind() == BiomeConflictDiagnosis.ConflictKind.MISSING_PARENT
+			&& !conflict.parentBlockReasons().isEmpty()) {
+			for (String reason : conflict.parentBlockReasons()) {
+				out.add(
+					Component.literal("  • " + reason)
 						.withStyle(ChatFormatting.YELLOW)
 				);
 			}

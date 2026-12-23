@@ -510,7 +510,12 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_PREP_CATALOG, "Analyzing biomes, 6D parameters & region shares…");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_LOADING_TITLE, "Performing once-off biome validation pass…");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_LOADING_SUBTITLE, "Results are cached until the preset or seed changes.");
-			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_QUICK_PASS, "Biome Sweep: %s/%s — %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_QUICK_PASS, "Primary Sweep: %s/%s — %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_SWEEP_PROGRESS_RUNNING, "Primary Sweep: %s/%s found · r=%s · %s cols");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_SWEEP_PROGRESS_HALTING, "Halting sweep & finalizing findings…");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_SWEEP_HALT_TOOLTIP, "Click progress bar to halt sweep and present findings now");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_SWEEP_HALTED_SUMMARY, "Sweep halted at %s: %s/%s found (%s diagnosed)");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_SWEEP_TIMER, "%s / %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_REVISIT_PASS, "Pass 2/2 (Deep ≤60s): %s/%s — %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_COMPLETE, "Complete: %s/%s Overworld biomes found");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_COMPLETE_FAILURES, "Complete: %s/%s Overworld biomes found (%s failed)");

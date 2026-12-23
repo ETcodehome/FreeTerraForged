@@ -340,7 +340,10 @@ final class PresetValidationReportExporter {
 				+ (conflict.overwritingBiome() != null ? conflict.overwritingBiome() : "?")
 				+ (conflict.ruleId() != null ? " (" + conflict.ruleId() + ")" : "");
 			case MISSING_PARENT -> "missing_parent=" + conflict.missingParents().stream()
-				.limit(3).map(Object::toString).collect(Collectors.joining(","));
+				.limit(3).map(Object::toString).collect(Collectors.joining(","))
+				+ (conflict.parentBlockReasons().isEmpty()
+					? ""
+					: " [" + String.join("; ", conflict.parentBlockReasons()) + "]");
 			case CLIMATE_UNREACHABLE -> "climate_unreachable=" + conflict.climateMismatches().stream()
 				.map(m -> m.axis().name().toLowerCase(Locale.ROOT) + " " + m.formatCompact())
 				.collect(Collectors.joining("; "));

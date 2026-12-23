@@ -276,6 +276,11 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_LOADING_TITLE = resolve("gui.validation.loading.title");
 	public static final String GUI_VALIDATION_LOADING_SUBTITLE = resolve("gui.validation.loading.subtitle");
 	public static final String GUI_VALIDATION_STATUS_QUICK_PASS = resolve("gui.validation.status.quick_pass");
+	public static final String GUI_VALIDATION_SWEEP_PROGRESS_RUNNING = resolve("gui.validation.sweep.progress.running");
+	public static final String GUI_VALIDATION_SWEEP_PROGRESS_HALTING = resolve("gui.validation.sweep.progress.halting");
+	public static final String GUI_VALIDATION_SWEEP_HALT_TOOLTIP = resolve("gui.validation.sweep.halt.tooltip");
+	public static final String GUI_VALIDATION_SWEEP_HALTED_SUMMARY = resolve("gui.validation.sweep.halted.summary");
+	public static final String GUI_VALIDATION_SWEEP_TIMER = resolve("gui.validation.sweep.timer");
 	public static final String GUI_VALIDATION_STATUS_REVISIT_PASS = resolve("gui.validation.status.revisit_pass");
 	public static final String GUI_VALIDATION_STATUS_COMPLETE = resolve("gui.validation.status.complete");
 	public static final String GUI_VALIDATION_STATUS_COMPLETE_FAILURES = resolve("gui.validation.status.complete_failures");

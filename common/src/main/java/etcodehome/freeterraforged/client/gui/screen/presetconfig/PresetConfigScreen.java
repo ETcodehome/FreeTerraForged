@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -16,6 +17,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 
 import com.mojang.datafixers.util.Pair;
@@ -50,6 +52,7 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	private String validationSearchText = "";
 	private double validationScrollAmount;
 	private final Map<String, Boolean> validationCollapsedOverrides = new HashMap<>();
+	private final Set<ResourceLocation> validationExpandedBiomes = new HashSet<>();
 	private PreviewNavigation previewNavigation;
 	private int lastRenderMouseX = PreviewNavigation.OBSCURED_MOUSE_COORD;
 	private int lastRenderMouseY = PreviewNavigation.OBSCURED_MOUSE_COORD;
@@ -245,6 +248,10 @@ public class PresetConfigScreen extends LinkedPageScreen {
 
 	Map<String, Boolean> validationCollapsedOverrides() {
 		return this.validationCollapsedOverrides;
+	}
+
+	Set<ResourceLocation> validationExpandedBiomes() {
+		return this.validationExpandedBiomes;
 	}
 
 	void saveValidationViewState(PresetValidationPage.FilterMode filter, String searchText, double scrollAmount) {

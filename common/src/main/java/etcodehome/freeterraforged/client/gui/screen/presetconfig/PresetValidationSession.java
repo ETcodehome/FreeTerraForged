@@ -40,13 +40,13 @@ import net.minecraft.world.level.dimension.LevelStem;
 
 /**
  * Runs a unified outward multi-biome validation sweep asynchronously for a preset snapshot
- * (up to {@link #UNIFIED_SWEEP_TIMEOUT_MILLIS} = 10s), followed by instant root-cause conflict
- * diagnosis for every Overworld biome that did not spawn during the sweep.
+ * (up to {@link #UNIFIED_SWEEP_TIMEOUT_MILLIS} = 120s), followed by instant rule-based root-cause
+ * conflict diagnosis for every Overworld biome that did not spawn during the sweep.
  * Non-Overworld biomes are cataloged and clearly flagged without running Overworld locates.
  */
 final class PresetValidationSession implements PresetValidationCache.Session {
 	static final long QUICK_PASS_TIMEOUT_MILLIS = 1_000L;
-	static final long UNIFIED_SWEEP_TIMEOUT_MILLIS = 10_000L;
+	static final long UNIFIED_SWEEP_TIMEOUT_MILLIS = 120_000L;
 	static final long REVISIT_PASS_TIMEOUT_MILLIS = 60_000L;
 
 	enum Phase {
@@ -268,9 +268,16 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 
 	private final long createdAtNanos = System.nanoTime();
 	private final AtomicBoolean cancelled = new AtomicBoolean(false);
+	private final AtomicBoolean stopRequested = new AtomicBoolean(false);
 	private final AtomicBoolean superseded = new AtomicBoolean(false);
 	private final AtomicReference<CompletableFuture<?>> activeLocate = new AtomicReference<>();
 	private volatile PrepStage prepStage = PrepStage.CONTEXT;
+	private volatile long sweepStartNanos;
+	private volatile long sweepFinalElapsedMillis;
+	private volatile int sweepRadiusBlocks;
+	private volatile long sweepColumnsSampled;
+	private volatile int sweepExpectedTotal;
+	private volatile int sweepExpectedFound;
 	private volatile List<BiomeRow> rows = List.of();
 	private volatile ProgressSnapshot progress = new ProgressSnapshot(
 		Phase.PREPARING, 0, 0, 0, 0, 0, 0, 0, null, null, null, 0L
@@ -329,9 +336,61 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		return snap.phase().isRunning() ? elapsedMillis(this.createdAtNanos) : snap.totalElapsedMillis();
 	}
 
+	long liveSweepElapsedMillis() {
+		long start = this.sweepStartNanos;
+		if (start == 0L) {
+			return 0L;
+		}
+		if (this.progress.phase() == Phase.QUICK_PASS) {
+			return elapsedMillis(start);
+		}
+		return this.sweepFinalElapsedMillis;
+	}
+
+	int sweepRadiusBlocks() {
+		return this.sweepRadiusBlocks;
+	}
+
+	long sweepColumnsSampled() {
+		return this.sweepColumnsSampled;
+	}
+
+	int sweepExpectedTotal() {
+		return this.sweepExpectedTotal;
+	}
+
+	int sweepExpectedFound() {
+		return this.sweepExpectedFound;
+	}
+
+	float sweepProgressFraction() {
+		Phase phase = this.progress.phase();
+		if (phase == Phase.PREPARING) {
+			return 0.0F;
+		}
+		if (phase == Phase.COMPLETE) {
+			return 1.0F;
+		}
+		float byTime = Math.min(1.0F, (float) this.liveSweepElapsedMillis() / (float) UNIFIED_SWEEP_TIMEOUT_MILLIS);
+		int expected = this.sweepExpectedTotal;
+		float byFound = expected > 0 ? Math.min(1.0F, (float) this.sweepExpectedFound / (float) expected) : 0.0F;
+		if (phase == Phase.QUICK_PASS) {
+			return Math.min(0.99F, Math.max(byTime, byFound));
+		}
+		return Math.max(byTime, byFound);
+	}
+
+	boolean isStopRequested() {
+		return this.stopRequested.get();
+	}
+
+	boolean canHaltSweep() {
+		return this.progress.phase() == Phase.QUICK_PASS && !this.stopRequested.get() && !this.cancelled.get();
+	}
+
 	@Override
 	public boolean isCancelled() {
-		return this.cancelled.get();
+		return this.cancelled.get() || this.stopRequested.get();
 	}
 
 	@Override
@@ -339,14 +398,23 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		return !this.superseded.get();
 	}
 
-	/** User-requested stop: halts background searches while keeping partial results cached until preset changes or Re-run. */
+	/**
+	 * User-requested stop: gracefully halts the outward sweep so rule-based conflict diagnosis
+	 * still runs immediately on remaining biomes using all terrain observed so far.
+	 */
 	void stop() {
-		this.stopExecution();
+		if (!this.stopRequested.compareAndSet(false, true)) {
+			return;
+		}
+		if (this.progress.phase() == Phase.PREPARING) {
+			this.stopExecution();
+		}
 	}
 
 	@Override
 	public void cancel() {
 		this.superseded.set(true);
+		this.stopRequested.set(true);
 		this.stopExecution();
 	}
 
@@ -430,8 +498,10 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			List<BiomeRow> builtRows = new ArrayList<>(catalog.size());
 			List<BiomeRow> activeOverworldRows = new ArrayList<>();
 			Map<ResourceLocation, BiomeRow> rowByBiomeId = new HashMap<>();
+			Map<ResourceLocation, BiomeParameterProfile.CatalogEntry> catalogById = new HashMap<>(catalog.size());
 			int nonOverworldCount = 0;
 			for (BiomeParameterProfile.CatalogEntry entry : catalog) {
+				catalogById.put(entry.id(), entry);
 				if (entry.subcategory() == BiomeParameterProfile.BiomeSubcategory.LEGACY) {
 					// Legacy / deprecated / disabled placeholders sit in their own collapsed subcategory
 					// and do not inflate active Overworld totals or failure counts.
@@ -481,6 +551,12 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			}
 
 			final int finalNonOverworldCount = nonOverworldCount;
+			this.sweepExpectedTotal = sweepExpected.size();
+			this.sweepExpectedFound = 0;
+			this.sweepRadiusBlocks = 0;
+			this.sweepColumnsSampled = 0L;
+			this.sweepStartNanos = System.nanoTime();
+			AtomicInteger expectedFoundCount = new AtomicInteger(0);
 			this.progress = new ProgressSnapshot(
 				Phase.QUICK_PASS,
 				overworldTotal,
@@ -496,7 +572,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 				elapsedMillis(suiteStartNanos)
 			);
 
-			// Unified Multi-Biome Outward Sweep (up to 10s total; stops early when all expected biomes are found)
+			// Unified Multi-Biome Outward Sweep (up to 120s total; stops early when all expected biomes are found or Stop is pressed)
 			MultiBiomeOutwardSweep.Result sweepResult = new MultiBiomeOutwardSweep.Result(
 				0, 0, 0L, 0L, false, true, MultiBiomeOutwardSweep.ObservedClimateBounds.EMPTY, Set.of()
 			);
@@ -508,7 +584,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 					sweepSubsurface,
 					UNIFIED_SWEEP_TIMEOUT_MILLIS,
 					workerThreads,
-					() -> !this.cancelled.get(),
+					() -> !this.cancelled.get() && !this.stopRequested.get(),
 					new MultiBiomeOutwardSweep.MatchListener() {
 						@Override
 						public void onBiomeFound(
@@ -521,6 +597,9 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 							if (foundRow != null) {
 								foundRow.update(new RowResult(RowStatus.PASSED, elapsedMs, distanceBlocks, pos, false));
 								int passed = passedCount.incrementAndGet();
+								if (sweepExpected.contains(biomeId)) {
+									PresetValidationSession.this.sweepExpectedFound = expectedFoundCount.incrementAndGet();
+								}
 								int failed = failedCount.get();
 								PresetValidationSession.this.progress = new ProgressSnapshot(
 									Phase.QUICK_PASS,
@@ -540,7 +619,19 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 						}
 
 						@Override
+						public void onProgress(int radiusBlocks, long columnsSampled) {
+							PresetValidationSession.this.sweepRadiusBlocks = Math.max(
+								PresetValidationSession.this.sweepRadiusBlocks, radiusBlocks
+							);
+							PresetValidationSession.this.sweepColumnsSampled = columnsSampled;
+						}
+
+						@Override
 						public void onRingCompleted(int radiusBlocks, long columnsSampled) {
+							PresetValidationSession.this.sweepRadiusBlocks = Math.max(
+								PresetValidationSession.this.sweepRadiusBlocks, radiusBlocks
+							);
+							PresetValidationSession.this.sweepColumnsSampled = columnsSampled;
 							int passed = passedCount.get();
 							int failed = failedCount.get();
 							PresetValidationSession.this.progress = new ProgressSnapshot(
@@ -562,12 +653,15 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 				);
 			}
 			this.checkCancelled();
+			this.sweepFinalElapsedMillis = sweepResult.elapsedMillis();
+			this.sweepRadiusBlocks = Math.max(this.sweepRadiusBlocks, sweepResult.maxRadiusReached());
+			this.sweepColumnsSampled = Math.max(this.sweepColumnsSampled, sweepResult.columnsSampled());
 
-			// Instant root-cause conflict diagnosis for every biome not found during the sweep
-			// (replaces slow per-biome 60s blocking timeout stalls with immediate root-cause attribution).
+			// Instant rule-based root-cause conflict diagnosis for every biome not found during the sweep
+			// (runs immediately on sweep completion OR early user Stop using everything observed so far).
 			long sweepElapsed = sweepResult.elapsedMillis() > 0L
 				? sweepResult.elapsedMillis()
-				: elapsedMillis(suiteStartNanos);
+				: elapsedMillis(this.sweepStartNanos);
 			for (BiomeRow row : activeOverworldRows) {
 				if (row.result().status() != RowStatus.RUNNING_QUICK) {
 					continue;
@@ -577,14 +671,16 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 					allProvenance,
 					sweepResult.observedClimate(),
 					sweepResult.observedBiomes(),
-					sweepResult.maxRadiusReached()
+					Math.max(this.sweepRadiusBlocks, sweepResult.maxRadiusReached()),
+					catalogById
 				);
 				row.update(new RowResult(RowStatus.NOT_FOUND, sweepElapsed, -1L, null, false, diagnosis));
 				failedCount.incrementAndGet();
 			}
 
+			Phase finalPhase = this.stopRequested.get() ? Phase.CANCELLED : Phase.COMPLETE;
 			this.progress = new ProgressSnapshot(
-				Phase.COMPLETE,
+				finalPhase,
 				overworldTotal,
 				overworldTotal,
 				0,
