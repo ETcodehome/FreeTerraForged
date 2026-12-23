@@ -312,7 +312,23 @@ public record Heightmap(
         
         // Wrap with archipelago layer if enabled
         if (ctx.preset.island().spawnIslands) {
-            terrain = new IslandBlender(terrain, new ArchipelagoPopulator(ctx.preset.island(), ctx.levels, controlPoints, ctx.seed, world.properties.oceanDepth), ctx.levels);
+            double maxSpawnRadiusBlocks = WorldSettings.Continent.resolveSpawnRadiusBlocks(
+                world.continent.continentSpawnRadius,
+                world.continent.continentScale
+            );
+            terrain = new IslandBlender(
+                terrain,
+                new ArchipelagoPopulator(
+                    ctx.preset.island(),
+                    ctx.levels,
+                    controlPoints,
+                    ctx.seed,
+                    world.properties.oceanDepth,
+                    maxSpawnRadiusBlocks,
+                    terrainFrequency
+                ),
+                ctx.levels
+            );
         }
 
         TerrainCeiling terrainCeiling = TerrainCeiling.isEnabled(preset)

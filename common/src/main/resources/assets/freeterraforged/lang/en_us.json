@@ -282,6 +282,8 @@
   "freeterraforged.gui.slider.continentSizeVariance.tooltip": "Increases the variance of continent sizes.",
   "freeterraforged.gui.slider.continentSkipping": "Continent Skipping",
   "freeterraforged.gui.slider.continentSkipping.tooltip": "Reduces the number of continents to create more vast oceans.",
+  "freeterraforged.gui.slider.continentSpawnRadius": "Continent Spawn Radius",
+  "freeterraforged.gui.slider.continentSpawnRadius.tooltip": "This setting restricts the maximum distance from the world origin where continents and archipelagos can spawn using an exponential scale. At 0, only the default continent spawns. At 1.0, continents and archipelagos spawn all the way out to the world border.",
   "freeterraforged.gui.slider.deepCarverCaveProbability": "Deep Cave Carver Chance",
   "freeterraforged.gui.slider.deepCarverCaveProbability.tooltip": "Controls the probability that a deep cave carver will generate",
   "freeterraforged.gui.slider.deepOcean": "Deep Ocean",

@@ -68,7 +68,17 @@ public class ArchipelagoPopulator implements CellPopulator {
     private float gradientStep;
     private float macroDensityPercentage;
 
+    private final double maxSpawnRadiusBlocks;
+    private final double maxSpawnRadiusBlocksSq;
+    private final double spawnRadiusFadeStart;
+    private final double spawnRadiusFadeStartSq;
+    private final double invTerrainFrequency;
+
     public ArchipelagoPopulator(IslandSettings settings, Levels levels, ControlPoints controlPoints, Seed seed, int oceanDepth) {
+        this(settings, levels, controlPoints, seed, oceanDepth, Double.POSITIVE_INFINITY, 1.0F);
+    }
+
+    public ArchipelagoPopulator(IslandSettings settings, Levels levels, ControlPoints controlPoints, Seed seed, int oceanDepth, double maxSpawnRadiusBlocks, float terrainFrequency) {
         this.settings = settings.copy();
         settings = this.settings;
 
@@ -78,6 +88,19 @@ public class ArchipelagoPopulator implements CellPopulator {
         int salt = Seed.toInt(seed.get());
 
         int size = Math.round(settings.size);
+        this.maxSpawnRadiusBlocks = maxSpawnRadiusBlocks;
+        this.invTerrainFrequency = terrainFrequency > 0.0F ? (1.0D / terrainFrequency) : 1.0D;
+        if (Double.isFinite(maxSpawnRadiusBlocks) && maxSpawnRadiusBlocks > 0.0D) {
+            this.maxSpawnRadiusBlocksSq = maxSpawnRadiusBlocks * maxSpawnRadiusBlocks;
+            double fadeWidth = Math.min(maxSpawnRadiusBlocks * 0.25D, Math.max(256.0D, size * 4.0D * this.invTerrainFrequency));
+            this.spawnRadiusFadeStart = Math.max(0.0D, maxSpawnRadiusBlocks - fadeWidth);
+            this.spawnRadiusFadeStartSq = this.spawnRadiusFadeStart * this.spawnRadiusFadeStart;
+        } else {
+            double sentinel = Double.isInfinite(maxSpawnRadiusBlocks) ? Double.POSITIVE_INFINITY : 0.0D;
+            this.maxSpawnRadiusBlocksSq = sentinel;
+            this.spawnRadiusFadeStart = sentinel;
+            this.spawnRadiusFadeStartSq = sentinel;
+        }
         float hScale = Math.max(0.1F, settings.horizontalScale);
         float mountainHScale = Math.max(0.1F, settings.mountainHorizontalScale);
         float volcanismHScale = Math.max(0.1F, settings.volcanismHorizontalScale);
@@ -139,7 +162,37 @@ public class ArchipelagoPopulator implements CellPopulator {
         this.gradientStep = 5.0F;
     }
 
+    private float spawnRadiusMask(float x, float z) {
+        if (Double.isInfinite(this.maxSpawnRadiusBlocks)) {
+            return 1.0F;
+        }
+        if (!(this.maxSpawnRadiusBlocks > 0.0D)) {
+            return 0.0F;
+        }
+        double worldX = x * this.invTerrainFrequency;
+        double worldZ = z * this.invTerrainFrequency;
+        double distSq = worldX * worldX + worldZ * worldZ;
+        if (distSq >= this.maxSpawnRadiusBlocksSq) {
+            return 0.0F;
+        }
+        if (distSq <= this.spawnRadiusFadeStartSq) {
+            return 1.0F;
+        }
+        double dist = Math.sqrt(distSq);
+        float alpha = (float) NoiseUtil.clamp(
+                (dist - this.spawnRadiusFadeStart) / (this.maxSpawnRadiusBlocks - this.spawnRadiusFadeStart),
+                0.0D,
+                1.0D
+        );
+        return 1.0F - alpha * alpha * (3.0F - 2.0F * alpha);
+    }
+
     private float macroDensityMask(float x, float z) {
+        float radiusAlpha = this.spawnRadiusMask(x, z);
+        if (radiusAlpha <= 0.001F) {
+            return 0.0F;
+        }
+
         float densityValue = this.densityNoise.compute(x, z, 0);
         float regionValue = this.regionNoise.compute(x, z, 0);
 
@@ -151,7 +204,7 @@ public class ArchipelagoPopulator implements CellPopulator {
         float densityFade = NoiseUtil.clamp((1.0F - densityThreshold) * 0.5F, 0.12F, 0.30F);
         float densityAlpha = smoothStep(densityThreshold, densityThreshold + densityFade, densityValue);
 
-        return densityAlpha * regionAlpha;
+        return densityAlpha * regionAlpha * radiusAlpha;
     }
 
     private float rawShape(float x, float z) {

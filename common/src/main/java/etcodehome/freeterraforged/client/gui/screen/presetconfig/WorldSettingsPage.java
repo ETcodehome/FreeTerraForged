@@ -17,6 +17,7 @@ public class WorldSettingsPage extends PresetEditorPage {
 	private Slider continentScale;
 	private Slider continentJitter;
 	private Slider continentSkipping;
+	private Slider continentSpawnRadius;
 	private Slider continentSizeVariance;
 	private Slider continentNoiseOctaves;
 	private Slider continentNoiseGain;
@@ -77,6 +78,12 @@ public class WorldSettingsPage extends PresetEditorPage {
 			this.regenerate();
 			return value;
 		});
+		this.continentSpawnRadius = PresetWidgets.createFloatSlider(
+				continent.continentSpawnRadius,
+				WorldSettings.Continent.continentSpawnRadiusSetting,
+				val -> continent.continentSpawnRadius = val,
+				this::regenerate
+		);
 		this.continentSizeVariance = PresetWidgets.createFloatSlider(continent.continentSizeVariance, 0.0F, 0.75F, FTFTranslationKeys.GUI_SLIDER_CONTINENT_SIZE_VARIANCE, (slider, value) -> {
 			continent.continentSizeVariance = (float) slider.scaleValue(value);
 			this.regenerate();
@@ -216,6 +223,7 @@ public class WorldSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.continentScale);
 		this.left.addWidget(this.continentJitter);
 		this.left.addWidget(this.continentSkipping);
+		this.left.addWidget(this.continentSpawnRadius);
 		this.left.addWidget(this.continentSizeVariance);
 		this.left.addWidget(this.continentNoiseOctaves);
 		this.left.addWidget(this.continentNoiseGain);

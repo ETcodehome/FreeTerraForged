@@ -77,6 +77,38 @@ public class WorldSettings {
                 96.0F / 449.0F
         );
 
+        public static final double WORLD_BORDER_RADIUS_BLOCKS = 30_000_000.0D;
+
+        public static final GenericFloatSetting continentSpawnRadiusSetting = new GenericFloatSetting(
+                "continent.continentSpawnRadius",
+                "gui.slider.continentSpawnRadius",
+                0.0F,
+                1.0F,
+                1.0F
+        );
+
+        /**
+         * Maps the normalized 0-1 {@code continentSpawnRadius} slider onto an exponential world-block
+         * radius from the world origin (0, 0).
+         * <ul>
+         *   <li>At {@code <= 0.0}: returns {@code 0.0} (only the default continent spawns; no archipelagos).</li>
+         *   <li>At {@code >= 1.0}: returns {@link Double#POSITIVE_INFINITY} (unrestricted out to the world border).</li>
+         *   <li>In {@code (0, 1)}: scales exponentially from {@code continentScale}-sized clusters (allowing
+         *       fine-grained control over small 3-5 continent clusters) up to {@link #WORLD_BORDER_RADIUS_BLOCKS}.</li>
+         * </ul>
+         */
+        public static double resolveSpawnRadiusBlocks(float sliderValue, int continentScale) {
+            if (!(sliderValue > 0.0F)) {
+                return 0.0D;
+            }
+            if (sliderValue >= 1.0F) {
+                return Double.POSITIVE_INFINITY;
+            }
+            double base = Math.max(1.0D, Math.min(continentScale, WORLD_BORDER_RADIUS_BLOCKS));
+            double ratio = (WORLD_BORDER_RADIUS_BLOCKS / base) + 1.0D;
+            return base * (Math.pow(ratio, sliderValue) - 1.0D);
+        }
+
     	public static final Codec<Continent> CODEC = RecordCodecBuilder.create(instance -> instance.group(
     		Codec.INT.fieldOf("continentScale").forGetter((o) -> o.continentScale),
     		Codec.FLOAT.fieldOf("continentJitter").forGetter((o) -> o.continentJitter),
@@ -90,7 +122,8 @@ public class WorldSettings {
     		Codec.FLOAT.optionalFieldOf("tectonicRounding", tectonicRoundingSetting.defaultValue).forGetter((o) -> o.tectonicRounding),
     		Codec.FLOAT.optionalFieldOf("macroWarpStrength", macroWarpStrengthSetting.defaultValue).forGetter((o) -> o.macroWarpStrength),
     		Codec.FLOAT.optionalFieldOf("coastalComplexity", coastalComplexitySetting.defaultValue).forGetter((o) -> o.coastalComplexity),
-    		Codec.FLOAT.optionalFieldOf("upliftVerticalScale", upliftVerticalScaleSetting.defaultValue).forGetter((o) -> o.upliftVerticalScale)
+    		Codec.FLOAT.optionalFieldOf("upliftVerticalScale", upliftVerticalScaleSetting.defaultValue).forGetter((o) -> o.upliftVerticalScale),
+    		Codec.FLOAT.optionalFieldOf("continentSpawnRadius", continentSpawnRadiusSetting.defaultValue).forGetter((o) -> o.continentSpawnRadius)
     	).apply(instance, Continent::new));
     	
         public int continentScale;
@@ -106,8 +139,9 @@ public class WorldSettings {
         public float macroWarpStrength;
         public float coastalComplexity;
         public float upliftVerticalScale;
+        public float continentSpawnRadius;
         
-        public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity, float upliftVerticalScale) {
+        public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity, float upliftVerticalScale, float continentSpawnRadius) {
             this.continentScale = continentScale;
             this.continentJitter = continentJitter;
             this.continentSkipping = continentSkipping;
@@ -121,30 +155,35 @@ public class WorldSettings {
             this.macroWarpStrength = macroWarpStrength;
             this.coastalComplexity = coastalComplexity;
             this.upliftVerticalScale = upliftVerticalScale;
+            this.continentSpawnRadius = continentSpawnRadius;
+        }
+
+        public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity, float upliftVerticalScale) {
+            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRounding, macroWarpStrength, coastalComplexity, upliftVerticalScale, continentSpawnRadiusSetting.defaultValue);
         }
 
         public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity) {
-            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRounding, macroWarpStrength, coastalComplexity, upliftVerticalScaleSetting.defaultValue);
+            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRounding, macroWarpStrength, coastalComplexity, upliftVerticalScaleSetting.defaultValue, continentSpawnRadiusSetting.defaultValue);
         }
 
         public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding) {
-            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRounding, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue);
+            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRounding, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue, continentSpawnRadiusSetting.defaultValue);
         }
 
         public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift) {
-            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRoundingSetting.defaultValue, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue);
+            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRoundingSetting.defaultValue, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue, continentSpawnRadiusSetting.defaultValue);
         }
 
         public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance) {
-            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUpliftSetting.defaultValue, tectonicRoundingSetting.defaultValue, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue);
+            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUpliftSetting.defaultValue, tectonicRoundingSetting.defaultValue, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue, continentSpawnRadiusSetting.defaultValue);
         }
 
         public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity) {
-            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChanceSetting.defaultValue, tectonicPlateUpliftSetting.defaultValue, tectonicRoundingSetting.defaultValue, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue);
+            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChanceSetting.defaultValue, tectonicPlateUpliftSetting.defaultValue, tectonicRoundingSetting.defaultValue, macroWarpStrengthSetting.defaultValue, coastalComplexitySetting.defaultValue, upliftVerticalScaleSetting.defaultValue, continentSpawnRadiusSetting.defaultValue);
         }
         
         public Continent copy() {
-        	return new Continent(this.continentScale, this.continentJitter, this.continentSkipping, this.continentSizeVariance, this.continentNoiseOctaves, this.continentNoiseGain, this.continentNoiseLacunarity, this.bridgeChance, this.tectonicPlateUplift, this.tectonicRounding, this.macroWarpStrength, this.coastalComplexity, this.upliftVerticalScale);
+        	return new Continent(this.continentScale, this.continentJitter, this.continentSkipping, this.continentSizeVariance, this.continentNoiseOctaves, this.continentNoiseGain, this.continentNoiseLacunarity, this.bridgeChance, this.tectonicPlateUplift, this.tectonicRounding, this.macroWarpStrength, this.coastalComplexity, this.upliftVerticalScale, this.continentSpawnRadius);
         }
     }
     
@@ -249,7 +288,8 @@ public class WorldSettings {
                 Continent.tectonicRoundingSetting.defaultValue,
                 Continent.macroWarpStrengthSetting.defaultValue,
                 Continent.coastalComplexitySetting.defaultValue,
-                Continent.upliftVerticalScaleSetting.defaultValue
+                Continent.upliftVerticalScaleSetting.defaultValue,
+                Continent.continentSpawnRadiusSetting.defaultValue
             ),
             new ControlPoints(
                 0.0F,

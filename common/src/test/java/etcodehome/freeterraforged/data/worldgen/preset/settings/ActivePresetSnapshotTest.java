@@ -40,6 +40,7 @@ public class ActivePresetSnapshotTest {
 			assertNotNull(parsed);
 			assertEquals(original.world().continent.continentScale, parsed.world().continent.continentScale);
 			assertEquals(original.world().continent.upliftVerticalScale, parsed.world().continent.upliftVerticalScale, 1e-6F);
+			assertEquals(original.world().continent.continentSpawnRadius, parsed.world().continent.continentSpawnRadius, 1e-6F);
 			assertEquals(original.world().properties.worldHeight, parsed.world().properties.worldHeight);
 			assertEquals(original.caves().cheeseCaveProbability, parsed.caves().cheeseCaveProbability);
 			assertEquals(original.climate().temperature.scale, parsed.climate().temperature.scale);

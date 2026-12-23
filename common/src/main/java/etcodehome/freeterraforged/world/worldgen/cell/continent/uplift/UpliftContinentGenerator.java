@@ -182,8 +182,19 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
      * to be the ones skipped early.
      */
     @Override
+    protected double getCellWorldScale() {
+        return this.frequency > 0.0F ? (1.0D / this.frequency) : super.getCellWorldScale();
+    }
+
+    @Override
     protected boolean shouldSkip(int cellX, int cellY) {
-        if (!this.hasSkipping || this.isDefaultContinent(cellX, cellY)) {
+        if (this.isDefaultContinent(cellX, cellY)) {
+            return false;
+        }
+        if (this.isOutsideSpawnRadius(cellX, cellY)) {
+            return true;
+        }
+        if (!this.hasSkipping) {
             return false;
         }
         if (this.skipThreshold >= 1.0F) {
