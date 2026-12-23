@@ -35,8 +35,9 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 	private static final int HEADER_HEIGHT = 18;
 	private static final int ROW_HEIGHT = 20;
 	private static final int STATUS_COL_WIDTH = 34;
-	private static final int TIME_COL_WIDTH = 68;
-	private static final int DISTANCE_COL_WIDTH = 92;
+	private static final int SHARE_COL_WIDTH = 72;
+	private static final int TIME_COL_WIDTH = 62;
+	private static final int DISTANCE_COL_WIDTH = 86;
 
 	private final Font font;
 	private final Supplier<List<PresetValidationSession.BiomeRow>> rowSupplier;
@@ -217,6 +218,18 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		if (entry.subcategory().displayName().getString().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
 			return true;
 		}
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow = entry.profile().shadow();
+		if (shadow.isInTableShadowed() && "shadowed".contains(this.searchQuery)) {
+			return true;
+		}
+		if (shadow.isRegionCrowded() && "crowded".contains(this.searchQuery)) {
+			return true;
+		}
+		for (BiomeShadowAnalyzer.ShadowContributor contributor : shadow.primaryContributors()) {
+			if (contributor.providerNamespace().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
+				return true;
+			}
+		}
 		return !entry.dimension().isOverworld()
 			&& entry.dimension().dimensionDisplayName().getString().toLowerCase(Locale.ROOT).contains(this.searchQuery);
 	}
@@ -258,11 +271,14 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		int contentW = Math.max(120, w - 2);
 		int colStatusX = x + 1;
 		int colBiomeX = colStatusX + STATUS_COL_WIDTH;
-		int distColW = contentW < 340 ? 74 : DISTANCE_COL_WIDTH;
-		int timeColW = contentW < 340 ? 54 : TIME_COL_WIDTH;
+		boolean compactCols = contentW < 420;
+		int distColW = compactCols ? 68 : DISTANCE_COL_WIDTH;
+		int timeColW = compactCols ? 50 : TIME_COL_WIDTH;
+		int shareColW = compactCols ? 48 : SHARE_COL_WIDTH;
 		int colDistX = x + 1 + contentW - distColW;
 		int colTimeX = colDistX - timeColW;
-		int biomeColW = Math.max(60, colTimeX - colBiomeX);
+		int colShareX = colTimeX - shareColW;
+		int biomeColW = Math.max(60, colShareX - colBiomeX);
 
 		// Sticky Header Row
 		int headerY = y + 1;
@@ -271,6 +287,10 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 
 		Component statusHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_STATUS);
 		Component biomeHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_BIOME);
+		Component shareHeaderFull = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_REGION_SHARE);
+		Component shareHeader = this.font.width(shareHeaderFull) + 6 <= shareColW
+			? shareHeaderFull
+			: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_REGION_SHARE_SHORT);
 		Component timeHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_TIME);
 		Component distHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_DISTANCE);
 
@@ -282,6 +302,11 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			headerTextY, 0xFFB8C2D6, false
 		);
 		graphics.drawString(this.font, biomeHeader, colBiomeX + 4, headerTextY, 0xFFB8C2D6, false);
+		graphics.drawString(
+			this.font, shareHeader,
+			colShareX + shareColW - this.font.width(shareHeader) - 6,
+			headerTextY, 0xFFB8C2D6, false
+		);
 		graphics.drawString(
 			this.font, timeHeader,
 			colTimeX + timeColW - this.font.width(timeHeader) - 6,
@@ -353,6 +378,8 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 						colStatusX,
 						colBiomeX,
 						biomeColW,
+						colShareX,
+						shareColW,
 						colTimeX,
 						timeColW,
 						colDistX,
@@ -544,6 +571,8 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		int colStatusX,
 		int colBiomeX,
 		int biomeColW,
+		int colShareX,
+		int shareColW,
 		int colTimeX,
 		int timeColW,
 		int colDistX,
@@ -597,17 +626,17 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		graphics.fill(cursorX + 1, textY + 1, cursorX + 7, textY + 7, entry.previewColorArgb());
 		cursorX += 12;
 
-		// Non-Overworld Flag Pill (right-aligned inside biome column so dimension is unmistakable)
-		if (!entry.dimension().isOverworld()) {
-			Component badge = entry.dimension().nonOverworldBadge();
-			String badgeText = badge.getString();
+		// Right-aligned status flag pill inside biome column (Non-Overworld, Removed/Replaced, Shadowed, or Crowded)
+		RowBadge badge = resolveRowBadge(entry, result);
+		if (badge != null) {
+			String badgeText = badge.text();
 			int badgeW = this.font.width(badgeText) + 8;
 			int badgeX = Math.max(cursorX + 36, rightLimit - badgeW);
 			if (badgeX + badgeW <= rightLimit + 2) {
-				graphics.fill(badgeX, rowY + 3, badgeX + badgeW, rowY + ROW_HEIGHT - 4, 0xDD3B204F);
-				graphics.fill(badgeX, rowY + 3, badgeX + badgeW, rowY + 4, 0xFF9E64D9);
-				graphics.fill(badgeX, rowY + ROW_HEIGHT - 5, badgeX + badgeW, rowY + ROW_HEIGHT - 4, 0xFF6B3FA0);
-				graphics.drawString(this.font, badgeText, badgeX + 4, textY, 0xFFE5C4FF, false);
+				graphics.fill(badgeX, rowY + 3, badgeX + badgeW, rowY + ROW_HEIGHT - 4, badge.bgArgb());
+				graphics.fill(badgeX, rowY + 3, badgeX + badgeW, rowY + 4, badge.topBorderArgb());
+				graphics.fill(badgeX, rowY + ROW_HEIGHT - 5, badgeX + badgeW, rowY + ROW_HEIGHT - 4, badge.bottomBorderArgb());
+				graphics.drawString(this.font, badgeText, badgeX + 4, textY, badge.textArgb(), false);
 				rightLimit = badgeX - 6;
 			}
 		}
@@ -630,7 +659,16 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			graphics.drawString(this.font, renderedId, afterNameX, textY, idColor, false);
 		}
 
-		// 3. Time Column
+		// 3. Region Share Column
+		String shareStr = formatRegionShare(entry);
+		int shareColor = regionShareColor(entry);
+		graphics.drawString(
+			this.font, shareStr,
+			colShareX + shareColW - this.font.width(shareStr) - 6,
+			textY, shareColor, false
+		);
+
+		// 4. Time Column
 		String timeStr = formatTime(result);
 		int timeColor = timeColor(result.status());
 		graphics.drawString(
@@ -639,7 +677,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			textY, timeColor, false
 		);
 
-		// 4. Distance Column
+		// 5. Distance Column
 		String distStr = formatDistance(result);
 		int distColor = result.status() == PresetValidationSession.RowStatus.PASSED ? 0xFFDCE4F2 : 0xFF6A7385;
 		graphics.drawString(
@@ -647,6 +685,120 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			colDistX + distColW - this.font.width(distStr) - 6,
 			textY, distColor, false
 		);
+	}
+
+	static String formatRegionShare(BiomeParameterProfile.CatalogEntry entry) {
+		if (!entry.dimension().isOverworld()) {
+			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+		}
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow = entry.profile().shadow();
+		if (shadow == null || shadow.totalDomainCount() <= 0) {
+			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+		}
+		return formatSharePercent(shadow.regionWeightShare());
+	}
+
+	static String formatSharePercent(float share) {
+		float clamped = Math.max(0.0F, Math.min(1.0F, share));
+		if (clamped <= 0.0F) {
+			return "0%";
+		}
+		float pct = clamped * 100.0F;
+		if (pct < 1.0F) {
+			return "<1%";
+		}
+		if (pct < 10.0F) {
+			return String.format(Locale.ROOT, "%.1f%%", pct);
+		}
+		return Math.round(pct) + "%";
+	}
+
+	private static int regionShareColor(BiomeParameterProfile.CatalogEntry entry) {
+		if (!entry.dimension().isOverworld()) {
+			return 0xFF6A7385;
+		}
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow = entry.profile().shadow();
+		if (shadow == null || shadow.totalDomainCount() <= 0) {
+			return 0xFF6A7385;
+		}
+		float share = shadow.regionWeightShare();
+		if (share <= 0.0F) {
+			return 0xFFFCA5A5;
+		}
+		if (share < 0.10F) {
+			return 0xFFFDBA74;
+		}
+		if (share < 0.35F) {
+			return 0xFFFDE047;
+		}
+		if (share >= 0.999F) {
+			return 0xFF86EFAC;
+		}
+		return 0xFFDCE4F2;
+	}
+
+	private record RowBadge(
+		String text,
+		int bgArgb,
+		int topBorderArgb,
+		int bottomBorderArgb,
+		int textArgb
+	) {}
+
+	@Nullable
+	private static RowBadge resolveRowBadge(
+		BiomeParameterProfile.CatalogEntry entry,
+		PresetValidationSession.RowResult result
+	) {
+		if (!entry.dimension().isOverworld()) {
+			return new RowBadge(
+				entry.dimension().nonOverworldBadge().getString(),
+				0xDD3B204F, 0xFF9E64D9, 0xFF6B3FA0, 0xFFE5C4FF
+			);
+		}
+		BiomeParameterProfile.ReplacementSummary replacement = entry.profile().replacement();
+		if (replacement.kind() == BiomeParameterProfile.ReplacementKind.REMOVED) {
+			return new RowBadge(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_REMOVED).getString(),
+				0xDD423114, 0xFFEAB308, 0xFF926E14, 0xFFFDE68A
+			);
+		}
+		if (replacement.kind() == BiomeParameterProfile.ReplacementKind.REPLACED_BY) {
+			String target = replacement.targetBiomeId() != null ? replacement.targetBiomeId().getPath() : "?";
+			return new RowBadge(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_REPLACED, target).getString(),
+				0xDD423114, 0xFFEAB308, 0xFF926E14, 0xFFFDE68A
+			);
+		}
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow = entry.profile().shadow();
+		String provider = shadow.primaryProviderNamespace();
+		if (provider == null) {
+			return null;
+		}
+		if (shadow.isFullyShadowed() && result.status() != PresetValidationSession.RowStatus.PASSED) {
+			int extra = shadow.additionalProviderCount();
+			String text = extra > 0
+				? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED_MULTI, provider, extra).getString()
+				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED, provider).getString();
+			return new RowBadge(text, 0xDD4A2511, 0xFFF97316, 0xFF9A3412, 0xFFFED7AA);
+		}
+		if (shadow.kind() == BiomeShadowAnalyzer.ShadowKind.PARTIALLY_SHADOWED
+			&& (result.status().isFailed() || shadow.inTableShadowRatio() >= 0.50F)) {
+			String text = Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED_PCT,
+				shadow.shadowPercent(),
+				provider
+			).getString();
+			return new RowBadge(text, 0xDD3F2913, 0xFFD97706, 0xFF854D0E, 0xFFFDE68A);
+		}
+		if (shadow.isRegionCrowded() && result.status().isFailed()) {
+			int extra = shadow.additionalProviderCount();
+			String text = extra > 0
+				? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_CROWDED_MULTI, provider, extra).getString()
+				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_CROWDED, provider).getString();
+			return new RowBadge(text, 0xDD3D2229, 0xFFFB7185, 0xFF881337, 0xFFFECDD3);
+		}
+		return null;
 	}
 
 	private static void drawChevron(GuiGraphics graphics, int cx, int cy, boolean collapsed, int color) {

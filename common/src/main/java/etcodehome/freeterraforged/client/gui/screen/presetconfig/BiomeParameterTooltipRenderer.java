@@ -85,6 +85,7 @@ final class BiomeParameterTooltipRenderer {
 		if (replacementLine != null) {
 			topLines.add(replacementLine);
 		}
+		appendShadowLines(topLines, entry, result, profile.shadow());
 
 		// Compute numeric range lines (3 rows x 2 columns)
 		String[][] tableCells = null;
@@ -682,6 +683,82 @@ final class BiomeParameterTooltipRenderer {
 				rep.inheritedCount()
 			).withStyle(ChatFormatting.YELLOW);
 		};
+	}
+
+	private static void appendShadowLines(
+		List<Component> out,
+		BiomeParameterProfile.CatalogEntry entry,
+		PresetValidationSession.RowResult result,
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow
+	) {
+		if (!entry.dimension().isOverworld() || shadow == null) {
+			return;
+		}
+		if (shadow.isInTableShadowed() && !shadow.inTableShadowers().isEmpty()) {
+			String providers = formatContributorProviders(shadow.inTableShadowers());
+			boolean effectivelyFull = shadow.isFullyShadowed()
+				&& result.status() != PresetValidationSession.RowStatus.PASSED;
+			if (effectivelyFull) {
+				out.add(
+					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_FULL, providers)
+						.withStyle(ChatFormatting.GOLD)
+				);
+			} else {
+				out.add(
+					Component.translatable(
+						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL,
+						shadow.shadowPercent(),
+						providers
+					).withStyle(ChatFormatting.YELLOW)
+				);
+			}
+			String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
+			if (!winners.isEmpty()) {
+				out.add(
+					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+						.withStyle(ChatFormatting.GRAY)
+				);
+			}
+		}
+		if (shadow.totalDomainCount() > 1) {
+			out.add(
+				Component.translatable(
+					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_SHARE,
+					shadow.regionWeightPercent(),
+					shadow.winningDomainCount(),
+					shadow.totalDomainCount()
+				).withStyle(ChatFormatting.GRAY)
+			);
+			if (!shadow.regionCrowders().isEmpty()
+				&& (shadow.isRegionCrowded() || result.status().isFailed())) {
+				String crowders = formatContributorProviders(shadow.regionCrowders());
+				out.add(
+					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, crowders)
+						.withStyle(ChatFormatting.GOLD)
+				);
+			}
+		}
+	}
+
+	private static String formatContributorProviders(List<BiomeShadowAnalyzer.ShadowContributor> contributors) {
+		return contributors.stream()
+			.limit(4)
+			.map(BiomeShadowAnalyzer.ShadowContributor::providerNamespace)
+			.collect(Collectors.joining(", "))
+			+ (contributors.size() > 4 ? " +" + (contributors.size() - 4) : "");
+	}
+
+	private static String formatTopWinnerBiomes(List<BiomeShadowAnalyzer.ShadowContributor> contributors) {
+		List<String> biomes = new ArrayList<>(4);
+		for (BiomeShadowAnalyzer.ShadowContributor contributor : contributors) {
+			for (var id : contributor.topBiomes()) {
+				biomes.add(id.toString());
+				if (biomes.size() >= 4) {
+					return String.join(", ", biomes);
+				}
+			}
+		}
+		return String.join(", ", biomes);
 	}
 
 	private static String roleLabel(BiomePlacementPlan.Role role) {

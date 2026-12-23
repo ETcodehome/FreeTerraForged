@@ -149,11 +149,15 @@ final class PresetValidationReportExporter {
 			sb.append("Failed Overworld Biomes Summary\n");
 			sb.append("-------------------------------\n");
 			for (PresetValidationSession.BiomeRow row : failedRows) {
+				String shadowNote = formatShadowNote(row.entry().profile().shadow(), row.result());
 				sb.append("- ")
 					.append(row.entry().id())
 					.append(" [").append(row.result().status().name()).append(']')
-					.append(" time=").append(formatRowTime(row.result()))
-					.append(" | ").append(formatProfileSummary(row.entry().profile()))
+					.append(" time=").append(formatRowTime(row.result()));
+				if (!shadowNote.isEmpty()) {
+					sb.append(" | ").append(shadowNote);
+				}
+				sb.append(" | ").append(formatProfileSummary(row.entry().profile()))
 					.append('\n');
 			}
 		}
@@ -249,19 +253,64 @@ final class PresetValidationReportExporter {
 			: "N/A";
 		String source = entry.modded() ? "mod:" + entry.id().getNamespace() : "vanilla";
 		String roles = formatRoles(entry.profile());
+		String share = formatRowRegionShare(entry.profile().shadow());
+		String shadowNote = formatShadowNote(entry.profile().shadow(), result);
 
 		sb.append(String.format(
 			Locale.ROOT,
-			"[%-11s] %-40s | %-18s | time=%-8s | dist=%-13s | pos=%-22s | roles=%-14s | %s\n",
+			"[%-11s] %-40s | %-18s | share=%-5s | time=%-8s | dist=%-13s | pos=%-22s | roles=%-14s | %s%s\n",
 			statusTag,
 			entry.id().toString(),
 			source,
+			share,
 			formatRowTime(result),
 			distance,
 			coords,
 			roles,
-			formatProfileSummary(entry.profile())
+			formatProfileSummary(entry.profile()),
+			shadowNote.isEmpty() ? "" : " | " + shadowNote
 		));
+	}
+
+	private static String formatRowRegionShare(BiomeShadowAnalyzer.ShadowDiagnosis shadow) {
+		if (shadow == null || shadow.totalDomainCount() <= 0) {
+			return "N/A";
+		}
+		return BiomeValidationTableWidget.formatSharePercent(shadow.regionWeightShare());
+	}
+
+	private static String formatShadowNote(
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow,
+		PresetValidationSession.RowResult result
+	) {
+		if (shadow == null || shadow.kind() == BiomeShadowAnalyzer.ShadowKind.NONE) {
+			return "";
+		}
+		if (shadow.isInTableShadowed() && !shadow.inTableShadowers().isEmpty()) {
+			String providers = shadow.inTableShadowers().stream()
+				.limit(3)
+				.map(BiomeShadowAnalyzer.ShadowContributor::providerNamespace)
+				.collect(Collectors.joining(","));
+			String winners = shadow.inTableShadowers().stream()
+				.flatMap(c -> c.topBiomes().stream())
+				.limit(3)
+				.map(Object::toString)
+				.collect(Collectors.joining(","));
+			int pct = (shadow.isFullyShadowed() && result.status() != PresetValidationSession.RowStatus.PASSED)
+				? 100
+				: shadow.shadowPercent();
+			return "shadowed=" + pct + "% by " + providers + (winners.isEmpty() ? "" : " (" + winners + ")");
+		}
+		if (shadow.isRegionCrowded() && !shadow.regionCrowders().isEmpty()) {
+			String crowders = shadow.regionCrowders().stream()
+				.limit(3)
+				.map(BiomeShadowAnalyzer.ShadowContributor::providerNamespace)
+				.collect(Collectors.joining(","));
+			return "crowded=" + shadow.regionWeightPercent() + "% weight ("
+				+ shadow.winningDomainCount() + "/" + shadow.totalDomainCount()
+				+ " providers; " + crowders + ")";
+		}
+		return "";
 	}
 
 	private static void appendNonOverworldRow(StringBuilder sb, PresetValidationSession.BiomeRow row) {

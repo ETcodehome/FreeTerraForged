@@ -277,6 +277,7 @@ final class BiomeParameterProfile {
 	private final int providerDomainCount;
 	private final Set<BiomePlacementPlan.Role> placementRoles;
 	private final ReplacementSummary replacement;
+	private final BiomeShadowAnalyzer.ShadowDiagnosis shadow;
 
 	private BiomeParameterProfile(
 		List<PointSample> points,
@@ -287,7 +288,8 @@ final class BiomeParameterProfile {
 		float maxOffset,
 		int providerDomainCount,
 		Set<BiomePlacementPlan.Role> placementRoles,
-		ReplacementSummary replacement
+		ReplacementSummary replacement,
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow
 	) {
 		this.points = points;
 		this.mergedAxisSpans = mergedAxisSpans;
@@ -298,6 +300,7 @@ final class BiomeParameterProfile {
 		this.providerDomainCount = providerDomainCount;
 		this.placementRoles = placementRoles;
 		this.replacement = replacement;
+		this.shadow = shadow == null ? BiomeShadowAnalyzer.ShadowDiagnosis.NONE : shadow;
 	}
 
 	static BiomeParameterProfile fromParameterPoints(
@@ -305,6 +308,18 @@ final class BiomeParameterProfile {
 		int providerDomainCount,
 		Set<BiomePlacementPlan.Role> placementRoles,
 		ReplacementSummary replacement
+	) {
+		return fromParameterPoints(
+			rawPoints, providerDomainCount, placementRoles, replacement, BiomeShadowAnalyzer.ShadowDiagnosis.NONE
+		);
+	}
+
+	static BiomeParameterProfile fromParameterPoints(
+		List<Climate.ParameterPoint> rawPoints,
+		int providerDomainCount,
+		Set<BiomePlacementPlan.Role> placementRoles,
+		ReplacementSummary replacement,
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow
 	) {
 		LinkedHashSet<Climate.ParameterPoint> deduplicated = new LinkedHashSet<>(rawPoints);
 		List<PointSample> samples = new ArrayList<>(deduplicated.size());
@@ -362,7 +377,8 @@ final class BiomeParameterProfile {
 			maxOff,
 			providerDomainCount,
 			placementRoles.isEmpty() ? Set.of() : Set.copyOf(placementRoles),
-			replacement == null ? ReplacementSummary.NONE : replacement
+			replacement == null ? ReplacementSummary.NONE : replacement,
+			shadow
 		);
 	}
 
@@ -461,6 +477,10 @@ final class BiomeParameterProfile {
 
 	ReplacementSummary replacement() {
 		return this.replacement;
+	}
+
+	BiomeShadowAnalyzer.ShadowDiagnosis shadow() {
+		return this.shadow;
 	}
 
 	static String formatCoord(float value) {
@@ -645,6 +665,10 @@ final class BiomeParameterProfile {
 			}
 		}
 
+		// 2b. Analyze in-table 6D parameter shadowing & multi-provider region crowding
+		Map<ResourceLocation, BiomeShadowAnalyzer.ShadowDiagnosis> shadowByBiome =
+			BiomeShadowAnalyzer.analyze(overworldPlan);
+
 		// 3. Build unified holder list from Registries.BIOME + possibleOverworldBiomes
 		Set<ResourceLocation> possibleOverworldIds = new HashSet<>();
 		for (Holder<Biome> possible : possibleOverworldBiomes) {
@@ -706,8 +730,12 @@ final class BiomeParameterProfile {
 				}
 			}
 
+			BiomeShadowAnalyzer.ShadowDiagnosis shadowDiagnosis = dimension.isOverworld()
+				? shadowByBiome.getOrDefault(id, BiomeShadowAnalyzer.ShadowDiagnosis.NONE)
+				: BiomeShadowAnalyzer.ShadowDiagnosis.NONE;
+
 			BiomeParameterProfile profile = fromParameterPoints(
-				points, domainCount, roles, replacementSummary
+				points, domainCount, roles, replacementSummary, shadowDiagnosis
 			);
 			BiomeSubcategory subcategory = classifySubcategory(
 				dimension,

@@ -473,6 +473,8 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TITLE, "Preset Validation");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_COLUMN_STATUS, "Status");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_COLUMN_BIOME, "Biome");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_COLUMN_REGION_SHARE, "Region Share");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_COLUMN_REGION_SHARE_SHORT, "Share");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_COLUMN_TIME, "Time");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_COLUMN_DISTANCE, "Distance");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SEARCH_HINT, "Filter biomes or mods…");
@@ -516,6 +518,13 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_NA, "—");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_NON_OVERWORLD, "Non-Overworld");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_NON_OVERWORLD_DIM, "Non-Overworld: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED, "Shadowed: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED_MULTI, "Shadowed: %s +%s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED_PCT, "Shadowed %s%%: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_CROWDED, "Crowded: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_CROWDED_MULTI, "Crowded: %s +%s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_REMOVED, "Removed");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_REPLACED, "Replaced: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_OVERWORLD, "Overworld");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_NETHER, "Nether");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_END, "The End");
@@ -544,6 +553,11 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REPLACED_BY, "Replaced by %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REMOVED, "Removed by biome replacement config");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REPLACES, "Inherits rules from %s replaced biome(s)");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_FULL, "Shadowed (100%%) by %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL, "Partially shadowed (%s%%) by %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, "Overlapping winners: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_SHARE, "Region share: %s%% (%s/%s providers)");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, "Replaced in other regions by: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PAN_HINT, "Click ✓ to pan previews to this location");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_CHECKMARK_PAN_TITLE, "Click to pan previews to %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_CHECKMARK_PAN_COORDS, "Coordinates: (%s, %s, %s)");

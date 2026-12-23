@@ -238,6 +238,8 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_TITLE = resolve("gui.validation.title");
 	public static final String GUI_VALIDATION_COLUMN_STATUS = resolve("gui.validation.column.status");
 	public static final String GUI_VALIDATION_COLUMN_BIOME = resolve("gui.validation.column.biome");
+	public static final String GUI_VALIDATION_COLUMN_REGION_SHARE = resolve("gui.validation.column.region_share");
+	public static final String GUI_VALIDATION_COLUMN_REGION_SHARE_SHORT = resolve("gui.validation.column.region_share.short");
 	public static final String GUI_VALIDATION_COLUMN_TIME = resolve("gui.validation.column.time");
 	public static final String GUI_VALIDATION_COLUMN_DISTANCE = resolve("gui.validation.column.distance");
 	public static final String GUI_VALIDATION_SEARCH_HINT = resolve("gui.validation.search.hint");
@@ -281,6 +283,13 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_NA = resolve("gui.validation.na");
 	public static final String GUI_VALIDATION_BADGE_NON_OVERWORLD = resolve("gui.validation.badge.non_overworld");
 	public static final String GUI_VALIDATION_BADGE_NON_OVERWORLD_DIM = resolve("gui.validation.badge.non_overworld_dim");
+	public static final String GUI_VALIDATION_BADGE_SHADOWED = resolve("gui.validation.badge.shadowed");
+	public static final String GUI_VALIDATION_BADGE_SHADOWED_MULTI = resolve("gui.validation.badge.shadowed_multi");
+	public static final String GUI_VALIDATION_BADGE_SHADOWED_PCT = resolve("gui.validation.badge.shadowed_pct");
+	public static final String GUI_VALIDATION_BADGE_CROWDED = resolve("gui.validation.badge.crowded");
+	public static final String GUI_VALIDATION_BADGE_CROWDED_MULTI = resolve("gui.validation.badge.crowded_multi");
+	public static final String GUI_VALIDATION_BADGE_REMOVED = resolve("gui.validation.badge.removed");
+	public static final String GUI_VALIDATION_BADGE_REPLACED = resolve("gui.validation.badge.replaced");
 	public static final String GUI_VALIDATION_DIM_OVERWORLD = resolve("gui.validation.dim.overworld");
 	public static final String GUI_VALIDATION_DIM_NETHER = resolve("gui.validation.dim.nether");
 	public static final String GUI_VALIDATION_DIM_END = resolve("gui.validation.dim.end");
@@ -309,6 +318,11 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_TOOLTIP_REPLACED_BY = resolve("gui.validation.tooltip.replaced_by");
 	public static final String GUI_VALIDATION_TOOLTIP_REMOVED = resolve("gui.validation.tooltip.removed");
 	public static final String GUI_VALIDATION_TOOLTIP_REPLACES = resolve("gui.validation.tooltip.replaces");
+	public static final String GUI_VALIDATION_TOOLTIP_SHADOWED_FULL = resolve("gui.validation.tooltip.shadowed_full");
+	public static final String GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL = resolve("gui.validation.tooltip.shadowed_partial");
+	public static final String GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES = resolve("gui.validation.tooltip.shadowed_biomes");
+	public static final String GUI_VALIDATION_TOOLTIP_REGION_SHARE = resolve("gui.validation.tooltip.region_share");
+	public static final String GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY = resolve("gui.validation.tooltip.region_crowded_by");
 	public static final String GUI_VALIDATION_TOOLTIP_PAN_HINT = resolve("gui.validation.tooltip.pan_hint");
 	public static final String GUI_VALIDATION_CHECKMARK_PAN_TITLE = resolve("gui.validation.checkmark.pan.title");
 	public static final String GUI_VALIDATION_CHECKMARK_PAN_COORDS = resolve("gui.validation.checkmark.pan.coords");
