@@ -36,14 +36,10 @@ final class PresetSectionGrid extends AbstractScrollWidget implements ContainerE
 	private int innerHeight;
 
 	PresetSectionGrid(int x, int y, int width, int height, Font font, List<Section> sections, Layout layout) {
-		super(x, y, width, height, Component.translatableWithFallback(
-			"freeterraforged.gui.preset_view.settings", "Preset settings"
-		));
+		super(x, y, width, height, Component.translatable("freeterraforged.gui.preset_view.settings"));
 		this.font = font;
 		this.layout = layout;
-		Component copied = Component.translatableWithFallback(
-			"freeterraforged.gui.preset_view.copied", "Copied to clipboard"
-		);
+		Component copied = Component.translatable("freeterraforged.gui.preset_view.copied");
 		for (Section section : sections) {
 			List<ClipboardButton> sectionButtons = new ArrayList<>();
 			for (Setting setting : section.settings()) {
@@ -268,9 +264,7 @@ final class PresetSectionGrid extends AbstractScrollWidget implements ContainerE
 		if (this.focusedChild instanceof ClipboardButton button) {
 			output.add(NarratedElementType.POSITION, button.getMessage());
 		}
-		output.add(NarratedElementType.USAGE, Component.translatableWithFallback(
-			"freeterraforged.gui.preset_view.narration", "Select a setting to copy its JSON value"
-		));
+		output.add(NarratedElementType.USAGE, Component.translatable("freeterraforged.gui.preset_view.narration"));
 	}
 
 	private static final class Card {

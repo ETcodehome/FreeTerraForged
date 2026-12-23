@@ -6,7 +6,6 @@ import etcodehome.freeterraforged.client.gui.widget.Slider;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.Page;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
@@ -50,7 +49,7 @@ public class WorldSettingsPage extends PresetEditorPage {
 	
 	@Override
 	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_WORLD_SETTINGS_TITLE);
+		return Component.translatable("freeterraforged.gui.worldSettings.title");
 	}
 
 	@Override
@@ -63,17 +62,17 @@ public class WorldSettingsPage extends PresetEditorPage {
 		WorldSettings.ControlPoints controlPoints = world.controlPoints;
 		WorldSettings.Properties properties = world.properties;
 		
-		this.continentScale = PresetWidgets.createIntSlider(continent.continentScale, 100, 10000, FTFTranslationKeys.GUI_SLIDER_CONTINENT_SCALE, (slider, value) -> {
+		this.continentScale = PresetWidgets.createIntSlider(continent.continentScale, 100, 10000, "freeterraforged.gui.slider.continentScale", (slider, value) -> {
 			continent.continentScale = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.continentJitter = PresetWidgets.createFloatSlider(continent.continentJitter, 0.5F, 1.0F, FTFTranslationKeys.GUI_SLIDER_CONTINENT_JITTER, (slider, value) -> {
+		this.continentJitter = PresetWidgets.createFloatSlider(continent.continentJitter, 0.5F, 1.0F, "freeterraforged.gui.slider.continentJitter", (slider, value) -> {
 			continent.continentJitter = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.continentSkipping = PresetWidgets.createFloatSlider(continent.continentSkipping, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_CONTINENT_SKIPPING, (slider, value) -> {
+		this.continentSkipping = PresetWidgets.createFloatSlider(continent.continentSkipping, 0.0F, 1.0F, "freeterraforged.gui.slider.continentSkipping", (slider, value) -> {
 			continent.continentSkipping = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
@@ -84,22 +83,22 @@ public class WorldSettingsPage extends PresetEditorPage {
 				val -> continent.continentSpawnRadius = val,
 				this::regenerate
 		);
-		this.continentSizeVariance = PresetWidgets.createFloatSlider(continent.continentSizeVariance, 0.0F, 0.75F, FTFTranslationKeys.GUI_SLIDER_CONTINENT_SIZE_VARIANCE, (slider, value) -> {
+		this.continentSizeVariance = PresetWidgets.createFloatSlider(continent.continentSizeVariance, 0.0F, 0.75F, "freeterraforged.gui.slider.continentSizeVariance", (slider, value) -> {
 			continent.continentSizeVariance = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.continentNoiseOctaves = PresetWidgets.createIntSlider(continent.continentNoiseOctaves, 1, 5, FTFTranslationKeys.GUI_SLIDER_CONTINENT_NOISE_OCTAVES, (slider, value) -> {
+		this.continentNoiseOctaves = PresetWidgets.createIntSlider(continent.continentNoiseOctaves, 1, 5, "freeterraforged.gui.slider.continentNoiseOctaves", (slider, value) -> {
 			continent.continentNoiseOctaves = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.continentNoiseGain = PresetWidgets.createFloatSlider(continent.continentNoiseGain, 0.0F, 0.5F, FTFTranslationKeys.GUI_SLIDER_CONTINENT_NOISE_GAIN, (slider, value) -> {
+		this.continentNoiseGain = PresetWidgets.createFloatSlider(continent.continentNoiseGain, 0.0F, 0.5F, "freeterraforged.gui.slider.continentNoiseGain", (slider, value) -> {
 			continent.continentNoiseGain = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.continentNoiseLacunarity = PresetWidgets.createFloatSlider(continent.continentNoiseLacunarity, 1.0F, 10.0F, FTFTranslationKeys.GUI_SLIDER_CONTINENT_NOISE_LACUNARITY, (slider, value) -> {
+		this.continentNoiseLacunarity = PresetWidgets.createFloatSlider(continent.continentNoiseLacunarity, 1.0F, 10.0F, "freeterraforged.gui.slider.continentNoiseLacunarity", (slider, value) -> {
 			continent.continentNoiseLacunarity = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
@@ -141,85 +140,85 @@ public class WorldSettingsPage extends PresetEditorPage {
 				this::regenerate
 		);
 
-		this.islandInland = PresetWidgets.createFloatSlider(controlPoints.islandInland, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_ISLAND_INLAND, (slider, value) -> {
+		this.islandInland = PresetWidgets.createFloatSlider(controlPoints.islandInland, 0.0F, 1.0F, "freeterraforged.gui.slider.islandInland", (slider, value) -> {
 			value = Math.min(value, this.islandCoast.getValue());
 			controlPoints.islandInland = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.islandCoast = PresetWidgets.createFloatSlider(controlPoints.islandCoast, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_ISLAND_COAST, (slider, value) -> {
+		this.islandCoast = PresetWidgets.createFloatSlider(controlPoints.islandCoast, 0.0F, 1.0F, "freeterraforged.gui.slider.islandCoast", (slider, value) -> {
 			value = Math.min(value, this.deepOcean.getValue());
 			controlPoints.islandCoast = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.deepOcean = PresetWidgets.createFloatSlider(controlPoints.deepOcean, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_DEEP_OCEAN, (slider, value) -> {
+		this.deepOcean = PresetWidgets.createFloatSlider(controlPoints.deepOcean, 0.0F, 1.0F, "freeterraforged.gui.slider.deepOcean", (slider, value) -> {
 			value = Mth.clamp(value, this.islandCoast.getValue(), this.shallowOcean.getValue());
 			controlPoints.deepOcean = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.shallowOcean = PresetWidgets.createFloatSlider(controlPoints.shallowOcean, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_SHALLOW_OCEAN, (slider, value) -> {
+		this.shallowOcean = PresetWidgets.createFloatSlider(controlPoints.shallowOcean, 0.0F, 1.0F, "freeterraforged.gui.slider.shallowOcean", (slider, value) -> {
 			value = Mth.clamp(value, this.deepOcean.getValue(), this.beach.getValue());
 			controlPoints.shallowOcean = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.beach = PresetWidgets.createFloatSlider(controlPoints.beach, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_BEACH, (slider, value) -> {
+		this.beach = PresetWidgets.createFloatSlider(controlPoints.beach, 0.0F, 1.0F, "freeterraforged.gui.slider.beach", (slider, value) -> {
 			value = Mth.clamp(value, this.shallowOcean.getValue(), this.coast.getValue());
 			controlPoints.beach = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.coast = PresetWidgets.createFloatSlider(controlPoints.coast, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_COAST, (slider, value) -> {
+		this.coast = PresetWidgets.createFloatSlider(controlPoints.coast, 0.0F, 1.0F, "freeterraforged.gui.slider.coast", (slider, value) -> {
 			value = Mth.clamp(value, this.beach.getValue(), this.inland.getValue());
 			controlPoints.coast = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.inland = PresetWidgets.createFloatSlider(controlPoints.inland, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_INLAND, (slider, value) -> {
+		this.inland = PresetWidgets.createFloatSlider(controlPoints.inland, 0.0F, 1.0F, "freeterraforged.gui.slider.inland", (slider, value) -> {
 			value = Math.max(value, this.coast.getValue());
 			value = Math.max(value, 0.001);
 			controlPoints.inland = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.spawnType = PresetWidgets.createCycle(SpawnType.values(), properties.spawnType, FTFTranslationKeys.GUI_BUTTON_SPAWN_TYPE, (button, value) -> {
+		this.spawnType = PresetWidgets.createCycle(SpawnType.values(), properties.spawnType, "freeterraforged.gui.button.spawnType", (button, value) -> {
 			properties.spawnType = value;
 			this.regenerate();
 		});
-		this.worldHeight = PresetWidgets.createIntSlider(properties.worldHeight, 0, 1024, FTFTranslationKeys.GUI_SLIDER_WORLD_HEIGHT, (slider, value) -> {
+		this.worldHeight = PresetWidgets.createIntSlider(properties.worldHeight, 0, 1024, "freeterraforged.gui.slider.worldHeight", (slider, value) -> {
 			int nearestMultiple = Math.max(getNearestMultiple(slider, (float) value, 16), 16);
 			properties.worldHeight = nearestMultiple;
 			this.updateUndergroundBiomeVerticalSize(properties);
 			this.regenerate();
 			return slider.getSliderValue(nearestMultiple);
 		});
-		this.worldDepth = PresetWidgets.createIntSlider(properties.worldDepth, 0, 1024, FTFTranslationKeys.GUI_SLIDER_WORLD_DEPTH, (slider, value) -> {
+		this.worldDepth = PresetWidgets.createIntSlider(properties.worldDepth, 0, 1024, "freeterraforged.gui.slider.worldDepth", (slider, value) -> {
 			int nearestMultiple = getNearestMultiple(slider, (float) value, 16);
 			properties.worldDepth = nearestMultiple;
 			this.updateOceanDepthRange(properties);
 			this.updateUndergroundBiomeVerticalSize(properties);
 			return slider.getSliderValue(nearestMultiple);
 		});
-		this.oceanDepth = PresetWidgets.createIntSlider(properties.oceanDepth, 10, properties.seaLevel + properties.worldDepth - 10, FTFTranslationKeys.GUI_SLIDER_OCEAN_DEPTH, (slider, value) -> {
+		this.oceanDepth = PresetWidgets.createIntSlider(properties.oceanDepth, 10, properties.seaLevel + properties.worldDepth - 10, "freeterraforged.gui.slider.oceanDepth", (slider, value) -> {
 			int depth = (int) slider.scaleValue(value);
 			properties.oceanDepth = depth;
 			this.regenerate();
 			return value;
 		});
-		this.seaLevel = PresetWidgets.createIntSlider(properties.seaLevel, 0, 255, FTFTranslationKeys.GUI_SLIDER_SEA_LEVEL, (slider, value) -> {
+		this.seaLevel = PresetWidgets.createIntSlider(properties.seaLevel, 0, 255, "freeterraforged.gui.slider.seaLevel", (slider, value) -> {
 			properties.seaLevel = (int) slider.scaleValue(value);
 			this.updateOceanDepthRange(properties);
 			this.regenerate();
 			return value;
 		});
-		this.lavaLevel = PresetWidgets.createIntSlider(properties.lavaLevel, -1024, 128, FTFTranslationKeys.GUI_SLIDER_LAVA_LEVEL, (slider, value) -> {
+		this.lavaLevel = PresetWidgets.createIntSlider(properties.lavaLevel, -1024, 128, "freeterraforged.gui.slider.lavaLevel", (slider, value) -> {
 			properties.lavaLevel = (int) slider.scaleValue(value);
 			return value;
 		});
 		
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_CONTINENT));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.continent"));
 		this.left.addWidget(this.continentScale);
 		this.left.addWidget(this.continentJitter);
 		this.left.addWidget(this.continentSkipping);
@@ -235,7 +234,7 @@ public class WorldSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.coastalComplexity);
 		this.left.addWidget(this.upliftVerticalScale);
 
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_CONTROL_POINTS));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.controlPoints"));
 		this.left.addWidget(this.islandInland);
 		this.left.addWidget(this.islandCoast);
 		this.left.addWidget(this.deepOcean);
@@ -244,7 +243,7 @@ public class WorldSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.coast);
 		this.left.addWidget(this.inland);
 		
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_PROPERTIES));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.properties"));
 		this.left.addWidget(this.spawnType);
 		this.left.addWidget(this.worldHeight);
 		this.left.addWidget(this.worldDepth);

@@ -11,7 +11,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
@@ -98,7 +97,7 @@ final class BiomeParameterTooltipRenderer {
 				String providers = formatContributorProviders(shadow.inTableShadowers());
 				lines.add(
 					Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL,
+						"freeterraforged.gui.validation.tooltip.shadowed_partial",
 						shadow.shadowPercent(),
 						providers
 					).withStyle(ChatFormatting.YELLOW)
@@ -106,7 +105,7 @@ final class BiomeParameterTooltipRenderer {
 				String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
 				if (!winners.isEmpty()) {
 					lines.add(
-						Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+						Component.translatable("freeterraforged.gui.validation.tooltip.shadowed_biomes", winners)
 							.withStyle(ChatFormatting.GRAY)
 					);
 				}
@@ -167,13 +166,13 @@ final class BiomeParameterTooltipRenderer {
 					if (shadow != null && !shadow.inTableShadowers().isEmpty()) {
 						String providers = formatContributorProviders(shadow.inTableShadowers());
 						lines.add(
-							Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_FULL, providers)
+							Component.translatable("freeterraforged.gui.validation.tooltip.shadowed_full", providers)
 								.withStyle(ChatFormatting.GOLD)
 						);
 						String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
 						if (!winners.isEmpty()) {
 							lines.add(
-								Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+								Component.translatable("freeterraforged.gui.validation.tooltip.shadowed_biomes", winners)
 									.withStyle(ChatFormatting.GRAY)
 							);
 						}
@@ -184,14 +183,14 @@ final class BiomeParameterTooltipRenderer {
 						String crowders = formatContributorProviders(shadow.regionCrowders());
 						lines.add(
 							Component.translatable(
-								FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_SHARE,
+								"freeterraforged.gui.validation.tooltip.region_share",
 								shadow.regionWeightPercent(),
 								shadow.winningDomainCount(),
 								shadow.totalDomainCount()
 							).withStyle(ChatFormatting.GRAY)
 						);
 						lines.add(
-							Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, crowders)
+							Component.translatable("freeterraforged.gui.validation.tooltip.region_crowded_by", crowders)
 								.withStyle(ChatFormatting.GOLD)
 						);
 						lines.addAll(formatCrowdingBiomeLines(shadow.regionCrowders()));
@@ -206,10 +205,10 @@ final class BiomeParameterTooltipRenderer {
 				String providers = formatContributorProviders(shadow.inTableShadowers());
 				lines.add(
 					shadow.isFullyShadowed()
-						? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_FULL, providers)
+						? Component.translatable("freeterraforged.gui.validation.tooltip.shadowed_full", providers)
 							.withStyle(ChatFormatting.GOLD)
 						: Component.translatable(
-							FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL,
+							"freeterraforged.gui.validation.tooltip.shadowed_partial",
 							shadow.shadowPercent(),
 							providers
 						).withStyle(ChatFormatting.YELLOW)
@@ -217,14 +216,14 @@ final class BiomeParameterTooltipRenderer {
 				String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
 				if (!winners.isEmpty()) {
 					lines.add(
-						Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+						Component.translatable("freeterraforged.gui.validation.tooltip.shadowed_biomes", winners)
 							.withStyle(ChatFormatting.GRAY)
 					);
 				}
 			} else if (shadow != null && shadow.isRegionCrowded() && !shadow.regionCrowders().isEmpty()) {
 				String crowders = formatContributorProviders(shadow.regionCrowders());
 				lines.add(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, crowders)
+					Component.translatable("freeterraforged.gui.validation.tooltip.region_crowded_by", crowders)
 						.withStyle(ChatFormatting.GOLD)
 				);
 				lines.addAll(formatCrowdingBiomeLines(shadow.regionCrowders()));
@@ -366,8 +365,8 @@ final class BiomeParameterTooltipRenderer {
 				&& result.conflict().kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION;
 			topLines.add(
 				Component.translatable(defective
-					? FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL
-					: FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL
+					? "freeterraforged.gui.validation.tooltip.conflict.defective.detail"
+					: "freeterraforged.gui.validation.state.impossible.detail"
 				).withStyle(ChatFormatting.GRAY)
 			);
 		}
@@ -403,15 +402,15 @@ final class BiomeParameterTooltipRenderer {
 						? " +" + (profile.parameterParentBiomes().size() - 1)
 						: "");
 				plotHeader = Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER,
+					"freeterraforged.gui.validation.tooltip.inherited_plot_header",
 					pointCount,
 					parentLabel
 				).withStyle(ChatFormatting.AQUA);
 			} else {
 				plotHeader = pointCount == 1
-					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE)
+					? Component.translatable("freeterraforged.gui.validation.tooltip.plot_header_single")
 						.withStyle(ChatFormatting.AQUA)
-					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER, pointCount)
+					: Component.translatable("freeterraforged.gui.validation.tooltip.plot_header", pointCount)
 						.withStyle(ChatFormatting.AQUA);
 			}
 
@@ -419,9 +418,9 @@ final class BiomeParameterTooltipRenderer {
 				String minStr = BiomeParameterProfile.formatCoord(profile.minOffset());
 				String maxStr = BiomeParameterProfile.formatCoord(profile.maxOffset());
 				offsetLine = minStr.equals(maxStr)
-					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET, minStr)
+					? Component.translatable("freeterraforged.gui.validation.tooltip.offset", minStr)
 						.withStyle(ChatFormatting.GRAY)
-					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET_RANGE, minStr, maxStr)
+					: Component.translatable("freeterraforged.gui.validation.tooltip.offset_range", minStr, maxStr)
 						.withStyle(ChatFormatting.GRAY);
 			}
 
@@ -437,13 +436,13 @@ final class BiomeParameterTooltipRenderer {
 			}
 			twoColumn = (leftColMax + 14 + rightColMax) <= contentWidth;
 		} else {
-			Component noParams = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_NO_PARAMS)
+			Component noParams = Component.translatable("freeterraforged.gui.validation.tooltip.no_params")
 				.withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC);
 			wrappedNoParams = font.split(noParams, contentWidth);
 		}
 
 		Component panHint = BiomeValidationTableWidget.isCheckmarkClickable(row)
-			? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PAN_HINT)
+			? Component.translatable("freeterraforged.gui.validation.tooltip.pan_hint")
 				.withStyle(ChatFormatting.GREEN, ChatFormatting.ITALIC)
 			: null;
 
@@ -498,7 +497,7 @@ final class BiomeParameterTooltipRenderer {
 		Component roleLine = formatRoleAndProviderLine(entry, profile);
 		Component replacementLine = formatReplacementLine(profile);
 		Component panHintLine = BiomeValidationTableWidget.isCheckmarkClickable(row)
-			? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PAN_HINT)
+			? Component.translatable("freeterraforged.gui.validation.tooltip.pan_hint")
 				.withStyle(ChatFormatting.GREEN, ChatFormatting.ITALIC)
 			: null;
 
@@ -510,8 +509,8 @@ final class BiomeParameterTooltipRenderer {
 				&& result.conflict().kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION;
 			topLines.add(
 				Component.translatable(defective
-					? FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL
-					: FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL
+					? "freeterraforged.gui.validation.tooltip.conflict.defective.detail"
+					: "freeterraforged.gui.validation.state.impossible.detail"
 				).withStyle(ChatFormatting.GRAY)
 			);
 		}
@@ -539,15 +538,15 @@ final class BiomeParameterTooltipRenderer {
 						? " +" + (profile.parameterParentBiomes().size() - 1)
 						: "");
 				plotHeader = Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER,
+					"freeterraforged.gui.validation.tooltip.inherited_plot_header",
 					pointCount,
 					parentLabel
 				).withStyle(ChatFormatting.AQUA);
 			} else {
 				plotHeader = pointCount == 1
-					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE)
+					? Component.translatable("freeterraforged.gui.validation.tooltip.plot_header_single")
 						.withStyle(ChatFormatting.AQUA)
-					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER, pointCount)
+					: Component.translatable("freeterraforged.gui.validation.tooltip.plot_header", pointCount)
 						.withStyle(ChatFormatting.AQUA);
 			}
 
@@ -555,9 +554,9 @@ final class BiomeParameterTooltipRenderer {
 				String minStr = BiomeParameterProfile.formatCoord(profile.minOffset());
 				String maxStr = BiomeParameterProfile.formatCoord(profile.maxOffset());
 				offsetLine = minStr.equals(maxStr)
-					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET, minStr)
+					? Component.translatable("freeterraforged.gui.validation.tooltip.offset", minStr)
 						.withStyle(ChatFormatting.GRAY)
-					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET_RANGE, minStr, maxStr)
+					: Component.translatable("freeterraforged.gui.validation.tooltip.offset_range", minStr, maxStr)
 						.withStyle(ChatFormatting.GRAY);
 			}
 
@@ -572,7 +571,7 @@ final class BiomeParameterTooltipRenderer {
 					+ ": " + profile.formatAxisSummary(rightAxis);
 			}
 		} else {
-			noParamsLine = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_NO_PARAMS)
+			noParamsLine = Component.translatable("freeterraforged.gui.validation.tooltip.no_params")
 				.withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC);
 		}
 
@@ -998,7 +997,7 @@ final class BiomeParameterTooltipRenderer {
 			return Component.literal(entry.id().toString())
 				.withStyle(ChatFormatting.AQUA)
 				.append(Component.literal("  "))
-				.append(Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_MODDED, entry.id().getNamespace())
+				.append(Component.translatable("freeterraforged.gui.validation.tooltip.modded", entry.id().getNamespace())
 					.withStyle(ChatFormatting.DARK_AQUA));
 		}
 		return Component.literal(entry.id().toString()).withStyle(ChatFormatting.DARK_GRAY);
@@ -1010,42 +1009,42 @@ final class BiomeParameterTooltipRenderer {
 	) {
 		if (!entry.dimension().isOverworld()) {
 			return Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_STATE_NON_OVERWORLD,
+				"freeterraforged.gui.validation.state.non_overworld",
 				entry.dimension().dimensionDisplayName()
 			).withStyle(ChatFormatting.LIGHT_PURPLE);
 		}
 		return switch (result.status()) {
-			case QUEUED -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_QUEUED)
+			case QUEUED -> Component.translatable("freeterraforged.gui.validation.state.queued")
 				.withStyle(ChatFormatting.GRAY);
-			case RUNNING_QUICK -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_RUNNING_QUICK)
+			case RUNNING_QUICK -> Component.translatable("freeterraforged.gui.validation.state.running_quick")
 				.withStyle(ChatFormatting.YELLOW);
-			case NEEDS_REVISIT -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NEEDS_REVISIT)
+			case NEEDS_REVISIT -> Component.translatable("freeterraforged.gui.validation.state.needs_revisit")
 				.withStyle(ChatFormatting.GOLD);
-			case RUNNING_REVISIT -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_RUNNING_REVISIT)
+			case RUNNING_REVISIT -> Component.translatable("freeterraforged.gui.validation.state.running_revisit")
 				.withStyle(ChatFormatting.YELLOW);
 			case PASSED -> {
 				BlockPos pos = result.foundPos();
 				if (pos != null) {
 					yield Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_STATE_PASSED,
+						"freeterraforged.gui.validation.state.passed",
 						pos.getX(),
 						pos.getY(),
 						pos.getZ(),
 						String.format(Locale.ROOT, "%,d", result.distanceBlocks())
 					).withStyle(ChatFormatting.GREEN);
 				}
-				yield Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_PASSED, 0, 0, 0, "0")
+				yield Component.translatable("freeterraforged.gui.validation.state.passed", 0, 0, 0, "0")
 					.withStyle(ChatFormatting.GREEN);
 			}
 			case TIMED_OUT -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_STATE_TIMED_OUT,
+				"freeterraforged.gui.validation.state.timed_out",
 				String.format(Locale.ROOT, "%.1f", Math.max(result.elapsedMillis(), PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS) / 1000.0D)
 			).withStyle(ChatFormatting.RED);
 			case NOT_FOUND -> {
 				if (result.conflict() != null && result.conflict().hasConflict()) {
 					yield formatConflictHeadline(result.conflict());
 				}
-				yield Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NOT_FOUND)
+				yield Component.translatable("freeterraforged.gui.validation.state.not_found")
 					.withStyle(ChatFormatting.RED);
 			}
 			case IMPOSSIBLE -> {
@@ -1053,11 +1052,11 @@ final class BiomeParameterTooltipRenderer {
 					&& result.conflict().kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION) {
 					yield formatConflictHeadline(result.conflict());
 				}
-				yield Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE)
+				yield Component.translatable("freeterraforged.gui.validation.state.impossible")
 					.withStyle(ChatFormatting.RED);
 			}
 			case NON_OVERWORLD -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_STATE_NON_OVERWORLD,
+				"freeterraforged.gui.validation.state.non_overworld",
 				entry.dimension().dimensionDisplayName()
 			).withStyle(ChatFormatting.LIGHT_PURPLE);
 		};
@@ -1078,7 +1077,7 @@ final class BiomeParameterTooltipRenderer {
 		}
 		if (profile.providerDomainCount() > 0 && entry.dimension().isOverworld()) {
 			parts.add(Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PROVIDERS,
+				"freeterraforged.gui.validation.tooltip.providers",
 				profile.providerDomainCount()
 			).withStyle(ChatFormatting.DARK_GRAY));
 		}
@@ -1099,14 +1098,14 @@ final class BiomeParameterTooltipRenderer {
 		BiomeParameterProfile.ReplacementSummary rep = profile.replacement();
 		return switch (rep.kind()) {
 			case NONE -> null;
-			case REMOVED -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REMOVED)
+			case REMOVED -> Component.translatable("freeterraforged.gui.validation.tooltip.removed")
 				.withStyle(ChatFormatting.GOLD);
 			case REPLACED_BY -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REPLACED_BY,
+				"freeterraforged.gui.validation.tooltip.replaced_by",
 				rep.targetBiomeId() != null ? rep.targetBiomeId().toString() : "?"
 			).withStyle(ChatFormatting.GOLD);
 			case INHERITS_REPLACED -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REPLACES,
+				"freeterraforged.gui.validation.tooltip.replaces",
 				rep.inheritedCount()
 			).withStyle(ChatFormatting.YELLOW);
 		};
@@ -1115,27 +1114,27 @@ final class BiomeParameterTooltipRenderer {
 	private static Component formatConflictHeadline(BiomeConflictDiagnosis.Diagnosis conflict) {
 		return switch (conflict.kind()) {
 			case OVERWRITTEN_BY_RULE -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN,
+				"freeterraforged.gui.validation.tooltip.conflict.overwritten",
 				conflict.overwritingBiome() != null ? conflict.overwritingBiome().toString() : "?",
 				conflict.primaryRule() != null
 					? conflict.primaryRule().mechanismDisplayName() + " " + conflict.ruleId()
 					: (conflict.ruleId() != null ? conflict.ruleId().toString() : "?")
 			).withStyle(ChatFormatting.RED);
 			case MISSING_PARENT -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT,
+				"freeterraforged.gui.validation.tooltip.conflict.missing_parent",
 				formatBiomeIdList(conflict.missingParents(), 3)
 			).withStyle(ChatFormatting.RED);
 			case CLIMATE_UNREACHABLE -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE
+				"freeterraforged.gui.validation.tooltip.conflict.climate"
 			).withStyle(ChatFormatting.GOLD);
 			case DEFECTIVE_BIOME_DEFINITION -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE
+				"freeterraforged.gui.validation.tooltip.conflict.defective"
 			).withStyle(ChatFormatting.RED);
 			case PARENT_CRITERION_CONFLICT -> {
 				String mech = conflict.primaryRule() != null ? conflict.primaryRule().mechanismDisplayName() : "decorator";
 				String parents = formatBiomeIdList(conflict.presentParents(), 2);
 				yield Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_PARENT_CRITERION,
+					"freeterraforged.gui.validation.tooltip.conflict.parent_criterion",
 					mech,
 					parents
 				).withStyle(ChatFormatting.RED);
@@ -1145,7 +1144,7 @@ final class BiomeParameterTooltipRenderer {
 				String radius = String.format(Locale.ROOT, "%,d", conflict.sweepRadiusBlocks());
 				if (!conflict.presentParents().isEmpty()) {
 					yield Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT,
+						"freeterraforged.gui.validation.tooltip.conflict.rule_parent_present",
 						formatBiomeIdList(conflict.presentParents(), 2),
 						mech,
 						radius
@@ -1153,17 +1152,17 @@ final class BiomeParameterTooltipRenderer {
 				}
 				String ruleRef = conflict.ruleId() != null ? conflict.ruleId().toString() : "?";
 				yield Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED,
+					"freeterraforged.gui.validation.tooltip.conflict.rule_unmatched",
 					mech,
 					ruleRef,
 					radius
 				).withStyle(ChatFormatting.GOLD);
 			}
 			case RARE_NOT_REACHED -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RARE,
+				"freeterraforged.gui.validation.tooltip.conflict.rare",
 				String.format(Locale.ROOT, "%,d", conflict.sweepRadiusBlocks())
 			).withStyle(ChatFormatting.RED);
-			default -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NOT_FOUND)
+			default -> Component.translatable("freeterraforged.gui.validation.state.not_found")
 				.withStyle(ChatFormatting.RED);
 		};
 	}
@@ -1186,7 +1185,7 @@ final class BiomeParameterTooltipRenderer {
 		};
 		out.add(
 			Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_RESCUED_CONFLICT,
+				"freeterraforged.gui.validation.tooltip.rescued.conflict",
 				mech,
 				rescue.originalParentBiome().toString()
 			).withStyle(ChatFormatting.AQUA)
@@ -1209,7 +1208,7 @@ final class BiomeParameterTooltipRenderer {
 		}
 		String owners = formatBiomeIdList(List.copyOf(rescue.displacedOwnerBiomes()), 3);
 		out.add(
-			Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_RESCUED_RESOLUTION, owners)
+			Component.translatable("freeterraforged.gui.validation.tooltip.rescued.resolution", owners)
 				.withStyle(ChatFormatting.GREEN)
 		);
 	}
@@ -1247,13 +1246,13 @@ final class BiomeParameterTooltipRenderer {
 				detail.append(" of ").append(formatBiomeIdList(rule.targetBiomes(), 2));
 			}
 			out.add(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_RULE, detail.toString())
+				Component.translatable("freeterraforged.gui.validation.tooltip.placement_rule", detail.toString())
 					.withStyle(ChatFormatting.AQUA)
 			);
 			if (rule.criterionSummary() != null && !rule.criterionSummary().isBlank()) {
 				out.add(
 					Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_CRITERION,
+						"freeterraforged.gui.validation.tooltip.placement_criterion",
 						rule.criterionSummary()
 					).withStyle(ChatFormatting.GRAY)
 				);
@@ -1330,13 +1329,13 @@ final class BiomeParameterTooltipRenderer {
 				&& result.status() != PresetValidationSession.RowStatus.PASSED;
 			if (effectivelyFull) {
 				out.add(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_FULL, providers)
+					Component.translatable("freeterraforged.gui.validation.tooltip.shadowed_full", providers)
 						.withStyle(ChatFormatting.GOLD)
 				);
 			} else {
 				out.add(
 					Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_PARTIAL,
+						"freeterraforged.gui.validation.tooltip.shadowed_partial",
 						shadow.shadowPercent(),
 						providers
 					).withStyle(ChatFormatting.YELLOW)
@@ -1345,7 +1344,7 @@ final class BiomeParameterTooltipRenderer {
 			String winners = formatTopWinnerBiomes(shadow.inTableShadowers());
 			if (!winners.isEmpty()) {
 				out.add(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES, winners)
+					Component.translatable("freeterraforged.gui.validation.tooltip.shadowed_biomes", winners)
 						.withStyle(ChatFormatting.GRAY)
 				);
 			}
@@ -1353,7 +1352,7 @@ final class BiomeParameterTooltipRenderer {
 		if (shadow.totalDomainCount() > 1) {
 			out.add(
 				Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_SHARE,
+					"freeterraforged.gui.validation.tooltip.region_share",
 					shadow.regionWeightPercent(),
 					shadow.winningDomainCount(),
 					shadow.totalDomainCount()
@@ -1363,7 +1362,7 @@ final class BiomeParameterTooltipRenderer {
 				&& (shadow.isRegionCrowded() || result.status().isFailed())) {
 				String crowders = formatContributorProviders(shadow.regionCrowders());
 				out.add(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, crowders)
+					Component.translatable("freeterraforged.gui.validation.tooltip.region_crowded_by", crowders)
 						.withStyle(ChatFormatting.GOLD)
 				);
 				out.addAll(formatCrowdingBiomeLines(shadow.regionCrowders()));
@@ -1396,7 +1395,7 @@ final class BiomeParameterTooltipRenderer {
 		int remaining = uniqueBiomes.size() - shown;
 		if (remaining > 0) {
 			lines.add(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_MORE_BIOMES, remaining)
+				Component.translatable("freeterraforged.gui.validation.tooltip.more_biomes", remaining)
 					.withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)
 			);
 		}
@@ -1426,10 +1425,10 @@ final class BiomeParameterTooltipRenderer {
 
 	private static String roleLabel(BiomePlacementPlan.Role role) {
 		return switch (role) {
-			case SURFACE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_SURFACE).getString();
-			case SHALLOW_CAVE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_SHALLOW_CAVE).getString();
-			case DEEP_CAVE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_DEEP_CAVE).getString();
-			case UNKNOWN -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_ROLE_UNKNOWN).getString();
+			case SURFACE -> Component.translatable("freeterraforged.gui.validation.role.surface").getString();
+			case SHALLOW_CAVE -> Component.translatable("freeterraforged.gui.validation.role.shallow_cave").getString();
+			case DEEP_CAVE -> Component.translatable("freeterraforged.gui.validation.role.deep_cave").getString();
+			case UNKNOWN -> Component.translatable("freeterraforged.gui.validation.role.unknown").getString();
 		};
 	}
 }

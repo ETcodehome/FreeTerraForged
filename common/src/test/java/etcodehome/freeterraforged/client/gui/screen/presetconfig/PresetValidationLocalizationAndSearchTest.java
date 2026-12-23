@@ -2,18 +2,16 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.io.InputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
@@ -41,6 +39,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
@@ -60,34 +59,37 @@ class PresetValidationLocalizationAndSearchTest {
 	}
 
 	@Test
-	@DisplayName("All GUI_VALIDATION_* translation keys are present and non-blank in en_us.json")
-	void allValidationTranslationKeysExistInEnUs() throws Exception {
-		JsonObject lang;
-		try (InputStream stream = FTFTranslationKeys.class.getResourceAsStream("/assets/freeterraforged/lang/en_us.json")) {
-			assertNotNull(stream, "Expected en_us.json on test classpath");
-			try (InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-				lang = JsonParser.parseReader(reader).getAsJsonObject();
-			}
+	@DisplayName("Validation controls and climate chart have matching, non-blank English and Chinese translations")
+	void validationTranslationsAreComplete() throws IOException {
+		JsonObject english = language("en_us");
+		JsonObject chinese = language("zh_cn");
+		Set<String> keys = new HashSet<>();
+		for (JsonObject lang : List.of(english, chinese)) {
+			lang.keySet().stream().filter(key -> key.startsWith("freeterraforged.gui.validation.")).forEach(keys::add);
 		}
-
-		List<String> missing = new ArrayList<>();
-		int checked = 0;
-		for (Field field : FTFTranslationKeys.class.getDeclaredFields()) {
-			if (!Modifier.isStatic(field.getModifiers()) || field.getType() != String.class) {
-				continue;
-			}
-			if (!field.getName().startsWith("GUI_VALIDATION_")) {
-				continue;
-			}
-			checked++;
-			String key = (String) field.get(null);
-			if (!lang.has(key) || lang.get(key).getAsString().isBlank()) {
-				missing.add(field.getName() + " (" + key + ")");
-			}
+		for (var filter : PresetValidationPage.FilterMode.values()) {
+			keys.add(assertInstanceOf(TranslatableContents.class, filter.displayName().getContents()).getKey());
 		}
+		for (var stage : PresetValidationSession.PrepStage.values()) {
+			keys.add(assertInstanceOf(TranslatableContents.class, stage.label().getContents()).getKey());
+		}
+		for (var axis : BiomeParameterProfile.Axis.values()) {
+			keys.add(axis.shortKey());
+			keys.add(axis.fullKey());
+		}
+		assertTrue(keys.size() >= 50, "Expected at least 50 validation keys, found " + keys.size());
+		for (String key : keys) {
+			assertTrue(english.has(key) && !english.get(key).getAsString().isBlank(), "Missing English: " + key);
+			assertTrue(chinese.has(key) && !chinese.get(key).getAsString().isBlank(), "Missing Chinese: " + key);
+		}
+	}
 
-		assertTrue(checked >= 50, "Expected at least 50 GUI_VALIDATION_* translation keys, found " + checked);
-		assertTrue(missing.isEmpty(), "Missing validation keys in en_us.json: " + missing);
+	private static JsonObject language(String locale) throws IOException {
+		String path = "/assets/freeterraforged/lang/" + locale + ".json";
+		try (var stream = PresetValidationLocalizationAndSearchTest.class.getResourceAsStream(path)) {
+			assertNotNull(stream, path);
+			return JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+		}
 	}
 
 	@Test

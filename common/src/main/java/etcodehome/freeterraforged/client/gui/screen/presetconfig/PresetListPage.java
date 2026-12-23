@@ -33,7 +33,6 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.Toasts;
 import etcodehome.freeterraforged.client.gui.screen.page.BisectedPage;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.SaveResult;
@@ -49,7 +48,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 	private static final Path LEGACY_FTF_PRESET_PATH = ConfigUtil.legacy_rtf("presets");
 
 	private static final Predicate<String> IS_VALID = Pattern.compile("^[A-Za-z0-9\\-_ ()]+(?<! )$").asPredicate();
-	private static final String DEFAULT_FTF_PRESET_ID = FTFTranslationKeys.GUI_RIVERS_PRESET_NAME;
+	private static final String DEFAULT_FTF_PRESET_ID = "freeterraforged.gui.preset.rivers.name";
 
 	static Path presetDirectory() {
 		return PRESET_PATH;
@@ -84,7 +83,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 	@Override
 	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_TITLE);
+		return Component.translatable("freeterraforged.gui.selectPreset.title");
 	}
 
 	@Override
@@ -93,7 +92,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		this.screen.resetPreviewNavigation();
 
 		// Change screen "Next" button label to "Edit"
-		this.screen.nextButton.setMessage(Component.translatable(FTFTranslationKeys.GUI_BUTTON_EDIT));
+		this.screen.nextButton.setMessage(Component.translatable("freeterraforged.gui.button.edit"));
 
 		// Input field
 		this.input = PresetWidgets.createEditBox(this.screen.font, (text) -> {
@@ -119,11 +118,11 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 				this.input.setTextColor(red);
 			}
 
-		}, Component.translatable(FTFTranslationKeys.GUI_INPUT_PROMPT).withStyle(ChatFormatting.DARK_GRAY));
+		}, Component.translatable("freeterraforged.gui.selectPreset.inputPrompt").withStyle(ChatFormatting.DARK_GRAY));
 		this.input.setMaxLength(64);
 
 		// Action Buttons
-		this.createPreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_CREATE, () -> {
+		this.createPreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.create", () -> {
 			String name = this.input.getValue().trim();
 			Preset preset = Presets.makeFTFDefault();
 			preset.presentation().updateLastModified();
@@ -134,7 +133,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			this.rebuildPresets(name);
 		});
 
-		this.renamePreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_RENAME, () -> {
+		this.renamePreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.rename", () -> {
 			WidgetList.Entry<AbstractWidget> selected = this.left.getSelected();
 			if (selected != null && selected.getWidget() instanceof PresetEntry entry && !entry.isBuiltin()) {
 				String newName = this.input.getValue().trim();
@@ -157,15 +156,15 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 					this.input.setValue(StringUtil.EMPTY_STRING);
 					this.rebuildPresets(newName);
 					Toasts.notify(
-							FTFTranslationKeys.GUI_SELECT_PRESET_TITLE,
-							Component.translatable(FTFTranslationKeys.GUI_TOAST_PRESET_RENAMED, newName),
+							"freeterraforged.gui.selectPreset.title",
+							Component.translatable("freeterraforged.gui.toast.preset_renamed", newName),
 							SystemToastId.WORLD_BACKUP
 					);
 				}
 			}
 		});
 
-		this.copyPreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_COPY, () -> {
+		this.copyPreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.copy", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset) {
 				String baseName = preset.getRawName();
 				String copyName = this.findUniqueName(baseName);
@@ -177,7 +176,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			}
 		});
 
-		this.deletePreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_DELETE, () -> {
+		this.deletePreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.delete", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset && !preset.isBuiltin()) {
 				// Find all current custom user preset entries in display order
 				List<PresetEntry> userEntries = this.left.children().stream()
@@ -204,7 +203,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			}
 		});
 
-		this.openPresetFolder = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_OPEN_PRESET_FOLDER, () -> {
+		this.openPresetFolder = PresetWidgets.createThrowingButton("freeterraforged.gui.button.openPresetFolder", () -> {
 			Path folderToOpen = PRESET_PATH;
 			if (this.left != null && this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry entry && !entry.isBuiltin()) {
 				Path parent = entry.getPath().getParent();
@@ -216,21 +215,21 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			this.rebuildPresets();
 		});
 
-		this.openExportFolder = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_OPEN_EXPORT_FOLDER, () -> {
+		this.openExportFolder = PresetWidgets.createThrowingButton("freeterraforged.gui.button.openDatapackFolder", () -> {
 			Util.getPlatform().openUri(EXPORT_PATH.toUri());
 			this.rebuildPresets();
 		});
 
-		this.exportAsDatapack = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_EXPORT_AS_DATAPACK, () -> {
+		this.exportAsDatapack = PresetWidgets.createThrowingButton("freeterraforged.gui.button.export", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset) {
 				Path path = EXPORT_PATH.resolve(preset.getRawName() + ".zip");
 				this.screen.exportAsDatapack(path, preset);
 				this.rebuildPresets();
-				Toasts.notify(FTFTranslationKeys.GUI_BUTTON_EXPORT_SUCCESS, Component.literal(path.toString()), SystemToastId.WORLD_BACKUP);
+				Toasts.notify("freeterraforged.gui.button.export.success", Component.literal(path.toString()), SystemToastId.WORLD_BACKUP);
 			}
 		});
 
-		this.setAsDefaultPreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_SET_AS_DEFAULT_PRESET, () -> {
+		this.setAsDefaultPreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.set_as_default", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset) {
 				if (preset.isBuiltin()) {
 					DefaultPresetArchive.setBuiltinSource(preset.getBuiltinId());
@@ -239,7 +238,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 				}
 				this.refreshDefaultPresetIndicators();
 				Toasts.notify(
-					FTFTranslationKeys.GUI_DEFAULT_PRESET_SAVED,
+					"freeterraforged.gui.button.set_as_default.success",
 					Component.literal(preset.getRawName()),
 					SystemToastId.WORLD_BACKUP
 				);
@@ -304,8 +303,8 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 				try {
 					customEntry.save();
 					Toasts.notify(
-							FTFTranslationKeys.GUI_SELECT_PRESET_TITLE,
-							Component.translatable(FTFTranslationKeys.GUI_TOAST_PRESET_CREATED, presetName),
+							"freeterraforged.gui.selectPreset.title",
+							Component.translatable("freeterraforged.gui.toast.preset_created", presetName),
 							SystemToastId.WORLD_BACKUP
 					);
 				} catch (IOException e) {
@@ -373,12 +372,12 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 		if(this.selectionDetails != null) {
 			if(entry == null) {
-				this.selectionDetails.setText(Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_NO_SELECTION).withStyle(ChatFormatting.DARK_GRAY));
+				this.selectionDetails.setText(Component.translatable("freeterraforged.gui.select_preset.no_selection").withStyle(ChatFormatting.DARK_GRAY));
 			} else {
 				if(entry.isBuiltin()) {
-					this.selectionDetails.setText(Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_TEMPLATE_DESC).withStyle(ChatFormatting.GRAY));
+					this.selectionDetails.setText(Component.translatable("freeterraforged.gui.select_preset.template_desc").withStyle(ChatFormatting.GRAY));
 				} else {
-					this.selectionDetails.setText(Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_CUSTOM_DESC).withStyle(ChatFormatting.GOLD));
+					this.selectionDetails.setText(Component.translatable("freeterraforged.gui.select_preset.custom_desc").withStyle(ChatFormatting.GOLD));
 				}
 			}
 		}
@@ -394,7 +393,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		List<AbstractWidget> widgets = new ArrayList<>();
 
 		// Section 1: User Presets (Your Presets)
-		widgets.add(new CategoryHeader(Component.translatable(FTFTranslationKeys.GUI_HEADER_YOUR_PRESETS).withStyle(ChatFormatting.GOLD)));
+		widgets.add(new CategoryHeader(Component.translatable("freeterraforged.gui.header.your_presets").withStyle(ChatFormatting.GOLD)));
 		List<PresetEntry> userPresets = new ArrayList<>();
 		userPresets.addAll(this.listPresets(PRESET_PATH));
 		userPresets.addAll(this.listPresets(LEGACY_TF_PRESET_PATH));
@@ -410,7 +409,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		});
 
 		if (userPresets.isEmpty()) {
-			widgets.add(new EmptyNoticeLabel(Component.translatable(FTFTranslationKeys.GUI_EMPTY_USER_PRESETS).withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)));
+			widgets.add(new EmptyNoticeLabel(Component.translatable("freeterraforged.gui.empty.user_presets").withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)));
 		} else {
 			widgets.addAll(userPresets);
 		}
@@ -419,12 +418,12 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		widgets.add(new Spacer(12));
 
 		// Section 2: Templates (Included Templates - Standard Light Grey)
-		widgets.add(new CategoryHeader(Component.translatable(FTFTranslationKeys.GUI_HEADER_INCLUDED_TEMPLATES).withStyle(ChatFormatting.GRAY)));
+		widgets.add(new CategoryHeader(Component.translatable("freeterraforged.gui.header.included_templates").withStyle(ChatFormatting.GRAY)));
 
 		// Modern Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME), Presets.modernDefaultWithRivers()));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME), Presets.makeSingleContinent()));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME), Presets.makeTallMountains()));
+		widgets.add(createTemplateEntry("freeterraforged.gui.preset.rivers.name", Component.translatable("freeterraforged.gui.preset.rivers.name"), Presets.modernDefaultWithRivers()));
+		widgets.add(createTemplateEntry("freeterraforged.gui.preset.singleContinent.name", Component.translatable("freeterraforged.gui.preset.singleContinent.name"), Presets.makeSingleContinent()));
+		widgets.add(createTemplateEntry("freeterraforged.gui.preset.tallMountains.name", Component.translatable("freeterraforged.gui.preset.tallMountains.name"), Presets.makeTallMountains()));
 
 		this.left.replaceEntries(widgets.stream().map(WidgetList.Entry::new).toList());
 		this.refreshDefaultPresetIndicators();
@@ -694,7 +693,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		public void setDefaultIndicator(boolean isDefault) {
 			this.defaultPreset = isDefault;
 			this.setTooltip(isDefault
-					? Tooltip.create(Component.translatable(FTFTranslationKeys.GUI_DEFAULT_PRESET_INDICATOR_TOOLTIP))
+					? Tooltip.create(Component.translatable("freeterraforged.gui.preset.default_indicator.tooltip"))
 					: null);
 		}
 
@@ -715,8 +714,8 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 			// 2. Small subtext tag centered underneath (with last modified timestamp from presentation settings)
 			Component baseSubtext = this.builtin
-					? Component.translatable(FTFTranslationKeys.GUI_LABEL_TEMPLATE_PRESET)
-					: Component.translatable(FTFTranslationKeys.GUI_LABEL_USER_PRESET);
+					? Component.translatable("freeterraforged.gui.label.template_preset")
+					: Component.translatable("freeterraforged.gui.label.user_preset");
 
 			String lastModified = this.preset.presentation().lastModified;
 			Component subtext = (lastModified != null && !lastModified.isEmpty())

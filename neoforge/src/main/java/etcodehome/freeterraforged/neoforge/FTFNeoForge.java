@@ -18,8 +18,6 @@ import net.neoforged.neoforge.data.event.GatherDataEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.client.data.FTFLanguageProvider;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.platform.neoforge.RegistryUtilImpl;
 import etcodehome.freeterraforged.server.FTFMinecraftServer;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenLifecycle;
@@ -66,9 +64,8 @@ public class FTFNeoForge {
 		DataGenerator generator = event.getGenerator();
 		PackOutput output = generator.getPackOutput();
 
-		generator.addProvider(includeClient, new FTFLanguageProvider.EnglishUS(output));
 		generator.addProvider(includeClient, PackMetadataGenerator.forFeaturePack(
-				output, Component.translatable(FTFTranslationKeys.METADATA_DESCRIPTION)));
+				output, Component.translatable("freeterraforged.metadata.description")));
 	}
 
 	@SubscribeEvent

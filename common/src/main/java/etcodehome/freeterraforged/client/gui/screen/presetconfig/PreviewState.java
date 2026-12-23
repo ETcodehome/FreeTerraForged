@@ -5,7 +5,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import net.minecraft.network.chat.Component;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.PreviewGrid;
@@ -17,10 +16,10 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.PreviewGrid;
  */
 final class PreviewState {
     final Component[] legendLabels = {
-            Component.translatable(FTFTranslationKeys.GUI_LABEL_PREVIEW_AREA),
-            Component.translatable(FTFTranslationKeys.GUI_LABEL_PREVIEW_TERRAIN),
-            Component.translatable(FTFTranslationKeys.GUI_LABEL_PREVIEW_BIOME),
-            Component.translatable(FTFTranslationKeys.GUI_LABEL_PREVIEW_SPAWN)
+            Component.translatable("freeterraforged.gui.label.previewArea"),
+            Component.translatable("freeterraforged.gui.label.previewTerrain"),
+            Component.translatable("freeterraforged.gui.label.previewBiome"),
+            Component.translatable("freeterraforged.gui.label.previewSpawn")
     };
     final String[] legendValues = {"", "", "", ""};
 

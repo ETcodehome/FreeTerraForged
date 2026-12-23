@@ -12,7 +12,6 @@ import java.util.function.Supplier;
 
 import org.jetbrains.annotations.Nullable;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -69,7 +68,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		Set<ResourceLocation> expandedBiomes,
 		Consumer<PresetValidationSession.BiomeRow> onCheckmarkClick
 	) {
-		super(x, y, width, height, Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TABLE_NARRATION));
+		super(x, y, width, height, Component.translatable("freeterraforged.gui.validation.table.narration"));
 		this.font = font;
 		this.sessionSupplier = sessionSupplier;
 		this.collapsedOverrides = Objects.requireNonNull(collapsedOverrides, "collapsedOverrides");
@@ -410,14 +409,14 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		graphics.fill(x + 1, headerY, x + w - 1, headerY + HEADER_HEIGHT, 0xFF1A1E28);
 		graphics.fill(x + 1, headerY + HEADER_HEIGHT - 1, x + w - 1, headerY + HEADER_HEIGHT, 0xFF454E63);
 
-		Component statusHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_STATUS);
-		Component biomeHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_BIOME);
-		Component shareHeaderFull = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_REGION_SHARE);
+		Component statusHeader = Component.translatable("freeterraforged.gui.validation.column.status");
+		Component biomeHeader = Component.translatable("freeterraforged.gui.validation.column.biome");
+		Component shareHeaderFull = Component.translatable("freeterraforged.gui.validation.column.region_share");
 		Component shareHeader = this.font.width(shareHeaderFull) + 6 <= shareColW
 			? shareHeaderFull
-			: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_REGION_SHARE_SHORT);
-		Component timeHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_TIME);
-		Component distHeader = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_COLUMN_DISTANCE);
+			: Component.translatable("freeterraforged.gui.validation.column.region_share.short");
+		Component timeHeader = Component.translatable("freeterraforged.gui.validation.column.time");
+		Component distHeader = Component.translatable("freeterraforged.gui.validation.column.distance");
 
 		int headerTextY = headerY + (HEADER_HEIGHT - 8) / 2;
 		int statusHeaderW = this.font.width(statusHeader);
@@ -460,7 +459,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 				&& session.rows().isEmpty()
 				&& session.progress().phase() == PresetValidationSession.Phase.FAILED) {
 				Component failMsg = Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_STATUS_FAILED,
+					"freeterraforged.gui.validation.status.failed",
 					session.progress().errorMessage() != null ? session.progress().errorMessage() : ""
 				);
 				String rendered = ellipsize(this.font, failMsg.getString(), Math.max(40, contentW - 16));
@@ -472,7 +471,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 					0xFFFCA5A5, false
 				);
 			} else {
-				Component emptyMsg = Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TABLE_EMPTY);
+				Component emptyMsg = Component.translatable("freeterraforged.gui.validation.table.empty");
 				int msgW = this.font.width(emptyMsg);
 				graphics.drawString(
 					this.font, emptyMsg,
@@ -584,7 +583,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		drawAnimatedDots(graphics, innerX + 6, cardY + 14, 0xFF38BDF8);
 		String titleStr = ellipsize(
 			this.font,
-			Component.translatable(FTFTranslationKeys.GUI_VALIDATION_LOADING_TITLE).getString(),
+			Component.translatable("freeterraforged.gui.validation.loading.title").getString(),
 			innerW - 16
 		);
 		graphics.drawString(this.font, titleStr, innerX + 16, cardY + 10, 0xFFF1F5F9, false);
@@ -592,7 +591,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		// Cache notice subtitle
 		String subtitleStr = ellipsize(
 			this.font,
-			Component.translatable(FTFTranslationKeys.GUI_VALIDATION_LOADING_SUBTITLE).getString(),
+			Component.translatable("freeterraforged.gui.validation.loading.subtitle").getString(),
 			innerW
 		);
 		graphics.drawString(this.font, subtitleStr, innerX, cardY + 23, 0xFF94A3B8, false);
@@ -728,7 +727,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		if (summary.isLegacyOnly()) {
 			String text = compact
 				? Integer.toString(summary.total())
-				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_LEGACY, summary.legacy()).getString();
+				: Component.translatable("freeterraforged.gui.validation.group.count.legacy", summary.legacy()).getString();
 			int w = this.font.width(text);
 			cursorRight -= w;
 			graphics.drawString(this.font, text, cursorRight, textY, 0xFF6B7280, false);
@@ -738,7 +737,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		if (summary.isNonOverworldOnly()) {
 			String text = compact
 				? Integer.toString(summary.total())
-				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_OTHER_DIM, summary.nonOverworld()).getString();
+				: Component.translatable("freeterraforged.gui.validation.group.count.other_dim", summary.nonOverworld()).getString();
 			int w = this.font.width(text);
 			cursorRight -= w;
 			graphics.drawString(this.font, text, cursorRight, textY, 0xFFC084FC, false);
@@ -748,7 +747,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		// Optional legacy count tail badge on provider headers that also contain legacy/deprecated biomes
 		if (!compact && summary.legacy() > 0) {
 			String legacyText = Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_LEGACY,
+				"freeterraforged.gui.validation.group.count.legacy",
 				summary.legacy()
 			).getString();
 			int legacyW = this.font.width(legacyText);
@@ -760,7 +759,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		// Optional non-Overworld tail badge on provider headers that contain both Overworld & other-dim biomes
 		if (!compact && summary.nonOverworld() > 0) {
 			String otherText = Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_OTHER_DIM,
+				"freeterraforged.gui.validation.group.count.other_dim",
 				summary.nonOverworld()
 			).getString();
 			int otherW = this.font.width(otherText);
@@ -772,7 +771,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		// Optional red failure pill if any biome in this group failed
 		if (summary.hasFailures()) {
 			String failText = Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_FAILED,
+				"freeterraforged.gui.validation.group.count.failed",
 				summary.failed()
 			).getString();
 			int failW = this.font.width(failText) + 6;
@@ -787,7 +786,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		int owTotal = summary.overworldTotal();
 		if (owTotal > 0) {
 			String ratioText = Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_PASSED_TOTAL,
+				"freeterraforged.gui.validation.group.count.passed_total",
 				summary.passed(),
 				owTotal
 			).getString();
@@ -1010,11 +1009,11 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 
 	static String formatRegionShare(BiomeParameterProfile.CatalogEntry entry) {
 		if (!entry.dimension().isOverworld()) {
-			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+			return Component.translatable("freeterraforged.gui.validation.na").getString();
 		}
 		BiomeShadowAnalyzer.ShadowDiagnosis shadow = entry.profile().shadow();
 		if (shadow == null || shadow.totalDomainCount() <= 0) {
-			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+			return Component.translatable("freeterraforged.gui.validation.na").getString();
 		}
 		return formatSharePercent(shadow.regionWeightShare());
 	}
@@ -1080,21 +1079,21 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		BiomeParameterProfile.ReplacementSummary replacement = entry.profile().replacement();
 		if (replacement.kind() == BiomeParameterProfile.ReplacementKind.REMOVED) {
 			return new RowBadge(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_REMOVED).getString(),
+				Component.translatable("freeterraforged.gui.validation.badge.removed").getString(),
 				0xDD423114, 0xFFEAB308, 0xFF926E14, 0xFFFDE68A
 			);
 		}
 		if (replacement.kind() == BiomeParameterProfile.ReplacementKind.REPLACED_BY) {
 			String target = replacement.targetBiomeId() != null ? replacement.targetBiomeId().getPath() : "?";
 			return new RowBadge(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_REPLACED, target).getString(),
+				Component.translatable("freeterraforged.gui.validation.badge.replaced", target).getString(),
 				0xDD423114, 0xFFEAB308, 0xFF926E14, 0xFFFDE68A
 			);
 		}
 		if (entry.profile().splitRescue() != null
 			&& (result.status() == PresetValidationSession.RowStatus.PASSED || !result.status().isFailed())) {
 			return new RowBadge(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_RESCUED).getString(),
+				Component.translatable("freeterraforged.gui.validation.badge.rescued").getString(),
 				0xDD0F2E3D, 0xFF38BDF8, 0xFF0369A1, 0xFFBAE6FD
 			);
 		}
@@ -1113,14 +1112,14 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		if (shadow.isFullyShadowed() && result.status() != PresetValidationSession.RowStatus.PASSED) {
 			int extra = shadow.additionalProviderCount();
 			String text = extra > 0
-				? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED_MULTI, provider, extra).getString()
-				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED, provider).getString();
+				? Component.translatable("freeterraforged.gui.validation.badge.shadowed_multi", provider, extra).getString()
+				: Component.translatable("freeterraforged.gui.validation.badge.shadowed", provider).getString();
 			return new RowBadge(text, 0xDD4A2511, 0xFFF97316, 0xFF9A3412, 0xFFFED7AA);
 		}
 		if (shadow.kind() == BiomeShadowAnalyzer.ShadowKind.PARTIALLY_SHADOWED
 			&& (result.status().isFailed() || shadow.inTableShadowRatio() >= 0.50F)) {
 			String text = Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_BADGE_SHADOWED_PCT,
+				"freeterraforged.gui.validation.badge.shadowed_pct",
 				shadow.shadowPercent(),
 				provider
 			).getString();
@@ -1129,8 +1128,8 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 		if (shadow.isRegionCrowded() && result.status().isFailed()) {
 			int extra = shadow.additionalProviderCount();
 			String text = extra > 0
-				? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_CROWDED_MULTI, provider, extra).getString()
-				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_CROWDED, provider).getString();
+				? Component.translatable("freeterraforged.gui.validation.badge.crowded_multi", provider, extra).getString()
+				: Component.translatable("freeterraforged.gui.validation.badge.crowded", provider).getString();
 			return new RowBadge(text, 0xDD3D2229, 0xFFFB7185, 0xFF881337, 0xFFFECDD3);
 		}
 		return null;
@@ -1142,12 +1141,12 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			case OVERWRITTEN_BY_RULE -> {
 				String culprit = conflict.culpritProvider() != null ? conflict.culpritProvider() : "?";
 				yield new RowBadge(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_OVERWRITTEN, culprit).getString(),
+					Component.translatable("freeterraforged.gui.validation.badge.overwritten", culprit).getString(),
 					0xDD4C161D, 0xFFEF4444, 0xFF991B1B, 0xFFFECACA
 				);
 			}
 			case MISSING_PARENT -> new RowBadge(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_MISSING_PARENT).getString(),
+				Component.translatable("freeterraforged.gui.validation.badge.missing_parent").getString(),
 				0xDD4C1628, 0xFFF43F5E, 0xFF9F1239, 0xFFFECDD3
 			);
 			case CLIMATE_UNREACHABLE -> {
@@ -1155,22 +1154,22 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 					? "?"
 					: Component.translatable(conflict.climateMismatches().getFirst().axis().shortKey()).getString();
 				yield new RowBadge(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_CLIMATE, axisName).getString(),
+					Component.translatable("freeterraforged.gui.validation.badge.climate", axisName).getString(),
 					0xDD423114, 0xFFEAB308, 0xFF854D0E, 0xFFFEF08A
 				);
 			}
 			case DEFECTIVE_BIOME_DEFINITION -> new RowBadge(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_DEFECTIVE).getString(),
+				Component.translatable("freeterraforged.gui.validation.badge.defective").getString(),
 				0xDD4C161D, 0xFFEF4444, 0xFF991B1B, 0xFFFECACA
 			);
 			case PARENT_CRITERION_CONFLICT -> new RowBadge(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_MOD_CONFLICT).getString(),
+				Component.translatable("freeterraforged.gui.validation.badge.mod_conflict").getString(),
 				0xDD4C161D, 0xFFF97316, 0xFF9A3412, 0xFFFED7AA
 			);
 			case DECORATOR_CRITERIA_UNMATCHED -> {
 				String mech = conflict.primaryRule() != null ? conflict.primaryRule().shortMechanismName() : "Rule";
 				yield new RowBadge(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_RULE_UNMATCHED, mech).getString(),
+					Component.translatable("freeterraforged.gui.validation.badge.rule_unmatched", mech).getString(),
 					0xDD1E2646, 0xFF818CF8, 0xFF3730A3, 0xFFE0E7FF
 				);
 			}
@@ -1266,10 +1265,10 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 
 	private static String formatTime(PresetValidationSession.RowResult result) {
 		return switch (result.status()) {
-			case QUEUED, NON_OVERWORLD, IMPOSSIBLE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+			case QUEUED, NON_OVERWORLD, IMPOSSIBLE -> Component.translatable("freeterraforged.gui.validation.na").getString();
 			case RUNNING_QUICK, RUNNING_REVISIT -> "…";
 			case NEEDS_REVISIT -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TIME_TIMEOUT,
+				"freeterraforged.gui.validation.time.timeout",
 				String.format(
 					Locale.ROOT,
 					"%.1f",
@@ -1277,7 +1276,7 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 				)
 			).getString();
 			case TIMED_OUT -> Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_TIME_TIMEOUT,
+				"freeterraforged.gui.validation.time.timeout",
 				String.format(Locale.ROOT, "%.1f", Math.max(result.elapsedMillis(), PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS) / 1000.0D)
 			).getString();
 			case PASSED, NOT_FOUND -> formatElapsed(result.elapsedMillis());
@@ -1286,13 +1285,13 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 
 	static String formatElapsed(long millis) {
 		if (millis < 0L) {
-			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+			return Component.translatable("freeterraforged.gui.validation.na").getString();
 		}
 		if (millis < 1000L) {
-			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TIME_MS, millis).getString();
+			return Component.translatable("freeterraforged.gui.validation.time.ms", millis).getString();
 		}
 		return Component.translatable(
-			FTFTranslationKeys.GUI_VALIDATION_TIME_S,
+			"freeterraforged.gui.validation.time.s",
 			String.format(Locale.ROOT, "%.2f", millis / 1000.0D)
 		).getString();
 	}
@@ -1300,11 +1299,11 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 	private static String formatDistance(PresetValidationSession.RowResult result) {
 		if (result.status() == PresetValidationSession.RowStatus.PASSED && result.distanceBlocks() >= 0L) {
 			return Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_DISTANCE_BLOCKS,
+				"freeterraforged.gui.validation.distance.blocks",
 				String.format(Locale.ROOT, "%,d", result.distanceBlocks())
 			).getString();
 		}
-		return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_NA).getString();
+		return Component.translatable("freeterraforged.gui.validation.na").getString();
 	}
 
 	private static int timeColor(PresetValidationSession.RowStatus status) {

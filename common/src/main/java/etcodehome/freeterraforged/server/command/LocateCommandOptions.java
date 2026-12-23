@@ -39,39 +39,25 @@ public record LocateCommandOptions(
 	private static final List<String> FLAGS = List.of(TIMEOUT, PAUSE_MAIN_THREAD, WORKERS, MIN_SIZE, SIZE);
 	private static final String KEY = FTFCommon.MOD_ID + ".commands.locate.options.";
 	private static final DynamicCommandExceptionType ERROR_UNKNOWN = new DynamicCommandExceptionType(
-		option -> Component.translatableWithFallback(
-			KEY + "unknown", "Unknown locate option: %s.", option
-		)
+		option -> Component.translatable(KEY + "unknown", option)
 	);
 	private static final DynamicCommandExceptionType ERROR_DUPLICATE = new DynamicCommandExceptionType(
-		option -> Component.translatableWithFallback(
-			KEY + "duplicate", "Locate option %s was supplied more than once.", option
-		)
+		option -> Component.translatable(KEY + "duplicate", option)
 	);
 	private static final DynamicCommandExceptionType ERROR_MISSING_VALUE = new DynamicCommandExceptionType(
-		option -> Component.translatableWithFallback(
-			KEY + "missing_value", "Locate option %s requires a value.", option
-		)
+		option -> Component.translatable(KEY + "missing_value", option)
 	);
 	private static final DynamicCommandExceptionType ERROR_WHOLE_NUMBER = new DynamicCommandExceptionType(
-		option -> Component.translatableWithFallback(
-			KEY + "whole_number", "The value for %s must be a whole number.", option
-		)
+		option -> Component.translatable(KEY + "whole_number", option)
 	);
 	private static final DynamicCommandExceptionType ERROR_TIMEOUT = new DynamicCommandExceptionType(
-		value -> Component.translatableWithFallback(
-			KEY + "timeout", "Locate timeout must be at least 1 second; received %s.", value
-		)
+		value -> Component.translatable(KEY + "timeout", value)
 	);
 	private static final Dynamic2CommandExceptionType ERROR_WORKERS = new Dynamic2CommandExceptionType(
-		(value, maximum) -> Component.translatableWithFallback(
-			KEY + "workers", "Locate workers must be between 1 and %s; received %s.", maximum, value
-		)
+		(value, maximum) -> Component.translatable(KEY + "workers", maximum, value)
 	);
 	static final Dynamic2CommandExceptionType ERROR_SIZE_TOO_LARGE = new Dynamic2CommandExceptionType(
-		(value, max) -> Component.translatableWithFallback(
-			KEY + "size_too_large", "Minimum biome size must not exceed %s blocks; received %s.", max, value
-		)
+		(value, max) -> Component.translatable(KEY + "size_too_large", max, value)
 	);
 
 	LocateCommandOptions(LocateSearchSettings searchSettings, boolean pauseMainThread) {

@@ -7,7 +7,6 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Co
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import net.minecraft.network.chat.Component;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 
 public final class PreviewDetails {
     private PreviewDetails() {
@@ -16,27 +15,30 @@ public final class PreviewDetails {
     public static Detail forCell(RenderMode mode, Cell cell, Levels levels, String biomeId) {
         return switch (mode) {
             case BIOME -> new Detail(
-                    Component.translatable(FTFTranslationKeys.GUI_LABEL_PREVIEW_BIOME),
+                    Component.translatable("freeterraforged.gui.label.previewBiome"),
                     biomeId == null ? "" : biomeId
             );
-            case TEMPERATURE -> value("Temperature", cell.temperature);
-            case MOISTURE -> value("Moisture", cell.moisture);
-            case EROSION -> value("Erosion", cell.erosion);
-            case GRADIENT -> value("Gradient", cell.gradient);
-            case SEDIMENT -> value("Sediment", cell.sediment);
-            case WEIRDNESS -> value("Weirdness", cell.weirdness);
-            case CONTINENTALNESS -> value("Continentalness", cell.continentalness);
-            case BIOME_REGION_EDGE -> value("Mask", cell.biomeRegionEdge);
-            case BIOME_CELLS -> value("Biome Cell", cell.biomeRegionId);
-            case MACRO_NOISE -> value("Macro Noise", cell.macroBiomeId);
-            case TERRAIN_REGION -> new Detail(Component.literal("Terrain Type"), cell.terrain.getName());
+            case TEMPERATURE -> value("temperature", cell.temperature);
+            case MOISTURE -> value("moisture", cell.moisture);
+            case EROSION -> value("erosion", cell.erosion);
+            case GRADIENT -> value("gradient", cell.gradient);
+            case SEDIMENT -> value("sediment", cell.sediment);
+            case WEIRDNESS -> value("weirdness", cell.weirdness);
+            case CONTINENTALNESS -> value("continentalness", cell.continentalness);
+            case BIOME_REGION_EDGE -> value("mask", cell.biomeRegionEdge);
+            case BIOME_CELLS -> value("biome_cell", cell.biomeRegionId);
+            case MACRO_NOISE -> value("macro_noise", cell.macroBiomeId);
+            case TERRAIN_REGION -> new Detail(
+                    detailLabel("terrain_type"),
+                    terrainName(cell.terrain.getName())
+            );
             case HYPSOMETRIC, TOPOGRAPHY -> new Detail(
-                    Component.literal("Elevation"),
+                    detailLabel("elevation"),
                     "Y=" + levels.scale(cell.height) + " H=" + cell.height
             );
-            case CONTINENT_UPLIFT -> value("Uplift", cell.waterTable);
-            case CONTROL_POINT -> new Detail(Component.literal("Control Point"), formatControlPoint(cell.controlPoint));
-            case RIVER_ZONE -> new Detail(Component.literal("River Zone"), cell.riverZone.name());
+            case CONTINENT_UPLIFT -> value("uplift", cell.waterTable);
+            case CONTROL_POINT -> new Detail(detailLabel("control_point"), formatControlPoint(cell.controlPoint));
+            case RIVER_ZONE -> new Detail(detailLabel("river_zone"), Component.translatable("freeterraforged.river_zone." + cell.riverZone.name()).getString());
         };
     }
 
@@ -46,28 +48,40 @@ public final class PreviewDetails {
 
         // Compare against live user-tuned ControlPoints thresholds
         if (value <= cp.islandInland) {
-            bandName = "Island Inland (C0)";
+            bandName = controlPointLabel("island_inland");
         } else if (value <= cp.islandCoast) {
-            bandName = "Island Coast (C1)";
+            bandName = controlPointLabel("island_coast");
         } else if (value <= cp.deepOcean) {
-            bandName = "Deep Ocean (C2)";
+            bandName = controlPointLabel("deep_ocean");
         } else if (value <= cp.shallowOcean) {
-            bandName = "Shallow Ocean (C3)";
+            bandName = controlPointLabel("shallow_ocean");
         } else if (value <= cp.beach) {
-            bandName = "Beach (C4)";
+            bandName = controlPointLabel("beach");
         } else if (value <= cp.coast) {
-            bandName = "Coast (C5)";
+            bandName = controlPointLabel("coast");
         } else if (value <= cp.inland) {
-            bandName = "Near-Inland (C6)";
+            bandName = controlPointLabel("near_inland");
         } else {
-            bandName = "Far-Inland (C7)";
+            bandName = controlPointLabel("far_inland");
         }
 
         return String.format(Locale.ROOT, "%.4f (%s)", value, bandName);
     }
 
+    private static Component detailLabel(String name) {
+        return Component.translatable("freeterraforged.gui.preview.detail." + name);
+    }
+
+    private static String controlPointLabel(String name) {
+        return Component.translatable("freeterraforged.gui.preview.control_point." + name).getString();
+    }
+
+    static String terrainName(String id) {
+        return Component.translatableWithFallback("freeterraforged.terrain." + id, id).getString();
+    }
+
     private static Detail value(String label, float value) {
-        return new Detail(Component.literal(label), String.format(Locale.ROOT, "%.4f", value));
+        return new Detail(detailLabel(label), String.format(Locale.ROOT, "%.4f", value));
     }
 
     public record Detail(Component label, String value) {

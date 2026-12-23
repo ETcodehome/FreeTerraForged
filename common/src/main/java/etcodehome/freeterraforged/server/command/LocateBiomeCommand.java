@@ -57,10 +57,10 @@ public final class LocateBiomeCommand {
     private static final AtomicReference<RunningSearch> ACTIVE_SEARCH = new AtomicReference<>();
     private static final AtomicReference<BiomeLocateSearch.Result> LAST_COMPLETED_RESULT = new AtomicReference<>();
     private static final DynamicCommandExceptionType ERROR_INVALID_TARGET = new DynamicCommandExceptionType(
-        value -> Component.translatableWithFallback(KEY + "invalid", "Invalid biome ID or tag: %s.", value)
+        value -> Component.translatable(KEY + "invalid", value)
     );
     private static final SimpleCommandExceptionType ERROR_NOT_FTF = new SimpleCommandExceptionType(
-        Component.translatableWithFallback(KEY + "not_ftf", "No FreeTerraForged world is available.")
+        Component.translatable(KEY + "not_ftf")
     );
 
     private LocateBiomeCommand() {
@@ -173,11 +173,7 @@ public final class LocateBiomeCommand {
             query = locateQuery(target.level(), minSize);
         } catch (Exception ex) {
             FTFCommon.LOGGER.error("Failed to prepare FTF biome locate query", ex);
-            source.sendFailure(Component.translatableWithFallback(
-                KEY + "failed",
-                "Could not search for biome %s because of an unexpected error. Check the server log for details.",
-                value
-            ));
+            source.sendFailure(Component.translatable(KEY + "failed", value));
             return 0;
         }
         if (query == null) {
@@ -186,11 +182,7 @@ public final class LocateBiomeCommand {
 
         RunningSearch current = ACTIVE_SEARCH.get();
         if (current != null && !current.future().isDone()) {
-            source.sendFailure(Component.translatableWithFallback(
-                KEY + "already_running",
-                "A biome search for %s is already running. Use '/ftf locate cancel' to stop it first.",
-                current.target()
-            ));
+            source.sendFailure(Component.translatable(KEY + "already_running", current.target()));
             return 0;
         }
 
@@ -205,10 +197,7 @@ public final class LocateBiomeCommand {
         );
         RunningSearch search = new RunningSearch(future, value);
         ACTIVE_SEARCH.set(search);
-        source.sendSuccess(() -> Component.translatableWithFallback(
-            KEY + "searching", "Searching for biome %s for up to %s seconds...",
-			value, settings.timeoutSeconds()
-        ), false);
+        source.sendSuccess(() -> Component.translatable(KEY + "searching", value, settings.timeoutSeconds()), false);
 
         AtomicBoolean completedSuccess = new AtomicBoolean(true);
         MinecraftServer server = source.getServer();
@@ -380,32 +369,19 @@ public final class LocateBiomeCommand {
                 return false;
             }
             FTFCommon.LOGGER.error("FTF biome locate failed", failure);
-            source.sendFailure(Component.translatableWithFallback(
-				KEY + "failed",
-				"Could not search for biome %s because of an unexpected error. Check the server log for details.",
-				value
-            ));
+            source.sendFailure(Component.translatable(KEY + "failed", value));
             return false;
         }
         if (!result.targetPossible()) {
-            source.sendFailure(Component.translatableWithFallback(
-				KEY + "impossible", "This FreeTerraForged world does not generate %s.", value
-            ));
+            source.sendFailure(Component.translatable(KEY + "impossible", value));
             return false;
         }
 
         BiomeLocateSearch.Match match = result.match();
         if (match == null || !verifyMinimumBiomeArea(query, result)) {
             source.sendFailure(result.timedOut()
-                ? Component.translatableWithFallback(
-					KEY + "timed_out", "Could not find biome %s within %s seconds.",
-					value, timeoutSeconds
-                )
-                : Component.translatableWithFallback(
-					KEY + "not_found",
-					"Could not find biome %s before reaching Minecraft's world limits.",
-					value
-                ));
+                ? Component.translatable(KEY + "timed_out", value, timeoutSeconds)
+                : Component.translatable(KEY + "not_found", value));
             return false;
         }
 
@@ -440,13 +416,9 @@ public final class LocateBiomeCommand {
     }
 
 	private static Component successMessage(ResourceLocation biomeId, Component coordinates, int distance) {
-		return Component.translatableWithFallback(
-			KEY + "success",
-			"Found biome %s at %s (%s blocks away).",
-			Component.literal(biomeId.toString()),
+		return Component.translatable(KEY + "success", Component.literal(biomeId.toString()),
 			coordinates,
-			distance
-		);
+			distance);
 	}
 
     private static boolean isCancellation(Throwable failure) {

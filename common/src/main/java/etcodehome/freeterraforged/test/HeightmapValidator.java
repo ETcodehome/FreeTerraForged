@@ -28,7 +28,6 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenera
 import etcodehome.freeterraforged.client.command.FTFCommands;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.DefaultPresetArchive;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
@@ -306,7 +305,6 @@ public final class HeightmapValidator {
 			));
 		}
 
-
 		// 6. Write output files
 		String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
 		String loader = server.getServerModName().replaceAll("[^a-zA-Z0-9_-]", "_");
@@ -462,7 +460,7 @@ public final class HeightmapValidator {
 			List<String> violations = new ArrayList<>();
 
 			// Session 2: Global default set to Tall Mountains (height 1024)
-			DefaultPresetArchive.setBuiltinSource(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME);
+			DefaultPresetArchive.setBuiltinSource("freeterraforged.gui.preset.tallMountains.name");
 			if (!Files.isRegularFile(presetZip)) {
 				Preset defaultPreset = DefaultPresetArchive.getActiveDefaultPreset();
 				FTFWorldPresetDataPacks.exportPresetAsDatapack(presetZip, defaultPreset, "FreeTerraForged", server.registryAccess());

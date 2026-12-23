@@ -59,10 +59,10 @@ public final class LocateTerrainCommand {
 
 	private static final String KEY = FTFCommon.MOD_ID + ".commands.locate.terrain.";
 	private static final DynamicCommandExceptionType ERROR_UNKNOWN_TERRAIN = new DynamicCommandExceptionType(
-		name -> Component.translatableWithFallback(KEY + "unknown", "Unknown terrain type: %s.", name)
+		name -> Component.translatable(KEY + "unknown", name)
 	);
 	private static final SimpleCommandExceptionType ERROR_NOT_FTF = new SimpleCommandExceptionType(
-		Component.translatableWithFallback(KEY + "not_ftf", "No FreeTerraForged world is available.")
+		Component.translatable(KEY + "not_ftf")
 	);
 
 	@Nullable
@@ -181,10 +181,7 @@ public final class LocateTerrainCommand {
 		String biome = LocateBiomeCommand.cancelActive();
 		boolean terrainActive = active != null && !active.future.isDone();
 		if (!terrainActive && biome == null) {
-			source.sendFailure(Component.translatableWithFallback(
-				KEY + "no_active_search",
-				"No FreeTerraForged locate search is running."
-			));
+			source.sendFailure(Component.translatable(KEY + "no_active_search"));
 			return 0;
 		}
 		if (terrainActive) {
@@ -193,11 +190,7 @@ public final class LocateTerrainCommand {
 		String targets = terrainActive && biome != null
 			? active.terrainName + " and " + biome
 			: terrainActive ? active.terrainName : biome;
-		source.sendSuccess(() -> Component.translatableWithFallback(
-			KEY + "cancelled",
-			"Stopped the locate search for %s.",
-			targets
-		), false);
+		source.sendSuccess(() -> Component.translatable(KEY + "cancelled", targets), false);
 		return Command.SINGLE_SUCCESS;
 	}
 
@@ -220,23 +213,15 @@ public final class LocateTerrainCommand {
 
 		RunningSearch current = ACTIVE_SEARCH.get();
 		if (current != null && !current.future.isDone()) {
-			source.sendFailure(Component.translatableWithFallback(
-				KEY + "already_running",
-				"A terrain search for %s is already running. Use '/ftf locate cancel' to stop it first.",
-				current.terrainName
-			));
+			source.sendFailure(Component.translatable(KEY + "already_running", current.terrainName));
 			return 0;
 		}
 
 		BlockPos origin = BlockPos.containing(source.getPosition());
 		MinecraftServer server = source.getServer();
 		long start = System.nanoTime();
-		source.sendSuccess(() -> Component.translatableWithFallback(
-			KEY + "searching",
-			"Searching for terrain %s for up to %s seconds...",
-			target.getName(),
-			settings.timeoutSeconds()
-		), false);
+		source.sendSuccess(() -> Component.translatable(KEY + "searching", target.getName(),
+			settings.timeoutSeconds()), false);
 
 		CompletableFuture<TerrainLocateSearch.Result> future = TerrainLocateSearch.findFirst(
 			context, target, origin, settings
@@ -315,11 +300,7 @@ public final class LocateTerrainCommand {
 				return;
 			}
 			FTFCommon.LOGGER.error("Locating terrain {} failed", name, error);
-			source.sendFailure(Component.translatableWithFallback(
-				KEY + "failed",
-				"Could not search for terrain %s because of an unexpected error. Check the server log for details.",
-				name
-			));
+			source.sendFailure(Component.translatable(KEY + "failed", name));
 			return;
 		}
 		FTFCommon.LOGGER.info(
@@ -333,15 +314,9 @@ public final class LocateTerrainCommand {
 		TerrainLocateSearch.Match match = result.match();
 		if (match == null) {
 			source.sendFailure(result.timedOut()
-				? Component.translatableWithFallback(
-					KEY + "timed_out", "Could not find terrain %s within %s seconds.", name,
-					timeoutSeconds
-				)
-				: Component.translatableWithFallback(
-					KEY + "not_found",
-					"Could not find terrain %s before reaching Minecraft's world limits.",
-					name
-				));
+				? Component.translatable(KEY + "timed_out", name,
+					timeoutSeconds)
+				: Component.translatable(KEY + "not_found", name));
 			return;
 		}
 		int distance = (int) Math.sqrt((double) match.distanceSq());
@@ -353,9 +328,7 @@ public final class LocateTerrainCommand {
 				.withColor(ChatFormatting.GREEN)
 				.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, tpCommand))
 				.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.translatable("chat.coordinates.tooltip"))));
-		source.sendSuccess(() -> Component.translatableWithFallback(
-			KEY + "success", "Found %s terrain at %s (%s blocks away).", name, coordinates, distance
-		), false);
+		source.sendSuccess(() -> Component.translatable(KEY + "success", name, coordinates, distance), false);
 	}
 
 	private static boolean isCancellation(@Nullable Throwable failure) {

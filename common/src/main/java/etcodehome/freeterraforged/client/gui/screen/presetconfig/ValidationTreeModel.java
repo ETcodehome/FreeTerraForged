@@ -11,7 +11,6 @@ import java.util.Set;
 
 import org.jetbrains.annotations.Nullable;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
@@ -25,7 +24,7 @@ import net.minecraft.resources.ResourceLocation;
  */
 final class ValidationTreeModel {
 	enum ValidationDomain {
-		BIOMES(0, "biomes", FTFTranslationKeys.GUI_VALIDATION_DOMAIN_BIOMES);
+		BIOMES(0, "biomes", "freeterraforged.gui.validation.domain.biomes");
 		// Extensible for future validation domains, e.g. ORES, STRUCTURES
 
 		private final int order;
@@ -436,7 +435,7 @@ final class ValidationTreeModel {
 	static Component providerDisplayName(String namespace) {
 		String normalized = normalizeNamespace(namespace);
 		if (ResourceLocation.DEFAULT_NAMESPACE.equals(normalized)) {
-			return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_PROVIDER_MINECRAFT);
+			return Component.translatable("freeterraforged.gui.validation.provider.minecraft");
 		}
 		return Component.literal(friendlyProviderName(normalized));
 	}

@@ -85,17 +85,12 @@ final class PreviewNavigation {
 	) {
         this.handler = handler;
 		this.context = context;
-		this.help = Component.translatableWithFallback(
-			KEY + (context == Context.IN_WORLD ? "navigation_help" : "editor_navigation_help"),
-			context == Context.IN_WORLD
-				? "Enter here, spawn, x z, terrain <name>, or biome <namespace:id or #namespace:tag>. Press Enter or select Search."
-				: "Enter x z, terrain <name>, or biome <namespace:id or #namespace:tag>. Press Enter or select Search."
-		);
+		this.help = Component.translatable(KEY + (context == Context.IN_WORLD ? "navigation_help" : "editor_navigation_help"));
 
         int inputWidth = Math.max(20, width - BUTTON_WIDTH - GAP);
         this.input = new EditBox(
             font, x, y, inputWidth, 20,
-            Component.translatableWithFallback(KEY + "navigation", "Preview navigation")
+            Component.translatable(KEY + "navigation")
         ) {
             @Override
             public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
@@ -133,7 +128,7 @@ final class PreviewNavigation {
         };
 		this.input.setHint(ellipsize(
 			font,
-			Component.translatableWithFallback(KEY + "short_hint", "Find a biome or terrain…"),
+			Component.translatable(KEY + "short_hint"),
 			inputWidth - 8
 		));
 		this.input.setTooltip(Tooltip.create(this.help));
@@ -147,7 +142,7 @@ final class PreviewNavigation {
             this.handler.edited();
 			this.suggestions.refresh();
         });
-		Component search = Component.translatableWithFallback(KEY + "search", "Search");
+		Component search = Component.translatable(KEY + "search");
 		this.submit = new SearchButton(
 			x + inputWidth + GAP,
 			y,
@@ -223,23 +218,23 @@ final class PreviewNavigation {
 	}
 
     void pending() {
-		this.feedback(0xFFFF55, "search_pending", "Searching…");
+		this.feedback(0xFFFF55, "search_pending");
     }
 
     void succeeded() {
-		this.feedback(0x55FF55, "search_succeeded", "Preview moved to the result.");
+		this.feedback(0x55FF55, "search_succeeded");
     }
 
 	void searchSucceeded() {
 		if (this.context == Context.PRESET_EDITOR) {
-			this.feedback(0x55FF55, "search_spawn_selected", "Spawn moved to the result.");
+			this.feedback(0x55FF55, "search_spawn_selected");
 		} else {
 			this.succeeded();
 		}
 	}
 
     void failed() {
-		this.feedback(0xFF5555, "search_failed", "No matching location was found.");
+		this.feedback(0xFF5555, "search_failed");
 	}
 
 	void failed(Component status) {
@@ -247,9 +242,9 @@ final class PreviewNavigation {
 		this.input.setTooltip(Tooltip.create(Component.empty().append(status).append("\n").append(this.help)));
 	}
 
-	private void feedback(int color, String key, String fallback) {
+	private void feedback(int color, String key) {
 		this.input.setTextColor(color);
-		Component status = Component.translatableWithFallback(KEY + key, fallback);
+		Component status = Component.translatable(KEY + key);
 		this.input.setTooltip(Tooltip.create(Component.empty().append(status).append("\n").append(this.help)));
     }
 
@@ -297,7 +292,7 @@ final class PreviewNavigation {
         if (operation.length == 2 && operation[0].equalsIgnoreCase("terrain")) {
 			String target = operation[1].trim();
 			if (TerrainSearchTargets.get(target) == null) {
-				this.reject(Component.literal("Unknown terrain type: " + target + "."));
+				this.reject(Component.translatable(KEY + "result.terrain.invalid", target));
 				return;
 			}
 			this.handler.terrain(target);
@@ -308,7 +303,7 @@ final class PreviewNavigation {
 			try {
 				BiomeSearchTarget.parse(target);
 			} catch (IllegalArgumentException invalid) {
-				this.reject(Component.literal(invalid.getMessage()));
+				this.reject(Component.translatable(KEY + "result.biome.invalid", target));
 				return;
 			}
 			this.handler.biome(target);
@@ -323,12 +318,7 @@ final class PreviewNavigation {
             } catch (NumberFormatException ignored) {
             }
         }
-		this.reject(Component.translatableWithFallback(
-			KEY + (this.context == Context.IN_WORLD ? "invalid_navigation" : "editor_invalid_navigation"),
-			this.context == Context.IN_WORLD
-				? "Enter here, spawn, x z, terrain <name>, or biome <namespace:id or #namespace:tag>."
-				: "Enter x z, terrain <name>, or biome <namespace:id or #namespace:tag>."
-		));
+		this.reject(Component.translatable(KEY + (this.context == Context.IN_WORLD ? "invalid_navigation" : "editor_invalid_navigation")));
     }
 
 	private void reject(Component reason) {

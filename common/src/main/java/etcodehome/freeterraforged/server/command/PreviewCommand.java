@@ -20,10 +20,10 @@ import net.minecraft.server.level.ServerPlayer;
 public final class PreviewCommand {
 	private static final String KEY = FTFCommon.MOD_ID + ".commands.preview.";
 	private static final SimpleCommandExceptionType ERROR_NOT_FTF = new SimpleCommandExceptionType(
-		Component.translatableWithFallback(KEY + "not_ftf", "No loaded FreeTerraForged dimension has an active preset")
+		Component.translatable(KEY + "not_ftf")
 	);
 	private static final SimpleCommandExceptionType ERROR_PLAYER_ONLY = new SimpleCommandExceptionType(
-		Component.translatableWithFallback(KEY + "player_only", "This command can only be used by a player")
+		Component.translatable(KEY + "player_only")
 	);
 
 	private PreviewCommand() {

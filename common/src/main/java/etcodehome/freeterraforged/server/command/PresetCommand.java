@@ -43,18 +43,16 @@ public final class PresetCommand {
 	private static final Gson PRETTY_JSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String KEY = FTFCommon.MOD_ID + ".commands.preset.";
 	private static final SimpleCommandExceptionType ERROR_NOT_FTF = new SimpleCommandExceptionType(
-		Component.translatableWithFallback(KEY + "not_ftf", "No loaded FreeTerraForged dimension has an active preset")
+		Component.translatable(KEY + "not_ftf")
 	);
 	private static final SimpleCommandExceptionType ERROR_PLAYER_ONLY = new SimpleCommandExceptionType(
-		Component.translatableWithFallback(KEY + "player_only", "This command can only be used by a player")
+		Component.translatable(KEY + "player_only")
 	);
 	private static final DynamicCommandExceptionType ERROR_UNKNOWN_SETTING = new DynamicCommandExceptionType(
-		path -> Component.translatableWithFallback(KEY + "unknown_setting", "Unknown preset setting: %s", path)
+		path -> Component.translatable(KEY + "unknown_setting", path)
 	);
 	private static final DynamicCommandExceptionType ERROR_AMBIGUOUS_SETTING = new DynamicCommandExceptionType(
-		path -> Component.translatableWithFallback(
-			KEY + "ambiguous_setting", "Preset setting '%s' is ambiguous; use its complete JSON path", path
-		)
+		path -> Component.translatable(KEY + "ambiguous_setting", path)
 	);
 
 	private PresetCommand() {
@@ -81,15 +79,13 @@ public final class PresetCommand {
 		String json = ActivePresetSnapshotService.encode(active.preset());
 		sendToClient(source, active, PresetSnapshotPurpose.COPY, json);
 
-		String name = active.preset().presentation().presetName;
-		if (name == null || name.isBlank()) {
-			name = Component.translatableWithFallback(KEY + "unnamed", "Unnamed preset").getString();
-		}
+		String presetName = active.preset().presentation().presetName;
+		Component name = presetName == null || presetName.isBlank()
+			? Component.translatable(KEY + "unnamed")
+			: Component.literal(presetName);
 		MutableComponent clickableName = copyComponent(name, json);
 		String dimension = active.level().dimension().location().toString();
-		source.sendSuccess(() -> Component.translatableWithFallback(
-			KEY + "active", "Active preset: %s (%s)", clickableName, dimension
-		), false);
+		source.sendSuccess(() -> Component.translatable(KEY + "active", clickableName, dimension), false);
 		return Command.SINGLE_SUCCESS;
 	}
 
@@ -104,7 +100,7 @@ public final class PresetCommand {
 		pair.add(path.substring(path.lastIndexOf('.') + 1), value.deepCopy());
 		String copied = PRETTY_JSON.toJson(pair);
 		sendToClient(source, active, PresetSnapshotPurpose.COPY, copied);
-		MutableComponent output = copyComponent(path + " = " + valueJson, copied);
+		MutableComponent output = copyComponent(Component.literal(path + " = " + valueJson), copied);
 		source.sendSuccess(() -> output, false);
 		return Command.SINGLE_SUCCESS;
 	}
@@ -186,14 +182,14 @@ public final class PresetCommand {
 		return active;
 	}
 
-	private static MutableComponent copyComponent(String display, String copied) {
-		return Component.literal(display).withStyle(style -> style
+	private static MutableComponent copyComponent(Component display, String copied) {
+		return display.copy().withStyle(style -> style
 			.withColor(ChatFormatting.GREEN)
 			.withUnderlined(true)
 			.withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, copied))
 			.withHoverEvent(new HoverEvent(
 				HoverEvent.Action.SHOW_TEXT,
-				Component.translatableWithFallback(KEY + "copy", "Click to copy")
+				Component.translatable(KEY + "copy")
 			))
 			.withInsertion(copied));
 	}

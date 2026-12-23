@@ -61,14 +61,8 @@ public class FTFClientPayloadHandler {
 		}
 		boolean enabled = FlowFieldDebugRenderer.toggle();
 		Component message = enabled
-			? Component.translatableWithFallback(
-				"freeterraforged.commands.debug.flow.enabled",
-				"Flow field debug rendering enabled."
-			)
-			: Component.translatableWithFallback(
-				"freeterraforged.commands.debug.flow.disabled",
-				"Flow field debug rendering disabled."
-			);
+			? Component.translatable("freeterraforged.commands.debug.flow.enabled")
+			: Component.translatable("freeterraforged.commands.debug.flow.disabled");
 		player.displayClientMessage(message, false);
 	}
 }

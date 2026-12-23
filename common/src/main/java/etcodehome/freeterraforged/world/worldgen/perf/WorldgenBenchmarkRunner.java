@@ -297,10 +297,10 @@ public final class WorldgenBenchmarkRunner {
                     .withColor(ChatFormatting.AQUA)
                     .withUnderlined(true)
                     .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, absPath))
-                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Click to open report file")))
+                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.translatable("freeterraforged.commands.benchmark.open_report")))
                 );
             current.source.sendSystemMessage(
-                Component.literal("[FTF-Perf] Full Report: ").withStyle(ChatFormatting.GREEN).append(linkComponent)
+                Component.translatable("freeterraforged.commands.benchmark.full_report", linkComponent).withStyle(ChatFormatting.GREEN)
             );
         }
 

@@ -19,7 +19,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.Nullable;
 
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
@@ -63,10 +62,10 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 	}
 
 	enum PrepStage {
-		CONTEXT(0.15F, FTFTranslationKeys.GUI_VALIDATION_PREP_CONTEXT),
-		BIOME_PREVIEW(0.40F, FTFTranslationKeys.GUI_VALIDATION_PREP_PREVIEW),
-		LOCATE_PLAN(0.65F, FTFTranslationKeys.GUI_VALIDATION_PREP_PLAN),
-		CATALOG_AND_SHADOWS(0.88F, FTFTranslationKeys.GUI_VALIDATION_PREP_CATALOG);
+		CONTEXT(0.15F, "freeterraforged.gui.validation.prep.context"),
+		BIOME_PREVIEW(0.40F, "freeterraforged.gui.validation.prep.preview"),
+		LOCATE_PLAN(0.65F, "freeterraforged.gui.validation.prep.plan"),
+		CATALOG_AND_SHADOWS(0.88F, "freeterraforged.gui.validation.prep.catalog");
 
 		private final float progressFraction;
 		private final String translationKey;

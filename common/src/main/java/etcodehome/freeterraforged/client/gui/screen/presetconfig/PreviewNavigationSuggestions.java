@@ -60,9 +60,7 @@ final class PreviewNavigationSuggestions extends AbstractWidget {
 	) {
 		super(
 			input.getX(), input.getBottom(), input.getWidth(), 0,
-			Component.translatableWithFallback(
-				"freeterraforged.gui.preset_preview.suggestions", "Preview navigation suggestions"
-			)
+			Component.translatable("freeterraforged.gui.preset_preview.suggestions")
 		);
 		this.font = font;
 		this.input = input;

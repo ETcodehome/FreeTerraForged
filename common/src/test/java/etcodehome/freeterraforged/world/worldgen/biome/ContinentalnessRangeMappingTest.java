@@ -6,6 +6,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import net.minecraft.SharedConstants;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.Bootstrap;
 
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PreviewDetails;
@@ -36,6 +37,7 @@ import net.minecraft.world.level.levelgen.DensityFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ContinentalnessRangeMappingTest {
@@ -1260,7 +1262,8 @@ public class ContinentalnessRangeMappingTest {
         Cell cell = new Cell();
         cell.continentalness = -0.185F;
         PreviewDetails.Detail detail = PreviewDetails.forCell(RenderMode.CONTINENTALNESS, cell, this.levels, "minecraft:beach");
-        assertEquals("Continentalness", detail.label().getString());
+        TranslatableContents label = assertInstanceOf(TranslatableContents.class, detail.label().getContents());
+        assertEquals("freeterraforged.gui.preview.detail.continentalness", label.getKey());
         assertTrue(detail.value().contains("-0.1850"), "Detail value must format continentalness, got " + detail.value());
     }
 }
