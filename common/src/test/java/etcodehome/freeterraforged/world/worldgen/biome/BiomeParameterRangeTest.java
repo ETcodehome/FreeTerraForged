@@ -94,7 +94,13 @@ class BiomeParameterRangeTest {
 								if (fw <= -0.567F && fw >= -0.767F) peakNeg++;
 								if (fw >= 0.567F && fw <= 0.767F) peakPos++;
 								if (c.erosion <= -0.78F) e0Count++;
-								assertTrue(Math.abs(fw) <= 0.67F, "Land weirdness must stay on ascending PV branch (<= 2/3), got " + fw);
+								if (c.erosion > ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX
+										&& c.terrain != TerrainType.VOLCANO_PIPE) {
+									assertTrue(Math.abs(fw) <= 0.67F, "Normal land weirdness must stay on ascending PV branch (<= 2/3), got " + fw);
+								} else {
+									assertTrue(Math.abs(fw) <= ReferenceWeirdness.OUTER_WING_MAX_MAGNITUDE + 0.01F,
+										"Extreme mountain/volcano weirdness must stay within outer wing, got " + fw);
+								}
 							}
 						}
 					}
@@ -118,5 +124,127 @@ class BiomeParameterRangeTest {
 			assertEquals(0.0F, riverCell.weirdness, 1e-6F);
 			assertTrue(riverCell.erosion >= -0.375F, "Submerged river erosion must stay >= -0.375, got " + riverCell.erosion);
 		}
+	}
+
+	@Test
+	@DisplayName("Targeted weirdness extensions cover outer caldera wing, dry E0/E1 valleys, and open-ocean skylands")
+	void testWeirdnessTargetedExtensions() {
+		// 3A: Outer folded wing on VOLCANO_PIPE and extreme high-sediment E0/E1 mountain crests
+		float pipeNeg = ReferenceWeirdness.forLandCell(0.0F, 0.25F, 0.25F, TerrainType.VOLCANO_PIPE);
+		float pipePos = ReferenceWeirdness.forLandCell(0.0F, 0.75F, 0.25F, TerrainType.VOLCANO_PIPE);
+		assertTrue(pipeNeg <= -0.77F && pipeNeg >= -0.95F, "VOLCANO_PIPE negative outer wing expected, got " + pipeNeg);
+		assertTrue(pipePos >= 0.77F && pipePos <= 0.95F, "VOLCANO_PIPE positive outer wing expected, got " + pipePos);
+
+		float extremeCrestNeg = ReferenceWeirdness.forLandCell(0.88F, 0.25F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
+		float extremeCrestPos = ReferenceWeirdness.forLandCell(0.88F, 0.75F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
+		assertTrue(extremeCrestNeg <= -0.77F && extremeCrestNeg >= -0.95F, "Extreme E0/E1 crest must reach negative outer wing, got " + extremeCrestNeg);
+		assertTrue(extremeCrestPos >= 0.77F && extremeCrestPos <= 0.95F, "Extreme E0/E1 crest must reach positive outer wing, got " + extremeCrestPos);
+
+		// Normal non-E0/E1 terrain stays strictly <= 2/3
+		float normalCrest = ReferenceWeirdness.forLandCell(0.95F, 0.75F, 0.0F, TerrainType.HILLS);
+		assertEquals(ReferenceWeirdness.PEAK_MAGNITUDE, normalCrest, 1e-5F);
+
+		// 3A: Dry E0/E1 mountain valley floors dip cleanly into [-0.05, 0.05]
+		float dryMountainValley = ReferenceWeirdness.forLandCell(-0.80F, 0.75F, -0.50F, TerrainType.MOUNTAIN_CHAIN);
+		assertTrue(Math.abs(dryMountainValley) <= 0.05F, "Dry E0/E1 mountain valley floor must reach |W| <= 0.05, got " + dryMountainValley);
+
+		// Lowlands (E > -0.38) stay strictly outside [-0.05, 0.05] to prevent phantom rivers
+		float lowlandFloor = ReferenceWeirdness.forLandCell(-0.90F, 0.75F, 0.10F, TerrainType.PLAINS);
+		assertTrue(Math.abs(lowlandFloor) >= ReferenceWeirdness.MIN_LAND_MAGNITUDE - 1e-5F,
+			"Lowland must never enter river valley weirdness band, got " + lowlandFloor);
+
+		// 3B: Open-ocean weirdness spans [-0.65, +0.65] cleanly (reaching W >= 0.19 for skylands)
+		float oceanHigh = ReferenceWeirdness.forOcean(0.80F);
+		float oceanLow = ReferenceWeirdness.forOcean(0.20F);
+		assertTrue(oceanHigh >= 0.19F && oceanHigh <= ReferenceWeirdness.OCEAN_MAX_MAGNITUDE + 1e-5F,
+			"High macroBiomeId ocean must reach skylands weirdness (>= 0.19), got " + oceanHigh);
+		assertTrue(oceanLow <= -0.19F && oceanLow >= -ReferenceWeirdness.OCEAN_MAX_MAGNITUDE - 1e-5F,
+			"Low macroBiomeId ocean must reach negative weirdness, got " + oceanLow);
+	}
+
+	@Test
+	@DisplayName("Rugged coastal cliffs stay in C4 Coast with HIGH_SLICE/PEAK weirdness while low beaches stay at -0.15")
+	void testCoastalCliffStaysInCoastBandWithHighWeirdness() {
+		etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Properties props =
+			new etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Properties(
+				etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType.CONTINENT_CENTER,
+				384, 64, 63, -54, 63, 0, 0
+			);
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels levels =
+			new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels(props);
+		etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints cp =
+			new etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints(
+				0.0F, 0.074F, 0.102F, 0.13144F, 0.2210F, 0.3576F, 0.4717F
+			);
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hm =
+			new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, cp, 1.0F, null);
+
+		// Steep rugged coastal cliff (26 blocks above sea level, E1 erosion, in beach..coast band)
+		Cell cliff = new Cell();
+		cliff.terrain = TerrainType.MOUNTAIN_CHAIN;
+		cliff.controlPoint = 0.28F;
+		cliff.erosion = -0.55F;
+		cliff.macroBiomeId = 0.80F;
+		cliff.weirdness = 0.35F;
+		cliff.height = levels.water + 26.0F * levels.unit;
+
+		float cCliff = CellSampler.Field.CONTINENT.read(cliff, hm);
+		float wCliff = CellSampler.Field.WEIRDNESS.read(cliff, hm);
+		assertTrue(cCliff >= Continentalness.COAST.min() && cCliff <= Continentalness.COAST.max(),
+			"Coastal cliff must remain in C4 Coast [-0.19, -0.11], got " + cCliff);
+		assertTrue(wCliff >= 0.57F && wCliff <= ReferenceWeirdness.PEAK_MAGNITUDE + 1e-5F,
+			"Tall coastal cliff must reach PEAK weirdness (>= 0.57) for cliff biomes, got " + wCliff);
+
+		// Low beach cell right at shoreline still pins to -0.15F
+		Cell beach = new Cell();
+		beach.terrain = TerrainType.BEACH;
+		beach.controlPoint = 0.25F;
+		beach.erosion = -0.55F;
+		beach.height = levels.water + 2.0F * levels.unit;
+		assertEquals(-0.15F, CellSampler.Field.WEIRDNESS.read(beach, hm), 1e-5F);
+	}
+
+	@Test
+	@DisplayName("MUSHROOM_FIELDS islands span both rugged negative erosion (E1/E2) and gentle positive erosion")
+	void testMushroomIslandErosionCoversNegativeAndPositiveBands() {
+		Preset preset = Presets.makeFTFDefault();
+		etcodehome.freeterraforged.data.worldgen.preset.settings.IslandSettings islandSettings = preset.island().copy();
+		islandSettings.density = 1.0F;
+		islandSettings.macroDensityPercentage = 1.0F;
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels levels =
+			new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels(preset.world().properties);
+		etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints cp =
+			preset.world().controlPoints;
+		etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.ArchipelagoPopulator populator =
+			new etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.ArchipelagoPopulator(
+				islandSettings, levels, cp, new etcodehome.freeterraforged.world.worldgen.util.Seed(42L),
+				preset.world().properties.oceanDepth
+			);
+
+		int mushroomCells = 0;
+		int ruggedMushroom = 0;
+		int gentleMushroom = 0;
+		Cell cell = new Cell();
+		for (int z = -20000; z <= 20000; z += 128) {
+			for (int x = -20000; x <= 20000; x += 128) {
+				cell.reset();
+				cell.controlPoint = cp.islandCoast * 0.5F;
+				cell.height = levels.water(-20);
+				populator.apply(cell, x, z);
+				if (cell.terrain == TerrainType.MUSHROOM_FIELDS && cell.height > levels.water) {
+					mushroomCells++;
+					if (cell.erosion <= -0.22F) {
+						ruggedMushroom++;
+					}
+					if (cell.erosion >= 0.10F) {
+						gentleMushroom++;
+					}
+				}
+			}
+		}
+
+		assertTrue(mushroomCells > 0, "Expected to sample MUSHROOM_FIELDS islands");
+		assertTrue(ruggedMushroom > 0, "Expected rugged MUSHROOM_FIELDS cells (E <= -0.22) for mirage_isles/warped_mesa, total=" + mushroomCells);
+		assertTrue(gentleMushroom > 0, "Expected gentle MUSHROOM_FIELDS cells (E >= 0.10) for mushroom_fields/alpha_islands, total=" + mushroomCells);
 	}
 }

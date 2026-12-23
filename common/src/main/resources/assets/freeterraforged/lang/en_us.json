@@ -624,6 +624,7 @@
   "freeterraforged.gui.validation.tooltip.plot_header_single": "6D Climate Parameters (1 point)",
   "freeterraforged.gui.validation.tooltip.inherited_plot_header": "Inherited 6D Climate (%s pts from %s)",
   "freeterraforged.gui.validation.tooltip.placement_rule": "Placed via %s",
+  "freeterraforged.gui.validation.tooltip.placement_criterion": "  • Criterion: %s",
   "freeterraforged.gui.validation.tooltip.conflict.overwritten": "Overwritten 100%% by %s (via %s)",
   "freeterraforged.gui.validation.tooltip.conflict.missing_parent": "Blocked: requires parent %s (never spawned in preset)",
   "freeterraforged.gui.validation.tooltip.conflict.climate": "Climate range unreachable in this preset:",

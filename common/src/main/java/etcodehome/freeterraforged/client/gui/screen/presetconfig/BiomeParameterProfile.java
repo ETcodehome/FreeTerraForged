@@ -719,7 +719,8 @@ final class BiomeParameterProfile {
 				rule.kind(),
 				rule.ruleId(),
 				List.copyOf(rule.targetBiomes()),
-				rule.proportion()
+				rule.proportion(),
+				rule.criterionSummary()
 			);
 			for (ResourceLocation outputId : rule.outputBiomes()) {
 				placementRulesByBiome.computeIfAbsent(outputId, ignored -> new ArrayList<>()).add(summary);

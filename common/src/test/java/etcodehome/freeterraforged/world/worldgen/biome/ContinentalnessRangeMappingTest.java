@@ -1147,9 +1147,13 @@ public class ContinentalnessRangeMappingTest {
                             landCellCount++;
 
                             float w = CellSampler.Field.WEIRDNESS.read(cell, hm);
-                            // On dry land, read weirdness must never be in the VALLEY band [-0.05F, 0.05F]
-                            assertFalse(w >= -0.05F && w <= 0.05F,
-                                String.format("Land cell weirdness at zoom %d was in VALLEY band: w=%.4f, height=%.4f", zoom, w, cell.height));
+                            // On dry non-mountain land (E > -0.38 where vanilla maps VALLEY to river),
+                            // read weirdness must never be in the VALLEY band [-0.05F, 0.05F].
+                            if (cell.erosion > ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX) {
+                                assertFalse(w >= -0.05F && w <= 0.05F,
+                                    String.format("Non-mountain land cell weirdness at zoom %d was in VALLEY band: w=%.4f, e=%.3f, height=%.4f",
+                                        zoom, w, cell.erosion, cell.height));
+                            }
 
                             float c = CellSampler.Field.CONTINENT.read(cell, hm);
                             net.minecraft.world.level.biome.Climate.TargetPoint target = new net.minecraft.world.level.biome.Climate.TargetPoint(

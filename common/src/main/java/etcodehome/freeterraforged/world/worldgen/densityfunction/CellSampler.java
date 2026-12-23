@@ -21,6 +21,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Co
 import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.biome.Continentalness;
 import etcodehome.freeterraforged.world.worldgen.biome.ReferenceWeirdness;
+import etcodehome.freeterraforged.world.worldgen.biome.ReferenceWeirdness;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
@@ -430,6 +431,19 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				if (cell.height > heightmap.levels().water && !isHydrology) {
 					boolean isIsland = cell.terrain.getCategory() == TerrainCategory.ISLAND;
 					boolean isMountain = isElevatedCoastalMountain(cell, heightmap.levels(), heightmap.controlPoints());
+					if (!isMountain && isCoastalCliff(cell, heightmap.levels(), heightmap.controlPoints())) {
+						float elevBlocks = (cell.height - heightmap.levels().water) / Math.max(1.0e-6F, heightmap.levels().unit);
+						float cliffT = NoiseUtil.clamp(
+							(elevBlocks - COASTAL_CLIFF_MIN_ELEVATION_BLOCKS)
+								/ (COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS - COASTAL_CLIFF_MIN_ELEVATION_BLOCKS),
+							0.0F,
+							1.0F
+						);
+						float cliffMag = NoiseUtil.lerp(0.42F, ReferenceWeirdness.PEAK_MAGNITUDE, cliffT);
+						float mag = Math.min(Math.max(Math.abs(w), cliffMag), ReferenceWeirdness.PEAK_MAGNITUDE);
+						float sign = w != 0.0F ? Math.signum(w) : (cell.macroBiomeId >= 0.5F ? 1.0F : -1.0F);
+						return sign * mag;
+					}
 					boolean isCoast = !isMountain && cell.terrain != TerrainType.MUSHROOM_FIELDS && (
 						cell.terrain.isCoast()
 						|| cell.terrain == TerrainType.BEACH
@@ -439,7 +453,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 					if (isCoast) {
 						return -0.15F;
 					}
-					if (w >= -0.05F && w <= 0.05F) {
+					if (cell.erosion > ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX && w >= -0.05F && w <= 0.05F) {
 						return w < 0.0F ? -0.055F : 0.055F;
 					}
 				}
@@ -543,12 +557,35 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	}
 
 	/**
-	 * Minimum elevation (in blocks above {@code levels.water}) required for coastal mountain terrain
-	 * inside the {@code C4} coast band ({@code controlPoint <= coast}) to bypass beach/shore biomes
-	 * and jump to {@code C5 Near-Inland}. Flat sea-level shore aprons blended from mountain regions
-	 * stay in {@code C4} so coastlines transition cleanly from water to beach/stony shore.
+	 * Minimum elevation (in blocks above {@code levels.water}) at which rugged coastal terrain
+	 * ({@code erosion <= -0.22}) inside the {@code C4} coast band transitions from beach weirdness
+	 * ({@code -0.15}) to cliff weirdness ({@code |W| in [0.42, 2/3]}) while remaining in {@code C4 Coast}.
 	 */
-	private static final float COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS = 16.0F;
+	private static final float COASTAL_CLIFF_MIN_ELEVATION_BLOCKS = 8.0F;
+	private static final float COASTAL_CLIFF_MAX_EROSION = -0.22F;
+
+	/**
+	 * Minimum elevation (in blocks above {@code levels.water}) required for coastal mountain terrain
+	 * inside the {@code C4} coast band ({@code controlPoint <= coast}) to bypass coastal cliff/shore
+	 * biomes and jump to {@code C5 Near-Inland}. Retaining coastal cliff faces between 8 and 32 blocks
+	 * in {@code C4} lets coastal cliff biomes (e.g. basalt/frozen/granite cliffs) resolve naturally.
+	 */
+	private static final float COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS = 32.0F;
+
+	static boolean isCoastalCliff(Cell cell, Levels levels, ControlPoints controlPoints) {
+		if (cell.height <= levels.water
+				|| cell.controlPoint > controlPoints.coast
+				|| cell.erosion > COASTAL_CLIFF_MAX_EROSION
+				|| cell.terrain.getCategory() == TerrainCategory.ISLAND
+				|| cell.terrain == TerrainType.MUSHROOM_FIELDS
+				|| cell.terrain == TerrainType.BEACH
+				|| cell.terrain == TerrainType.ISLAND_BEACH) {
+			return false;
+		}
+		float elevAboveWater = cell.height - levels.water;
+		return elevAboveWater >= (COASTAL_CLIFF_MIN_ELEVATION_BLOCKS * levels.unit)
+			&& elevAboveWater <= (COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS * levels.unit);
+	}
 
 	private static boolean isElevatedCoastalMountain(Cell cell, Levels levels, ControlPoints controlPoints) {
 		boolean isMountain = cell.terrain.isMountain() || cell.terrain == TerrainType.ISLAND_MOUNTAINS;

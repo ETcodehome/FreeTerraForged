@@ -564,6 +564,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE, "6D Climate Parameters (1 point)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER, "Inherited 6D Climate (%s pts from %s)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_RULE, "Placed via %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_CRITERION, "  • Criterion: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN, "Overwritten 100%% by %s (via %s)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT, "Blocked: requires parent %s (never spawned in preset)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE, "Climate range unreachable in this preset:");

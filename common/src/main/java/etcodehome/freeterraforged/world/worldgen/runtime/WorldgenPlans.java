@@ -512,8 +512,21 @@ public final class WorldgenPlans {
 		Set<ResourceLocation> targetBiomes,
 		Set<ResourceLocation> outputBiomes,
 		float proportion,
-		List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints
+		List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints,
+		@org.jetbrains.annotations.Nullable String criterionSummary
 	) {
+		public SelectionRuleProvenance(
+			ResourceLocation stageId,
+			ResourceLocation ruleId,
+			SelectionRuleKind kind,
+			Set<ResourceLocation> targetBiomes,
+			Set<ResourceLocation> outputBiomes,
+			float proportion,
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints
+		) {
+			this(stageId, ruleId, kind, targetBiomes, outputBiomes, proportion, dispatchPoints, null);
+		}
+
 		public SelectionRuleProvenance {
 			stageId = Objects.requireNonNull(stageId, "stageId");
 			ruleId = Objects.requireNonNull(ruleId, "ruleId");
@@ -525,6 +538,9 @@ public final class WorldgenPlans {
 				Objects.requireNonNull(outputBiomes, "outputBiomes")
 			));
 			dispatchPoints = List.copyOf(Objects.requireNonNull(dispatchPoints, "dispatchPoints"));
+			if (criterionSummary != null && criterionSummary.isBlank()) {
+				criterionSummary = null;
+			}
 		}
 	}
 

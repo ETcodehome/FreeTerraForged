@@ -27,6 +27,7 @@ import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterInd
 import etcodehome.freeterraforged.world.worldgen.runtime.CapabilityFailure;
 import etcodehome.freeterraforged.world.worldgen.runtime.CapabilityState;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeCandidateRoot;
+import etcodehome.freeterraforged.world.worldgen.runtime.CellIntervalSelector;
 import etcodehome.freeterraforged.world.worldgen.runtime.CellRendezvous;
 import etcodehome.freeterraforged.world.worldgen.runtime.MinecraftBiomeSourceGraphs;
 import etcodehome.freeterraforged.world.worldgen.runtime.PlanDescriptor;
@@ -47,6 +48,7 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 	private static final ResourceLocation ID = FTFCommon.location("lithostitched_injectors");
 	private static final ResourceLocation BIOLITH = FTFCommon.location("biolith_placements");
 	private static final long REGION_SALT = 0x61C8E4A2793DB50FL;
+	private static final long COOPERATIVE_SHARE_SALT = 0x6C6974685F636F6FL;
 
 	@Override
 	public ResourceLocation id() {
@@ -384,7 +386,7 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 		);
 	}
 
-	private static WorldgenPlans.SelectionDecoration selectionDecoration(
+	static WorldgenPlans.SelectionDecoration selectionDecoration(
 		LithostitchedInjectionBridge.Snapshot snapshot,
 		long seed
 	) {
@@ -429,6 +431,7 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 				200,
 				(selection, spatial, target, quartX, quartY, quartZ, sampler, surfaceContext) -> {
 					Holder<Biome> biome = selection.biome();
+					Holder<Biome> baseBiome = selection.baseBiome();
 					ResourceLocation region = selectRegion(
 						regionSelectors, snapshot.nativeRegionFunctionPresent(), biome,
 						spatial.cellX(), spatial.cellZ()
@@ -441,18 +444,44 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 							return injector.output().orElseThrow();
 						}
 					}
+					boolean dispatched = false;
 					for (CompiledDispatch dispatch : compiledDispatches) {
 						LithostitchedInjectionBridge.CapturedInjector injector = dispatch.injector();
 						if (injector.criteria().orElseThrow().matches(blockX, blockY, blockZ, target, region)) {
 							biome = dispatch.candidates().findValue(target);
+							dispatched = true;
 							break;
 						}
 					}
+					boolean matchedPartial = false;
 					for (LithostitchedInjectionBridge.CapturedInjector injector : partials) {
 						if (injector.targets().contains(biome)
 							&& injector.criteria().orElseThrow().matches(blockX, blockY, blockZ, target, region)) {
 							biome = injector.output().orElseThrow();
+							matchedPartial = true;
 							break;
+						}
+					}
+					// Cooperative sharing with earlier selection decorators (e.g. Biolith at order 100):
+					// when an earlier stage already replaced baseBiome (e.g. minecraft:swamp -> nomansland:bog)
+					// and a Lithostitched replace_partially injector also targets baseBiome, split contested
+					// FTF cells deterministically 50/50 so neither mod loader starves the other.
+					if (!dispatched && !matchedPartial && !biome.equals(baseBiome) && !partials.isEmpty()) {
+						ResourceLocation baseRegion = selectRegion(
+							regionSelectors, snapshot.nativeRegionFunctionPresent(), baseBiome,
+							spatial.cellX(), spatial.cellZ()
+						);
+						for (LithostitchedInjectionBridge.CapturedInjector injector : partials) {
+							if (injector.targets().contains(baseBiome)
+								&& injector.criteria().orElseThrow().matches(blockX, blockY, blockZ, target, baseRegion)) {
+								double coin = CellIntervalSelector.sample(
+									seed ^ COOPERATIVE_SHARE_SALT, spatial.cellX(), spatial.cellZ()
+								);
+								if (coin < 0.5D) {
+									biome = injector.output().orElseThrow();
+								}
+								break;
+							}
 						}
 					}
 					for (LithostitchedInjectionBridge.CapturedInjector injector : full) {

@@ -1138,6 +1138,14 @@ final class BiomeParameterTooltipRenderer {
 				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_RULE, detail.toString())
 					.withStyle(ChatFormatting.AQUA)
 			);
+			if (rule.criterionSummary() != null && !rule.criterionSummary().isBlank()) {
+				out.add(
+					Component.translatable(
+						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_CRITERION,
+						rule.criterionSummary()
+					).withStyle(ChatFormatting.GRAY)
+				);
+			}
 			shown++;
 		}
 	}

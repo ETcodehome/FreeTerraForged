@@ -369,6 +369,9 @@ public final class BiolithCapabilityProvider implements WorldgenCapabilityProvid
 					outputId.getNamespace(),
 					"biolith_sub_biome/" + outputId.getPath()
 				);
+				String criterionSummary = sub.criterion().node()
+					.map(BiolithCriterionBridge::formatSummary)
+					.orElse(null);
 				rules.add(new WorldgenPlans.SelectionRuleProvenance(
 					ID,
 					ruleId,
@@ -376,7 +379,8 @@ public final class BiolithCapabilityProvider implements WorldgenCapabilityProvid
 					Set.of(targetId),
 					Set.of(outputId),
 					-1.0F,
-					List.of()
+					List.of(),
+					criterionSummary
 				));
 			}
 		}

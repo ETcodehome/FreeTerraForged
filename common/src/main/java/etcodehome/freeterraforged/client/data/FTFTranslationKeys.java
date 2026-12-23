@@ -329,6 +329,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE = resolve("gui.validation.tooltip.plot_header_single");
 	public static final String GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER = resolve("gui.validation.tooltip.inherited_plot_header");
 	public static final String GUI_VALIDATION_TOOLTIP_PLACEMENT_RULE = resolve("gui.validation.tooltip.placement_rule");
+	public static final String GUI_VALIDATION_TOOLTIP_PLACEMENT_CRITERION = resolve("gui.validation.tooltip.placement_criterion");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN = resolve("gui.validation.tooltip.conflict.overwritten");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT = resolve("gui.validation.tooltip.conflict.missing_parent");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE = resolve("gui.validation.tooltip.conflict.climate");

@@ -38,12 +38,25 @@ final class BiomeConflictDiagnosis {
 		WorldgenPlans.SelectionRuleKind kind,
 		ResourceLocation ruleId,
 		List<ResourceLocation> targetBiomes,
-		float proportion
+		float proportion,
+		@Nullable String criterionSummary
 	) {
+		PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind kind,
+			ResourceLocation ruleId,
+			List<ResourceLocation> targetBiomes,
+			float proportion
+		) {
+			this(kind, ruleId, targetBiomes, proportion, null);
+		}
+
 		PlacementRuleSummary {
 			kind = Objects.requireNonNull(kind, "kind");
 			ruleId = Objects.requireNonNull(ruleId, "ruleId");
 			targetBiomes = List.copyOf(Objects.requireNonNull(targetBiomes, "targetBiomes"));
+			if (criterionSummary != null && criterionSummary.isBlank()) {
+				criterionSummary = null;
+			}
 		}
 
 		boolean dependsOnTargetBiomes() {

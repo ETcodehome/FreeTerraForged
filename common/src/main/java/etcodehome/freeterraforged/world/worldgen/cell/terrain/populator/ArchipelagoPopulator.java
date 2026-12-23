@@ -59,6 +59,7 @@ public class ArchipelagoPopulator implements CellPopulator {
     private Noise oceanFloorVariance;   // Broad low-frequency mask — varies detail amplitude by region
 
     private Noise islandErosion;
+    private Noise mushroomErosionNoise;
     private Noise islandWeirdness;
     private Noise beachErosion;
     private Noise beachWeirdness;
@@ -150,6 +151,7 @@ public class ArchipelagoPopulator implements CellPopulator {
         this.oceanFloorVariance = Noises.simplex(3141 + salt, Math.max(1, Math.round(size * 2.2F)), 2);
 
         this.islandErosion = Erosion.LEVEL_4.source();
+        this.mushroomErosionNoise = Noises.simplex(9187 + salt, Math.max(1, Math.round(size * 2.5F)), 2);
         this.islandWeirdness = ReferenceWeirdness.MID_SLICE_NORMAL_DESCENDING.source();
         this.beachErosion = Erosion.LEVEL_4.source();
         this.beachWeirdness = ReferenceWeirdness.LOW_SLICE_NORMAL_DESCENDING.source();
@@ -430,7 +432,16 @@ public class ArchipelagoPopulator implements CellPopulator {
             // 4. Smoothly interpolate weirdness and erosion to surrounding terrain (originalWeirdness / originalErosion)
             float targetBeachErosion = this.beachErosion.compute(x, z, 0);
             float baseIslandErosion = this.islandErosion.compute(x, z, 0);
-            float targetIslandErosion = NoiseUtil.lerp(baseIslandErosion, Erosion.LEVEL_0.mid(), reliefRatio * reliefRatio);
+            float targetIslandErosion;
+            if (cell.terrain == TerrainType.MUSHROOM_FIELDS) {
+                // Vary mushroom-band island erosion across both rocky/mesa (E1/E2: [-0.82, -0.22]) and gentle
+                // lowland (E3..E6: [0.0, +0.75]) bands so modded mushroom-island variants resolve naturally.
+                float mNoise = NoiseUtil.clamp(this.mushroomErosionNoise.compute(x, z, 0), 0.0F, 1.0F);
+                float macroMushroomErosion = NoiseUtil.lerp(-0.82F, 0.75F, mNoise);
+                targetIslandErosion = NoiseUtil.lerp(macroMushroomErosion, Erosion.LEVEL_0.mid(), reliefRatio * reliefRatio * 0.5F);
+            } else {
+                targetIslandErosion = NoiseUtil.lerp(baseIslandErosion, Erosion.LEVEL_0.mid(), reliefRatio * reliefRatio);
+            }
 
             float beachBlend = smoothStep(shelfEnd, dynamicBeachEnd, perturbedAlpha);
             if (cell.terrain == TerrainType.ISLAND_BEACH) {
@@ -438,7 +449,9 @@ public class ArchipelagoPopulator implements CellPopulator {
                 cell.erosion = NoiseUtil.lerp(originalErosion, targetBeachErosion, beachBlend);
             } else {
                 float targetWeirdness = NoiseUtil.lerp(targetBeachWeirdness, islandWeirdnessValue, inlandAlpha);
-                float targetErosion = NoiseUtil.lerp(targetBeachErosion, targetIslandErosion, inlandAlpha);
+                float targetErosion = cell.terrain == TerrainType.MUSHROOM_FIELDS
+                    ? targetIslandErosion
+                    : NoiseUtil.lerp(targetBeachErosion, targetIslandErosion, inlandAlpha);
 
                 float islandBlend = NoiseUtil.lerp(beachBlend, 1.0F, inlandAlpha);
                 cell.weirdness = NoiseUtil.lerp(originalWeirdness, targetWeirdness, islandBlend);

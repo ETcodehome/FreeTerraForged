@@ -1,5 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.biome;
 
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 public enum ReferenceWeirdness implements BiomeParameter {
@@ -64,6 +66,18 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	public static final float MIN_LAND_MAGNITUDE = 0.055F;
 	/** Peak-aligned weirdness magnitude (PV(+-2/3) = +1.0); avoids the W-shaped fold inversion beyond +-0.767. */
 	public static final float PEAK_MAGNITUDE = 2.0F / 3.0F;
+	/** Maximum erosion (E0/E1) where dry mountain valleys never spawn vanilla rivers and extreme crests may enter the outer wing. */
+	public static final float DRY_MOUNTAIN_VALLEY_EROSION_MAX = -0.38F;
+	/** Sediment threshold below which dry E0/E1 mountain valley floors dip smoothly into VALLEY (|W| <= 0.05). */
+	public static final float DRY_MOUNTAIN_VALLEY_SEDIMENT_START = -0.52F;
+	private static final float DRY_MOUNTAIN_VALLEY_SEDIMENT_FLOOR = -0.82F;
+	/** Sediment threshold above which extreme E0/E1 mountain crests enter the outer folded wing (|W| in [0.77, 0.94]). */
+	public static final float OUTER_WING_SEDIMENT_START = 0.68F;
+	private static final float OUTER_WING_SEDIMENT_MAX = 0.90F;
+	/** Maximum magnitude reached on extreme E0/E1 mountain crests / caldera pipes (outer HIGH_SLICE/MID_SLICE wing). */
+	public static final float OUTER_WING_MAX_MAGNITUDE = 0.94F;
+	/** Open-ocean weirdness amplitude so ocean-sky biomes (e.g. Terralith skylands) resolve cleanly over deep ocean. */
+	public static final float OCEAN_MAX_MAGNITUDE = 0.65F;
 	private static final float SEDIMENT_MIN = -0.60F;
 	private static final float SEDIMENT_MAX = 0.55F;
 
@@ -79,5 +93,55 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	public static float fromSediment(float sediment, float macroBiomeId) {
 		float magnitude = magnitudeFromSediment(sediment);
 		return macroBiomeId >= 0.5F ? magnitude : -magnitude;
+	}
+
+	/**
+	 * Computes land weirdness with targeted extensions beyond the base {@link #fromSediment(float, float)}
+	 * ascending branch:
+	 * <ol>
+	 *   <li><b>Outer folded wing ({@code |W| in [0.77, 0.94]})</b>: on {@link TerrainType#VOLCANO_PIPE} or
+	 *       extreme high-sediment {@code E0/E1} mountain crests ({@code erosion <= -0.38, sediment > 0.68}),
+	 *       enabling outer-wing caldera/crater biomes without inverting normal mountain peaks.</li>
+	 *   <li><b>Dry {@code E0/E1} mountain valley floors ({@code |W| in [0.00, 0.05]})</b>: when
+	 *       {@code erosion <= -0.38} (where vanilla never places rivers) and {@code sediment < -0.52},
+	 *       enabling mountain valley clearing biomes without risking phantom rivers on lowlands.</li>
+	 * </ol>
+	 */
+	public static float forLandCell(float sediment, float macroBiomeId, float erosion, Terrain terrain) {
+		float sign = macroBiomeId >= 0.5F ? 1.0F : -1.0F;
+		if (terrain == TerrainType.VOLCANO_PIPE) {
+			return sign * 0.85F;
+		}
+		if (erosion <= DRY_MOUNTAIN_VALLEY_EROSION_MAX) {
+			if (sediment > OUTER_WING_SEDIMENT_START) {
+				float t = NoiseUtil.clamp(
+					(sediment - OUTER_WING_SEDIMENT_START) / (OUTER_WING_SEDIMENT_MAX - OUTER_WING_SEDIMENT_START),
+					0.0F,
+					1.0F
+				);
+				return sign * NoiseUtil.lerp(PEAK_MAGNITUDE, OUTER_WING_MAX_MAGNITUDE, t);
+			}
+			if (sediment < DRY_MOUNTAIN_VALLEY_SEDIMENT_START) {
+				float t = NoiseUtil.clamp(
+					(DRY_MOUNTAIN_VALLEY_SEDIMENT_START - sediment)
+						/ (DRY_MOUNTAIN_VALLEY_SEDIMENT_START - DRY_MOUNTAIN_VALLEY_SEDIMENT_FLOOR),
+					0.0F,
+					1.0F
+				);
+				return sign * NoiseUtil.lerp(MIN_LAND_MAGNITUDE, 0.0F, t);
+			}
+		}
+		return fromSediment(sediment, macroBiomeId);
+	}
+
+	/**
+	 * Computes continuous signed weirdness across {@code [-0.65, +0.65]} for open non-hydrology ocean cells
+	 * so ocean-band sky biomes (e.g. Terralith skylands requiring {@code W >= 0.19} over deep ocean) can
+	 * resolve naturally while all standard ocean biomes (which span {@code W in [-1, +1]}) remain unaffected.
+	 * Rivers, lakes, and wetlands must continue using {@code 0.0F} (VALLEY).
+	 */
+	public static float forOcean(float macroBiomeId) {
+		float signed = NoiseUtil.clamp((macroBiomeId - 0.5F) * 3.0F, -1.0F, 1.0F);
+		return signed * OCEAN_MAX_MAGNITUDE;
 	}
 }
