@@ -327,9 +327,11 @@ public final class MinecraftWorldgenPlanCompiler {
 		WorldgenPlans.SamplerDecoration samplerPlan = new WorldgenPlans.SamplerDecoration(
 			descriptor(WorldgenFacet.SAMPLER_DECORATION, CapabilityState.NORMALIZED,
 				"Realized and request-owned samplers receive purpose-scoped owner-local plan and FTF state"),
-			purpose == WorldgenCompilationPurpose.BIOME_PREVIEW
-				? ClimateQueryPolicy.SURFACE_PREVIEW
-				: ClimateQueryPolicy.WORLDGEN,
+			switch (purpose) {
+				case BIOME_PREVIEW -> ClimateQueryPolicy.SURFACE_PREVIEW;
+				case BIOME_LOCATE -> ClimateQueryPolicy.BIOME_LOCATE;
+				case WORLDGEN -> ClimateQueryPolicy.WORLDGEN;
+			},
 			Optional.empty()
 		);
 
@@ -1011,7 +1013,7 @@ public final class MinecraftWorldgenPlanCompiler {
 		);
 		Holder<Biome> deferredPlaceholder = providers.deferredPlaceholder().orElse(null);
 		TerrainBiomeRoleSelection terrainRoles = new TerrainBiomeRoleSelection(
-			providers, purpose != WorldgenCompilationPurpose.BIOME_PREVIEW
+			providers, purpose == WorldgenCompilationPurpose.WORLDGEN
 		);
 		if (purpose == WorldgenCompilationPurpose.BIOME_PREVIEW) {
 			Map<ResourceLocation, SurfaceBiomeFilter<Holder<Biome>>> filters = providers.providers().stream()
@@ -1150,6 +1152,9 @@ public final class MinecraftWorldgenPlanCompiler {
 		float coverage = UndergroundBiomeSurfaceProtection.coverageFactor(
 			sampler, target, quartX, quartY, quartZ
 		);
+		if (coverage <= 0.0F && !layout.isCaveCandidate(selected)) {
+			return selected;
+		}
 		if (layout.appliesAt(target)) {
 			return layout.findValue(target, quartX, quartY, quartZ, coverage, targetSampler);
 		}

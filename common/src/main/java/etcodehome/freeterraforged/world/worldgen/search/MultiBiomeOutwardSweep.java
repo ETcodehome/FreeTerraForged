@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -24,6 +25,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
+import etcodehome.freeterraforged.world.worldgen.runtime.TerrainBiomeRoleSelection;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans;
 import net.minecraft.core.BlockPos;
@@ -60,6 +62,15 @@ public final class MultiBiomeOutwardSweep {
 	 * start at {@code -0.19F} or {@code -0.20F} (C4 Coast).
 	 */
 	private static final float OCEAN_CONTINENT_THRESHOLD = -0.25F;
+	/**
+	 * Upper continentalness ceiling for non-ocean-tagged island/skylands niches
+	 * (e.g. {@code mushroom_fields} {@code [-1.20..-1.05]}, {@code skylands} {@code [-0.75..-0.46]}).
+	 * Broad land biomes whose parameter boxes span {@code [-1.20..+1.00]} (such as Still Life's
+	 * inland biomes) have {@code maxC > -0.15F} and must not force open-ocean scanning forever.
+	 */
+	private static final float OCEAN_ONLY_MAX_CONTINENT = -0.15F;
+	private static final float SHALLOW_BEACH_SHELF_DEPTH_BLOCKS = 8.0F;
+	private static final long SAMPLER_TRANSFORM_TOLERANCE = 2L;
 	private static final long PROGRESS_EMIT_INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(125L);
 	private static final int MAX_OBSERVED_BIOMES = 16_384;
 
@@ -357,6 +368,9 @@ public final class MultiBiomeOutwardSweep {
 		AtomicInteger foundCount = new AtomicInteger();
 		AtomicLong columnsSampled = new AtomicLong();
 		AtomicLong nextProgressNanos = new AtomicLong(startNanos + PROGRESS_EMIT_INTERVAL_NANOS);
+		AtomicBoolean samplerTransformsClimate = new AtomicBoolean(
+			!selection.plan().samplerDecoration().stages().isEmpty()
+		);
 		int maxRadiusReached = 0;
 		boolean timedOut = false;
 
@@ -414,6 +428,7 @@ public final class MultiBiomeOutwardSweep {
 					foundCount,
 					columnsSampled,
 					nextProgressNanos,
+					samplerTransformsClimate,
 					startNanos,
 					deadlineNanos,
 					valid,
@@ -447,6 +462,7 @@ public final class MultiBiomeOutwardSweep {
 						foundCount,
 						columnsSampled,
 						nextProgressNanos,
+						samplerTransformsClimate,
 						startNanos,
 						deadlineNanos,
 						valid,
@@ -612,6 +628,7 @@ public final class MultiBiomeOutwardSweep {
 					foundCount,
 					columnsSampled,
 					nextProgressNanos,
+					samplerTransformsClimate,
 					startNanos,
 					deadlineNanos,
 					valid,
@@ -645,6 +662,7 @@ public final class MultiBiomeOutwardSweep {
 						foundCount,
 						columnsSampled,
 						nextProgressNanos,
+						samplerTransformsClimate,
 						startNanos,
 						deadlineNanos,
 						valid,
@@ -796,15 +814,16 @@ public final class MultiBiomeOutwardSweep {
 					ResourceLocation biomeId = holder.unwrapKey().map(ResourceKey::location).orElse(null);
 					if (biomeId != null) {
 						directByBiome.computeIfAbsent(biomeId, ignored -> new MutableTargetAccum())
-							.addDirect(domainId, entry.getFirst());
+							.addDirect(domainId, entry.getFirst(), TerrainBiomeRoleSelection.isOceanBiome(holder));
 					}
 				}
 				if (hasDeferred) {
 					for (Pair<Climate.ParameterPoint, Holder<Biome>> fbEntry : fallbackEntries) {
-						ResourceLocation biomeId = fbEntry.getSecond().unwrapKey().map(ResourceKey::location).orElse(null);
+						Holder<Biome> fbHolder = fbEntry.getSecond();
+						ResourceLocation biomeId = fbHolder.unwrapKey().map(ResourceKey::location).orElse(null);
 						if (biomeId != null) {
 							directByBiome.computeIfAbsent(biomeId, ignored -> new MutableTargetAccum())
-								.addDirect(domainId, fbEntry.getFirst());
+								.addDirect(domainId, fbEntry.getFirst(), TerrainBiomeRoleSelection.isOceanBiome(fbHolder));
 						}
 					}
 				}
@@ -870,7 +889,7 @@ public final class MultiBiomeOutwardSweep {
 							for (Pair<Climate.ParameterPoint, Holder<Biome>> pt : rule.dispatchPoints()) {
 								ResourceLocation ptBiome = pt.getSecond().unwrapKey().map(ResourceKey::location).orElse(null);
 								if (biomeId.equals(ptBiome)) {
-									out.addPointOnly(pt.getFirst());
+									out.addPointOnly(pt.getFirst(), TerrainBiomeRoleSelection.isOceanBiome(pt.getSecond()));
 								}
 							}
 						} else if (rule.targetBiomes().isEmpty()) {
@@ -977,19 +996,23 @@ public final class MultiBiomeOutwardSweep {
 			boolean anyDomain;
 			boolean anyClimate;
 			boolean hasPoints;
+			boolean oceanBiome;
 			final Set<ResourceLocation> domains = new HashSet<>();
 			float minT = Float.POSITIVE_INFINITY, maxT = Float.NEGATIVE_INFINITY;
 			float minH = Float.POSITIVE_INFINITY, maxH = Float.NEGATIVE_INFINITY;
 			float minC = Float.POSITIVE_INFINITY, maxC = Float.NEGATIVE_INFINITY;
 			float minE = Float.POSITIVE_INFINITY, maxE = Float.NEGATIVE_INFINITY;
 
-			void addDirect(ResourceLocation domainId, Climate.ParameterPoint point) {
+			void addDirect(ResourceLocation domainId, Climate.ParameterPoint point, boolean isOcean) {
 				this.domains.add(domainId);
-				this.addPointOnly(point);
+				this.addPointOnly(point, isOcean);
 			}
 
-			void addPointOnly(Climate.ParameterPoint point) {
+			void addPointOnly(Climate.ParameterPoint point, boolean isOcean) {
 				this.hasPoints = true;
+				if (isOcean) {
+					this.oceanBiome = true;
+				}
 				this.minT = Math.min(this.minT, Climate.unquantizeCoord(point.temperature().min()));
 				this.maxT = Math.max(this.maxT, Climate.unquantizeCoord(point.temperature().max()));
 				this.minH = Math.min(this.minH, Climate.unquantizeCoord(point.humidity().min()));
@@ -1045,6 +1068,9 @@ public final class MultiBiomeOutwardSweep {
 				if (other.anyClimate) {
 					this.anyClimate = true;
 				}
+				if (other.oceanBiome) {
+					this.oceanBiome = true;
+				}
 				if (other.hasPoints) {
 					this.hasPoints = true;
 					this.minT = Math.min(this.minT, other.minT);
@@ -1063,7 +1089,9 @@ public final class MultiBiomeOutwardSweep {
 					return TargetSpec.UNCONSTRAINED;
 				}
 				boolean unconstrainedDomains = this.anyDomain || this.domains.isEmpty();
-				boolean needsOcean = this.anyClimate || this.minC < OCEAN_CONTINENT_THRESHOLD;
+				boolean needsOcean = this.anyClimate
+					|| this.oceanBiome
+					|| (this.minC < OCEAN_CONTINENT_THRESHOLD && this.maxC <= OCEAN_ONLY_MAX_CONTINENT);
 				return new TargetSpec(
 					unconstrainedDomains,
 					unconstrainedDomains ? Set.of() : Set.copyOf(this.domains),
@@ -1188,6 +1216,7 @@ public final class MultiBiomeOutwardSweep {
 		AtomicInteger foundCount,
 		AtomicLong columnsSampled,
 		AtomicLong nextProgressNanos,
+		AtomicBoolean samplerTransformsClimate,
 		long startNanos,
 		long deadlineNanos,
 		BooleanSupplier valid,
@@ -1247,6 +1276,7 @@ public final class MultiBiomeOutwardSweep {
 							foundCount,
 							columnsSampled,
 							nextProgressNanos,
+							samplerTransformsClimate,
 							startNanos,
 							deadlineNanos,
 							valid,
@@ -1591,6 +1621,7 @@ public final class MultiBiomeOutwardSweep {
 		AtomicInteger foundCount,
 		AtomicLong columnsSampled,
 		AtomicLong nextProgressNanos,
+		AtomicBoolean samplerTransformsClimate,
 		long startNanos,
 		long deadlineNanos,
 		BooleanSupplier valid,
@@ -1614,7 +1645,7 @@ public final class MultiBiomeOutwardSweep {
 		tileGrid.resetOrigin(tileOriginX, tileOriginZ, step);
 		Cell[] backing = tileGrid.getBacking();
 		float waterLevel = context.levels.water;
-		boolean samplerUnmodified = selection.plan().samplerDecoration().stages().isEmpty();
+		boolean samplerUnmodified = !samplerTransformsClimate.get();
 		boolean checkDomain = !snapshot.anyDomain() && !directSource && !providerSelection.providers().isEmpty();
 		boolean checkClimate = enableClimatePruning && samplerUnmodified && snapshot.allowClimateTileSkip();
 
@@ -1722,6 +1753,7 @@ public final class MultiBiomeOutwardSweep {
 						return false;
 					}
 					snapshot = targetFilter.snapshotFor(remainingExpected);
+					samplerUnmodified = !samplerTransformsClimate.get();
 					checkDomain = !snapshot.anyDomain() && !directSource && !providerSelection.providers().isEmpty();
 					checkClimate = enableClimatePruning && samplerUnmodified && snapshot.allowClimateTileSkip();
 					maybeEmitProgress(reportedRadius, localState, columnsSampled, nextProgressNanos, listener);
@@ -1766,10 +1798,13 @@ public final class MultiBiomeOutwardSweep {
 
 				int surfaceY = Mth.clamp(context.levels.scale(cell.height), minY, maxY);
 				boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
-				boolean isSubseaOcean = cell.height <= waterLevel && !isHydrology;
+				boolean isOffshoreSubsea = cell.height <= waterLevel && !isHydrology
+					&& (cell.controlPoint < context.heightmap.controlPoints().shallowOcean * 0.90F
+						|| cell.height <= waterLevel - SHALLOW_BEACH_SHELF_DEPTH_BLOCKS * context.levels.unit);
 
-				// Option A: skip subsea surface biome lookups once all ocean/island/skylands targets are confirmed
-				if (snapshot.needOceanOrIsland() || !isSubseaOcean) {
+				// Option A: skip offshore subsea surface biome lookups once all ocean/island/skylands targets
+				// are confirmed, while preserving shallow coastal shelves (e.g. shallow-water beach bridges).
+				if (snapshot.needOceanOrIsland() || !isOffshoreSubsea) {
 					int surfaceQuartY = QuartPos.fromBlock(surfaceY);
 					Holder<Biome> surfaceBiome;
 					if (directSource) {
@@ -1780,6 +1815,11 @@ public final class MultiBiomeOutwardSweep {
 						Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
 							climateSampler, quartX, surfaceQuartY, quartZ
 						);
+						if (samplerUnmodified && detectsExternalClimateTransform(climate, cell)) {
+							samplerTransformsClimate.set(true);
+							samplerUnmodified = false;
+							checkClimate = false;
+						}
 						localBounds.record(climate);
 						surfaceBiome = selection.resolveSampledInCell(
 							quartX, surfaceQuartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
@@ -1953,6 +1993,12 @@ public final class MultiBiomeOutwardSweep {
 		long dist = Math.round(Math.sqrt((double) (dx * dx + dz * dz)));
 		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
 		listener.onBiomeFound(id, new BlockPos(blockX, blockY, blockZ), dist, elapsedMs);
+	}
+
+	static boolean detectsExternalClimateTransform(Climate.TargetPoint sampled, Cell cell) {
+		return Math.abs(sampled.temperature() - Climate.quantizeCoord(cell.temperature)) > SAMPLER_TRANSFORM_TOLERANCE
+			|| Math.abs(sampled.humidity() - Climate.quantizeCoord(cell.moisture)) > SAMPLER_TRANSFORM_TOLERANCE
+			|| Math.abs(sampled.erosion() - Climate.quantizeCoord(cell.erosion)) > SAMPLER_TRANSFORM_TOLERANCE;
 	}
 
 	private static int alignToQuart(int coord) {

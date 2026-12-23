@@ -12,6 +12,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.biome.ClimateQueryPolicy;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.runtime.CapabilityState;
@@ -361,5 +362,66 @@ class MultiBiomeOutwardSweepOptimizationTest {
 			"Ocean burst must cover out to r>=393,216 blocks, got r=" + cursor + " in " + rings + " rings");
 		assertNull(MultiBiomeOutwardSweep.nextOceanBurstRing(-1));
 		assertNull(MultiBiomeOutwardSweep.nextOceanBurstRing(cursor));
+	}
+
+	@Test
+	@DisplayName("Still Life / external climate bridge: BIOME_LOCATE policy, broad C=-1.20..1.00 land ocean-skip, and external transform detection")
+	void stillLifePolicyBroadLandOceanSkipAndExternalClimateTransformDetection() {
+		// 1. BIOME_LOCATE has its own non-WORLDGEN ClimateQueryPolicy with underground banding enabled
+		//    and point caching disabled (preventing full-region erosion in external bridges like Lifeforged)
+		assertNotEquals(ClimateQueryPolicy.WORLDGEN, ClimateQueryPolicy.BIOME_LOCATE);
+		assertNotEquals(ClimateQueryPolicy.SURFACE_PREVIEW, ClimateQueryPolicy.BIOME_LOCATE);
+		assertTrue(ClimateQueryPolicy.BIOME_LOCATE.appliesUndergroundBanding(),
+			"BIOME_LOCATE must retain underground banding for cave biome discovery");
+		assertFalse(ClimateQueryPolicy.BIOME_LOCATE.cachesClimatePoints(),
+			"BIOME_LOCATE should skip per-point caching during wide-stride outward sweeps");
+
+		// 2. Broad land biomes with C=-1.20..1.00 (Still Life convention) must NOT keep Option A ocean
+		//    scanning active once ocean-tagged and island-only biomes are found
+		ResourceLocation domain = ResourceLocation.fromNamespaceAndPath("testmod", "still_life_like");
+		Climate.ParameterList<Holder<Biome>> stillLifeLike = new Climate.ParameterList<>(List.of(
+			Pair.of(box(-0.67F, -0.40F, -1.00F, 1.00F, -1.20F, 0.02F, -1.00F, 1.00F), holder(Biomes.OCEAN)),
+			Pair.of(box(-1.00F, 1.00F, -1.00F, 1.00F, -1.20F, -1.05F, -1.00F, 1.00F), holder(Biomes.MUSHROOM_FIELDS)),
+			Pair.of(box(-0.40F, -0.28F, 0.18F, 1.00F, -1.20F, 1.00F, 0.00F, 0.77F), holder(Biomes.BIRCH_FOREST)),
+			Pair.of(box(-0.34F, -0.04F, -0.28F, 1.00F, -1.20F, 1.00F, 0.00F, 0.77F), holder(Biomes.FOREST))
+		));
+		PlanDescriptor desc = new PlanDescriptor(
+			ResourceLocation.fromNamespaceAndPath("testmod", "sl_providers"),
+			WorldgenFacet.PROVIDER_SELECTION,
+			CapabilityState.NORMALIZED,
+			"test",
+			"Still Life-like providers",
+			Optional.empty()
+		);
+		WorldgenPlans.ProviderSelection providers = new WorldgenPlans.ProviderSelection(
+			desc, 7L,
+			List.of(new WorldgenPlans.ProviderDomain(domain, 1.0D, stillLifeLike, 0)),
+			Optional.empty(), Optional.empty(), Optional.empty()
+		);
+		MultiBiomeOutwardSweep.DynamicTargetFilter filter = MultiBiomeOutwardSweep.DynamicTargetFilter.build(
+			providers, List.of(),
+			Set.of(Biomes.OCEAN.location(), Biomes.MUSHROOM_FIELDS.location(), Biomes.BIRCH_FOREST.location(), Biomes.FOREST.location())
+		);
+		assertTrue(filter.snapshotFor(Set.of(Biomes.OCEAN.location(), Biomes.BIRCH_FOREST.location())).needOceanOrIsland(),
+			"Ocean-tagged shallow ocean (even with maxC=0.02) must keep ocean scanning active");
+		assertTrue(filter.snapshotFor(Set.of(Biomes.MUSHROOM_FIELDS.location(), Biomes.BIRCH_FOREST.location())).needOceanOrIsland(),
+			"Mushroom fields (C=-1.20..-1.05) must keep ocean scanning active");
+		assertFalse(filter.snapshotFor(Set.of(Biomes.BIRCH_FOREST.location(), Biomes.FOREST.location())).needOceanOrIsland(),
+			"Broad C=-1.20..1.00 land biomes must allow Option A offshore ocean skipping once oceans/islands are found");
+
+		// 3. External SamplerDecoration mixin transform detection (e.g., StillLifeClimateBridge rewriting T/H/E)
+		Cell cell = new Cell();
+		cell.temperature = 0.25F;
+		cell.moisture = -0.15F;
+		cell.erosion = 0.30F;
+		Climate.TargetPoint untransformed = Climate.target(0.25F, -0.15F, 0.10F, 0.30F, 0.0F, 0.12F);
+		Climate.TargetPoint transformedErosion = Climate.target(0.25F, -0.15F, 0.10F, -0.50F, 0.0F, 0.12F);
+		Climate.TargetPoint transformedTemp = Climate.target(-0.70F, -0.15F, 0.10F, 0.30F, 0.0F, 0.12F);
+		assertFalse(MultiBiomeOutwardSweep.detectsExternalClimateTransform(untransformed, cell),
+			"Identity FTF climate target must not trigger external transform flag");
+		assertTrue(MultiBiomeOutwardSweep.detectsExternalClimateTransform(transformedErosion, cell),
+			"Rewritten erosion (e.g. continent biome set +/-0.5) must disable raw-cell Option B climate pruning");
+		assertTrue(MultiBiomeOutwardSweep.detectsExternalClimateTransform(transformedTemp, cell),
+			"Rewritten latitude temperature must disable raw-cell Option B climate pruning");
 	}
 }
