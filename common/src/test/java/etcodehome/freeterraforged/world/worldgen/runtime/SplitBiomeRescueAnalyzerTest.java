@@ -61,28 +61,47 @@ class SplitBiomeRescueAnalyzerTest {
 	@DisplayName("Rescues fungal_fen displaced by Terralith's orchid_swamp split while leaving normal, BOP, and defective rules untouched")
 	void rescuesSplitDisplacedBiomeCooperativelyWithoutFalsePositives() {
 		ResourceLocation orchidSwampId = ResourceLocation.fromNamespaceAndPath("terralith", "orchid_swamp");
+		ResourceLocation deepCavesId = ResourceLocation.fromNamespaceAndPath("terralith", "cave/deep_caves");
 		ResourceLocation bopBogId = ResourceLocation.fromNamespaceAndPath("biomesoplenty", "bog");
+		ResourceLocation bwgBayouId = ResourceLocation.fromNamespaceAndPath("biomeswevegone", "bayou");
+		ResourceLocation deferredId = ResourceLocation.fromNamespaceAndPath("terrablender", "deferred_placeholder");
 		ResourceLocation fungalFenId = ResourceLocation.fromNamespaceAndPath("regions_unexplored", "fungal_fen");
 		ResourceLocation normalFenId = ResourceLocation.fromNamespaceAndPath("regions_unexplored", "fen");
 		ResourceLocation mudBeachId = ResourceLocation.fromNamespaceAndPath("nomansland", "mud_beach");
 
 		Holder<Biome> swamp = vanillaHolder(Biomes.SWAMP);
 		Holder<Biome> beach = vanillaHolder(Biomes.BEACH);
+		Holder<Biome> windsweptHills = vanillaHolder(Biomes.WINDSWEPT_HILLS);
 		Holder<Biome> orchidSwamp = customHolder(orchidSwampId);
+		Holder<Biome> deepCaves = customHolder(deepCavesId);
 		Holder<Biome> bopBog = customHolder(bopBogId);
+		Holder<Biome> bwgBayou = customHolder(bwgBayouId);
+		Holder<Biome> deferred = customHolder(deferredId);
 		Holder<Biome> fungalFen = customHolder(fungalFenId);
 		Holder<Biome> normalFen = customHolder(normalFenId);
 		Holder<Biome> mudBeach = customHolder(mudBeachId);
 
-		// Terralith splits vanilla minecraft:swamp (H=[-1..1]) into orchid_swamp (H=[-1..-0.10]) and swamp (H=[-0.10..1])
+		// Terralith splits minecraft:swamp into orchid_swamp (H=[-1..-0.10]) and swamp (H=[-0.10..1]) at E=[-0.22..0.05],
+		// while placing windswept_hills at E=[0.55..1.00] and deep_caves at D=1.0 — projecting active swamp boxes must hit ONLY orchid_swamp!
 		Climate.ParameterList<Holder<Biome>> terralithTable = new Climate.ParameterList<>(List.of(
-			Pair.of(box(-0.45F, 0.20F, -1.00F, -0.10F, -0.20F, 1.00F, 0.55F, 1.00F), orchidSwamp),
-			Pair.of(box(-0.45F, 0.20F, -0.10F, 1.00F, -0.20F, 1.00F, 0.55F, 1.00F), swamp),
+			Pair.of(box(-0.45F, 0.20F, -1.00F, -0.10F, -0.20F, 1.00F, -0.22F, 0.05F), orchidSwamp),
+			Pair.of(box(-0.45F, 0.20F, -0.10F, 1.00F, -0.20F, 1.00F, -0.22F, 0.05F), swamp),
+			Pair.of(box(-0.45F, 0.20F, -1.00F, 0.30F, -0.20F, 1.00F, 0.40F, 1.00F), windsweptHills),
+			Pair.of(Climate.parameters(
+				Climate.Parameter.span(-1.0F, 1.0F), Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(-1.0F, 1.0F), Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(1.0F, 1.2F), Climate.Parameter.span(-1.0F, 1.0F), 0.0F
+			), deepCaves),
 			Pair.of(box(-0.45F, 0.55F, -1.00F, 1.00F, -0.20F, -0.11F, -0.38F, 1.00F), beach)
 		));
 		// BOP replaces swamp entirely with bop:bog (no minecraft:swamp present)
 		Climate.ParameterList<Holder<Biome>> bopTable = new Climate.ParameterList<>(List.of(
-			Pair.of(box(-0.45F, 0.20F, -1.00F, 1.00F, -0.20F, 1.00F, 0.55F, 1.00F), bopBog)
+			Pair.of(box(-0.45F, 0.20F, -1.00F, 1.00F, -0.20F, 1.00F, -0.22F, 1.00F), bopBog)
+		));
+		// BWG overrides swamp with bwg:bayou while using terrablender:deferred_placeholder for unrelated ocean entries
+		Climate.ParameterList<Holder<Biome>> bwgTable = new Climate.ParameterList<>(List.of(
+			Pair.of(box(-0.45F, 0.20F, -1.00F, 1.00F, -0.20F, 1.00F, -0.22F, 1.00F), bwgBayou),
+			Pair.of(box(-1.00F, 1.00F, -1.00F, 1.00F, -1.05F, -0.46F, -1.00F, 1.00F), deferred)
 		));
 
 		WorldgenPlans.ProviderSelection providers = new WorldgenPlans.ProviderSelection(
@@ -97,11 +116,12 @@ class SplitBiomeRescueAnalyzerTest {
 			101L,
 			List.of(
 				new WorldgenPlans.ProviderDomain(ResourceLocation.fromNamespaceAndPath("terralith", "overworld"), 10.0D, terralithTable, 0),
-				new WorldgenPlans.ProviderDomain(ResourceLocation.fromNamespaceAndPath("biomesoplenty", "overworld"), 10.0D, bopTable, 1)
+				new WorldgenPlans.ProviderDomain(ResourceLocation.fromNamespaceAndPath("biomesoplenty", "overworld"), 10.0D, bopTable, 1),
+				new WorldgenPlans.ProviderDomain(ResourceLocation.fromNamespaceAndPath("biomeswevegone", "overworld"), 10.0D, bwgTable, 2)
 			),
 			Optional.empty(),
-			Optional.empty(),
-			Optional.empty()
+			Optional.of(terralithTable),
+			Optional.of(deferred)
 		);
 
 		List<WorldgenPlans.SelectionRuleProvenance> provenance = List.of(

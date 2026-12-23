@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 
 import com.mojang.datafixers.util.Pair;
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeTags;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderSet;
@@ -310,21 +311,39 @@ public final class SplitBiomeRescueAnalyzer {
 				continue;
 			}
 
-			// Probe active provider tables in domains where the parent still exists (the split domains),
-			// falling back to all provider domains only if the parent was completely removed from every domain.
-			Set<ResourceLocation> candidateDomains = domainsByBiome.getOrDefault(parentId, Set.of());
-			List<ResourceLocation> probeDomains = candidateDomains.isEmpty()
-				? providers.providers().stream().map(WorldgenPlans.ProviderDomain::id).toList()
-				: List.copyOf(candidateDomains);
+			// Probe ONLY provider domains where parentId actually wins on at least one of its own active boxes
+			// (avoiding TerraBlender domains that merely inherit deferred_placeholder for unrelated niches).
+			List<ResourceLocation> probeDomains = findWinningParentDomains(
+				parentId, activeParentPoints, domainsByBiome.getOrDefault(parentId, Set.of()), providers
+			);
+			if (probeDomains.isEmpty()) {
+				probeDomains = providers.providers().stream().map(WorldgenPlans.ProviderDomain::id).toList();
+			}
+
+			boolean ruleRequiresUnderground = ruleRequiresUndergroundDepth(rule.requiredClimateBounds());
+			// Prefer projecting the active parent's OWN boxes onto the rule's conflicting axis(es),
+			// because mods like Terralith relocate non-conflicting axes (e.g. swamp E/C slices)
+			// relative to vanilla; fall back to vanilla boxes only when the parent was 100% removed.
+			List<Climate.ParameterPoint> templateBoxes = !activeParentPoints.isEmpty()
+				? activeParentPoints
+				: matchingVanilla;
 
 			Set<ResourceLocation> displacedOwners = new LinkedHashSet<>();
-			for (Climate.ParameterPoint vPt : matchingVanilla) {
-				Climate.TargetPoint sampleTarget = buildIntersectedMidpoint(vPt, rule.requiredClimateBounds());
+			for (Climate.ParameterPoint template : templateBoxes) {
+				if (!ruleRequiresUnderground && axisMin(template, 4) > 0.05F) {
+					continue;
+				}
+				Climate.TargetPoint sampleTarget = buildProjectedMidpoint(
+					template, rule.requiredClimateBounds(), !activeParentPoints.isEmpty()
+				);
 				if (sampleTarget == null) {
 					continue;
 				}
 				for (ResourceLocation domainId : probeDomains) {
 					providers.resolve(domainId, sampleTarget).ifPresent(res -> {
+						if (!ruleRequiresUnderground && UndergroundBiomeTags.isCave(res.biome())) {
+							return;
+						}
 						ResourceLocation ownerId = res.biome().unwrapKey().map(ResourceKey::location).orElse(null);
 						if (ownerId != null
 							&& !ownerId.equals(parentId)
@@ -457,31 +476,91 @@ public final class SplitBiomeRescueAnalyzer {
 		return true;
 	}
 
-	private static Climate.TargetPoint buildIntersectedMidpoint(
-		Climate.ParameterPoint vanillaBox,
-		List<WorldgenPlans.ClimateAxisBound> bounds
+	private static List<ResourceLocation> findWinningParentDomains(
+		ResourceLocation parentId,
+		List<Climate.ParameterPoint> activeParentPoints,
+		Set<ResourceLocation> candidateDomains,
+		WorldgenPlans.ProviderSelection providers
+	) {
+		if (activeParentPoints.isEmpty() || candidateDomains.isEmpty()) {
+			return List.of();
+		}
+		List<ResourceLocation> winning = new ArrayList<>();
+		for (ResourceLocation domainId : candidateDomains) {
+			boolean wins = false;
+			for (Climate.ParameterPoint pt : activeParentPoints) {
+				if (axisMin(pt, 4) > 0.05F) {
+					continue;
+				}
+				Climate.TargetPoint mid = Climate.target(
+					(axisMin(pt, 0) + axisMax(pt, 0)) * 0.5F,
+					(axisMin(pt, 1) + axisMax(pt, 1)) * 0.5F,
+					(axisMin(pt, 2) + axisMax(pt, 2)) * 0.5F,
+					(axisMin(pt, 3) + axisMax(pt, 3)) * 0.5F,
+					(axisMin(pt, 4) + axisMax(pt, 4)) * 0.5F,
+					(axisMin(pt, 5) + axisMax(pt, 5)) * 0.5F
+				);
+				ResourceLocation resolvedId = providers.resolve(domainId, mid)
+					.flatMap(res -> res.biome().unwrapKey())
+					.map(ResourceKey::location)
+					.orElse(null);
+				if (parentId.equals(resolvedId)) {
+					wins = true;
+					break;
+				}
+			}
+			if (wins) {
+				winning.add(domainId);
+			}
+		}
+		return winning;
+	}
+
+	private static boolean ruleRequiresUndergroundDepth(List<WorldgenPlans.ClimateAxisBound> bounds) {
+		for (WorldgenPlans.ClimateAxisBound bound : bounds) {
+			if (bound.axisIndex() == 4 && Float.isFinite(bound.min()) && bound.min() > 0.10F) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static Climate.TargetPoint buildProjectedMidpoint(
+		Climate.ParameterPoint templateBox,
+		List<WorldgenPlans.ClimateAxisBound> bounds,
+		boolean substituteDisjointAxes
 	) {
 		float[] mins = new float[6];
 		float[] maxs = new float[6];
 		for (int a = 0; a < 6; a++) {
-			mins[a] = axisMin(vanillaBox, a);
-			maxs[a] = axisMax(vanillaBox, a);
+			mins[a] = axisMin(templateBox, a);
+			maxs[a] = axisMax(templateBox, a);
 		}
 		for (WorldgenPlans.ClimateAxisBound bound : bounds) {
 			int a = bound.axisIndex();
-			if (Float.isFinite(bound.min()) && bound.min() > mins[a]) {
-				mins[a] = bound.min();
-			}
-			if (Float.isFinite(bound.max()) && bound.max() < maxs[a]) {
-				maxs[a] = bound.max();
-			}
-			if (mins[a] > maxs[a] + CLIMATE_TOLERANCE) {
+			float bMin = Float.isFinite(bound.min()) ? bound.min() : expectedAxisMin(a);
+			float bMax = Float.isFinite(bound.max()) ? bound.max() : expectedAxisMax(a);
+			if (intervalsOverlap(mins[a], maxs[a], bound.min(), bound.max())) {
+				if (Float.isFinite(bound.min()) && bound.min() > mins[a]) {
+					mins[a] = bound.min();
+				}
+				if (Float.isFinite(bound.max()) && bound.max() < maxs[a]) {
+					maxs[a] = bound.max();
+				}
+				if (mins[a] > maxs[a]) {
+					float mid = (mins[a] + maxs[a]) * 0.5F;
+					mins[a] = mid;
+					maxs[a] = mid;
+				}
+			} else if (substituteDisjointAxes) {
+				// Project the active parent's surviving box across the split boundary into the rule's required slice
+				mins[a] = Math.max(expectedAxisMin(a), bMin);
+				maxs[a] = Math.min(expectedAxisMax(a), bMax);
+				if (mins[a] > maxs[a]) {
+					return null;
+				}
+			} else {
 				return null;
-			}
-			if (mins[a] > maxs[a]) {
-				float mid = (mins[a] + maxs[a]) * 0.5F;
-				mins[a] = mid;
-				maxs[a] = mid;
 			}
 		}
 		return Climate.target(
