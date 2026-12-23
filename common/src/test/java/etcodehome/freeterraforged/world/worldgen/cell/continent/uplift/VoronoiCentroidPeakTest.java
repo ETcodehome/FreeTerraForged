@@ -345,6 +345,8 @@ class VoronoiCentroidPeakTest {
                 parsed.coastalComplexity, 1e-5F, "Default coastalComplexity must be populated");
         assertEquals(etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent.upliftVerticalScaleSetting.defaultValue,
                 parsed.upliftVerticalScale, 1e-5F, "Default upliftVerticalScale must be populated");
+        assertEquals(etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent.continentSpawnRadiusSetting.defaultValue,
+                parsed.continentSpawnRadius, 1e-5F, "Default continentSpawnRadius must be populated");
 
         json.addProperty("upliftVerticalScale", 0.75F);
         com.mojang.serialization.DataResult<etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent> explicitResult =

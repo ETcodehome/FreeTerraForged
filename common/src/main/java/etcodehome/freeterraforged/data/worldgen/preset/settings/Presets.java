@@ -45,7 +45,8 @@ public class Presets {
 								Continent.tectonicRoundingSetting.defaultValue,
 								1.4551063F,
 								Continent.coastalComplexitySetting.defaultValue,
-								Continent.upliftVerticalScaleSetting.defaultValue
+								Continent.upliftVerticalScaleSetting.defaultValue,
+								Continent.continentSpawnRadiusSetting.defaultValue
 						),
 						new ControlPoints(
 								0.0019007731F,

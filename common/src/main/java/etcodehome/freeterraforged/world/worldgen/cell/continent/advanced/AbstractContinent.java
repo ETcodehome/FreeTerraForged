@@ -19,6 +19,9 @@ public abstract class AbstractContinent implements Continent {
     protected float jitter;
     protected boolean hasSkipping;
     protected float skipThreshold;
+    protected float continentSpawnRadius;
+    protected double maxSpawnRadiusBlocks;
+    protected double maxSpawnRadiusBlocksSq;
     protected RiverCache riverCache;
     protected ControlPoints controlPoints;
 
@@ -29,6 +32,9 @@ public abstract class AbstractContinent implements Continent {
         this.continentScale = 4000;
         this.skipThreshold = 0.5F;
         this.hasSkipping = true;
+        this.continentSpawnRadius = WorldSettings.Continent.continentSpawnRadiusSetting.defaultValue;
+        this.maxSpawnRadiusBlocks = Double.POSITIVE_INFINITY;
+        this.maxSpawnRadiusBlocksSq = Double.POSITIVE_INFINITY;
     }
 
     public AbstractContinent(Seed seed, GeneratorContext context) {
@@ -39,8 +45,35 @@ public abstract class AbstractContinent implements Continent {
         this.jitter = settings.continent.continentJitter;
         this.skipThreshold = settings.continent.continentSkipping;
         this.hasSkipping = (this.skipThreshold > 0.0F);
+        this.setContinentSpawnRadius(settings.continent.continentSpawnRadius);
         this.controlPoints = settings.controlPoints;
         this.riverCache = new RiverCache(Rivermap::empty);
+    }
+
+    protected void setContinentSpawnRadius(float sliderValue) {
+        this.continentSpawnRadius = NoiseUtil.clamp(sliderValue, 0.0F, 1.0F);
+        this.maxSpawnRadiusBlocks = WorldSettings.Continent.resolveSpawnRadiusBlocks(this.continentSpawnRadius, this.continentScale);
+        this.maxSpawnRadiusBlocksSq = Double.isInfinite(this.maxSpawnRadiusBlocks)
+                ? Double.POSITIVE_INFINITY
+                : this.maxSpawnRadiusBlocks * this.maxSpawnRadiusBlocks;
+    }
+
+    protected double getCellWorldScale() {
+        return this.continentScale * 4.0D;
+    }
+
+    protected boolean isOutsideSpawnRadius(int cellX, int cellY) {
+        if (Double.isInfinite(this.maxSpawnRadiusBlocks)) {
+            return false;
+        }
+        if (!(this.maxSpawnRadiusBlocks > 0.0D)) {
+            return true;
+        }
+        NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cellX, cellY);
+        double cellScale = this.getCellWorldScale();
+        double worldX = (cellX + vec.x() * this.jitter) * cellScale;
+        double worldZ = (cellY + vec.y() * this.jitter) * cellScale;
+        return (worldX * worldX + worldZ * worldZ) > this.maxSpawnRadiusBlocksSq;
     }
 
     @Override
@@ -57,7 +90,13 @@ public abstract class AbstractContinent implements Continent {
     }
 
     protected boolean shouldSkip(int cellX, int cellY) {
-        if (this.hasSkipping && !this.isDefaultContinent(cellX, cellY)) {
+        if (this.isDefaultContinent(cellX, cellY)) {
+            return false;
+        }
+        if (this.isOutsideSpawnRadius(cellX, cellY)) {
+            return true;
+        }
+        if (this.hasSkipping) {
             if (this.skipThreshold >= 1.0F) {
                 return true;
             }
