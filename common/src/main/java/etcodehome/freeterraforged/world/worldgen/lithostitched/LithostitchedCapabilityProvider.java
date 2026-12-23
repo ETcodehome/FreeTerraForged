@@ -418,6 +418,7 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 			.flatMap(injector -> injector.points().stream())
 			.map(Pair::getSecond)
 			.forEach(possibleOutputs::add);
+		List<WorldgenPlans.SelectionRuleProvenance> provenance = buildProvenance(forces, dispatches, partials, full);
 		return new WorldgenPlans.SelectionDecoration(
 			descriptor(
 				WorldgenFacet.SELECTION_DECORATION,
@@ -462,8 +463,78 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 					return biome;
 				}
 			)),
-			possibleOutputs
+			possibleOutputs,
+			provenance
 		);
+	}
+
+	private static List<WorldgenPlans.SelectionRuleProvenance> buildProvenance(
+		List<LithostitchedInjectionBridge.CapturedInjector> forces,
+		List<LithostitchedInjectionBridge.CapturedInjector> dispatches,
+		List<LithostitchedInjectionBridge.CapturedInjector> partials,
+		List<LithostitchedInjectionBridge.CapturedInjector> full
+	) {
+		List<WorldgenPlans.SelectionRuleProvenance> rules = new ArrayList<>();
+		for (LithostitchedInjectionBridge.CapturedInjector injector : forces) {
+			Set<ResourceLocation> outputs = injector.output()
+				.flatMap(Holder::unwrapKey)
+				.map(key -> Set.of(key.location()))
+				.orElse(Set.of());
+			if (!outputs.isEmpty()) {
+				rules.add(new WorldgenPlans.SelectionRuleProvenance(
+					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_FORCE,
+					Set.of(), outputs, -1.0F, List.of()
+				));
+			}
+		}
+		for (LithostitchedInjectionBridge.CapturedInjector injector : dispatches) {
+			Set<ResourceLocation> outputs = injector.points().stream()
+				.map(Pair::getSecond)
+				.flatMap(holder -> holder.unwrapKey().stream())
+				.map(ResourceKey::location)
+				.collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+			if (!outputs.isEmpty()) {
+				rules.add(new WorldgenPlans.SelectionRuleProvenance(
+					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_DISPATCH,
+					Set.of(), outputs, -1.0F, injector.points()
+				));
+			}
+		}
+		for (LithostitchedInjectionBridge.CapturedInjector injector : partials) {
+			Set<ResourceLocation> targets = extractBiomeIds(injector.targets());
+			Set<ResourceLocation> outputs = injector.output()
+				.flatMap(Holder::unwrapKey)
+				.map(key -> Set.of(key.location()))
+				.orElse(Set.of());
+			if (!outputs.isEmpty()) {
+				rules.add(new WorldgenPlans.SelectionRuleProvenance(
+					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_REPLACE_PARTIAL,
+					targets, outputs, -1.0F, List.of()
+				));
+			}
+		}
+		for (LithostitchedInjectionBridge.CapturedInjector injector : full) {
+			Set<ResourceLocation> targets = extractBiomeIds(injector.targets());
+			Set<ResourceLocation> outputs = injector.output()
+				.flatMap(Holder::unwrapKey)
+				.map(key -> Set.of(key.location()))
+				.orElse(Set.of());
+			if (!outputs.isEmpty()) {
+				rules.add(new WorldgenPlans.SelectionRuleProvenance(
+					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_REPLACE_FULL,
+					targets, outputs, 1.0F, List.of()
+				));
+			}
+		}
+		return List.copyOf(rules);
+	}
+
+	private static Set<ResourceLocation> extractBiomeIds(Iterable<Holder<Biome>> holders) {
+		Set<ResourceLocation> ids = new LinkedHashSet<>();
+		for (Holder<Biome> holder : holders) {
+			holder.unwrapKey().ifPresent(key -> ids.add(key.location()));
+		}
+		return Set.copyOf(ids);
 	}
 
 	private record CompiledDispatch(

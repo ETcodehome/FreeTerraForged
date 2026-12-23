@@ -53,13 +53,117 @@ public final class MultiBiomeOutwardSweep {
 		}
 	}
 
+	public record ObservedClimateBounds(
+		boolean populated,
+		float minT, float maxT,
+		float minH, float maxH,
+		float minC, float maxC,
+		float minE, float maxE,
+		float minD, float maxD,
+		float minW, float maxW
+	) {
+		public static final ObservedClimateBounds EMPTY = new ObservedClimateBounds(
+			false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+		);
+
+		public float min(int axisIndex) {
+			return switch (axisIndex) {
+				case 0 -> this.minT;
+				case 1 -> this.minH;
+				case 2 -> this.minC;
+				case 3 -> this.minE;
+				case 4 -> this.minD;
+				default -> this.minW;
+			};
+		}
+
+		public float max(int axisIndex) {
+			return switch (axisIndex) {
+				case 0 -> this.maxT;
+				case 1 -> this.maxH;
+				case 2 -> this.maxC;
+				case 3 -> this.maxE;
+				case 4 -> this.maxD;
+				default -> this.maxW;
+			};
+		}
+	}
+
+	private static final class ClimateBoundsAccumulator {
+		private boolean populated;
+		private long minT = Long.MAX_VALUE, maxT = Long.MIN_VALUE;
+		private long minH = Long.MAX_VALUE, maxH = Long.MIN_VALUE;
+		private long minC = Long.MAX_VALUE, maxC = Long.MIN_VALUE;
+		private long minE = Long.MAX_VALUE, maxE = Long.MIN_VALUE;
+		private long minD = Long.MAX_VALUE, maxD = Long.MIN_VALUE;
+		private long minW = Long.MAX_VALUE, maxW = Long.MIN_VALUE;
+
+		void record(Climate.TargetPoint target) {
+			this.populated = true;
+			long t = target.temperature();
+			long h = target.humidity();
+			long c = target.continentalness();
+			long e = target.erosion();
+			long d = target.depth();
+			long w = target.weirdness();
+			if (t < this.minT) this.minT = t;
+			if (t > this.maxT) this.maxT = t;
+			if (h < this.minH) this.minH = h;
+			if (h > this.maxH) this.maxH = h;
+			if (c < this.minC) this.minC = c;
+			if (c > this.maxC) this.maxC = c;
+			if (e < this.minE) this.minE = e;
+			if (e > this.maxE) this.maxE = e;
+			if (d < this.minD) this.minD = d;
+			if (d > this.maxD) this.maxD = d;
+			if (w < this.minW) this.minW = w;
+			if (w > this.maxW) this.maxW = w;
+		}
+
+		synchronized void mergeFrom(ClimateBoundsAccumulator other) {
+			if (!other.populated) {
+				return;
+			}
+			this.populated = true;
+			if (other.minT < this.minT) this.minT = other.minT;
+			if (other.maxT > this.maxT) this.maxT = other.maxT;
+			if (other.minH < this.minH) this.minH = other.minH;
+			if (other.maxH > this.maxH) this.maxH = other.maxH;
+			if (other.minC < this.minC) this.minC = other.minC;
+			if (other.maxC > this.maxC) this.maxC = other.maxC;
+			if (other.minE < this.minE) this.minE = other.minE;
+			if (other.maxE > this.maxE) this.maxE = other.maxE;
+			if (other.minD < this.minD) this.minD = other.minD;
+			if (other.maxD > this.maxD) this.maxD = other.maxD;
+			if (other.minW < this.minW) this.minW = other.minW;
+			if (other.maxW > this.maxW) this.maxW = other.maxW;
+		}
+
+		synchronized ObservedClimateBounds freeze() {
+			if (!this.populated) {
+				return ObservedClimateBounds.EMPTY;
+			}
+			return new ObservedClimateBounds(
+				true,
+				Climate.unquantizeCoord(this.minT), Climate.unquantizeCoord(this.maxT),
+				Climate.unquantizeCoord(this.minH), Climate.unquantizeCoord(this.maxH),
+				Climate.unquantizeCoord(this.minC), Climate.unquantizeCoord(this.maxC),
+				Climate.unquantizeCoord(this.minE), Climate.unquantizeCoord(this.maxE),
+				Climate.unquantizeCoord(this.minD), Climate.unquantizeCoord(this.maxD),
+				Climate.unquantizeCoord(this.minW), Climate.unquantizeCoord(this.maxW)
+			);
+		}
+	}
+
 	public record Result(
 		int foundCount,
 		int maxRadiusReached,
 		long columnsSampled,
 		long elapsedMillis,
 		boolean timedOut,
-		boolean completedAllExpected
+		boolean completedAllExpected,
+		ObservedClimateBounds observedClimate,
+		Set<ResourceLocation> observedBiomes
 	) {
 	}
 
@@ -122,7 +226,7 @@ public final class MultiBiomeOutwardSweep {
 
 		long startNanos = System.nanoTime();
 		if (targetBiomes.isEmpty() || expectedBiomes.isEmpty()) {
-			return new Result(0, 0, 0L, 0L, false, true);
+			return new Result(0, 0, 0L, 0L, false, true, ObservedClimateBounds.EMPTY, Set.of());
 		}
 
 		Set<ResourceLocation> remainingTargets = ConcurrentHashMap.newKeySet(targetBiomes.size());
@@ -135,6 +239,9 @@ public final class MultiBiomeOutwardSweep {
 				remainingSubsurface.add(sub);
 			}
 		}
+		Set<ResourceLocation> observedBiomes = ConcurrentHashMap.newKeySet();
+		ClimateBoundsAccumulator globalBounds = new ClimateBoundsAccumulator();
+		boolean directSource = selection.plan().providerSelection().directInput().isPresent();
 
 		long deadlineNanos = startNanos + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMillis));
 		boolean parallel = selection.supportsIsolatedParallelRead() && workerThreads > 1;
@@ -180,12 +287,15 @@ public final class MultiBiomeOutwardSweep {
 					originZ,
 					minY,
 					maxY,
+					directSource,
 					selection,
 					context,
 					climateSampler,
 					remainingTargets,
 					remainingExpected,
 					remainingSubsurface,
+					observedBiomes,
+					globalBounds,
 					foundCount,
 					columnsSampled,
 					startNanos,
@@ -205,12 +315,15 @@ public final class MultiBiomeOutwardSweep {
 						originZ,
 						minY,
 						maxY,
+						directSource,
 						selection,
 						context,
 						climateSampler,
 						remainingTargets,
 						remainingExpected,
 						remainingSubsurface,
+						observedBiomes,
+						globalBounds,
 						foundCount,
 						columnsSampled,
 						startNanos,
@@ -238,7 +351,9 @@ public final class MultiBiomeOutwardSweep {
 			columnsSampled.get(),
 			elapsedMs,
 			timedOut,
-			remainingExpected.isEmpty()
+			remainingExpected.isEmpty(),
+			globalBounds.freeze(),
+			Set.copyOf(observedBiomes)
 		);
 	}
 
@@ -332,12 +447,15 @@ public final class MultiBiomeOutwardSweep {
 		int originZ,
 		int minY,
 		int maxY,
+		boolean directSource,
 		WorldgenBiomeSelection.Executable selection,
 		GeneratorContext context,
 		Climate.Sampler climateSampler,
 		Set<ResourceLocation> remainingTargets,
 		Set<ResourceLocation> remainingExpected,
 		Set<ResourceLocation> remainingSubsurface,
+		Set<ResourceLocation> observedBiomes,
+		ClimateBoundsAccumulator globalBounds,
 		AtomicInteger foundCount,
 		AtomicLong columnsSampled,
 		long startNanos,
@@ -347,6 +465,7 @@ public final class MultiBiomeOutwardSweep {
 	) {
 		Cell cell = new Cell();
 		int[] activeCoord = new int[] { Integer.MIN_VALUE, Integer.MIN_VALUE };
+		ClimateBoundsAccumulator localBounds = new ClimateBoundsAccumulator();
 		long localColumns = 0L;
 		int colCounter = 0;
 
@@ -363,7 +482,6 @@ public final class MultiBiomeOutwardSweep {
 							if (!valid.getAsBoolean()
 								|| remainingExpected.isEmpty()
 								|| System.nanoTime() >= deadlineNanos) {
-								columnsSampled.addAndGet(localColumns);
 								return;
 							}
 						}
@@ -379,14 +497,20 @@ public final class MultiBiomeOutwardSweep {
 
 						int surfaceY = Mth.clamp(context.levels.scale(cell.height), minY, maxY);
 						int surfaceQuartY = QuartPos.fromBlock(surfaceY);
-						Holder<Biome> surfaceBiome = selection.resolveInCell(
-							quartX,
-							surfaceQuartY,
-							quartZ,
-							climateSampler,
-							cell.biomeRegionX,
-							cell.biomeRegionZ
-						);
+						Holder<Biome> surfaceBiome;
+						if (directSource) {
+							surfaceBiome = selection.resolveInCell(
+								quartX, surfaceQuartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
+							);
+						} else {
+							Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
+								climateSampler, quartX, surfaceQuartY, quartZ
+							);
+							localBounds.record(climate);
+							surfaceBiome = selection.resolveSampledInCell(
+								quartX, surfaceQuartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
+							);
+						}
 						recordIfTarget(
 							surfaceBiome,
 							blockX,
@@ -398,6 +522,7 @@ public final class MultiBiomeOutwardSweep {
 							remainingTargets,
 							remainingExpected,
 							remainingSubsurface,
+							observedBiomes,
 							foundCount,
 							listener
 						);
@@ -409,31 +534,31 @@ public final class MultiBiomeOutwardSweep {
 								probeUndergroundBand(
 									surfaceY - (depthSpan / 4),
 									minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-									cell, selection, climateSampler, startNanos,
-									remainingTargets, remainingExpected, remainingSubsurface, foundCount, listener
+									directSource, cell, selection, climateSampler, localBounds, startNanos,
+									remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 								);
 								if (!remainingSubsurface.isEmpty()) {
 									probeUndergroundBand(
 										surfaceY - (depthSpan / 2),
 										minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-										cell, selection, climateSampler, startNanos,
-										remainingTargets, remainingExpected, remainingSubsurface, foundCount, listener
+										directSource, cell, selection, climateSampler, localBounds, startNanos,
+										remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 									);
 								}
 								if (!remainingSubsurface.isEmpty()) {
 									probeUndergroundBand(
 										minY + (depthSpan / 5),
 										minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-										cell, selection, climateSampler, startNanos,
-										remainingTargets, remainingExpected, remainingSubsurface, foundCount, listener
+										directSource, cell, selection, climateSampler, localBounds, startNanos,
+										remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 									);
 								}
 								if (!remainingSubsurface.isEmpty()) {
 									probeUndergroundBand(
 										minY + 8,
 										minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-										cell, selection, climateSampler, startNanos,
-										remainingTargets, remainingExpected, remainingSubsurface, foundCount, listener
+										directSource, cell, selection, climateSampler, localBounds, startNanos,
+										remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 									);
 								}
 							}
@@ -443,6 +568,7 @@ public final class MultiBiomeOutwardSweep {
 			}
 		} finally {
 			columnsSampled.addAndGet(localColumns);
+			globalBounds.mergeFrom(localBounds);
 		}
 	}
 
@@ -456,25 +582,35 @@ public final class MultiBiomeOutwardSweep {
 		int quartZ,
 		int originX,
 		int originZ,
+		boolean directSource,
 		Cell cell,
 		WorldgenBiomeSelection.Executable selection,
 		Climate.Sampler climateSampler,
+		ClimateBoundsAccumulator localBounds,
 		long startNanos,
 		Set<ResourceLocation> remainingTargets,
 		Set<ResourceLocation> remainingExpected,
 		Set<ResourceLocation> remainingSubsurface,
+		Set<ResourceLocation> observedBiomes,
 		AtomicInteger foundCount,
 		MatchListener listener
 	) {
 		int blockY = alignToQuart(Mth.clamp(rawY, minY, maxY));
-		Holder<Biome> biome = selection.resolveInCell(
-			quartX,
-			QuartPos.fromBlock(blockY),
-			quartZ,
-			climateSampler,
-			cell.biomeRegionX,
-			cell.biomeRegionZ
-		);
+		int quartY = QuartPos.fromBlock(blockY);
+		Holder<Biome> biome;
+		if (directSource) {
+			biome = selection.resolveInCell(
+				quartX, quartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
+			);
+		} else {
+			Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
+				climateSampler, quartX, quartY, quartZ
+			);
+			localBounds.record(climate);
+			biome = selection.resolveSampledInCell(
+				quartX, quartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
+			);
+		}
 		recordIfTarget(
 			biome,
 			blockX,
@@ -486,6 +622,7 @@ public final class MultiBiomeOutwardSweep {
 			remainingTargets,
 			remainingExpected,
 			remainingSubsurface,
+			observedBiomes,
 			foundCount,
 			listener
 		);
@@ -502,6 +639,7 @@ public final class MultiBiomeOutwardSweep {
 		Set<ResourceLocation> remainingTargets,
 		Set<ResourceLocation> remainingExpected,
 		Set<ResourceLocation> remainingSubsurface,
+		Set<ResourceLocation> observedBiomes,
 		AtomicInteger foundCount,
 		MatchListener listener
 	) {
@@ -509,7 +647,11 @@ public final class MultiBiomeOutwardSweep {
 			return;
 		}
 		ResourceLocation id = biome.unwrapKey().map(ResourceKey::location).orElse(null);
-		if (id == null || !remainingTargets.remove(id)) {
+		if (id == null) {
+			return;
+		}
+		observedBiomes.add(id);
+		if (!remainingTargets.remove(id)) {
 			return;
 		}
 		remainingExpected.remove(id);

@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
@@ -86,9 +87,11 @@ final class BiomeParameterTooltipRenderer {
 		if (roleLine != null) {
 			topLines.add(roleLine);
 		}
+		appendPlacementRuleLines(topLines, profile);
 		if (replacementLine != null) {
 			topLines.add(replacementLine);
 		}
+		appendConflictLines(topLines, result.conflict());
 		appendShadowLines(topLines, entry, result, profile.shadow());
 
 		// Compute numeric range lines (3 rows x 2 columns)
@@ -98,11 +101,23 @@ final class BiomeParameterTooltipRenderer {
 		Component noParamsLine = null;
 		if (profile.hasParameters()) {
 			int pointCount = profile.points().size();
-			plotHeader = pointCount == 1
-				? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE)
-					.withStyle(ChatFormatting.AQUA)
-				: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER, pointCount)
-					.withStyle(ChatFormatting.AQUA);
+			if (profile.parametersInheritedFromParent() && !profile.parameterParentBiomes().isEmpty()) {
+				String parentLabel = profile.parameterParentBiomes().getFirst().toString()
+					+ (profile.parameterParentBiomes().size() > 1
+						? " +" + (profile.parameterParentBiomes().size() - 1)
+						: "");
+				plotHeader = Component.translatable(
+					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER,
+					pointCount,
+					parentLabel
+				).withStyle(ChatFormatting.AQUA);
+			} else {
+				plotHeader = pointCount == 1
+					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE)
+						.withStyle(ChatFormatting.AQUA)
+					: Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER, pointCount)
+						.withStyle(ChatFormatting.AQUA);
+			}
 
 			if (profile.hasNonZeroOffset()) {
 				String minStr = BiomeParameterProfile.formatCoord(profile.minOffset());
@@ -594,8 +609,13 @@ final class BiomeParameterTooltipRenderer {
 				FTFTranslationKeys.GUI_VALIDATION_STATE_TIMED_OUT,
 				String.format(Locale.ROOT, "%.1f", Math.max(result.elapsedMillis(), PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS) / 1000.0D)
 			).withStyle(ChatFormatting.RED);
-			case NOT_FOUND -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NOT_FOUND)
-				.withStyle(ChatFormatting.RED);
+			case NOT_FOUND -> {
+				if (result.conflict() != null && result.conflict().hasConflict()) {
+					yield formatConflictHeadline(result.conflict());
+				}
+				yield Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NOT_FOUND)
+					.withStyle(ChatFormatting.RED);
+			}
 			case IMPOSSIBLE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE)
 				.withStyle(ChatFormatting.RED);
 			case NON_OVERWORLD -> Component.translatable(
@@ -652,6 +672,104 @@ final class BiomeParameterTooltipRenderer {
 				rep.inheritedCount()
 			).withStyle(ChatFormatting.YELLOW);
 		};
+	}
+
+	private static Component formatConflictHeadline(BiomeConflictDiagnosis.Diagnosis conflict) {
+		return switch (conflict.kind()) {
+			case OVERWRITTEN_BY_RULE -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN,
+				conflict.overwritingBiome() != null ? conflict.overwritingBiome().toString() : "?",
+				conflict.primaryRule() != null
+					? conflict.primaryRule().mechanismDisplayName() + " " + conflict.ruleId()
+					: (conflict.ruleId() != null ? conflict.ruleId().toString() : "?")
+			).withStyle(ChatFormatting.RED);
+			case MISSING_PARENT -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT,
+				formatBiomeIdList(conflict.missingParents(), 3)
+			).withStyle(ChatFormatting.RED);
+			case CLIMATE_UNREACHABLE -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE
+			).withStyle(ChatFormatting.GOLD);
+			case DECORATOR_CRITERIA_UNMATCHED -> {
+				String mech = conflict.primaryRule() != null ? conflict.primaryRule().mechanismDisplayName() : "decorator";
+				String radius = String.format(Locale.ROOT, "%,d", conflict.sweepRadiusBlocks());
+				if (!conflict.presentParents().isEmpty()) {
+					yield Component.translatable(
+						FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT,
+						formatBiomeIdList(conflict.presentParents(), 2),
+						mech,
+						radius
+					).withStyle(ChatFormatting.GOLD);
+				}
+				String ruleRef = conflict.ruleId() != null ? conflict.ruleId().toString() : "?";
+				yield Component.translatable(
+					FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED,
+					mech,
+					ruleRef,
+					radius
+				).withStyle(ChatFormatting.GOLD);
+			}
+			case RARE_NOT_REACHED -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RARE,
+				String.format(Locale.ROOT, "%,d", conflict.sweepRadiusBlocks())
+			).withStyle(ChatFormatting.RED);
+			default -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NOT_FOUND)
+				.withStyle(ChatFormatting.RED);
+		};
+	}
+
+	private static void appendPlacementRuleLines(List<Component> out, BiomeParameterProfile profile) {
+		List<BiomeConflictDiagnosis.PlacementRuleSummary> rules = profile.placementRules();
+		if (rules.isEmpty()) {
+			return;
+		}
+		int shown = 0;
+		for (BiomeConflictDiagnosis.PlacementRuleSummary rule : rules) {
+			if (shown >= 2) {
+				break;
+			}
+			StringBuilder detail = new StringBuilder(rule.mechanismDisplayName());
+			if (rule.proportion() >= 0.0F) {
+				detail.append(" (").append(BiomeConflictDiagnosis.formatProportionPercent(rule.proportion())).append(')');
+			}
+			if (!rule.targetBiomes().isEmpty()) {
+				detail.append(" of ").append(formatBiomeIdList(rule.targetBiomes(), 2));
+			}
+			out.add(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_RULE, detail.toString())
+					.withStyle(ChatFormatting.AQUA)
+			);
+			shown++;
+		}
+	}
+
+	private static void appendConflictLines(
+		List<Component> out,
+		@Nullable BiomeConflictDiagnosis.Diagnosis conflict
+	) {
+		if (conflict == null || !conflict.hasConflict()) {
+			return;
+		}
+		if (conflict.kind() == BiomeConflictDiagnosis.ConflictKind.CLIMATE_UNREACHABLE) {
+			for (BiomeConflictDiagnosis.AxisMismatch mismatch : conflict.climateMismatches()) {
+				String axisShort = Component.translatable(mismatch.axis().shortKey()).getString();
+				out.add(
+					Component.literal("  • " + axisShort + ": " + mismatch.formatCompact())
+						.withStyle(ChatFormatting.YELLOW)
+				);
+			}
+		}
+	}
+
+	private static String formatBiomeIdList(List<net.minecraft.resources.ResourceLocation> ids, int limit) {
+		if (ids.isEmpty()) {
+			return "?";
+		}
+		String joined = ids.stream()
+			.limit(limit)
+			.map(Object::toString)
+			.collect(Collectors.joining(", "));
+		return ids.size() > limit ? joined + " +" + (ids.size() - limit) : joined;
 	}
 
 	private static void appendShadowLines(

@@ -297,6 +297,13 @@ final class PresetValidationReportExporter {
 		BiomeShadowAnalyzer.ShadowDiagnosis shadow,
 		PresetValidationSession.RowResult result
 	) {
+		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
+		if (conflict != null && conflict.hasConflict()) {
+			String conflictText = formatConflictNote(conflict);
+			if (!conflictText.isEmpty()) {
+				return conflictText;
+			}
+		}
 		if (shadow == null || shadow.kind() == BiomeShadowAnalyzer.ShadowKind.NONE) {
 			return "";
 		}
@@ -325,6 +332,25 @@ final class PresetValidationReportExporter {
 				+ " providers; " + crowders + ")";
 		}
 		return "";
+	}
+
+	private static String formatConflictNote(BiomeConflictDiagnosis.Diagnosis conflict) {
+		return switch (conflict.kind()) {
+			case OVERWRITTEN_BY_RULE -> "overwritten=100% by "
+				+ (conflict.overwritingBiome() != null ? conflict.overwritingBiome() : "?")
+				+ (conflict.ruleId() != null ? " (" + conflict.ruleId() + ")" : "");
+			case MISSING_PARENT -> "missing_parent=" + conflict.missingParents().stream()
+				.limit(3).map(Object::toString).collect(Collectors.joining(","));
+			case CLIMATE_UNREACHABLE -> "climate_unreachable=" + conflict.climateMismatches().stream()
+				.map(m -> m.axis().name().toLowerCase(Locale.ROOT) + " " + m.formatCompact())
+				.collect(Collectors.joining("; "));
+			case DECORATOR_CRITERIA_UNMATCHED -> "rule_unmatched="
+				+ (conflict.primaryRule() != null ? conflict.primaryRule().mechanismDisplayName() : "decorator")
+				+ (conflict.ruleId() != null ? " (" + conflict.ruleId() + ")" : "")
+				+ (conflict.presentParents().isEmpty() ? "" : " parents_present=" + conflict.presentParents().getFirst());
+			case RARE_NOT_REACHED -> "unreached_in_r=" + conflict.sweepRadiusBlocks();
+			default -> "";
+		};
 	}
 
 	private static void appendNonOverworldRow(StringBuilder sb, PresetValidationSession.BiomeRow row) {

@@ -510,7 +510,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_PREP_CATALOG, "Analyzing biomes, 6D parameters & region shares…");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_LOADING_TITLE, "Performing once-off biome validation pass…");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_LOADING_SUBTITLE, "Results are cached until the preset or seed changes.");
-			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_QUICK_PASS, "Pass 1/2 (World Sweep): %s/%s — %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_QUICK_PASS, "Biome Sweep: %s/%s — %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_REVISIT_PASS, "Pass 2/2 (Deep ≤60s): %s/%s — %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_COMPLETE, "Complete: %s/%s Overworld biomes found");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_STATUS_COMPLETE_FAILURES, "Complete: %s/%s Overworld biomes found (%s failed)");
@@ -533,6 +533,10 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_CROWDED_MULTI, "Crowded: %s +%s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_REMOVED, "Removed");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_REPLACED, "Replaced: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_OVERWRITTEN, "Overwritten: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_MISSING_PARENT, "Missing parent");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_CLIMATE, "Climate: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_RULE_UNMATCHED, "Rule: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_OVERWORLD, "Overworld");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_NETHER, "Nether");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_END, "The End");
@@ -553,6 +557,14 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_ROLE_UNKNOWN, "Dynamic");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER, "6D Climate Parameters (%s points)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE, "6D Climate Parameters (1 point)");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER, "Inherited 6D Climate (%s pts from %s)");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_PLACEMENT_RULE, "Placed via %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN, "Overwritten 100%% by %s (via %s)");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT, "Blocked: requires parent %s (never spawned in preset)");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE, "Climate range unreachable in this preset:");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT, "Parent %s spawned, but %s criteria/proportion did not trigger within r=%s blocks");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED, "Placed via %s (%s), but placement criteria did not match within r=%s blocks");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RARE, "Unshadowed & climate-reachable, but not hit within r=%s blocks (rare or narrow niche)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_NO_PARAMS, "No 6D multi-noise parameters registered for this biome.");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET, "Offset: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_OFFSET_RANGE, "Offset: %s .. %s");

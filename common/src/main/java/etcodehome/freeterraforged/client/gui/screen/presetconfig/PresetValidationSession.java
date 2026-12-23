@@ -11,12 +11,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -27,7 +25,6 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
-import etcodehome.freeterraforged.world.worldgen.search.BiomeLocateSearch;
 import etcodehome.freeterraforged.world.worldgen.search.LocateSearchSettings;
 import etcodehome.freeterraforged.world.worldgen.search.MultiBiomeOutwardSweep;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
@@ -42,12 +39,9 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.dimension.LevelStem;
 
 /**
- * Runs a two-pass biome locate validation asynchronously for a preset snapshot:
- * <ol>
- *   <li>Quick pass: up to {@link #QUICK_PASS_TIMEOUT_MILLIS} (1s) per active Overworld biome.</li>
- *   <li>Revisit pass: up to {@link #REVISIT_PASS_TIMEOUT_MILLIS} (60s) for any Overworld biome
- *       not found during the quick pass.</li>
- * </ol>
+ * Runs a unified outward multi-biome validation sweep asynchronously for a preset snapshot
+ * (up to {@link #UNIFIED_SWEEP_TIMEOUT_MILLIS} = 10s), followed by instant root-cause conflict
+ * diagnosis for every Overworld biome that did not spawn during the sweep.
  * Non-Overworld biomes are cataloged and clearly flagged without running Overworld locates.
  */
 final class PresetValidationSession implements PresetValidationCache.Session {
@@ -116,10 +110,21 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		long elapsedMillis,
 		long distanceBlocks,
 		@Nullable BlockPos foundPos,
-		boolean usedRevisitPass
+		boolean usedRevisitPass,
+		@Nullable BiomeConflictDiagnosis.Diagnosis conflict
 	) {
-		static final RowResult QUEUED = new RowResult(RowStatus.QUEUED, -1L, -1L, null, false);
-		static final RowResult NON_OVERWORLD = new RowResult(RowStatus.NON_OVERWORLD, -1L, -1L, null, false);
+		RowResult(
+			RowStatus status,
+			long elapsedMillis,
+			long distanceBlocks,
+			@Nullable BlockPos foundPos,
+			boolean usedRevisitPass
+		) {
+			this(status, elapsedMillis, distanceBlocks, foundPos, usedRevisitPass, null);
+		}
+
+		static final RowResult QUEUED = new RowResult(RowStatus.QUEUED, -1L, -1L, null, false, null);
+		static final RowResult NON_OVERWORLD = new RowResult(RowStatus.NON_OVERWORLD, -1L, -1L, null, false, null);
 	}
 
 	static final class BiomeRow implements ValidationTreeModel.ValidationItem {
@@ -252,7 +257,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			if (this.phase == Phase.QUICK_PASS) {
 				float byCount = (float) this.quickChecked / (float) this.overworldTotal;
 				float byTime = Math.min(1.0F, (float) this.totalElapsedMillis / (float) UNIFIED_SWEEP_TIMEOUT_MILLIS);
-				return Math.min(0.85F, 0.85F * Math.max(byCount, byTime));
+				return Math.min(0.98F, Math.max(byCount, byTime));
 			}
 			if (this.phase == Phase.REVISIT_PASS && this.revisitTotal > 0) {
 				return 0.85F + 0.15F * ((float) this.revisitChecked / (float) this.revisitTotal);
@@ -451,6 +456,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			AtomicInteger failedCount = new AtomicInteger(0);
 			int workerThreads = LocateSearchSettings.DEFAULT_WORKER_THREADS;
 
+			var allProvenance = biomePreview.plan().selectionDecoration().provenance();
 			Set<ResourceLocation> sweepTargets = new HashSet<>();
 			Set<ResourceLocation> sweepExpected = new HashSet<>();
 			Set<ResourceLocation> sweepSubsurface = new HashSet<>();
@@ -464,7 +470,8 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 				} else {
 					row.update(new RowResult(RowStatus.RUNNING_QUICK, -1L, -1L, null, false));
 					sweepTargets.add(biomeId);
-					if (!row.entry().profile().shadow().isFullyShadowed()) {
+					boolean overwritten = BiomeConflictDiagnosis.findUnconditionalOverwrite(biomeId, allProvenance) != null;
+					if (!row.entry().profile().shadow().isFullyShadowed() && !overwritten) {
 						sweepExpected.add(biomeId);
 					}
 					if (row.entry().subcategory() == BiomeParameterProfile.BiomeSubcategory.SUBSURFACE) {
@@ -489,9 +496,12 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 				elapsedMillis(suiteStartNanos)
 			);
 
-			// Pass 1: Unified Multi-Biome Outward Sweep (evaluates each world column once for all biomes!)
+			// Unified Multi-Biome Outward Sweep (up to 10s total; stops early when all expected biomes are found)
+			MultiBiomeOutwardSweep.Result sweepResult = new MultiBiomeOutwardSweep.Result(
+				0, 0, 0L, 0L, false, true, MultiBiomeOutwardSweep.ObservedClimateBounds.EMPTY, Set.of()
+			);
 			if (!sweepTargets.isEmpty() && !sweepExpected.isEmpty()) {
-				biomePreview.sweepOverworldBiomes(
+				sweepResult = biomePreview.sweepOverworldBiomes(
 					origin,
 					sweepTargets,
 					sweepExpected,
@@ -553,81 +563,32 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			}
 			this.checkCancelled();
 
-			// Queue remaining unfound biomes for targeted Pass 2 authoritative deep locate;
-			// skip 100% in-table shadowed biomes immediately so they don't burn 60s timeouts.
-			long pass1Elapsed = elapsedMillis(suiteStartNanos);
-			List<BiomeRow> revisitQueue = new ArrayList<>();
+			// Instant root-cause conflict diagnosis for every biome not found during the sweep
+			// (replaces slow per-biome 60s blocking timeout stalls with immediate root-cause attribution).
+			long sweepElapsed = sweepResult.elapsedMillis() > 0L
+				? sweepResult.elapsedMillis()
+				: elapsedMillis(suiteStartNanos);
 			for (BiomeRow row : activeOverworldRows) {
 				if (row.result().status() != RowStatus.RUNNING_QUICK) {
 					continue;
 				}
-				if (row.entry().profile().shadow().isFullyShadowed()) {
-					row.update(new RowResult(RowStatus.NOT_FOUND, pass1Elapsed, -1L, null, false));
-					failedCount.incrementAndGet();
-				} else {
-					row.update(new RowResult(RowStatus.NEEDS_REVISIT, pass1Elapsed, -1L, null, false));
-					revisitQueue.add(row);
-				}
-			}
-
-			// Pass 2: Targeted deep authoritative locate (up to 60s per remaining rare biome)
-			int quickChecked = overworldTotal;
-			int revisitTotal = revisitQueue.size();
-			int revisitChecked = 0;
-			if (!revisitQueue.isEmpty()) {
-				BiomeLocateSearch.Query query = biomePreview.biomeLocateQuery(() -> !this.cancelled.get());
-				for (BiomeRow row : revisitQueue) {
-					this.checkCancelled();
-					ResourceLocation biomeId = row.entry().id();
-					row.update(new RowResult(RowStatus.RUNNING_REVISIT, -1L, -1L, null, true));
-					this.progress = new ProgressSnapshot(
-						Phase.REVISIT_PASS,
-						overworldTotal,
-						quickChecked,
-						revisitTotal,
-						revisitChecked,
-						passedCount.get(),
-						failedCount.get(),
-						finalNonOverworldCount,
-						biomeId.toString(),
-						null,
-						origin,
-						elapsedMillis(suiteStartNanos)
-					);
-
-					Predicate<Holder<Biome>> target = candidate -> matchesBiome(candidate, biomeId);
-					long locateStartNanos = System.nanoTime();
-					BiomeLocateSearch.Result result = this.awaitLocate(
-						BiomeLocateSearch.findFirstWithTimeoutMillis(
-							query, target, origin, workerThreads, REVISIT_PASS_TIMEOUT_MILLIS
-						)
-					);
-					long locateMillis = elapsedMillis(locateStartNanos);
-					revisitChecked++;
-
-					if (!result.targetPossible()) {
-						row.update(new RowResult(RowStatus.IMPOSSIBLE, locateMillis, -1L, null, true));
-						failedCount.incrementAndGet();
-					} else if (result.match() != null) {
-						long dist = Math.round(Math.sqrt(result.match().distanceSq()));
-						row.update(new RowResult(RowStatus.PASSED, locateMillis, dist, result.match().position(), true));
-						passedCount.incrementAndGet();
-					} else if (result.timedOut()) {
-						row.update(new RowResult(RowStatus.TIMED_OUT, locateMillis, -1L, null, true));
-						failedCount.incrementAndGet();
-					} else {
-						row.update(new RowResult(RowStatus.NOT_FOUND, locateMillis, -1L, null, true));
-						failedCount.incrementAndGet();
-					}
-				}
+				BiomeConflictDiagnosis.Diagnosis diagnosis = BiomeConflictDiagnosis.diagnose(
+					row.entry(),
+					allProvenance,
+					sweepResult.observedClimate(),
+					sweepResult.observedBiomes(),
+					sweepResult.maxRadiusReached()
+				);
+				row.update(new RowResult(RowStatus.NOT_FOUND, sweepElapsed, -1L, null, false, diagnosis));
+				failedCount.incrementAndGet();
 			}
 
 			this.progress = new ProgressSnapshot(
 				Phase.COMPLETE,
 				overworldTotal,
-				quickChecked,
-				revisitTotal,
-				revisitChecked,
+				overworldTotal,
+				0,
+				0,
 				passedCount.get(),
 				failedCount.get(),
 				finalNonOverworldCount,
@@ -686,20 +647,6 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 					FTFCommon.LOGGER.warn("Failed closing preset validation preview lease", cleanupFailure);
 				}
 			}
-		}
-	}
-
-	private BiomeLocateSearch.Result awaitLocate(CompletableFuture<BiomeLocateSearch.Result> future)
-		throws InterruptedException, ExecutionException {
-		this.activeLocate.set(future);
-		if (this.cancelled.get()) {
-			future.cancel(true);
-			throw new CancellationException("Preset validation cancelled");
-		}
-		try {
-			return future.get();
-		} finally {
-			this.activeLocate.compareAndSet(future, null);
 		}
 	}
 

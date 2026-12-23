@@ -298,6 +298,10 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_BADGE_CROWDED_MULTI = resolve("gui.validation.badge.crowded_multi");
 	public static final String GUI_VALIDATION_BADGE_REMOVED = resolve("gui.validation.badge.removed");
 	public static final String GUI_VALIDATION_BADGE_REPLACED = resolve("gui.validation.badge.replaced");
+	public static final String GUI_VALIDATION_BADGE_OVERWRITTEN = resolve("gui.validation.badge.overwritten");
+	public static final String GUI_VALIDATION_BADGE_MISSING_PARENT = resolve("gui.validation.badge.missing_parent");
+	public static final String GUI_VALIDATION_BADGE_CLIMATE = resolve("gui.validation.badge.climate");
+	public static final String GUI_VALIDATION_BADGE_RULE_UNMATCHED = resolve("gui.validation.badge.rule_unmatched");
 	public static final String GUI_VALIDATION_DIM_OVERWORLD = resolve("gui.validation.dim.overworld");
 	public static final String GUI_VALIDATION_DIM_NETHER = resolve("gui.validation.dim.nether");
 	public static final String GUI_VALIDATION_DIM_END = resolve("gui.validation.dim.end");
@@ -318,6 +322,14 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_ROLE_UNKNOWN = resolve("gui.validation.role.unknown");
 	public static final String GUI_VALIDATION_TOOLTIP_PLOT_HEADER = resolve("gui.validation.tooltip.plot_header");
 	public static final String GUI_VALIDATION_TOOLTIP_PLOT_HEADER_SINGLE = resolve("gui.validation.tooltip.plot_header_single");
+	public static final String GUI_VALIDATION_TOOLTIP_INHERITED_PLOT_HEADER = resolve("gui.validation.tooltip.inherited_plot_header");
+	public static final String GUI_VALIDATION_TOOLTIP_PLACEMENT_RULE = resolve("gui.validation.tooltip.placement_rule");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN = resolve("gui.validation.tooltip.conflict.overwritten");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT = resolve("gui.validation.tooltip.conflict.missing_parent");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE = resolve("gui.validation.tooltip.conflict.climate");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT = resolve("gui.validation.tooltip.conflict.rule_parent_present");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED = resolve("gui.validation.tooltip.conflict.rule_unmatched");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RARE = resolve("gui.validation.tooltip.conflict.rare");
 	public static final String GUI_VALIDATION_TOOLTIP_NO_PARAMS = resolve("gui.validation.tooltip.no_params");
 	public static final String GUI_VALIDATION_TOOLTIP_OFFSET = resolve("gui.validation.tooltip.offset");
 	public static final String GUI_VALIDATION_TOOLTIP_OFFSET_RANGE = resolve("gui.validation.tooltip.offset_range");

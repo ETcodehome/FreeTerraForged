@@ -231,6 +231,26 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 				return true;
 			}
 		}
+		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
+		if (conflict != null && conflict.hasConflict()) {
+			if (conflict.culpritProvider() != null
+				&& conflict.culpritProvider().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
+				return true;
+			}
+			if (conflict.kind().name().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
+				return true;
+			}
+			for (var parent : conflict.missingParents()) {
+				if (parent.toString().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
+					return true;
+				}
+			}
+		}
+		for (BiomeConflictDiagnosis.PlacementRuleSummary rule : entry.profile().placementRules()) {
+			if (rule.shortMechanismName().toLowerCase(Locale.ROOT).contains(this.searchQuery)) {
+				return true;
+			}
+		}
 		return !entry.dimension().isOverworld()
 			&& entry.dimension().dimensionDisplayName().getString().toLowerCase(Locale.ROOT).contains(this.searchQuery);
 	}
@@ -941,6 +961,13 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 				0xDD423114, 0xFFEAB308, 0xFF926E14, 0xFFFDE68A
 			);
 		}
+		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
+		if (conflict != null && conflict.hasConflict() && result.status() != PresetValidationSession.RowStatus.PASSED) {
+			RowBadge conflictBadge = resolveConflictBadge(conflict);
+			if (conflictBadge != null) {
+				return conflictBadge;
+			}
+		}
 		BiomeShadowAnalyzer.ShadowDiagnosis shadow = entry.profile().shadow();
 		String provider = shadow.primaryProviderNamespace();
 		if (provider == null) {
@@ -970,6 +997,40 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 			return new RowBadge(text, 0xDD3D2229, 0xFFFB7185, 0xFF881337, 0xFFFECDD3);
 		}
 		return null;
+	}
+
+	@Nullable
+	private static RowBadge resolveConflictBadge(BiomeConflictDiagnosis.Diagnosis conflict) {
+		return switch (conflict.kind()) {
+			case OVERWRITTEN_BY_RULE -> {
+				String culprit = conflict.culpritProvider() != null ? conflict.culpritProvider() : "?";
+				yield new RowBadge(
+					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_OVERWRITTEN, culprit).getString(),
+					0xDD4C161D, 0xFFEF4444, 0xFF991B1B, 0xFFFECACA
+				);
+			}
+			case MISSING_PARENT -> new RowBadge(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_MISSING_PARENT).getString(),
+				0xDD4C1628, 0xFFF43F5E, 0xFF9F1239, 0xFFFECDD3
+			);
+			case CLIMATE_UNREACHABLE -> {
+				String axisName = conflict.climateMismatches().isEmpty()
+					? "?"
+					: Component.translatable(conflict.climateMismatches().getFirst().axis().shortKey()).getString();
+				yield new RowBadge(
+					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_CLIMATE, axisName).getString(),
+					0xDD423114, 0xFFEAB308, 0xFF854D0E, 0xFFFEF08A
+				);
+			}
+			case DECORATOR_CRITERIA_UNMATCHED -> {
+				String mech = conflict.primaryRule() != null ? conflict.primaryRule().shortMechanismName() : "Rule";
+				yield new RowBadge(
+					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_RULE_UNMATCHED, mech).getString(),
+					0xDD1E2646, 0xFF818CF8, 0xFF3730A3, 0xFFE0E7FF
+				);
+			}
+			default -> null;
+		};
 	}
 
 	private static void drawChevron(GuiGraphics graphics, int cx, int cy, boolean collapsed, int color) {

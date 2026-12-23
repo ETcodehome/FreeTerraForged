@@ -279,6 +279,9 @@ final class BiomeParameterProfile {
 	private final Set<BiomePlacementPlan.Role> placementRoles;
 	private final ReplacementSummary replacement;
 	private final BiomeShadowAnalyzer.ShadowDiagnosis shadow;
+	private final List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules;
+	private final boolean parametersInheritedFromParent;
+	private final List<ResourceLocation> parameterParentBiomes;
 
 	private BiomeParameterProfile(
 		List<PointSample> points,
@@ -290,7 +293,10 @@ final class BiomeParameterProfile {
 		int providerDomainCount,
 		Set<BiomePlacementPlan.Role> placementRoles,
 		ReplacementSummary replacement,
-		BiomeShadowAnalyzer.ShadowDiagnosis shadow
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow,
+		List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules,
+		boolean parametersInheritedFromParent,
+		List<ResourceLocation> parameterParentBiomes
 	) {
 		this.points = points;
 		this.mergedAxisSpans = mergedAxisSpans;
@@ -302,6 +308,9 @@ final class BiomeParameterProfile {
 		this.placementRoles = placementRoles;
 		this.replacement = replacement;
 		this.shadow = shadow == null ? BiomeShadowAnalyzer.ShadowDiagnosis.NONE : shadow;
+		this.placementRules = placementRules == null ? List.of() : List.copyOf(placementRules);
+		this.parametersInheritedFromParent = parametersInheritedFromParent;
+		this.parameterParentBiomes = parameterParentBiomes == null ? List.of() : List.copyOf(parameterParentBiomes);
 	}
 
 	static BiomeParameterProfile fromParameterPoints(
@@ -311,7 +320,14 @@ final class BiomeParameterProfile {
 		ReplacementSummary replacement
 	) {
 		return fromParameterPoints(
-			rawPoints, providerDomainCount, placementRoles, replacement, BiomeShadowAnalyzer.ShadowDiagnosis.NONE
+			rawPoints,
+			providerDomainCount,
+			placementRoles,
+			replacement,
+			BiomeShadowAnalyzer.ShadowDiagnosis.NONE,
+			List.of(),
+			false,
+			List.of()
 		);
 	}
 
@@ -321,6 +337,28 @@ final class BiomeParameterProfile {
 		Set<BiomePlacementPlan.Role> placementRoles,
 		ReplacementSummary replacement,
 		BiomeShadowAnalyzer.ShadowDiagnosis shadow
+	) {
+		return fromParameterPoints(
+			rawPoints,
+			providerDomainCount,
+			placementRoles,
+			replacement,
+			shadow,
+			List.of(),
+			false,
+			List.of()
+		);
+	}
+
+	static BiomeParameterProfile fromParameterPoints(
+		List<Climate.ParameterPoint> rawPoints,
+		int providerDomainCount,
+		Set<BiomePlacementPlan.Role> placementRoles,
+		ReplacementSummary replacement,
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow,
+		List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules,
+		boolean parametersInheritedFromParent,
+		List<ResourceLocation> parameterParentBiomes
 	) {
 		LinkedHashSet<Climate.ParameterPoint> deduplicated = new LinkedHashSet<>(rawPoints);
 		List<PointSample> samples = new ArrayList<>(deduplicated.size());
@@ -379,7 +417,10 @@ final class BiomeParameterProfile {
 			providerDomainCount,
 			placementRoles.isEmpty() ? Set.of() : Set.copyOf(placementRoles),
 			replacement == null ? ReplacementSummary.NONE : replacement,
-			shadow
+			shadow,
+			placementRules,
+			parametersInheritedFromParent,
+			parameterParentBiomes
 		);
 	}
 
@@ -482,6 +523,22 @@ final class BiomeParameterProfile {
 
 	BiomeShadowAnalyzer.ShadowDiagnosis shadow() {
 		return this.shadow;
+	}
+
+	List<BiomeConflictDiagnosis.PlacementRuleSummary> placementRules() {
+		return this.placementRules;
+	}
+
+	boolean parametersInheritedFromParent() {
+		return this.parametersInheritedFromParent;
+	}
+
+	boolean hasDirectParameters() {
+		return !this.points.isEmpty() && !this.parametersInheritedFromParent;
+	}
+
+	List<ResourceLocation> parameterParentBiomes() {
+		return this.parameterParentBiomes;
 	}
 
 	static String formatCoord(float value) {
@@ -655,6 +712,34 @@ final class BiomeParameterProfile {
 			}
 		}
 
+		// 1b. Collect SelectionDecoration provenance rules (Biolith replacements/sub-biomes, Lithostitched injectors)
+		Map<ResourceLocation, List<BiomeConflictDiagnosis.PlacementRuleSummary>> placementRulesByBiome = new HashMap<>();
+		for (WorldgenPlans.SelectionRuleProvenance rule : overworldPlan.selectionDecoration().provenance()) {
+			BiomeConflictDiagnosis.PlacementRuleSummary summary = new BiomeConflictDiagnosis.PlacementRuleSummary(
+				rule.kind(),
+				rule.ruleId(),
+				List.copyOf(rule.targetBiomes()),
+				rule.proportion()
+			);
+			for (ResourceLocation outputId : rule.outputBiomes()) {
+				placementRulesByBiome.computeIfAbsent(outputId, ignored -> new ArrayList<>()).add(summary);
+			}
+			// Extract 6D climate boxes from Lithostitched dispatch_alternate_layout injectors directly
+			if (!rule.dispatchPoints().isEmpty()) {
+				for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : rule.dispatchPoints()) {
+					recordPlanEntry(
+						entry.getFirst(),
+						entry.getSecond(),
+						rule.ruleId(),
+						replacementPlan,
+						overworldPoints,
+						providerDomainsByBiome,
+						inheritedReplacementsCount
+					);
+				}
+			}
+		}
+
 		// 2. Collect non-Overworld dimension membership and multi-noise parameters
 		Map<ResourceLocation, ResourceKey<LevelStem>> nonOverworldDimensionByBiome = new HashMap<>();
 		Map<ResourceLocation, List<Climate.ParameterPoint>> nonOverworldPoints = new HashMap<>();
@@ -729,9 +814,34 @@ final class BiomeParameterProfile {
 				key, inOverworldPossible, taggedOverworld, taggedNether, taggedEnd, otherDim
 			);
 
+			List<BiomeConflictDiagnosis.PlacementRuleSummary> rulesForBiome = dimension.isOverworld()
+				? placementRulesByBiome.getOrDefault(id, List.of())
+				: List.of();
+
 			List<Climate.ParameterPoint> points = dimension.isOverworld()
 				? overworldPoints.getOrDefault(id, List.of())
 				: nonOverworldPoints.getOrDefault(id, List.of());
+			boolean inheritedFromParent = false;
+			List<ResourceLocation> parentBiomeIds = List.of();
+			if (dimension.isOverworld() && points.isEmpty() && !rulesForBiome.isEmpty()) {
+				// Inherit parent target 6D climate boxes for Biolith replacements/sub-biomes & Lithostitched replacements
+				List<Climate.ParameterPoint> inheritedPoints = new ArrayList<>();
+				LinkedHashSet<ResourceLocation> parents = new LinkedHashSet<>();
+				for (BiomeConflictDiagnosis.PlacementRuleSummary rule : rulesForBiome) {
+					for (ResourceLocation targetId : rule.targetBiomes()) {
+						List<Climate.ParameterPoint> targetPoints = overworldPoints.get(targetId);
+						if (targetPoints != null && !targetPoints.isEmpty()) {
+							inheritedPoints.addAll(targetPoints);
+							parents.add(targetId);
+						}
+					}
+				}
+				if (!inheritedPoints.isEmpty()) {
+					points = inheritedPoints;
+					inheritedFromParent = true;
+					parentBiomeIds = List.copyOf(parents);
+				}
+			}
 
 			int domainCount = dimension.isOverworld()
 				? providerDomainsByBiome.getOrDefault(id, Set.of()).size()
@@ -766,13 +876,25 @@ final class BiomeParameterProfile {
 			BiomeShadowAnalyzer.ShadowDiagnosis shadowDiagnosis = dimension.isOverworld()
 				? shadowByBiome.getOrDefault(id, BiomeShadowAnalyzer.ShadowDiagnosis.NONE)
 				: BiomeShadowAnalyzer.ShadowDiagnosis.NONE;
+			if (dimension.isOverworld()
+				&& shadowDiagnosis.totalDomainCount() == 0
+				&& !rulesForBiome.isEmpty()) {
+				shadowDiagnosis = deriveDecoratorRegionShare(rulesForBiome, shadowByBiome);
+			}
 
 			Component displayName = Component.translatableWithFallback(
 				Util.makeDescriptionId("biome", id),
 				friendlyBiomeName(id)
 			);
 			BiomeParameterProfile profile = fromParameterPoints(
-				points, domainCount, roles, replacementSummary, shadowDiagnosis
+				points,
+				domainCount,
+				roles,
+				replacementSummary,
+				shadowDiagnosis,
+				rulesForBiome,
+				inheritedFromParent,
+				parentBiomeIds
 			);
 			BiomeSubcategory subcategory = classifySubcategory(
 				dimension,
@@ -838,6 +960,43 @@ final class BiomeParameterProfile {
 			pointsByBiome.computeIfAbsent(id, ignored -> new ArrayList<>()).add(point);
 			domainsByBiome.computeIfAbsent(id, ignored -> new HashSet<>()).add(domainId);
 		});
+	}
+
+	private static BiomeShadowAnalyzer.ShadowDiagnosis deriveDecoratorRegionShare(
+		List<BiomeConflictDiagnosis.PlacementRuleSummary> rules,
+		Map<ResourceLocation, BiomeShadowAnalyzer.ShadowDiagnosis> shadowByBiome
+	) {
+		float bestShare = -1.0F;
+		BiomeShadowAnalyzer.ShadowDiagnosis bestParent = null;
+		for (BiomeConflictDiagnosis.PlacementRuleSummary rule : rules) {
+			for (ResourceLocation targetId : rule.targetBiomes()) {
+				BiomeShadowAnalyzer.ShadowDiagnosis parent = shadowByBiome.get(targetId);
+				if (parent == null || parent.totalDomainCount() <= 0) {
+					continue;
+				}
+				float effective = rule.proportion() >= 0.0F
+					? parent.regionWeightShare() * rule.proportion()
+					: parent.regionWeightShare();
+				if (effective > bestShare) {
+					bestShare = effective;
+					bestParent = parent;
+				}
+			}
+		}
+		if (bestParent == null || bestShare < 0.0F) {
+			return BiomeShadowAnalyzer.ShadowDiagnosis.NONE;
+		}
+		return new BiomeShadowAnalyzer.ShadowDiagnosis(
+			bestParent.kind() == BiomeShadowAnalyzer.ShadowKind.REGION_CROWDED
+				? BiomeShadowAnalyzer.ShadowKind.REGION_CROWDED
+				: BiomeShadowAnalyzer.ShadowKind.NONE,
+			0.0F,
+			bestShare,
+			bestParent.winningDomainCount(),
+			bestParent.totalDomainCount(),
+			List.of(),
+			bestParent.regionCrowders()
+		);
 	}
 
 	private static boolean matchesBiome(Holder<Biome> candidate, ResourceLocation targetId) {

@@ -492,16 +492,61 @@ public final class WorldgenPlans {
 		}
 	}
 
+	public enum SelectionRuleKind {
+		BIOLITH_REPLACEMENT,
+		BIOLITH_SUB_BIOME,
+		LITHOSTITCHED_FORCE,
+		LITHOSTITCHED_DISPATCH,
+		LITHOSTITCHED_REPLACE_PARTIAL,
+		LITHOSTITCHED_REPLACE_FULL
+	}
+
+	/**
+	 * Immutable provenance metadata describing how a {@link SelectionDecoration} stage places,
+	 * replaces, or dispatches biomes — used by preset validation diagnostics to explain conflicts.
+	 */
+	public record SelectionRuleProvenance(
+		ResourceLocation stageId,
+		ResourceLocation ruleId,
+		SelectionRuleKind kind,
+		Set<ResourceLocation> targetBiomes,
+		Set<ResourceLocation> outputBiomes,
+		float proportion,
+		List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints
+	) {
+		public SelectionRuleProvenance {
+			stageId = Objects.requireNonNull(stageId, "stageId");
+			ruleId = Objects.requireNonNull(ruleId, "ruleId");
+			kind = Objects.requireNonNull(kind, "kind");
+			targetBiomes = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(
+				Objects.requireNonNull(targetBiomes, "targetBiomes")
+			));
+			outputBiomes = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(
+				Objects.requireNonNull(outputBiomes, "outputBiomes")
+			));
+			dispatchPoints = List.copyOf(Objects.requireNonNull(dispatchPoints, "dispatchPoints"));
+		}
+	}
+
 	public record SelectionDecoration(
 		PlanDescriptor descriptor,
 		List<SelectionDecoratorStage> stages,
-		Set<Holder<Biome>> possibleOutputs
+		Set<Holder<Biome>> possibleOutputs,
+		List<SelectionRuleProvenance> provenance
 	) implements DomainPlan {
 		public SelectionDecoration(
 			PlanDescriptor descriptor,
 			List<SelectionDecoratorStage> stages
 		) {
-			this(descriptor, stages, Set.of());
+			this(descriptor, stages, Set.of(), List.of());
+		}
+
+		public SelectionDecoration(
+			PlanDescriptor descriptor,
+			List<SelectionDecoratorStage> stages,
+			Set<Holder<Biome>> possibleOutputs
+		) {
+			this(descriptor, stages, possibleOutputs, List.of());
 		}
 
 		public SelectionDecoration {
@@ -512,6 +557,7 @@ public final class WorldgenPlans {
 					.thenComparing(stage -> stage.id().toString()))
 				.toList();
 			possibleOutputs = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(possibleOutputs));
+			provenance = List.copyOf(Objects.requireNonNull(provenance, "provenance"));
 			Set<ResourceLocation> ids = new HashSet<>();
 			if (stages.stream().anyMatch(stage -> !ids.add(stage.id()))) {
 				throw new IllegalArgumentException("Selection decorator stage IDs must be unique");
@@ -532,7 +578,9 @@ public final class WorldgenPlans {
 			combined.addAll(next.stages);
 			Set<Holder<Biome>> outputs = new java.util.LinkedHashSet<>(this.possibleOutputs);
 			outputs.addAll(next.possibleOutputs);
-			return new SelectionDecoration(descriptor, combined, outputs);
+			List<SelectionRuleProvenance> combinedProvenance = new java.util.ArrayList<>(this.provenance);
+			combinedProvenance.addAll(next.provenance);
+			return new SelectionDecoration(descriptor, combined, outputs, combinedProvenance);
 		}
 
 		public Holder<Biome> apply(
