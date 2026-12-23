@@ -28,6 +28,8 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.NO_ERROR_MESSAGE, "{No error message}");
 
 			this.add(FTFTranslationKeys.GUI_INPUT_PROMPT, "Type preset name");
+			this.add(FTFTranslationKeys.GUI_TOAST_PRESET_RECREATED_TITLE, "Recreated Preset");
+			this.add(FTFTranslationKeys.GUI_TOAST_PRESET_RECREATED, "Saved as %s");
 			this.add("freeterraforged.commands.locate.options.unknown", "Unknown locate option: %s.");
 			this.add("freeterraforged.commands.locate.options.duplicate", "Locate option %s was supplied more than once.");
 			this.add("freeterraforged.commands.locate.options.missing_value", "Locate option %s requires a value.");

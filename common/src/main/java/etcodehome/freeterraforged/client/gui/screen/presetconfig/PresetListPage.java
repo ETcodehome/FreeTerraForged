@@ -2,7 +2,6 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -17,7 +16,6 @@ import etcodehome.freeterraforged.data.worldgen.preset.PresetManager.PM;
 import etcodehome.freeterraforged.platform.ConfigUtil;
 import org.jetbrains.annotations.Nullable;
 import com.google.gson.JsonParser;
-import com.google.gson.stream.JsonWriter;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.JsonOps;
 import io.netty.util.internal.StringUtil;
@@ -34,7 +32,6 @@ import net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.util.GsonHelper;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.Toasts;
@@ -53,6 +50,14 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 	private static final Predicate<String> IS_VALID = Pattern.compile("^[A-Za-z0-9\\-_ ()]+(?<! )$").asPredicate();
 	private static final String DEFAULT_FTF_PRESET_ID = FTFTranslationKeys.GUI_RIVERS_PRESET_NAME;
+
+	static Path presetDirectory() {
+		return PRESET_PATH;
+	}
+
+	static List<Path> presetDirectories() {
+		return List.of(PRESET_PATH, LEGACY_TF_PRESET_PATH, LEGACY_FTF_PRESET_PATH);
+	}
 
 	private EditBox input;
 	private Button createPreset;
@@ -730,25 +735,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			if (!this.builtin) {
 				this.preset.presentation().setPresetName(this.rawName);
 				this.preset.presentation().updateLastModified();
-
-				Path path = this.getPath();
-				Path tempPath = path.resolveSibling(path.getFileName().toString() + ".tmp");
-
-				Preset.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, this.preset)
-					.resultOrPartial(error -> FTFCommon.LOGGER.error("Failed to encode preset: {}", error))
-					.ifPresent(element -> {
-						try (Writer writer = Files.newBufferedWriter(tempPath);
-							 JsonWriter jsonWriter = new JsonWriter(writer)) {
-							jsonWriter.setSerializeNulls(false);
-							jsonWriter.setIndent("  ");
-							GsonHelper.writeValue(jsonWriter, element, null);
-
-							// Atomic move (if save succeeds, overwrite original)
-							Files.move(tempPath, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-						} catch (IOException e) {
-							FTFCommon.LOGGER.error("Failed to write preset to disk", e);
-						}
-					});
+				RecreatedPresetWorkflow.writePresetFile(this.getPath(), this.preset);
 			}
 		}
 	}

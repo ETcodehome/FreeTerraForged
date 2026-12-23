@@ -33,6 +33,8 @@
   "freeterraforged.gui.button.rename": "Rename Selected",
   "freeterraforged.gui.toast.preset_renamed": "Renamed to %s",
   "freeterraforged.gui.toast.preset_created": "Created default preset: %s",
+  "freeterraforged.gui.toast.preset_recreated.title": "Recreated Preset",
+  "freeterraforged.gui.toast.preset_recreated": "Saved as %s",
   "freeterraforged.gui.select_preset.no_selection": "Select a preset from the left panel to use, modify or export.",
   "freeterraforged.gui.select_preset.template_desc": "★ Template Preset (Read Only)\nEdit will duplicate this template to a fresh user preset and will save any settings edits to it.",
   "freeterraforged.gui.select_preset.custom_desc": "✎ Custom User Preset (Editable)\nChanges made when editing settings will be saved to this preset.",

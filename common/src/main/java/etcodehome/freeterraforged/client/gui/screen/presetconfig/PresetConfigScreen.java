@@ -1,9 +1,12 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Renderable;
@@ -19,13 +22,18 @@ import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.world.level.levelgen.WorldOptions;
+import org.jetbrains.annotations.Nullable;
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.client.data.DefaultPresetArchive;
+import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.Toasts;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetListPage.PresetEntry;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
+import etcodehome.freeterraforged.mixin.CreateWorldScreenAccessor;
 
 public class PresetConfigScreen extends LinkedPageScreen {
 	private CreateWorldScreen parent;
@@ -38,18 +46,131 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	private String seed;
 	private boolean seedInitialized;
 	private boolean resourcesClosed;
+	private final boolean recreatedFtfSession;
+	@Nullable
+	private final PresetEntry previousCachedPreset;
+	@Nullable
+	private Path transientRecreatedPresetPath;
+	private boolean recreatedPresetSaved;
 
 	public PresetConfigScreen(CreateWorldScreen parent) {
 		this.parent = parent;
-		this.currentPage = new PresetListPage(this);
+		this.previousCachedPreset = PresetManager.PM.cachedPreset;
+		this.recreatedFtfSession = isRecreatedFtfWorld(parent);
+		if (this.recreatedFtfSession) {
+			this.currentPage = this.openRecreatedPresetEditor(parent);
+		} else {
+			this.currentPage = new PresetListPage(this);
+		}
+	}
+
+	private static boolean isRecreatedFtfWorld(@Nullable CreateWorldScreen parent) {
+		if (parent == null || !((CreateWorldScreenAccessor) (Object) parent).freeterraforged$isRecreated()) {
+			return false;
+		}
+		var worldType = parent.getUiState().getWorldType();
+		return worldType != null
+			&& worldType.preset() != null
+			&& worldType.preset().unwrapKey().filter(FTFWorldPresets.FREETERRAFORGED::equals).isPresent();
+	}
+
+	private Page openRecreatedPresetEditor(CreateWorldScreen parent) {
+		try {
+			RecreatedWorldSession session = (RecreatedWorldSession) (Object) parent;
+			Path existingSessionPath = session.freeterraforged$getRecreatedPresetPath();
+			if (existingSessionPath != null && Files.isRegularFile(existingSessionPath)) {
+				Preset existingPreset = RecreatedPresetWorkflow.readPresetFile(existingSessionPath);
+				String fileName = existingSessionPath.getFileName().toString();
+				String rawName = fileName.endsWith(".json")
+					? fileName.substring(0, fileName.length() - ".json".length())
+					: fileName;
+				PresetEntry entry = new PresetEntry(
+					existingSessionPath,
+					rawName,
+					Component.literal(rawName).withStyle(ChatFormatting.GOLD),
+					existingPreset,
+					false,
+					(button) -> {}
+				);
+				PresetManager.PM.ingestFromPreset(entry);
+				this.transientRecreatedPresetPath = null;
+				return new WorldSettingsPage(this);
+			}
+
+			Path tempDataPackDir = ((CreateWorldScreenAccessor) (Object) parent).freeterraforged$getTempDataPackDir();
+			Preset sourcePreset = FTFWorldPresetDataPacks.resolvePresetFromRecreatedWorld(
+				parent.getUiState().getSettings().worldgenLoadContext(),
+				tempDataPackDir
+			).orElseThrow(() -> new IOException("No FreeTerraForged preset was found in the recreated world's datapack"));
+
+			String worldName = session.freeterraforged$getRecreatedWorldName();
+			if (worldName == null || worldName.isBlank()) {
+				worldName = parent.getUiState().getName();
+			}
+
+			RecreatedPresetWorkflow.CreatedPreset created = RecreatedPresetWorkflow.duplicateRecreatedPreset(
+				sourcePreset,
+				worldName,
+				PresetListPage.presetDirectory(),
+				PresetListPage.presetDirectories()
+			);
+			PresetEntry entry = new PresetEntry(
+				created.path(),
+				created.name(),
+				Component.literal(created.name()).withStyle(ChatFormatting.GOLD),
+				created.preset(),
+				false,
+				(button) -> {}
+			);
+			PresetManager.PM.ingestFromPreset(entry);
+			this.transientRecreatedPresetPath = created.path();
+			this.recreatedPresetSaved = false;
+			Toasts.notify(
+				FTFTranslationKeys.GUI_TOAST_PRESET_RECREATED_TITLE,
+				Component.translatable(FTFTranslationKeys.GUI_TOAST_PRESET_RECREATED, created.fileName()),
+				SystemToastId.WORLD_BACKUP
+			);
+			return new WorldSettingsPage(this);
+		} catch (IOException exception) {
+			FTFCommon.LOGGER.error("Failed to duplicate recreated world preset for customization", exception);
+			Component message = exception.getMessage() == null
+				? Component.literal(exception.getClass().getSimpleName())
+				: Component.literal(exception.getMessage());
+			Toasts.notify("dataPack.validation.failed", message, SystemToastId.PACK_LOAD_FAILURE);
+			return new PresetListPage(this);
+		}
 	}
 
 	@Override
 	public void onClose() {
 		try {
+			this.cleanupUnsavedRecreatedCopy();
 			this.releaseResources();
 		} finally {
 			this.minecraft.setScreen(this.parent);
+		}
+	}
+
+	private void cleanupUnsavedRecreatedCopy() {
+		if (this.recreatedPresetSaved) {
+			return;
+		}
+		if (this.transientRecreatedPresetPath != null) {
+			Path copyPath = this.transientRecreatedPresetPath;
+			this.transientRecreatedPresetPath = null;
+			try {
+				DefaultPresetArchive.clearSourceIfMatches(copyPath);
+				RecreatedPresetWorkflow.cleanupTransientCopy(copyPath, false);
+			} catch (IOException exception) {
+				FTFCommon.LOGGER.warn("Failed to clean up unsaved recreated preset copy at {}", copyPath, exception);
+			}
+		}
+		if (this.recreatedFtfSession) {
+			if (this.previousCachedPreset != null) {
+				PresetManager.PM.ingestFromPreset(this.previousCachedPreset);
+			} else {
+				PresetManager.PM.cachedPreset = null;
+			}
 		}
 	}
 
@@ -172,7 +293,9 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		if(path == null) {
 			throw new IOException("Unable to create the temporary datapack repository");
 		}
-		Path exportPath = path.getFirst().resolve(FTFWorldPresets.GENERATED_PRESET_PACK_FILE_NAME);
+		Path tempDataPackDir = path.getFirst();
+		Set<String> removedConflictingPackIds = FTFWorldPresetDataPacks.removeConflictingFtfPresetDataPacks(tempDataPackDir);
+		Path exportPath = tempDataPackDir.resolve(FTFWorldPresets.GENERATED_PRESET_PACK_FILE_NAME);
 		this.exportAsDatapack(exportPath, preset);
 		PackRepository repository = path.getSecond();
 		repository.reload();
@@ -180,8 +303,17 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		if (!repository.isAvailable(generatedPackId)) {
 			throw new IOException("The generated FreeTerraForged preset datapack was not discovered by Minecraft");
 		}
-		if (!repository.getSelectedIds().contains(generatedPackId) && !repository.addPack(generatedPackId)) {
+		List<String> orderedSelectedPacks = FTFWorldPresetDataPacks.orderSelectedPacksForGeneratedPreset(
+			repository.getSelectedIds(),
+			removedConflictingPackIds
+		);
+		repository.setSelected(orderedSelectedPacks);
+		if (!repository.getSelectedIds().contains(generatedPackId)) {
 			throw new IOException("The generated FreeTerraForged preset datapack could not be selected");
+		}
+		this.recreatedPresetSaved = true;
+		if (this.recreatedFtfSession && !preset.isBuiltin()) {
+			((RecreatedWorldSession) (Object) this.parent).freeterraforged$setRecreatedPresetPath(preset.getPath());
 		}
 		// Publish the seed before reload captures WorldOptions.
 		this.applySeedToParent();
