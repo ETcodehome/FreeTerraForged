@@ -31,6 +31,7 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
     protected final float coastalComplexity;
     protected volatile float bridgeChance;
     protected PlateUpliftBridge plateUpliftBridge;
+    protected final MacroContinentGrid macroGrid;
     private final int bridgeSeed;
     private final java.util.concurrent.ConcurrentHashMap<Long, HydrologyCluster> clusterCache =
             new java.util.concurrent.ConcurrentHashMap<>(64);
@@ -53,6 +54,7 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         this.controlPoints = WorldSettings.makeDefault().controlPoints;
         this.bridgeSeed = seed ^ 0x5a5a5a5a;
         this.plateUpliftBridge = new PlateUpliftBridge(this, seed, jitter, frequency, 9999, 0.8F, 0.5F, 0.75F);
+        this.macroGrid = null;
     }
 
     public void setControlPoints(WorldSettings.ControlPoints controlPoints) {
@@ -97,6 +99,30 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         this.bridgeSeed = seed.next();
         int tectonicSeed = seed.next();
         this.plateUpliftBridge = new PlateUpliftBridge(this, this.seed, this.jitter, tectonicSeed, settings.continent.tectonicPlateUplift, settings.continent.tectonicRounding);
+        this.macroGrid = settings.continent.continentSpread > 0.0F
+                ? new MacroContinentGrid(
+                        this.seed,
+                        this.skippingSeed,
+                        this.varianceSeed,
+                        this.bridgeSeed,
+                        tectonicSeed,
+                        tectonicScale,
+                        this.jitter,
+                        this.skipThreshold,
+                        this.variance,
+                        this.bridgeChance,
+                        settings.continent.tectonicPlateUplift,
+                        settings.continent.tectonicRounding,
+                        PlateUpliftBridge.DEFAULT_SADDLE_HEIGHT,
+                        settings.continent.continentSpread,
+                        settings.continent.maxPlatesPerContinent,
+                        this.maxSpawnRadiusBlocks
+                )
+                : null;
+    }
+
+    public MacroContinentGrid getMacroGrid() {
+        return this.macroGrid;
     }
 
     @Override
@@ -105,6 +131,42 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         float wy = this.warp.getZ(rawX, rawY, 0);
         float x = wx * this.frequency;
         float y = wy * this.frequency;
+
+        if (this.macroGrid != null) {
+            MacroContinentGrid.MacroCell mc = this.macroGrid.findMacroCell(wx, wy);
+            cell.continentX = mc.anchorWorldX;
+            cell.continentZ = mc.anchorWorldZ;
+
+            if (mc.skipped) {
+                return;
+            }
+
+            float nearest = this.macroGrid.evaluateBoundaryDistanceSq(mc, wx, wy);
+            if (nearest < 0.0F) {
+                return;
+            }
+
+            cell.continentDistance = NoiseUtil.sqrt(nearest);
+            cell.controlPoint = this.getDistanceValueWithSizeModifier(x, y, mc.sizeModifier, nearest);
+            cell.continentId = mc.continentId;
+
+            float upliftGradient = this.macroGrid.computeSmoothVoronoiGradient(rawX, rawY);
+            upliftGradient = shiftAndRemap(upliftGradient, levels.water);
+            upliftGradient = shiftAndRemap(upliftGradient, 0.15F);
+
+            cell.continentSizeModifier = mc.sizeModifier;
+            if (cell.continentSizeModifier != 1.0F) {
+                upliftGradient = shiftAndRemap(upliftGradient, (1.0F - cell.continentSizeModifier));
+            }
+
+            float customPeak = shiftAndRemap(cell.controlPoint, levels.water);
+            if (customPeak < 0.05F && customPeak < upliftGradient) {
+                upliftGradient = customPeak;
+            }
+            cell.waterTable = upliftGradient;
+            return;
+        }
+
         int xi = NoiseUtil.floor(x);
         int yi = NoiseUtil.floor(y);
         int cellX = xi;
@@ -183,11 +245,17 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
      */
     @Override
     protected double getCellWorldScale() {
+        if (this.macroGrid != null) {
+            return this.macroGrid.getMacroScale();
+        }
         return this.frequency > 0.0F ? (1.0D / this.frequency) : super.getCellWorldScale();
     }
 
     @Override
     protected boolean shouldSkip(int cellX, int cellY) {
+        if (this.macroGrid != null) {
+            return this.macroGrid.shouldSkipMacro(cellX, cellY);
+        }
         if (this.isDefaultContinent(cellX, cellY)) {
             return false;
         }
@@ -365,6 +433,9 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
      * Peak relies completely on true cellPoint to ensure zero boundary discontinuities.
      */
     public float getSmoothVoronoiGradient(Cell cell, float rawX, float rawY) {
+        if (this.macroGrid != null) {
+            return this.macroGrid.computeSmoothVoronoiGradient(rawX, rawY);
+        }
         return this.plateUpliftBridge.computeSmoothVoronoiGradient(cell, rawX, rawY);
     }
 
@@ -374,6 +445,19 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         float wy = this.warp.getZ(x, z, 0);
         float px = wx * this.frequency;
         float py = wy * this.frequency;
+
+        if (this.macroGrid != null) {
+            MacroContinentGrid.MacroCell mc = this.macroGrid.findMacroCell(wx, wy);
+            if (mc.skipped) {
+                return 0.0F;
+            }
+            float nearest = this.macroGrid.evaluateBoundaryDistanceSq(mc, wx, wy);
+            if (nearest < 0.0F) {
+                return 0.0F;
+            }
+            return this.getDistanceValueWithSizeModifier(px, py, mc.sizeModifier, nearest);
+        }
+
         int xi = NoiseUtil.floor(px);
         int yi = NoiseUtil.floor(py);
         int cellX = xi;
@@ -410,6 +494,9 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
     public long getNearestCenter(float x, float z) {
         float wx = this.warp.getX(x, z, 0);
         float wy = this.warp.getZ(x, z, 0);
+        if (this.macroGrid != null) {
+            return this.macroGrid.getNearestCenterPacked(x, z, wx, wy);
+        }
         float px = wx * this.frequency;
         float py = wy * this.frequency;
         int xi = NoiseUtil.floor(px);
@@ -446,6 +533,9 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
      * bridged landmass cluster so all bridged plates in a landmass share one unified hydrology solve.
      */
     public HydrologyCluster resolveHydrologyCluster(int worldCx, int worldCz) {
+        if (this.macroGrid != null) {
+            return this.macroGrid.resolveHydrologyCluster(worldCx, worldCz);
+        }
         int tectonicScale = Math.max(2048, Math.round(1.0F / this.frequency));
         int cellX = NoiseUtil.floor(worldCx * this.frequency);
         int cellY = NoiseUtil.floor(worldCz * this.frequency);
@@ -591,6 +681,9 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
      * a cluster partition seam.
      */
     public long resolveClusterKey(int worldCx, int worldCz) {
+        if (this.macroGrid != null) {
+            return this.macroGrid.resolveClusterKey(worldCx, worldCz);
+        }
         if (this.bridgeChance <= 0.0F || this.plateUpliftBridge == null) {
             return PosUtil.pack(worldCx, worldCz);
         }
@@ -618,7 +711,7 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
 
     @Override
     public Rivermap getRivermap(int x, int z) {
-        if (this.bridgeChance > 0.0F && this.plateUpliftBridge != null) {
+        if (this.macroGrid != null || (this.bridgeChance > 0.0F && this.plateUpliftBridge != null)) {
             Rivermap mru = this.riverCache.getMruIfPresent(x, z);
             if (mru != null) {
                 return mru;
@@ -705,6 +798,16 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         distance = this.getCoastalDistanceValue(x, y, distance);
 
         // Return the raw normalized 0-1 distance metric expected by heightmaps and sliders
+        return NoiseUtil.clamp(distance, 0.0F, 1.0F);
+    }
+
+    protected float getDistanceValueWithSizeModifier(float x, float y, float sizeModifier, float distance) {
+        if (sizeModifier != 1.0F) {
+            distance *= sizeModifier;
+        }
+        distance = NoiseUtil.sqrt(distance);
+        distance = NoiseUtil.map(distance, 0.05F, 0.25F, 0.2F);
+        distance = this.getCoastalDistanceValue(x, y, distance);
         return NoiseUtil.clamp(distance, 0.0F, 1.0F);
     }
 

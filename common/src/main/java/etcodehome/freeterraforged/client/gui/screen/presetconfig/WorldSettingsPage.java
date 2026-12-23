@@ -17,7 +17,9 @@ public class WorldSettingsPage extends PresetEditorPage {
 	private Slider continentScale;
 	private Slider continentJitter;
 	private Slider continentSkipping;
+	private Slider continentSpread;
 	private Slider continentSpawnRadius;
+	private Slider maxPlatesPerContinent;
 	private Slider continentSizeVariance;
 	private Slider continentNoiseOctaves;
 	private Slider continentNoiseGain;
@@ -78,12 +80,30 @@ public class WorldSettingsPage extends PresetEditorPage {
 			this.regenerate();
 			return value;
 		});
+		this.continentSpread = PresetWidgets.createFloatSlider(
+				continent.continentSpread,
+				WorldSettings.Continent.continentSpreadSetting,
+				val -> {
+					continent.continentSpread = val;
+					if (this.maxPlatesPerContinent != null) {
+						this.maxPlatesPerContinent.active = val > 0.0F;
+					}
+				},
+				this::regenerate
+		);
 		this.continentSpawnRadius = PresetWidgets.createFloatSlider(
 				continent.continentSpawnRadius,
 				WorldSettings.Continent.continentSpawnRadiusSetting,
 				val -> continent.continentSpawnRadius = val,
 				this::regenerate
 		);
+		this.maxPlatesPerContinent = PresetWidgets.createIntSlider(
+				continent.maxPlatesPerContinent,
+				WorldSettings.Continent.maxPlatesPerContinentSetting,
+				val -> continent.maxPlatesPerContinent = val,
+				this::regenerate
+		);
+		this.maxPlatesPerContinent.active = continent.continentSpread > 0.0F;
 		this.continentSizeVariance = PresetWidgets.createFloatSlider(continent.continentSizeVariance, 0.0F, 0.75F, FTFTranslationKeys.GUI_SLIDER_CONTINENT_SIZE_VARIANCE, (slider, value) -> {
 			continent.continentSizeVariance = (float) slider.scaleValue(value);
 			this.regenerate();
@@ -223,7 +243,9 @@ public class WorldSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.continentScale);
 		this.left.addWidget(this.continentJitter);
 		this.left.addWidget(this.continentSkipping);
+		this.left.addWidget(this.continentSpread);
 		this.left.addWidget(this.continentSpawnRadius);
+		this.left.addWidget(this.maxPlatesPerContinent);
 		this.left.addWidget(this.continentSizeVariance);
 		this.left.addWidget(this.continentNoiseOctaves);
 		this.left.addWidget(this.continentNoiseGain);

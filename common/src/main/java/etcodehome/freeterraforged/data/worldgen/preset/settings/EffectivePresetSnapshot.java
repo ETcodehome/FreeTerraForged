@@ -52,6 +52,8 @@ public final class EffectivePresetSnapshot {
 		continent.addProperty("coastalComplexity", settings.continent.coastalComplexity);
 		continent.addProperty("upliftVerticalScale", settings.continent.upliftVerticalScale);
 		continent.addProperty("continentSpawnRadius", settings.continent.continentSpawnRadius);
+		continent.addProperty("continentSpread", settings.continent.continentSpread);
+		continent.addProperty("maxPlatesPerContinent", settings.continent.maxPlatesPerContinent);
 
 		JsonObject controlPoints = new JsonObject();
 		controlPoints.addProperty("islandInland", settings.controlPoints.islandInland);

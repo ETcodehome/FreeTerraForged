@@ -87,6 +87,22 @@ public class WorldSettings {
                 1.0F
         );
 
+        public static final GenericFloatSetting continentSpreadSetting = new GenericFloatSetting(
+                "continent.continentSpread",
+                "gui.slider.continentSpread",
+                0.0F,
+                10.0F,
+                0.0F
+        );
+
+        public static final GenericIntSetting maxPlatesPerContinentSetting = new GenericIntSetting(
+                "continent.maxPlatesPerContinent",
+                "gui.slider.maxPlatesPerContinent",
+                1,
+                9,
+                4
+        );
+
         /**
          * Maps the normalized 0-1 {@code continentSpawnRadius} slider onto an exponential world-block
          * radius from the world origin (0, 0).
@@ -123,7 +139,9 @@ public class WorldSettings {
     		Codec.FLOAT.optionalFieldOf("macroWarpStrength", macroWarpStrengthSetting.defaultValue).forGetter((o) -> o.macroWarpStrength),
     		Codec.FLOAT.optionalFieldOf("coastalComplexity", coastalComplexitySetting.defaultValue).forGetter((o) -> o.coastalComplexity),
     		Codec.FLOAT.optionalFieldOf("upliftVerticalScale", upliftVerticalScaleSetting.defaultValue).forGetter((o) -> o.upliftVerticalScale),
-    		Codec.FLOAT.optionalFieldOf("continentSpawnRadius", continentSpawnRadiusSetting.defaultValue).forGetter((o) -> o.continentSpawnRadius)
+    		Codec.FLOAT.optionalFieldOf("continentSpawnRadius", continentSpawnRadiusSetting.defaultValue).forGetter((o) -> o.continentSpawnRadius),
+    		Codec.FLOAT.optionalFieldOf("continentSpread", continentSpreadSetting.defaultValue).forGetter((o) -> o.continentSpread),
+    		Codec.INT.optionalFieldOf("maxPlatesPerContinent", maxPlatesPerContinentSetting.defaultValue).forGetter((o) -> o.maxPlatesPerContinent)
     	).apply(instance, Continent::new));
     	
         public int continentScale;
@@ -140,8 +158,10 @@ public class WorldSettings {
         public float coastalComplexity;
         public float upliftVerticalScale;
         public float continentSpawnRadius;
+        public float continentSpread;
+        public int maxPlatesPerContinent;
         
-        public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity, float upliftVerticalScale, float continentSpawnRadius) {
+        public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity, float upliftVerticalScale, float continentSpawnRadius, float continentSpread, int maxPlatesPerContinent) {
             this.continentScale = continentScale;
             this.continentJitter = continentJitter;
             this.continentSkipping = continentSkipping;
@@ -156,6 +176,12 @@ public class WorldSettings {
             this.coastalComplexity = coastalComplexity;
             this.upliftVerticalScale = upliftVerticalScale;
             this.continentSpawnRadius = continentSpawnRadius;
+            this.continentSpread = Math.max(0.0F, continentSpread);
+            this.maxPlatesPerContinent = Math.max(1, Math.min(9, maxPlatesPerContinent));
+        }
+
+        public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity, float upliftVerticalScale, float continentSpawnRadius) {
+            this(continentScale, continentJitter, continentSkipping, continentSizeVariance, continentNoiseOctaves, continentNoiseGain, continentNoiseLacunarity, bridgeChance, tectonicPlateUplift, tectonicRounding, macroWarpStrength, coastalComplexity, upliftVerticalScale, continentSpawnRadius, continentSpreadSetting.defaultValue, maxPlatesPerContinentSetting.defaultValue);
         }
 
         public Continent(int continentScale, float continentJitter, float continentSkipping, float continentSizeVariance, int continentNoiseOctaves, float continentNoiseGain, float continentNoiseLacunarity, float bridgeChance, float tectonicPlateUplift, float tectonicRounding, float macroWarpStrength, float coastalComplexity, float upliftVerticalScale) {
@@ -183,7 +209,7 @@ public class WorldSettings {
         }
         
         public Continent copy() {
-        	return new Continent(this.continentScale, this.continentJitter, this.continentSkipping, this.continentSizeVariance, this.continentNoiseOctaves, this.continentNoiseGain, this.continentNoiseLacunarity, this.bridgeChance, this.tectonicPlateUplift, this.tectonicRounding, this.macroWarpStrength, this.coastalComplexity, this.upliftVerticalScale, this.continentSpawnRadius);
+        	return new Continent(this.continentScale, this.continentJitter, this.continentSkipping, this.continentSizeVariance, this.continentNoiseOctaves, this.continentNoiseGain, this.continentNoiseLacunarity, this.bridgeChance, this.tectonicPlateUplift, this.tectonicRounding, this.macroWarpStrength, this.coastalComplexity, this.upliftVerticalScale, this.continentSpawnRadius, this.continentSpread, this.maxPlatesPerContinent);
         }
     }
     
@@ -289,7 +315,9 @@ public class WorldSettings {
                 Continent.macroWarpStrengthSetting.defaultValue,
                 Continent.coastalComplexitySetting.defaultValue,
                 Continent.upliftVerticalScaleSetting.defaultValue,
-                Continent.continentSpawnRadiusSetting.defaultValue
+                Continent.continentSpawnRadiusSetting.defaultValue,
+                Continent.continentSpreadSetting.defaultValue,
+                Continent.maxPlatesPerContinentSetting.defaultValue
             ),
             new ControlPoints(
                 0.0F,

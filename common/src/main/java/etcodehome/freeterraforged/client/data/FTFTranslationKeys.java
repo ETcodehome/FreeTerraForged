@@ -83,7 +83,9 @@ public final class FTFTranslationKeys {
 	public static final String GUI_SLIDER_CONTINENT_SCALE = resolve("gui.slider.continentScale");
 	public static final String GUI_SLIDER_CONTINENT_JITTER = resolve("gui.slider.continentJitter");
 	public static final String GUI_SLIDER_CONTINENT_SKIPPING = resolve("gui.slider.continentSkipping");
+	public static final String GUI_SLIDER_CONTINENT_SPREAD = resolve("gui.slider.continentSpread");
 	public static final String GUI_SLIDER_CONTINENT_SPAWN_RADIUS = resolve("gui.slider.continentSpawnRadius");
+	public static final String GUI_SLIDER_MAX_PLATES_PER_CONTINENT = resolve("gui.slider.maxPlatesPerContinent");
 	public static final String GUI_SLIDER_CONTINENT_SIZE_VARIANCE = resolve("gui.slider.continentSizeVariance");
 	public static final String GUI_SLIDER_CONTINENT_NOISE_OCTAVES = resolve("gui.slider.continentNoiseOctaves");
 	public static final String GUI_SLIDER_CONTINENT_NOISE_GAIN = resolve("gui.slider.continentNoiseGain");
