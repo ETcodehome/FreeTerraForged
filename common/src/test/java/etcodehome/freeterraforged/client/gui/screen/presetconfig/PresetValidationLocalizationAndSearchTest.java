@@ -90,12 +90,12 @@ class PresetValidationLocalizationAndSearchTest {
 	}
 
 	@Test
-	@DisplayName("Two-pass timeout constants satisfy <2s quick pass and <=30s revisit pass")
+	@DisplayName("Two-pass timeout constants satisfy 1s quick pass and 30s revisit pass")
 	void timeoutConstantsMeetSpecification() {
-		assertTrue(
-			PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS > 0L
-				&& PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS < 2_000L,
-			"Quick pass timeout must be strictly <2s, got " + PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS + "ms"
+		assertEquals(
+			1_000L,
+			PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS,
+			"Quick pass timeout should be 1s"
 		);
 		assertEquals(
 			30_000L,
@@ -144,6 +144,7 @@ class PresetValidationLocalizationAndSearchTest {
 			new BiomeParameterProfile.DimensionClassification(
 				BiomeParameterProfile.DimensionKind.OVERWORLD, null
 			),
+			BiomeParameterProfile.BiomeSubcategory.OVERWORLD,
 			emptyProfile
 		);
 

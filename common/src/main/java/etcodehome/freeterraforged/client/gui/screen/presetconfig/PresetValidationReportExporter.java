@@ -77,6 +77,8 @@ final class PresetValidationReportExporter {
 		Objects.requireNonNull(timestamp, "timestamp");
 
 		List<PresetValidationSession.BiomeRow> overworldRows = new ArrayList<>();
+		List<PresetValidationSession.BiomeRow> surfaceRows = new ArrayList<>();
+		List<PresetValidationSession.BiomeRow> subsurfaceRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> nonOverworldRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> failedRows = new ArrayList<>();
 		int moddedCount = 0;
@@ -85,13 +87,19 @@ final class PresetValidationReportExporter {
 			if (row.entry().modded()) {
 				moddedCount++;
 			}
-			if (row.entry().dimension().isOverworld()) {
-				overworldRows.add(row);
-				if (row.result().status().isFailed()) {
-					failedRows.add(row);
+			switch (row.entry().subcategory()) {
+				case OVERWORLD -> {
+					overworldRows.add(row);
+					surfaceRows.add(row);
 				}
-			} else {
-				nonOverworldRows.add(row);
+				case SUBSURFACE -> {
+					overworldRows.add(row);
+					subsurfaceRows.add(row);
+				}
+				case OTHER_DIMENSION -> nonOverworldRows.add(row);
+			}
+			if (row.entry().dimension().isOverworld() && row.result().status().isFailed()) {
+				failedRows.add(row);
 			}
 		}
 
@@ -119,20 +127,20 @@ final class PresetValidationReportExporter {
 		sb.append("Total Active Biomes Detected: ").append(rows.size())
 			.append(" (Modded: ").append(moddedCount).append(")\n");
 		sb.append("Overworld Biomes: ").append(overworldRows.size())
+			.append(" (Surface: ").append(surfaceRows.size())
+			.append(", Subsurface: ").append(subsurfaceRows.size()).append(')')
 			.append(" | Passed: ").append(progress.passedCount())
 			.append(" | Failed: ").append(progress.failedCount())
 			.append(" | Pending: ").append(Math.max(0, overworldRows.size() - progress.passedCount() - progress.failedCount()))
 			.append('\n');
-		sb.append("Non-Overworld Biomes: ").append(nonOverworldRows.size()).append('\n');
+		sb.append("Other Dimension Biomes: ").append(nonOverworldRows.size()).append('\n');
 
-		sb.append('\n');
-		sb.append("Overworld Biomes\n");
-		sb.append("----------------\n");
-		if (overworldRows.isEmpty()) {
-			sb.append("(none)\n");
+		List<ValidationTreeModel.GroupNode> groups = ValidationTreeModel.build(rows);
+		if (groups.isEmpty()) {
+			sb.append("\n(no biomes)\n");
 		} else {
-			for (PresetValidationSession.BiomeRow row : overworldRows) {
-				appendOverworldRow(sb, row);
+			for (ValidationTreeModel.GroupNode group : groups) {
+				appendGroupNode(sb, group);
 			}
 		}
 
@@ -150,16 +158,74 @@ final class PresetValidationReportExporter {
 			}
 		}
 
-		if (!nonOverworldRows.isEmpty()) {
-			sb.append('\n');
-			sb.append("Non-Overworld Biomes (Flagged)\n");
-			sb.append("------------------------------\n");
-			for (PresetValidationSession.BiomeRow row : nonOverworldRows) {
-				appendNonOverworldRow(sb, row);
+		return sb.toString();
+	}
+
+	private static void appendGroupNode(StringBuilder sb, ValidationTreeModel.GroupNode node) {
+		if (node.kind() == ValidationTreeModel.GroupKind.DOMAIN) {
+			sb.append('\n').append("== ").append(node.label().getString()).append(" ==\n");
+			for (ValidationTreeModel.GroupNode child : node.children()) {
+				appendGroupNode(sb, child);
+			}
+			return;
+		}
+		if (node.kind() == ValidationTreeModel.GroupKind.PROVIDER) {
+			String providerHeader = formatProviderReportTitle(node);
+			sb.append('\n').append(providerHeader).append('\n');
+			sb.append("-".repeat(providerHeader.length())).append('\n');
+			for (ValidationTreeModel.GroupNode sub : node.children()) {
+				appendGroupNode(sb, sub);
+			}
+			return;
+		}
+		// Subcategory node
+		sb.append("  > ").append(formatSubcategoryReportLabel(node)).append('\n');
+		for (ValidationTreeModel.ValidationItem item : node.items()) {
+			if (item instanceof PresetValidationSession.BiomeRow biomeRow) {
+				sb.append("    ");
+				if (biomeRow.entry().dimension().isOverworld()) {
+					appendOverworldRow(sb, biomeRow);
+				} else {
+					appendNonOverworldRow(sb, biomeRow);
+				}
 			}
 		}
+	}
 
-		return sb.toString();
+	private static String formatProviderReportTitle(ValidationTreeModel.GroupNode node) {
+		String namespace = node.secondaryTag() != null ? node.secondaryTag() : node.label().getString();
+		String friendly = ValidationTreeModel.friendlyProviderName(namespace);
+		ValidationTreeModel.GroupSummary s = node.summary();
+		StringBuilder title = new StringBuilder();
+		title.append(friendly).append(" (").append(namespace).append(") [");
+		if (s.overworldTotal() > 0) {
+			title.append(s.passed()).append('/').append(s.overworldTotal()).append(" passed");
+			if (s.failed() > 0) {
+				title.append(", ").append(s.failed()).append(" failed");
+			}
+			if (s.nonOverworld() > 0) {
+				title.append(", ").append(s.nonOverworld()).append(" other dim");
+			}
+		} else {
+			title.append(s.nonOverworld()).append(" other dim");
+		}
+		title.append(']');
+		return title.toString();
+	}
+
+	private static String formatSubcategoryReportLabel(ValidationTreeModel.GroupNode node) {
+		String label = switch (node.nodeId().substring(node.nodeId().lastIndexOf(':') + 1)) {
+			case "overworld" -> "Overworld biomes";
+			case "subsurface" -> "Subsurface biomes";
+			case "other_dimensions" -> "Other dimension biomes";
+			default -> node.label().getString();
+		};
+		ValidationTreeModel.GroupSummary s = node.summary();
+		if (s.isNonOverworldOnly()) {
+			return label + " (" + s.total() + ")";
+		}
+		return label + " (" + s.passed() + "/" + s.overworldTotal() + " passed"
+			+ (s.failed() > 0 ? ", " + s.failed() + " failed" : "") + ")";
 	}
 
 	private static void appendOverworldRow(StringBuilder sb, PresetValidationSession.BiomeRow row) {

@@ -3,6 +3,7 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -47,6 +48,7 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	private PresetValidationPage.FilterMode validationFilter = PresetValidationPage.FilterMode.ALL;
 	private String validationSearchText = "";
 	private double validationScrollAmount;
+	private final Set<String> validationCollapsedGroups = new HashSet<>();
 	private PreviewNavigation previewNavigation;
 	private int lastRenderMouseX = PreviewNavigation.OBSCURED_MOUSE_COORD;
 	private int lastRenderMouseY = PreviewNavigation.OBSCURED_MOUSE_COORD;
@@ -238,6 +240,10 @@ public class PresetConfigScreen extends LinkedPageScreen {
 
 	double validationScrollAmount() {
 		return this.validationScrollAmount;
+	}
+
+	Set<String> validationCollapsedGroups() {
+		return this.validationCollapsedGroups;
 	}
 
 	void saveValidationViewState(PresetValidationPage.FilterMode filter, String searchText, double scrollAmount) {

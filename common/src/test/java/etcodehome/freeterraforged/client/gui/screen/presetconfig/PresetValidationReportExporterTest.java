@@ -49,6 +49,20 @@ class PresetValidationReportExporterTest {
 			Set.of(BiomePlacementPlan.Role.SURFACE),
 			BiomeParameterProfile.ReplacementSummary.NONE
 		);
+		BiomeParameterProfile caveProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(Climate.parameters(
+				Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(0.7F, 1.0F),
+				Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(0.2F, 0.9F),
+				Climate.Parameter.span(-1.0F, 1.0F),
+				0.0F
+			)),
+			1,
+			Set.of(BiomePlacementPlan.Role.SHALLOW_CAVE),
+			BiomeParameterProfile.ReplacementSummary.NONE
+		);
 		BiomeParameterProfile emptyProfile = BiomeParameterProfile.fromParameterPoints(
 			List.of(),
 			0,
@@ -67,10 +81,28 @@ class PresetValidationReportExporterTest {
 				new BiomeParameterProfile.DimensionClassification(
 					BiomeParameterProfile.DimensionKind.OVERWORLD, LevelStem.OVERWORLD.location()
 				),
+				BiomeParameterProfile.BiomeSubcategory.OVERWORLD,
 				plainsProfile
 			),
 			new PresetValidationSession.RowResult(
 				PresetValidationSession.RowStatus.PASSED, 42L, 320L, new BlockPos(120, 64, -296), false
+			)
+		);
+		PresetValidationSession.BiomeRow subsurfaceRow = new PresetValidationSession.BiomeRow(
+			new BiomeParameterProfile.CatalogEntry(
+				dummyHolder,
+				ResourceLocation.fromNamespaceAndPath("minecraft", "lush_caves"),
+				Component.literal("Lush Caves"),
+				0xFF5FB84E,
+				false,
+				new BiomeParameterProfile.DimensionClassification(
+					BiomeParameterProfile.DimensionKind.OVERWORLD, LevelStem.OVERWORLD.location()
+				),
+				BiomeParameterProfile.BiomeSubcategory.SUBSURFACE,
+				caveProfile
+			),
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.PASSED, 88L, 190L, new BlockPos(80, 12, -172), false
 			)
 		);
 		PresetValidationSession.BiomeRow failedModdedRow = new PresetValidationSession.BiomeRow(
@@ -83,6 +115,7 @@ class PresetValidationReportExporterTest {
 				new BiomeParameterProfile.DimensionClassification(
 					BiomeParameterProfile.DimensionKind.OVERWORLD, LevelStem.OVERWORLD.location()
 				),
+				BiomeParameterProfile.BiomeSubcategory.OVERWORLD,
 				plainsProfile
 			),
 			new PresetValidationSession.RowResult(
@@ -99,6 +132,7 @@ class PresetValidationReportExporterTest {
 				new BiomeParameterProfile.DimensionClassification(
 					BiomeParameterProfile.DimensionKind.NETHER, LevelStem.NETHER.location()
 				),
+				BiomeParameterProfile.BiomeSubcategory.OTHER_DIMENSION,
 				emptyProfile
 			),
 			PresetValidationSession.RowResult.NON_OVERWORLD
@@ -106,9 +140,9 @@ class PresetValidationReportExporterTest {
 
 		PresetValidationSession.ProgressSnapshot progress = new PresetValidationSession.ProgressSnapshot(
 			PresetValidationSession.Phase.COMPLETE,
-			2, 2, 1, 1, 1, 1, 1, null, null,
+			3, 3, 1, 1, 2, 1, 1, null, null,
 			new BlockPos(0, 63, 0),
-			30_042L
+			30_130L
 		);
 		LocalDateTime timestamp = LocalDateTime.of(2026, 12, 23, 14, 40, 0);
 
@@ -118,7 +152,7 @@ class PresetValidationReportExporterTest {
 			"hello-world",
 			123456789L,
 			progress,
-			List.of(passedRow, failedModdedRow, netherRow),
+			List.of(passedRow, subsurfaceRow, failedModdedRow, netherRow),
 			timestamp
 		);
 
@@ -129,14 +163,19 @@ class PresetValidationReportExporterTest {
 		assertTrue(content.contains("FreeTerraForged Preset Biome Validation Report"));
 		assertTrue(content.contains("Preset: My Custom / Preset!"));
 		assertTrue(content.contains("Seed: hello-world (123456789)"));
+		assertTrue(content.contains("Minecraft (minecraft)"));
+		assertTrue(content.contains("Terralith (terralith)"));
+		assertTrue(content.contains("> Overworld biomes"));
+		assertTrue(content.contains("> Subsurface biomes"));
+		assertTrue(content.contains("> Other dimension biomes"));
 		assertTrue(content.contains("minecraft:plains"));
+		assertTrue(content.contains("minecraft:lush_caves"));
 		assertTrue(content.contains("[PASS"));
 		assertTrue(content.contains("320 blocks"));
 		assertTrue(content.contains("terralith:alpha_islands"));
 		assertTrue(content.contains("mod:terralith"));
 		assertTrue(content.contains("[TIMEOUT"));
 		assertTrue(content.contains("Failed Overworld Biomes Summary"));
-		assertTrue(content.contains("Non-Overworld Biomes (Flagged)"));
 		assertTrue(content.contains("minecraft:crimson_forest"));
 		assertTrue(content.contains("NON-OVERWORLD: Nether"));
 		assertTrue(content.contains("T=-0.15..0.20"));

@@ -19,6 +19,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 
 /**
@@ -72,6 +73,12 @@ final class BiomeParameterTooltipRenderer {
 		List<Component> topLines = new ArrayList<>();
 		topLines.add(idLine);
 		topLines.add(statusLine);
+		if (entry.dimension().isOverworld() && result.status() == PresetValidationSession.RowStatus.IMPOSSIBLE) {
+			topLines.add(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL)
+					.withStyle(ChatFormatting.GRAY)
+			);
+		}
 		if (roleLine != null) {
 			topLines.add(roleLine);
 		}
@@ -147,9 +154,17 @@ final class BiomeParameterTooltipRenderer {
 		int maxAllowedWidth = Math.max(160, Math.min(MAX_CONTENT_WIDTH, screenWidth - 20));
 		contentWidth = Math.min(Math.max(MIN_CONTENT_WIDTH, contentWidth), maxAllowedWidth);
 
+		List<FormattedCharSequence> wrappedTopLines = new ArrayList<>(topLines.size());
+		for (Component line : topLines) {
+			wrappedTopLines.addAll(font.split(line, contentWidth));
+		}
+		List<FormattedCharSequence> wrappedNoParamsLines = noParamsLine != null
+			? font.split(noParamsLine, contentWidth)
+			: List.of();
+
 		// Measure total content height
 		int contentHeight = LINE_HEIGHT; // Title line
-		contentHeight += topLines.size() * LINE_HEIGHT;
+		contentHeight += wrappedTopLines.size() * LINE_HEIGHT;
 		contentHeight += SECTION_GAP + 1 + SECTION_GAP; // Divider
 		if (profile.hasParameters()) {
 			contentHeight += LINE_HEIGHT; // Plot header
@@ -159,7 +174,7 @@ final class BiomeParameterTooltipRenderer {
 			}
 			contentHeight += SECTION_GAP + 3 * LINE_HEIGHT; // 2-column numeric summary
 		} else {
-			contentHeight += LINE_HEIGHT;
+			contentHeight += wrappedNoParamsLines.size() * LINE_HEIGHT;
 		}
 		if (panHintLine != null) {
 			contentHeight += SECTION_GAP + LINE_HEIGHT;
@@ -197,7 +212,7 @@ final class BiomeParameterTooltipRenderer {
 		graphics.drawString(font, titleLine, x + 11, y, 0xFFFFFFFF, true);
 		y += LINE_HEIGHT;
 
-		for (Component line : topLines) {
+		for (FormattedCharSequence line : wrappedTopLines) {
 			graphics.drawString(font, line, x, y, 0xFFCCCCCC, true);
 			y += LINE_HEIGHT;
 		}
@@ -232,8 +247,10 @@ final class BiomeParameterTooltipRenderer {
 				y += LINE_HEIGHT;
 			}
 		} else {
-			graphics.drawString(font, noParamsLine, x, y, 0xFFAAAAAA, true);
-			y += LINE_HEIGHT;
+			for (FormattedCharSequence line : wrappedNoParamsLines) {
+				graphics.drawString(font, line, x, y, 0xFFAAAAAA, true);
+				y += LINE_HEIGHT;
+			}
 		}
 		if (panHintLine != null) {
 			y += SECTION_GAP;
@@ -445,22 +462,40 @@ final class BiomeParameterTooltipRenderer {
 		int b,
 		int a
 	) {
+		float[] corners = segmentQuadCorners(x0, y0, x1, y1, halfWidth);
+		if (corners == null) {
+			return;
+		}
+		drawQuad(
+			pose, buffer,
+			corners[0], corners[1],
+			corners[2], corners[3],
+			corners[4], corners[5],
+			corners[6], corners[7],
+			r, g, b, a
+		);
+	}
+
+	/**
+	 * Computes screen-space quad corners {@code [x0, y0, x1, y1, x2, y2, x3, y3]} matching
+	 * Minecraft's front-facing GUI quad winding ({@code top-left -> bottom-left -> bottom-right -> top-right})
+	 * so {@link RenderType#gui()} does not backface-cull connecting polylines.
+	 */
+	static float[] segmentQuadCorners(float x0, float y0, float x1, float y1, float halfWidth) {
 		float dx = x1 - x0;
 		float dy = y1 - y0;
 		float len = (float) Math.sqrt(dx * dx + dy * dy);
 		if (len < 1.0e-4F) {
-			return;
+			return null;
 		}
 		float nx = (-dy / len) * halfWidth;
 		float ny = (dx / len) * halfWidth;
-		drawQuad(
-			pose, buffer,
-			x0 + nx, y0 + ny,
+		return new float[] {
 			x0 - nx, y0 - ny,
-			x1 - nx, y1 - ny,
+			x0 + nx, y0 + ny,
 			x1 + nx, y1 + ny,
-			r, g, b, a
-		);
+			x1 - nx, y1 - ny
+		};
 	}
 
 	private static void drawQuad(

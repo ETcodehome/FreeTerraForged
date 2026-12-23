@@ -27,6 +27,7 @@ import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.biome.Biome;
@@ -35,14 +36,14 @@ import net.minecraft.world.level.dimension.LevelStem;
 /**
  * Runs a two-pass biome locate validation asynchronously for a preset snapshot:
  * <ol>
- *   <li>Quick pass: up to {@link #QUICK_PASS_TIMEOUT_MILLIS} (&lt;2s) per active Overworld biome.</li>
+ *   <li>Quick pass: up to {@link #QUICK_PASS_TIMEOUT_MILLIS} (1s) per active Overworld biome.</li>
  *   <li>Revisit pass: up to {@link #REVISIT_PASS_TIMEOUT_MILLIS} (30s) for any Overworld biome
  *       not found during the quick pass.</li>
  * </ol>
  * Non-Overworld biomes are cataloged and clearly flagged without running Overworld locates.
  */
 final class PresetValidationSession implements PresetValidationCache.Session {
-	static final long QUICK_PASS_TIMEOUT_MILLIS = 1_500L;
+	static final long QUICK_PASS_TIMEOUT_MILLIS = 1_000L;
 	static final long REVISIT_PASS_TIMEOUT_MILLIS = 30_000L;
 
 	enum Phase {
@@ -89,7 +90,11 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		static final RowResult NON_OVERWORLD = new RowResult(RowStatus.NON_OVERWORLD, -1L, -1L, null, false);
 	}
 
-	static final class BiomeRow {
+	static final class BiomeRow implements ValidationTreeModel.ValidationItem {
+		private static final int ACCENT_OVERWORLD = 0xFF34D399;
+		private static final int ACCENT_SUBSURFACE = 0xFFF59E0B;
+		private static final int ACCENT_OTHER_DIM = 0xFFC084FC;
+
 		private final BiomeParameterProfile.CatalogEntry entry;
 		private volatile RowResult result;
 
@@ -108,6 +113,70 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 
 		void update(RowResult next) {
 			this.result = Objects.requireNonNull(next, "next");
+		}
+
+		@Override
+		public String itemId() {
+			return this.entry.id().toString();
+		}
+
+		@Override
+		public ValidationTreeModel.ValidationDomain domain() {
+			return ValidationTreeModel.ValidationDomain.BIOMES;
+		}
+
+		@Override
+		public String providerNamespace() {
+			return this.entry.providerNamespace();
+		}
+
+		@Override
+		public String subcategoryKey() {
+			return this.entry.subcategory().key();
+		}
+
+		@Override
+		public Component subcategoryLabel() {
+			return this.entry.subcategory().displayName();
+		}
+
+		@Override
+		public int subcategoryOrder() {
+			return this.entry.subcategory().order();
+		}
+
+		@Override
+		public int subcategoryAccentArgb() {
+			return switch (this.entry.subcategory()) {
+				case OVERWORLD -> ACCENT_OVERWORLD;
+				case SUBSURFACE -> ACCENT_SUBSURFACE;
+				case OTHER_DIMENSION -> ACCENT_OTHER_DIM;
+			};
+		}
+
+		@Override
+		public boolean isNonOverworld() {
+			return !this.entry.dimension().isOverworld();
+		}
+
+		@Override
+		public boolean isPassed() {
+			return this.result.status() == RowStatus.PASSED;
+		}
+
+		@Override
+		public boolean isFailed() {
+			return this.result.status().isFailed();
+		}
+
+		@Override
+		public boolean isInProgress() {
+			return this.result.status().isInProgress();
+		}
+
+		@Override
+		public boolean isQueued() {
+			return this.result.status() == RowStatus.QUEUED;
 		}
 	}
 
@@ -312,7 +381,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			BiomeLocateSearch.Query query = biomePreview.biomeLocateQuery(() -> !this.cancelled.get());
 			int workerThreads = LocateSearchSettings.DEFAULT_WORKER_THREADS;
 
-			// Pass 1: Quick pass (<2s per biome)
+			// Pass 1: Quick pass (1s per biome)
 			for (BiomeRow row : overworldRows) {
 				this.checkCancelled();
 				ResourceLocation biomeId = row.entry().id();

@@ -36,6 +36,7 @@ public final class PresetValidationPage implements Page {
 	enum FilterMode {
 		ALL(FTFTranslationKeys.GUI_VALIDATION_FILTER_ALL),
 		OVERWORLD(FTFTranslationKeys.GUI_VALIDATION_FILTER_OVERWORLD),
+		SUBSURFACE(FTFTranslationKeys.GUI_VALIDATION_FILTER_SUBSURFACE),
 		FAILED(FTFTranslationKeys.GUI_VALIDATION_FILTER_FAILED),
 		MODDED(FTFTranslationKeys.GUI_VALIDATION_FILTER_MODDED),
 		NON_OVERWORLD(FTFTranslationKeys.GUI_VALIDATION_FILTER_NON_OVERWORLD);
@@ -177,7 +178,14 @@ public final class PresetValidationPage implements Page {
 		int tableH = Math.max(64, this.screen.height - 32 - tableY);
 		int tableW = Math.max(220, totalWidth - 8);
 		this.table = new BiomeValidationTableWidget(
-			margin, tableY, tableW, tableH, font, () -> this.session.rows(), this::onBiomeCheckmarkClicked
+			margin,
+			tableY,
+			tableW,
+			tableH,
+			font,
+			() -> this.session.rows(),
+			this.screen.validationCollapsedGroups(),
+			this::onBiomeCheckmarkClicked
 		);
 		this.table.setFilter(this.selectedFilter, this.searchText, false);
 		this.table.restoreScrollAmount(this.screen.validationScrollAmount());

@@ -169,10 +169,95 @@ class BiomeParameterProfileTest {
 	}
 
 	@Test
+	@DisplayName("Subcategory classification separates Overworld surface, Subsurface cave, and Other dimension biomes")
+	void subcategoryClassificationSeparatesSurfaceSubsurfaceAndOtherDimensions() {
+		var overworld = new BiomeParameterProfile.DimensionClassification(
+			BiomeParameterProfile.DimensionKind.OVERWORLD, LevelStem.OVERWORLD.location()
+		);
+		var nether = new BiomeParameterProfile.DimensionClassification(
+			BiomeParameterProfile.DimensionKind.NETHER, LevelStem.NETHER.location()
+		);
+		var emptyProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(), 0, Set.of(), BiomeParameterProfile.ReplacementSummary.NONE
+		);
+		var deepOnlyProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(Climate.parameters(
+				Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(-1.0F, 1.0F),
+				Climate.Parameter.span(0.2F, 0.9F),
+				Climate.Parameter.span(-1.0F, 1.0F),
+				0.0F
+			)),
+			1,
+			Set.of(),
+			BiomeParameterProfile.ReplacementSummary.NONE
+		);
+
+		assertEquals(
+			BiomeParameterProfile.BiomeSubcategory.OVERWORLD,
+			BiomeParameterProfile.classifySubcategory(
+				overworld, false, Set.of(BiomePlacementPlan.Role.SURFACE), emptyProfile
+			)
+		);
+		assertEquals(
+			BiomeParameterProfile.BiomeSubcategory.SUBSURFACE,
+			BiomeParameterProfile.classifySubcategory(
+				overworld, true, Set.of(BiomePlacementPlan.Role.SHALLOW_CAVE), emptyProfile
+			)
+		);
+		assertEquals(
+			BiomeParameterProfile.BiomeSubcategory.SUBSURFACE,
+			BiomeParameterProfile.classifySubcategory(
+				overworld, false, Set.of(BiomePlacementPlan.Role.DEEP_CAVE), emptyProfile
+			)
+		);
+		assertEquals(
+			BiomeParameterProfile.BiomeSubcategory.SUBSURFACE,
+			BiomeParameterProfile.classifySubcategory(
+				overworld, false, Set.of(), deepOnlyProfile
+			),
+			"Overworld biome with strictly positive depth (>0.05) should classify as Subsurface"
+		);
+		assertEquals(
+			BiomeParameterProfile.BiomeSubcategory.OTHER_DIMENSION,
+			BiomeParameterProfile.classifySubcategory(
+				nether, true, Set.of(BiomePlacementPlan.Role.DEEP_CAVE), deepOnlyProfile
+			),
+			"Non-Overworld biome must always classify as Other dimension even if cave-like"
+		);
+	}
+
+	@Test
 	@DisplayName("Native ABGR biome preview colors convert accurately to ARGB for GUI rendering")
 	void nativeColorConvertsToArgb() {
 		// NativeImage packs 0xAABBGGRR; RGB 0x123456 -> native 0xFF563412
 		int nativeAbgr = 0xFF563412;
 		assertEquals(0xFF123456, BiomeParameterProfile.nativeToArgb(nativeAbgr));
+	}
+
+	@Test
+	@DisplayName("Parallel coordinate polyline quads match front-facing GUI winding order for all segment slopes")
+	void polylineSegmentQuadsUseFrontFacingGuiWinding() {
+		// GuiGraphics.fill draws (minX, minY) -> (minX, maxY) -> (maxX, maxY) -> (maxX, minY),
+		// whose 2D screen-space cross product (v1 - v0) x (v2 - v1) is strictly negative.
+		float[][] segments = {
+			{ 10.0F, 50.0F, 60.0F, 50.0F },  // horizontal
+			{ 10.0F, 70.0F, 60.0F, 20.0F },  // ascending
+			{ 10.0F, 20.0F, 60.0F, 70.0F },  // descending
+			{ 60.0F, 20.0F, 10.0F, 70.0F }   // reversed
+		};
+		for (float[] seg : segments) {
+			float[] c = BiomeParameterTooltipRenderer.segmentQuadCorners(seg[0], seg[1], seg[2], seg[3], 0.75F);
+			assertNotNull(c);
+			float e1x = c[2] - c[0];
+			float e1y = c[3] - c[1];
+			float e2x = c[4] - c[2];
+			float e2y = c[5] - c[3];
+			float cross = e1x * e2y - e1y * e2x;
+			assertTrue(cross < 0.0F, "Expected front-facing GUI quad winding (cross < 0), got " + cross);
+		}
+		assertNull(BiomeParameterTooltipRenderer.segmentQuadCorners(10.0F, 10.0F, 10.0F, 10.0F, 0.75F));
 	}
 }

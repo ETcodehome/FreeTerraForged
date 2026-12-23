@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Nullable;
 
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeTags;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.MinecraftBiomeSourceGraphs;
@@ -212,6 +213,38 @@ final class BiomeParameterProfile {
 		static final ReplacementSummary NONE = new ReplacementSummary(ReplacementKind.NONE, null, 0);
 	}
 
+	enum BiomeSubcategory {
+		OVERWORLD(0, "overworld", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES),
+		SUBSURFACE(1, "subsurface", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES),
+		OTHER_DIMENSION(2, "other_dimensions", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES);
+
+		private final int order;
+		private final String key;
+		private final String translationKey;
+
+		BiomeSubcategory(int order, String key, String translationKey) {
+			this.order = order;
+			this.key = key;
+			this.translationKey = translationKey;
+		}
+
+		int order() {
+			return this.order;
+		}
+
+		String key() {
+			return this.key;
+		}
+
+		String translationKey() {
+			return this.translationKey;
+		}
+
+		Component displayName() {
+			return Component.translatable(this.translationKey);
+		}
+	}
+
 	record CatalogEntry(
 		Holder<Biome> holder,
 		ResourceLocation id,
@@ -219,8 +252,17 @@ final class BiomeParameterProfile {
 		int previewColorArgb,
 		boolean modded,
 		DimensionClassification dimension,
+		BiomeSubcategory subcategory,
 		BiomeParameterProfile profile
 	) {
+		CatalogEntry {
+			subcategory = Objects.requireNonNull(subcategory, "subcategory");
+		}
+
+		String providerNamespace() {
+			return this.id.getNamespace();
+		}
+
 		String sortName() {
 			return this.displayName.getString().toLowerCase(Locale.ROOT);
 		}
@@ -439,6 +481,42 @@ final class BiomeParameterProfile {
 		return String.format(Locale.ROOT, "%+.2f", rounded);
 	}
 
+	static BiomeSubcategory classifySubcategory(
+		DimensionClassification dimension,
+		boolean caveTagged,
+		Set<BiomePlacementPlan.Role> placementRoles,
+		BiomeParameterProfile profile
+	) {
+		if (!dimension.isOverworld()) {
+			return BiomeSubcategory.OTHER_DIMENSION;
+		}
+		if (caveTagged) {
+			return BiomeSubcategory.SUBSURFACE;
+		}
+		boolean hasSurface = placementRoles.contains(BiomePlacementPlan.Role.SURFACE);
+		boolean hasCaveRole = placementRoles.contains(BiomePlacementPlan.Role.SHALLOW_CAVE)
+			|| placementRoles.contains(BiomePlacementPlan.Role.DEEP_CAVE);
+		if (!hasSurface && hasCaveRole) {
+			return BiomeSubcategory.SUBSURFACE;
+		}
+		if (placementRoles.isEmpty() && profile != null && profile.hasParameters()) {
+			List<Span> depthSpans = profile.mergedSpans(Axis.DEPTH);
+			if (!depthSpans.isEmpty()) {
+				boolean strictlySubsurface = true;
+				for (Span span : depthSpans) {
+					if (span.min() <= 0.05F) {
+						strictlySubsurface = false;
+						break;
+					}
+				}
+				if (strictlySubsurface) {
+					return BiomeSubcategory.SUBSURFACE;
+				}
+			}
+		}
+		return BiomeSubcategory.OVERWORLD;
+	}
+
 	static DimensionClassification classifyDimension(
 		ResourceKey<Biome> biomeKey,
 		boolean inOverworldPossible,
@@ -631,6 +709,12 @@ final class BiomeParameterProfile {
 			BiomeParameterProfile profile = fromParameterPoints(
 				points, domainCount, roles, replacementSummary
 			);
+			BiomeSubcategory subcategory = classifySubcategory(
+				dimension,
+				dimension.isOverworld() && UndergroundBiomeTags.isCave(holder),
+				roles,
+				profile
+			);
 
 			Component displayName = Component.translatableWithFallback(
 				Util.makeDescriptionId("biome", id),
@@ -646,14 +730,17 @@ final class BiomeParameterProfile {
 				argbColor,
 				modded,
 				dimension,
+				subcategory,
 				profile
 			));
 		}
 
-		// Sort: Overworld first (alphabetical by display name, tie-break by ID), then Non-Overworld (by dimension kind, then name)
+		// Sort by provider (minecraft first, then modded alphabetically) -> subcategory (Overworld, Subsurface, Other) -> display name
 		entries.sort(Comparator
-			.comparing((CatalogEntry e) -> !e.dimension().isOverworld())
-			.thenComparing(e -> e.dimension().kind().ordinal())
+			.comparing((CatalogEntry e) -> !ResourceLocation.DEFAULT_NAMESPACE.equals(e.providerNamespace()))
+			.thenComparing(e -> e.providerNamespace().toLowerCase(Locale.ROOT))
+			.thenComparingInt(e -> e.subcategory().order())
+			.thenComparingInt(e -> e.dimension().kind().ordinal())
 			.thenComparing(CatalogEntry::sortName)
 			.thenComparing(e -> e.id().toString())
 		);

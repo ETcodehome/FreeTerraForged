@@ -244,9 +244,18 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_FILTER_LABEL = resolve("gui.validation.filter");
 	public static final String GUI_VALIDATION_FILTER_ALL = resolve("gui.validation.filter.all");
 	public static final String GUI_VALIDATION_FILTER_OVERWORLD = resolve("gui.validation.filter.overworld");
+	public static final String GUI_VALIDATION_FILTER_SUBSURFACE = resolve("gui.validation.filter.subsurface");
 	public static final String GUI_VALIDATION_FILTER_FAILED = resolve("gui.validation.filter.failed");
 	public static final String GUI_VALIDATION_FILTER_MODDED = resolve("gui.validation.filter.modded");
 	public static final String GUI_VALIDATION_FILTER_NON_OVERWORLD = resolve("gui.validation.filter.non_overworld");
+	public static final String GUI_VALIDATION_DOMAIN_BIOMES = resolve("gui.validation.domain.biomes");
+	public static final String GUI_VALIDATION_PROVIDER_MINECRAFT = resolve("gui.validation.provider.minecraft");
+	public static final String GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES = resolve("gui.validation.subcategory.overworld_biomes");
+	public static final String GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES = resolve("gui.validation.subcategory.subsurface_biomes");
+	public static final String GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES = resolve("gui.validation.subcategory.other_dimension_biomes");
+	public static final String GUI_VALIDATION_GROUP_COUNT_PASSED_TOTAL = resolve("gui.validation.group.count.passed_total");
+	public static final String GUI_VALIDATION_GROUP_COUNT_FAILED = resolve("gui.validation.group.count.failed");
+	public static final String GUI_VALIDATION_GROUP_COUNT_OTHER_DIM = resolve("gui.validation.group.count.other_dim");
 	public static final String GUI_VALIDATION_BUTTON_RERUN = resolve("gui.validation.button.rerun");
 	public static final String GUI_VALIDATION_BUTTON_RERUN_TOOLTIP = resolve("gui.validation.button.rerun.tooltip");
 	public static final String GUI_VALIDATION_BUTTON_STOP = resolve("gui.validation.button.stop");
@@ -284,6 +293,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_STATE_TIMED_OUT = resolve("gui.validation.state.timed_out");
 	public static final String GUI_VALIDATION_STATE_NOT_FOUND = resolve("gui.validation.state.not_found");
 	public static final String GUI_VALIDATION_STATE_IMPOSSIBLE = resolve("gui.validation.state.impossible");
+	public static final String GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL = resolve("gui.validation.state.impossible.detail");
 	public static final String GUI_VALIDATION_STATE_NON_OVERWORLD = resolve("gui.validation.state.non_overworld");
 	public static final String GUI_VALIDATION_ROLE_SURFACE = resolve("gui.validation.role.surface");
 	public static final String GUI_VALIDATION_ROLE_SHALLOW_CAVE = resolve("gui.validation.role.shallow_cave");
