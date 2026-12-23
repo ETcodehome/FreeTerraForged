@@ -604,7 +604,11 @@ public final class MinecraftWorldgenPlanCompiler {
 				plan.owner().seed(), List.of(domain), Optional.of(id), Optional.empty(), Optional.empty()
 			);
 			providerChanged = true;
-		} else if (!providers.providers().isEmpty() && !candidateOperations.stages().isEmpty()) {
+		} else if (!providers.providers().isEmpty()
+			&& (!candidateOperations.stages().isEmpty()
+				|| (providers.rootCompositionDomain().isPresent()
+					&& !composition.entries().isEmpty()
+					&& composition.descriptor().state() != CapabilityState.UNAVAILABLE))) {
 			ResourceLocation rootDomain = providers.rootCompositionDomain().orElse(null);
 			if (rootDomain == null || composition.entries().isEmpty()
 				|| composition.descriptor().state() == CapabilityState.UNAVAILABLE) {
@@ -1002,6 +1006,7 @@ public final class MinecraftWorldgenPlanCompiler {
 		ResourceLocation fallback = providers.rootCompositionDomain().orElseThrow(
 			() -> new IllegalStateException("The executable candidate-provider plan has no root composition domain")
 		);
+		Holder<Biome> deferredPlaceholder = providers.deferredPlaceholder().orElse(null);
 		TerrainBiomeRoleSelection terrainRoles = new TerrainBiomeRoleSelection(
 			providers, purpose != WorldgenCompilationPurpose.BIOME_PREVIEW
 		);
@@ -1011,6 +1016,7 @@ public final class MinecraftWorldgenPlanCompiler {
 					WorldgenPlans.ProviderDomain::id,
 					domain -> surfaceFilter(domain.candidates())
 				));
+			SurfaceBiomeFilter<Holder<Biome>> fallbackFilter = filters.get(fallback);
 			return selectionPolicy(
 				"Provider-neutral surface filtering executes after all mechanism decorators",
 				(result, spatial, target, quartX, quartY, quartZ, sampler, surfaceContext) -> {
@@ -1020,6 +1026,12 @@ public final class MinecraftWorldgenPlanCompiler {
 						throw new IllegalStateException("No surface policy for candidate domain " + domain);
 					}
 					Holder<Biome> selected = filter.resolve(target, result.biome());
+					if (deferredPlaceholder != null && deferredPlaceholder.equals(selected) && fallbackFilter != null) {
+						Climate.TargetPoint fallbackTarget = providers.fallback().isPresent()
+							? providers.projectTarget(fallback, true, target)
+							: target;
+						selected = fallbackFilter.resolve(fallbackTarget, providers.resolveRequired(fallback, fallbackTarget).biome());
+					}
 					return terrainRoles.resolve(
 						result, target, selected, quartX, quartY, quartZ, sampler, surfaceContext
 					);
@@ -1036,6 +1048,7 @@ public final class MinecraftWorldgenPlanCompiler {
 					UndergroundBiomeTags::isCave
 				)
 			));
+		UndergroundBiomeBanding.Layout<Holder<Biome>> fallbackLayout = layouts.get(fallback);
 		return selectionPolicy(
 			"Provider-neutral FTF underground policy executes after all mechanism decorators",
 			(result, spatial, target, quartX, quartY, quartZ, sampler, surfaceContext) -> {
@@ -1055,6 +1068,19 @@ public final class MinecraftWorldgenPlanCompiler {
 					resolved = applyUndergroundPolicy(
 						preset, layout, selected, target, quartX, quartY, quartZ, sampler, targetSampler
 					);
+					if (deferredPlaceholder != null
+						&& deferredPlaceholder.equals(resolved)
+						&& fallbackLayout != null
+						&& !domain.equals(fallback)) {
+						Climate.TargetPoint fallbackTarget = providers.fallback().isPresent()
+							? providers.projectTarget(fallback, true, target)
+							: target;
+						Holder<Biome> fallbackBase = providers.resolveRequired(fallback, fallbackTarget).biome();
+						targetSampler.init(sampler, samplerDecoration, providers, fallback, providers.fallback().isPresent());
+						resolved = applyUndergroundPolicy(
+							preset, fallbackLayout, fallbackBase, fallbackTarget, quartX, quartY, quartZ, sampler, targetSampler
+						);
+					}
 				} finally {
 					targetSampler.clear();
 				}
