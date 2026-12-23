@@ -27,6 +27,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenCompilationPurpose;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenFacet;
 import etcodehome.freeterraforged.world.worldgen.search.LocateSearchExecutors;
+import etcodehome.freeterraforged.world.worldgen.search.MultiBiomeOutwardSweep;
 import etcodehome.freeterraforged.world.worldgen.search.ParallelFirstSearch;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -90,7 +91,7 @@ class PresetValidationLocalizationAndSearchTest {
 	}
 
 	@Test
-	@DisplayName("Two-pass timeout constants satisfy 1s quick pass and 30s revisit pass")
+	@DisplayName("Two-pass timeout constants satisfy 1s quick pass and 60s revisit pass")
 	void timeoutConstantsMeetSpecification() {
 		assertEquals(
 			1_000L,
@@ -98,9 +99,9 @@ class PresetValidationLocalizationAndSearchTest {
 			"Quick pass timeout should be 1s"
 		);
 		assertEquals(
-			30_000L,
+			60_000L,
 			PresetValidationSession.REVISIT_PASS_TIMEOUT_MILLIS,
-			"Revisit pass timeout should be 30s"
+			"Revisit pass timeout should be 60s"
 		);
 	}
 
@@ -176,6 +177,29 @@ class PresetValidationLocalizationAndSearchTest {
 		assertFalse(BiomeValidationTableWidget.isCheckmarkClickable(timedOut));
 		assertFalse(BiomeValidationTableWidget.isCheckmarkClickable(nonOverworld));
 		assertFalse(BiomeValidationTableWidget.isCheckmarkClickable(null));
+
+		var impossible = new PresetValidationSession.BiomeRow(
+			entry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.IMPOSSIBLE, 0L, -1L, null, false
+			)
+		);
+		var removedStubEntry = new BiomeParameterProfile.CatalogEntry(
+			dummyHolder,
+			ResourceLocation.fromNamespaceAndPath("biomesoplenty", "alps"),
+			Component.literal("Alps (Removed)"),
+			0xFF86B14B,
+			true,
+			new BiomeParameterProfile.DimensionClassification(
+				BiomeParameterProfile.DimensionKind.NON_OVERWORLD, null
+			),
+			BiomeParameterProfile.BiomeSubcategory.OTHER_DIMENSION,
+			emptyProfile
+		);
+		assertTrue(BiomeValidationTableWidget.isLegacyOrDeprecated(entry, impossible.result()));
+		assertTrue(BiomeValidationTableWidget.isLegacyOrDeprecated(removedStubEntry, PresetValidationSession.RowResult.NON_OVERWORLD));
+		assertFalse(BiomeValidationTableWidget.isLegacyOrDeprecated(entry, passedWithPos.result()));
+		assertFalse(BiomeValidationTableWidget.isLegacyOrDeprecated(entry, timedOut.result()));
 	}
 
 	@Test
@@ -261,5 +285,27 @@ class PresetValidationLocalizationAndSearchTest {
 			assertTrue(foundCaves.contains(Biomes.DRIPSTONE_CAVES), "Expected dripstone_caves to resolve with ClimateDepthFunction");
 			assertTrue(foundCaves.contains(Biomes.DEEP_DARK), "Expected deep_dark to resolve with ClimateDepthFunction");
 		}
+	}
+
+	@Test
+	@DisplayName("MultiBiomeOutwardSweep expands dynamically to world border without gaps with a 10s fixed sweep budget")
+	void multiBiomeSweepRingScheduleIsMonotonicAndWide() {
+		MultiBiomeOutwardSweep.RingSpec ring = MultiBiomeOutwardSweep.nextRing(0);
+		assertNotNull(ring);
+		assertEquals(0, ring.innerRadius());
+		int prevOuter = 0;
+		int count = 0;
+		while (ring != null) {
+			assertEquals(prevOuter, ring.innerRadius(), "Rings must be contiguous with no gaps");
+			assertTrue(ring.outerRadius() > ring.innerRadius());
+			assertTrue(ring.step() >= 4 && ring.step() % 4 == 0, "Step must be quart-aligned");
+			assertTrue(ring.undergroundStride() >= 1);
+			prevOuter = ring.outerRadius();
+			count++;
+			ring = MultiBiomeOutwardSweep.nextRing(prevOuter);
+		}
+		assertTrue(count > 20, "Expected progressive multi-ring schedule, got " + count);
+		assertEquals(net.minecraft.world.level.Level.MAX_LEVEL_SIZE - 1, prevOuter, "Schedule must expand all the way to world border");
+		assertEquals(10_000L, PresetValidationSession.UNIFIED_SWEEP_TIMEOUT_MILLIS);
 	}
 }

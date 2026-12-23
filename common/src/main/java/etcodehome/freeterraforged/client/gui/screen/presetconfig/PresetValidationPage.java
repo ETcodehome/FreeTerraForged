@@ -183,8 +183,8 @@ public final class PresetValidationPage implements Page {
 			tableW,
 			tableH,
 			font,
-			() -> this.session.rows(),
-			this.screen.validationCollapsedGroups(),
+			() -> this.session,
+			this.screen.validationCollapsedOverrides(),
 			this::onBiomeCheckmarkClicked
 		);
 		this.table.setFilter(this.selectedFilter, this.searchText, false);
@@ -395,7 +395,9 @@ public final class PresetValidationPage implements Page {
 			graphics.fill(x, y + h - 1, x + w, y + h, 0xFF282D3B);
 
 			// Progress bar fill (bottom 3px strip)
-			float fraction = snap.fraction();
+			float fraction = snap.phase() == PresetValidationSession.Phase.PREPARING
+				? currentSession.prepStage().progressFraction() * 0.25F
+				: snap.fraction();
 			int barColor = switch (snap.phase()) {
 				case PREPARING, QUICK_PASS -> 0xFF38BDF8;
 				case REVISIT_PASS -> 0xFFFACC15;
@@ -420,7 +422,7 @@ public final class PresetValidationPage implements Page {
 			graphics.drawString(this.font, counts, x + w - countsW - 5, textY, 0xFFD0D8E8, false);
 
 			// Left-aligned phase status
-			Component statusText = formatPhaseText(snap);
+			Component statusText = formatPhaseText(currentSession, snap);
 			int maxStatusW = Math.max(40, w - countsW - 18);
 			String statusStr = statusText.getString();
 			if (this.font.width(statusStr) > maxStatusW) {
@@ -435,9 +437,15 @@ public final class PresetValidationPage implements Page {
 			graphics.drawString(this.font, statusStr, x + 5, textY, statusColor, false);
 		}
 
-		private Component formatPhaseText(PresetValidationSession.ProgressSnapshot snap) {
+		private Component formatPhaseText(
+			PresetValidationSession currentSession,
+			PresetValidationSession.ProgressSnapshot snap
+		) {
 			return switch (snap.phase()) {
-				case PREPARING -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATUS_PREPARING);
+				case PREPARING -> Component.translatable(
+					FTFTranslationKeys.GUI_VALIDATION_STATUS_PREPARING,
+					currentSession.prepStage().label()
+				);
 				case QUICK_PASS -> Component.translatable(
 					FTFTranslationKeys.GUI_VALIDATION_STATUS_QUICK_PASS,
 					snap.quickChecked(),

@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -41,7 +42,7 @@ final class BiomeParameterTooltipRenderer {
 	private static final int MIN_CONTENT_WIDTH = 248;
 	private static final int MAX_CONTENT_WIDTH = 300;
 	private static final int MAX_PLOTTED_POLYLINES = 48;
-	private static final int MAX_ENVELOPE_POINTS = 8;
+	private static final int MAX_CROWDING_BIOME_LINES = 8;
 
 	private BiomeParameterTooltipRenderer() {
 	}
@@ -60,7 +61,10 @@ final class BiomeParameterTooltipRenderer {
 		BiomeParameterProfile profile = entry.profile();
 
 		// Build header & metadata text lines
-		Component titleLine = entry.displayName().copy().withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE);
+		boolean legacyDeprecated = BiomeValidationTableWidget.isLegacyOrDeprecated(entry, result);
+		Component titleLine = legacyDeprecated
+			? entry.displayName().copy().withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.STRIKETHROUGH)
+			: entry.displayName().copy().withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE);
 		Component idLine = formatBiomeIdLine(entry);
 		Component statusLine = formatStatusLine(entry, result);
 		Component roleLine = formatRoleAndProviderLine(entry, profile);
@@ -338,44 +342,9 @@ final class BiomeParameterTooltipRenderer {
 		int baseG = (baseColorArgb >>> 8) & 0xFF;
 		int baseB = baseColorArgb & 0xFF;
 
-		// Vector batch for translucent interval envelopes + connecting polylines
+		// 1. Parallel coordinate polylines connecting each parameter point across all 6 axes
 		Matrix4f pose = graphics.pose().last().pose();
 		VertexConsumer buffer = graphics.bufferSource().getBuffer(RenderType.gui());
-
-		// 1. Soft translucent interval ribbons when point count is small (shows exact 6D hyper-boxes!)
-		if (plotted.size() <= MAX_ENVELOPE_POINTS) {
-			int ribbonAlpha = plotted.size() <= 2 ? 42 : 24;
-			for (int p = 0; p < plotted.size(); p++) {
-				BiomeParameterProfile.PointSample sample = plotted.get(p);
-				int[] rgb = shiftPointColor(baseR, baseG, baseB, p, plotted.size());
-				for (int i = 0; i < axes.length - 1; i++) {
-					BiomeParameterProfile.Span a = sample.axes().get(i);
-					BiomeParameterProfile.Span b = sample.axes().get(i + 1);
-					float ayTop = valueToY(a.max(), plotMin, plotMax, innerTop, innerBottom);
-					float ayBot = valueToY(a.min(), plotMin, plotMax, innerTop, innerBottom);
-					float byTop = valueToY(b.max(), plotMin, plotMax, innerTop, innerBottom);
-					float byBot = valueToY(b.min(), plotMin, plotMax, innerTop, innerBottom);
-					if (ayBot - ayTop < 1.5F) {
-						ayTop -= 0.75F;
-						ayBot += 0.75F;
-					}
-					if (byBot - byTop < 1.5F) {
-						byTop -= 0.75F;
-						byBot += 0.75F;
-					}
-					drawQuad(
-						pose, buffer,
-						axisXs[i], ayTop,
-						axisXs[i], ayBot,
-						axisXs[i + 1], byBot,
-						axisXs[i + 1], byTop,
-						rgb[0], rgb[1], rgb[2], ribbonAlpha
-					);
-				}
-			}
-		}
-
-		// 2. Parallel coordinate polylines connecting each parameter point across all 6 axes
 		int lineAlpha = computePolylineAlpha(plotted.size());
 		float halfThickness = plotted.size() <= 8 ? 0.75F : 0.55F;
 		for (int p = 0; p < plotted.size(); p++) {
@@ -390,7 +359,7 @@ final class BiomeParameterTooltipRenderer {
 
 		graphics.flush();
 
-		// 3. Merged interval bars directly on each axis (exact full coverage across ALL parameter points)
+		// 2. Merged interval bars directly on each axis (exact full coverage across ALL parameter points)
 		int spanColor = 0xE6000000 | (baseR << 16) | (baseG << 8) | baseB;
 		for (int i = 0; i < axes.length; i++) {
 			int ix = Math.round(axisXs[i]);
@@ -736,8 +705,41 @@ final class BiomeParameterTooltipRenderer {
 					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY, crowders)
 						.withStyle(ChatFormatting.GOLD)
 				);
+				out.addAll(formatCrowdingBiomeLines(shadow.regionCrowders()));
 			}
 		}
+	}
+
+	static List<Component> formatCrowdingBiomeLines(List<BiomeShadowAnalyzer.ShadowContributor> crowders) {
+		if (crowders == null || crowders.isEmpty()) {
+			return List.of();
+		}
+		LinkedHashSet<String> uniqueBiomes = new LinkedHashSet<>();
+		for (BiomeShadowAnalyzer.ShadowContributor contributor : crowders) {
+			for (var id : contributor.topBiomes()) {
+				uniqueBiomes.add(id.toString());
+			}
+		}
+		if (uniqueBiomes.isEmpty()) {
+			return List.of();
+		}
+		List<Component> lines = new ArrayList<>(Math.min(uniqueBiomes.size(), MAX_CROWDING_BIOME_LINES) + 1);
+		int shown = 0;
+		for (String biomeId : uniqueBiomes) {
+			if (shown >= MAX_CROWDING_BIOME_LINES) {
+				break;
+			}
+			lines.add(Component.literal("  • " + biomeId).withStyle(ChatFormatting.GRAY));
+			shown++;
+		}
+		int remaining = uniqueBiomes.size() - shown;
+		if (remaining > 0) {
+			lines.add(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_MORE_BIOMES, remaining)
+					.withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)
+			);
+		}
+		return lines;
 	}
 
 	private static String formatContributorProviders(List<BiomeShadowAnalyzer.ShadowContributor> contributors) {

@@ -80,6 +80,7 @@ final class PresetValidationReportExporter {
 		List<PresetValidationSession.BiomeRow> surfaceRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> subsurfaceRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> nonOverworldRows = new ArrayList<>();
+		List<PresetValidationSession.BiomeRow> legacyRows = new ArrayList<>();
 		List<PresetValidationSession.BiomeRow> failedRows = new ArrayList<>();
 		int moddedCount = 0;
 
@@ -97,8 +98,9 @@ final class PresetValidationReportExporter {
 					subsurfaceRows.add(row);
 				}
 				case OTHER_DIMENSION -> nonOverworldRows.add(row);
+				case LEGACY -> legacyRows.add(row);
 			}
-			if (row.entry().dimension().isOverworld() && row.result().status().isFailed()) {
+			if (!row.isLegacy() && row.entry().dimension().isOverworld() && row.result().status().isFailed()) {
 				failedRows.add(row);
 			}
 		}
@@ -134,6 +136,9 @@ final class PresetValidationReportExporter {
 			.append(" | Pending: ").append(Math.max(0, overworldRows.size() - progress.passedCount() - progress.failedCount()))
 			.append('\n');
 		sb.append("Other Dimension Biomes: ").append(nonOverworldRows.size()).append('\n');
+		if (!legacyRows.isEmpty()) {
+			sb.append("Legacy / Deprecated Biomes: ").append(legacyRows.size()).append('\n');
+		}
 
 		List<ValidationTreeModel.GroupNode> groups = ValidationTreeModel.build(rows);
 		if (groups.isEmpty()) {
@@ -210,8 +215,16 @@ final class PresetValidationReportExporter {
 			if (s.nonOverworld() > 0) {
 				title.append(", ").append(s.nonOverworld()).append(" other dim");
 			}
-		} else {
+			if (s.legacy() > 0) {
+				title.append(", ").append(s.legacy()).append(" legacy");
+			}
+		} else if (s.nonOverworld() > 0) {
 			title.append(s.nonOverworld()).append(" other dim");
+			if (s.legacy() > 0) {
+				title.append(", ").append(s.legacy()).append(" legacy");
+			}
+		} else {
+			title.append(s.legacy()).append(" legacy");
 		}
 		title.append(']');
 		return title.toString();
@@ -222,10 +235,11 @@ final class PresetValidationReportExporter {
 			case "overworld" -> "Overworld biomes";
 			case "subsurface" -> "Subsurface biomes";
 			case "other_dimensions" -> "Other dimension biomes";
+			case "legacy" -> "Legacy / deprecated biomes";
 			default -> node.label().getString();
 		};
 		ValidationTreeModel.GroupSummary s = node.summary();
-		if (s.isNonOverworldOnly()) {
+		if (s.isLegacyOnly() || s.isNonOverworldOnly()) {
 			return label + " (" + s.total() + ")";
 		}
 		return label + " (" + s.passed() + "/" + s.overworldTotal() + " passed"
@@ -372,7 +386,11 @@ final class PresetValidationReportExporter {
 	private static String formatRowTime(PresetValidationSession.RowResult result) {
 		return switch (result.status()) {
 			case QUEUED, NON_OVERWORLD, RUNNING_QUICK, RUNNING_REVISIT -> "N/A";
-			case NEEDS_REVISIT -> String.format(Locale.ROOT, ">%.1fs", PresetValidationSession.QUICK_PASS_TIMEOUT_MILLIS / 1000.0D);
+			case NEEDS_REVISIT -> String.format(
+				Locale.ROOT,
+				">%.1fs",
+				Math.max(100L, result.elapsedMillis() > 0L ? result.elapsedMillis() : PresetValidationSession.UNIFIED_SWEEP_TIMEOUT_MILLIS) / 1000.0D
+			);
 			case TIMED_OUT -> String.format(
 				Locale.ROOT,
 				">%.1fs",

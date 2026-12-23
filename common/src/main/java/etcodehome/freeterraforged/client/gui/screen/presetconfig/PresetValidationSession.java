@@ -1,27 +1,35 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
 
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import etcodehome.freeterraforged.world.worldgen.search.BiomeLocateSearch;
 import etcodehome.freeterraforged.world.worldgen.search.LocateSearchSettings;
+import etcodehome.freeterraforged.world.worldgen.search.MultiBiomeOutwardSweep;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
 import net.minecraft.core.BlockPos;
@@ -37,14 +45,15 @@ import net.minecraft.world.level.dimension.LevelStem;
  * Runs a two-pass biome locate validation asynchronously for a preset snapshot:
  * <ol>
  *   <li>Quick pass: up to {@link #QUICK_PASS_TIMEOUT_MILLIS} (1s) per active Overworld biome.</li>
- *   <li>Revisit pass: up to {@link #REVISIT_PASS_TIMEOUT_MILLIS} (30s) for any Overworld biome
+ *   <li>Revisit pass: up to {@link #REVISIT_PASS_TIMEOUT_MILLIS} (60s) for any Overworld biome
  *       not found during the quick pass.</li>
  * </ol>
  * Non-Overworld biomes are cataloged and clearly flagged without running Overworld locates.
  */
 final class PresetValidationSession implements PresetValidationCache.Session {
 	static final long QUICK_PASS_TIMEOUT_MILLIS = 1_000L;
-	static final long REVISIT_PASS_TIMEOUT_MILLIS = 30_000L;
+	static final long UNIFIED_SWEEP_TIMEOUT_MILLIS = 10_000L;
+	static final long REVISIT_PASS_TIMEOUT_MILLIS = 60_000L;
 
 	enum Phase {
 		PREPARING,
@@ -56,6 +65,29 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 
 		boolean isRunning() {
 			return this == PREPARING || this == QUICK_PASS || this == REVISIT_PASS;
+		}
+	}
+
+	enum PrepStage {
+		CONTEXT(0.15F, FTFTranslationKeys.GUI_VALIDATION_PREP_CONTEXT),
+		BIOME_PREVIEW(0.40F, FTFTranslationKeys.GUI_VALIDATION_PREP_PREVIEW),
+		LOCATE_PLAN(0.65F, FTFTranslationKeys.GUI_VALIDATION_PREP_PLAN),
+		CATALOG_AND_SHADOWS(0.88F, FTFTranslationKeys.GUI_VALIDATION_PREP_CATALOG);
+
+		private final float progressFraction;
+		private final String translationKey;
+
+		PrepStage(float progressFraction, String translationKey) {
+			this.progressFraction = progressFraction;
+			this.translationKey = translationKey;
+		}
+
+		float progressFraction() {
+			return this.progressFraction;
+		}
+
+		Component label() {
+			return Component.translatable(this.translationKey);
 		}
 	}
 
@@ -94,6 +126,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		private static final int ACCENT_OVERWORLD = 0xFF34D399;
 		private static final int ACCENT_SUBSURFACE = 0xFFF59E0B;
 		private static final int ACCENT_OTHER_DIM = 0xFFC084FC;
+		private static final int ACCENT_LEGACY = 0xFF64748B;
 
 		private final BiomeParameterProfile.CatalogEntry entry;
 		private volatile RowResult result;
@@ -151,6 +184,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 				case OVERWORLD -> ACCENT_OVERWORLD;
 				case SUBSURFACE -> ACCENT_SUBSURFACE;
 				case OTHER_DIMENSION -> ACCENT_OTHER_DIM;
+				case LEGACY -> ACCENT_LEGACY;
 			};
 		}
 
@@ -160,13 +194,24 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		}
 
 		@Override
+		public boolean isLegacy() {
+			return this.entry.subcategory() == BiomeParameterProfile.BiomeSubcategory.LEGACY;
+		}
+
+		@Override
+		public boolean defaultCollapsedSubcategory() {
+			return this.isLegacy()
+				|| this.entry.subcategory() == BiomeParameterProfile.BiomeSubcategory.OTHER_DIMENSION;
+		}
+
+		@Override
 		public boolean isPassed() {
-			return this.result.status() == RowStatus.PASSED;
+			return !this.isLegacy() && this.result.status() == RowStatus.PASSED;
 		}
 
 		@Override
 		public boolean isFailed() {
-			return this.result.status().isFailed();
+			return !this.isLegacy() && this.result.status().isFailed();
 		}
 
 		@Override
@@ -205,7 +250,9 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 				return 1.0F;
 			}
 			if (this.phase == Phase.QUICK_PASS) {
-				return Math.min(0.85F, 0.85F * ((float) this.quickChecked / (float) this.overworldTotal));
+				float byCount = (float) this.quickChecked / (float) this.overworldTotal;
+				float byTime = Math.min(1.0F, (float) this.totalElapsedMillis / (float) UNIFIED_SWEEP_TIMEOUT_MILLIS);
+				return Math.min(0.85F, 0.85F * Math.max(byCount, byTime));
 			}
 			if (this.phase == Phase.REVISIT_PASS && this.revisitTotal > 0) {
 				return 0.85F + 0.15F * ((float) this.revisitChecked / (float) this.revisitTotal);
@@ -214,9 +261,11 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		}
 	}
 
+	private final long createdAtNanos = System.nanoTime();
 	private final AtomicBoolean cancelled = new AtomicBoolean(false);
 	private final AtomicBoolean superseded = new AtomicBoolean(false);
 	private final AtomicReference<CompletableFuture<?>> activeLocate = new AtomicReference<>();
+	private volatile PrepStage prepStage = PrepStage.CONTEXT;
 	private volatile List<BiomeRow> rows = List.of();
 	private volatile ProgressSnapshot progress = new ProgressSnapshot(
 		Phase.PREPARING, 0, 0, 0, 0, 0, 0, 0, null, null, null, 0L
@@ -264,6 +313,15 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 
 	ProgressSnapshot progress() {
 		return this.progress;
+	}
+
+	PrepStage prepStage() {
+		return this.prepStage;
+	}
+
+	long liveElapsedMillis() {
+		ProgressSnapshot snap = this.progress;
+		return snap.phase().isRunning() ? elapsedMillis(this.createdAtNanos) : snap.totalElapsedMillis();
 	}
 
 	@Override
@@ -329,6 +387,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 		IPreviewHandler.PreparedContext.Lease lease = null;
 		try {
 			this.checkCancelled();
+			this.prepStage = PrepStage.CONTEXT;
 			lease = IPreviewHandler.acquirePreparedContext(
 				keyFactory,
 				previewCache,
@@ -339,6 +398,7 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			this.checkCancelled();
 
 			IPreviewHandler.PreparedContext prepared = lease.owner();
+			this.prepStage = PrepStage.BIOME_PREVIEW;
 			prepared.ensureBiomePreview();
 			this.checkCancelled();
 
@@ -347,24 +407,38 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			BlockPos origin = resolveSpawnOrigin(prepared.preset, genCtx);
 
 			RegistryAccess.Frozen registries = prepared.cacheKey.registrySnapshot();
+			this.prepStage = PrepStage.LOCATE_PLAN;
+			BiomePlacementPlan locatePlacement = biomePreview.locateBiomePlacement(() -> !this.cancelled.get());
+			this.checkCancelled();
+
+			this.prepStage = PrepStage.CATALOG_AND_SHADOWS;
 			List<BiomeParameterProfile.CatalogEntry> catalog = BiomeParameterProfile.collectCatalog(
 				registries,
 				prepared.provider,
 				allDimensions,
 				biomePreview.plan(),
-				biomePreview.biomePlacement(),
+				locatePlacement,
 				biomePreview.possibleBiomes()
 			);
 			this.checkCancelled();
 
 			List<BiomeRow> builtRows = new ArrayList<>(catalog.size());
-			List<BiomeRow> overworldRows = new ArrayList<>();
+			List<BiomeRow> activeOverworldRows = new ArrayList<>();
+			Map<ResourceLocation, BiomeRow> rowByBiomeId = new HashMap<>();
 			int nonOverworldCount = 0;
 			for (BiomeParameterProfile.CatalogEntry entry : catalog) {
-				if (entry.dimension().isOverworld()) {
+				if (entry.subcategory() == BiomeParameterProfile.BiomeSubcategory.LEGACY) {
+					// Legacy / deprecated / disabled placeholders sit in their own collapsed subcategory
+					// and do not inflate active Overworld totals or failure counts.
+					RowResult initial = entry.dimension().isOverworld()
+						? new RowResult(RowStatus.IMPOSSIBLE, 0L, -1L, null, false)
+						: RowResult.NON_OVERWORLD;
+					builtRows.add(new BiomeRow(entry, initial));
+				} else if (entry.dimension().isOverworld()) {
 					BiomeRow row = new BiomeRow(entry, RowResult.QUEUED);
 					builtRows.add(row);
-					overworldRows.add(row);
+					activeOverworldRows.add(row);
+					rowByBiomeId.put(entry.id(), row);
 				} else {
 					builtRows.add(new BiomeRow(entry, RowResult.NON_OVERWORLD));
 					nonOverworldCount++;
@@ -372,106 +446,179 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			}
 			this.rows = List.copyOf(builtRows);
 
-			int overworldTotal = overworldRows.size();
-			int passedCount = 0;
-			int failedCount = 0;
-			int quickChecked = 0;
-			List<BiomeRow> revisitQueue = new ArrayList<>();
-
-			BiomeLocateSearch.Query query = biomePreview.biomeLocateQuery(() -> !this.cancelled.get());
+			int overworldTotal = activeOverworldRows.size();
+			AtomicInteger passedCount = new AtomicInteger(0);
+			AtomicInteger failedCount = new AtomicInteger(0);
 			int workerThreads = LocateSearchSettings.DEFAULT_WORKER_THREADS;
 
-			// Pass 1: Quick pass (1s per biome)
-			for (BiomeRow row : overworldRows) {
+			Set<ResourceLocation> sweepTargets = new HashSet<>();
+			Set<ResourceLocation> sweepExpected = new HashSet<>();
+			Set<ResourceLocation> sweepSubsurface = new HashSet<>();
+			for (BiomeRow row : activeOverworldRows) {
 				this.checkCancelled();
 				ResourceLocation biomeId = row.entry().id();
-				row.update(new RowResult(RowStatus.RUNNING_QUICK, -1L, -1L, null, false));
-				this.progress = new ProgressSnapshot(
-					Phase.QUICK_PASS,
-					overworldTotal,
-					quickChecked,
-					revisitQueue.size(),
-					0,
-					passedCount,
-					failedCount,
-					nonOverworldCount,
-					biomeId.toString(),
-					null,
-					origin,
-					elapsedMillis(suiteStartNanos)
-				);
-
-				Predicate<Holder<Biome>> target = candidate -> matchesBiome(candidate, biomeId);
-				long locateStartNanos = System.nanoTime();
-				BiomeLocateSearch.Result result = this.awaitLocate(
-					BiomeLocateSearch.findFirstWithTimeoutMillis(
-						query, target, origin, workerThreads, QUICK_PASS_TIMEOUT_MILLIS
-					)
-				);
-				long locateMillis = elapsedMillis(locateStartNanos);
-				quickChecked++;
-
-				if (!result.targetPossible()) {
-					row.update(new RowResult(RowStatus.IMPOSSIBLE, locateMillis, -1L, null, false));
-					failedCount++;
-				} else if (result.match() != null) {
-					long dist = Math.round(Math.sqrt(result.match().distanceSq()));
-					row.update(new RowResult(RowStatus.PASSED, locateMillis, dist, result.match().position(), false));
-					passedCount++;
-				} else if (result.timedOut()) {
-					row.update(new RowResult(RowStatus.NEEDS_REVISIT, locateMillis, -1L, null, false));
-					revisitQueue.add(row);
+				boolean possible = locatePlacement.classify(candidate -> matchesBiome(candidate, biomeId)).possible();
+				if (!possible) {
+					row.update(new RowResult(RowStatus.IMPOSSIBLE, 0L, -1L, null, false));
+					failedCount.incrementAndGet();
 				} else {
-					row.update(new RowResult(RowStatus.NOT_FOUND, locateMillis, -1L, null, false));
-					failedCount++;
+					row.update(new RowResult(RowStatus.RUNNING_QUICK, -1L, -1L, null, false));
+					sweepTargets.add(biomeId);
+					if (!row.entry().profile().shadow().isFullyShadowed()) {
+						sweepExpected.add(biomeId);
+					}
+					if (row.entry().subcategory() == BiomeParameterProfile.BiomeSubcategory.SUBSURFACE) {
+						sweepSubsurface.add(biomeId);
+					}
 				}
 			}
 
-			// Pass 2: Deep revisit pass (up to 30s per biome) for quick-pass timeouts
+			final int finalNonOverworldCount = nonOverworldCount;
+			this.progress = new ProgressSnapshot(
+				Phase.QUICK_PASS,
+				overworldTotal,
+				passedCount.get() + failedCount.get(),
+				0,
+				0,
+				passedCount.get(),
+				failedCount.get(),
+				finalNonOverworldCount,
+				"r=0 blocks",
+				null,
+				origin,
+				elapsedMillis(suiteStartNanos)
+			);
+
+			// Pass 1: Unified Multi-Biome Outward Sweep (evaluates each world column once for all biomes!)
+			if (!sweepTargets.isEmpty() && !sweepExpected.isEmpty()) {
+				biomePreview.sweepOverworldBiomes(
+					origin,
+					sweepTargets,
+					sweepExpected,
+					sweepSubsurface,
+					UNIFIED_SWEEP_TIMEOUT_MILLIS,
+					workerThreads,
+					() -> !this.cancelled.get(),
+					new MultiBiomeOutwardSweep.MatchListener() {
+						@Override
+						public void onBiomeFound(
+							ResourceLocation biomeId,
+							BlockPos pos,
+							long distanceBlocks,
+							long elapsedMs
+						) {
+							BiomeRow foundRow = rowByBiomeId.get(biomeId);
+							if (foundRow != null) {
+								foundRow.update(new RowResult(RowStatus.PASSED, elapsedMs, distanceBlocks, pos, false));
+								int passed = passedCount.incrementAndGet();
+								int failed = failedCount.get();
+								PresetValidationSession.this.progress = new ProgressSnapshot(
+									Phase.QUICK_PASS,
+									overworldTotal,
+									passed + failed,
+									0,
+									0,
+									passed,
+									failed,
+									finalNonOverworldCount,
+									biomeId.toString(),
+									null,
+									origin,
+									elapsedMillis(suiteStartNanos)
+								);
+							}
+						}
+
+						@Override
+						public void onRingCompleted(int radiusBlocks, long columnsSampled) {
+							int passed = passedCount.get();
+							int failed = failedCount.get();
+							PresetValidationSession.this.progress = new ProgressSnapshot(
+								Phase.QUICK_PASS,
+								overworldTotal,
+								passed + failed,
+								0,
+								0,
+								passed,
+								failed,
+								finalNonOverworldCount,
+								String.format(Locale.ROOT, "r=%,d blocks", radiusBlocks),
+								null,
+								origin,
+								elapsedMillis(suiteStartNanos)
+							);
+						}
+					}
+				);
+			}
+			this.checkCancelled();
+
+			// Queue remaining unfound biomes for targeted Pass 2 authoritative deep locate;
+			// skip 100% in-table shadowed biomes immediately so they don't burn 60s timeouts.
+			long pass1Elapsed = elapsedMillis(suiteStartNanos);
+			List<BiomeRow> revisitQueue = new ArrayList<>();
+			for (BiomeRow row : activeOverworldRows) {
+				if (row.result().status() != RowStatus.RUNNING_QUICK) {
+					continue;
+				}
+				if (row.entry().profile().shadow().isFullyShadowed()) {
+					row.update(new RowResult(RowStatus.NOT_FOUND, pass1Elapsed, -1L, null, false));
+					failedCount.incrementAndGet();
+				} else {
+					row.update(new RowResult(RowStatus.NEEDS_REVISIT, pass1Elapsed, -1L, null, false));
+					revisitQueue.add(row);
+				}
+			}
+
+			// Pass 2: Targeted deep authoritative locate (up to 60s per remaining rare biome)
+			int quickChecked = overworldTotal;
 			int revisitTotal = revisitQueue.size();
 			int revisitChecked = 0;
-			for (BiomeRow row : revisitQueue) {
-				this.checkCancelled();
-				ResourceLocation biomeId = row.entry().id();
-				row.update(new RowResult(RowStatus.RUNNING_REVISIT, -1L, -1L, null, true));
-				this.progress = new ProgressSnapshot(
-					Phase.REVISIT_PASS,
-					overworldTotal,
-					quickChecked,
-					revisitTotal,
-					revisitChecked,
-					passedCount,
-					failedCount,
-					nonOverworldCount,
-					biomeId.toString(),
-					null,
-					origin,
-					elapsedMillis(suiteStartNanos)
-				);
+			if (!revisitQueue.isEmpty()) {
+				BiomeLocateSearch.Query query = biomePreview.biomeLocateQuery(() -> !this.cancelled.get());
+				for (BiomeRow row : revisitQueue) {
+					this.checkCancelled();
+					ResourceLocation biomeId = row.entry().id();
+					row.update(new RowResult(RowStatus.RUNNING_REVISIT, -1L, -1L, null, true));
+					this.progress = new ProgressSnapshot(
+						Phase.REVISIT_PASS,
+						overworldTotal,
+						quickChecked,
+						revisitTotal,
+						revisitChecked,
+						passedCount.get(),
+						failedCount.get(),
+						finalNonOverworldCount,
+						biomeId.toString(),
+						null,
+						origin,
+						elapsedMillis(suiteStartNanos)
+					);
 
-				Predicate<Holder<Biome>> target = candidate -> matchesBiome(candidate, biomeId);
-				long locateStartNanos = System.nanoTime();
-				BiomeLocateSearch.Result result = this.awaitLocate(
-					BiomeLocateSearch.findFirstWithTimeoutMillis(
-						query, target, origin, workerThreads, REVISIT_PASS_TIMEOUT_MILLIS
-					)
-				);
-				long locateMillis = elapsedMillis(locateStartNanos);
-				revisitChecked++;
+					Predicate<Holder<Biome>> target = candidate -> matchesBiome(candidate, biomeId);
+					long locateStartNanos = System.nanoTime();
+					BiomeLocateSearch.Result result = this.awaitLocate(
+						BiomeLocateSearch.findFirstWithTimeoutMillis(
+							query, target, origin, workerThreads, REVISIT_PASS_TIMEOUT_MILLIS
+						)
+					);
+					long locateMillis = elapsedMillis(locateStartNanos);
+					revisitChecked++;
 
-				if (!result.targetPossible()) {
-					row.update(new RowResult(RowStatus.IMPOSSIBLE, locateMillis, -1L, null, true));
-					failedCount++;
-				} else if (result.match() != null) {
-					long dist = Math.round(Math.sqrt(result.match().distanceSq()));
-					row.update(new RowResult(RowStatus.PASSED, locateMillis, dist, result.match().position(), true));
-					passedCount++;
-				} else if (result.timedOut()) {
-					row.update(new RowResult(RowStatus.TIMED_OUT, locateMillis, -1L, null, true));
-					failedCount++;
-				} else {
-					row.update(new RowResult(RowStatus.NOT_FOUND, locateMillis, -1L, null, true));
-					failedCount++;
+					if (!result.targetPossible()) {
+						row.update(new RowResult(RowStatus.IMPOSSIBLE, locateMillis, -1L, null, true));
+						failedCount.incrementAndGet();
+					} else if (result.match() != null) {
+						long dist = Math.round(Math.sqrt(result.match().distanceSq()));
+						row.update(new RowResult(RowStatus.PASSED, locateMillis, dist, result.match().position(), true));
+						passedCount.incrementAndGet();
+					} else if (result.timedOut()) {
+						row.update(new RowResult(RowStatus.TIMED_OUT, locateMillis, -1L, null, true));
+						failedCount.incrementAndGet();
+					} else {
+						row.update(new RowResult(RowStatus.NOT_FOUND, locateMillis, -1L, null, true));
+						failedCount.incrementAndGet();
+					}
 				}
 			}
 
@@ -481,9 +628,9 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 				quickChecked,
 				revisitTotal,
 				revisitChecked,
-				passedCount,
-				failedCount,
-				nonOverworldCount,
+				passedCount.get(),
+				failedCount.get(),
+				finalNonOverworldCount,
 				null,
 				null,
 				origin,

@@ -255,9 +255,11 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES = resolve("gui.validation.subcategory.overworld_biomes");
 	public static final String GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES = resolve("gui.validation.subcategory.subsurface_biomes");
 	public static final String GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES = resolve("gui.validation.subcategory.other_dimension_biomes");
+	public static final String GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES = resolve("gui.validation.subcategory.legacy_biomes");
 	public static final String GUI_VALIDATION_GROUP_COUNT_PASSED_TOTAL = resolve("gui.validation.group.count.passed_total");
 	public static final String GUI_VALIDATION_GROUP_COUNT_FAILED = resolve("gui.validation.group.count.failed");
 	public static final String GUI_VALIDATION_GROUP_COUNT_OTHER_DIM = resolve("gui.validation.group.count.other_dim");
+	public static final String GUI_VALIDATION_GROUP_COUNT_LEGACY = resolve("gui.validation.group.count.legacy");
 	public static final String GUI_VALIDATION_BUTTON_RERUN = resolve("gui.validation.button.rerun");
 	public static final String GUI_VALIDATION_BUTTON_RERUN_TOOLTIP = resolve("gui.validation.button.rerun.tooltip");
 	public static final String GUI_VALIDATION_BUTTON_STOP = resolve("gui.validation.button.stop");
@@ -267,6 +269,12 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_EXPORT_SUCCESS = resolve("gui.validation.export.success");
 	public static final String GUI_VALIDATION_EXPORT_FAILED = resolve("gui.validation.export.failed");
 	public static final String GUI_VALIDATION_STATUS_PREPARING = resolve("gui.validation.status.preparing");
+	public static final String GUI_VALIDATION_PREP_CONTEXT = resolve("gui.validation.prep.context");
+	public static final String GUI_VALIDATION_PREP_PREVIEW = resolve("gui.validation.prep.preview");
+	public static final String GUI_VALIDATION_PREP_PLAN = resolve("gui.validation.prep.plan");
+	public static final String GUI_VALIDATION_PREP_CATALOG = resolve("gui.validation.prep.catalog");
+	public static final String GUI_VALIDATION_LOADING_TITLE = resolve("gui.validation.loading.title");
+	public static final String GUI_VALIDATION_LOADING_SUBTITLE = resolve("gui.validation.loading.subtitle");
 	public static final String GUI_VALIDATION_STATUS_QUICK_PASS = resolve("gui.validation.status.quick_pass");
 	public static final String GUI_VALIDATION_STATUS_REVISIT_PASS = resolve("gui.validation.status.revisit_pass");
 	public static final String GUI_VALIDATION_STATUS_COMPLETE = resolve("gui.validation.status.complete");
@@ -323,6 +331,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_TOOLTIP_SHADOWED_BIOMES = resolve("gui.validation.tooltip.shadowed_biomes");
 	public static final String GUI_VALIDATION_TOOLTIP_REGION_SHARE = resolve("gui.validation.tooltip.region_share");
 	public static final String GUI_VALIDATION_TOOLTIP_REGION_CROWDED_BY = resolve("gui.validation.tooltip.region_crowded_by");
+	public static final String GUI_VALIDATION_TOOLTIP_MORE_BIOMES = resolve("gui.validation.tooltip.more_biomes");
 	public static final String GUI_VALIDATION_TOOLTIP_PAN_HINT = resolve("gui.validation.tooltip.pan_hint");
 	public static final String GUI_VALIDATION_CHECKMARK_PAN_TITLE = resolve("gui.validation.checkmark.pan.title");
 	public static final String GUI_VALIDATION_CHECKMARK_PAN_COORDS = resolve("gui.validation.checkmark.pan.coords");

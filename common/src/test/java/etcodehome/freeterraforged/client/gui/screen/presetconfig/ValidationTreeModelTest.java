@@ -65,6 +65,7 @@ class ValidationTreeModelTest {
 		assertEquals("biomes:minecraft:other_dimensions", mc.children().get(2).nodeId());
 		assertEquals(1, mc.children().get(2).items().size());
 		assertTrue(mc.children().get(2).summary().isNonOverworldOnly());
+		assertTrue(mc.children().get(2).defaultCollapsed(), "Other dimension biomes subcategory must be collapsed by default");
 
 		// 2. biomesoplenty alphabetically before terralith, omitting empty Overworld & Subsurface subcategories
 		ValidationTreeModel.GroupNode bop = roots.get(1);
@@ -122,6 +123,49 @@ class ValidationTreeModelTest {
 	}
 
 	@Test
+	@DisplayName("Legacy / deprecated subcategory collapses by default without inflating provider failure counts")
+	void legacySubcategoryCollapsesByDefaultAndExcludesFailureNoise() {
+		List<PresetValidationSession.BiomeRow> rows = List.of(
+			row("biomesoplenty", "orchard", BiomeParameterProfile.DimensionKind.OVERWORLD,
+				BiomeParameterProfile.BiomeSubcategory.OVERWORLD, PresetValidationSession.RowStatus.PASSED),
+			row("biomesoplenty", "alps", BiomeParameterProfile.DimensionKind.OVERWORLD,
+				BiomeParameterProfile.BiomeSubcategory.LEGACY, PresetValidationSession.RowStatus.IMPOSSIBLE)
+		);
+
+		List<ValidationTreeModel.GroupNode> roots = ValidationTreeModel.build(rows);
+		assertEquals(1, roots.size());
+		ValidationTreeModel.GroupNode bop = roots.getFirst();
+		assertEquals(1, bop.summary().overworldTotal(), "Legacy biome must not inflate active Overworld total");
+		assertEquals(0, bop.summary().failed(), "Legacy biome must not inflate provider failure count");
+		assertEquals(1, bop.summary().legacy());
+		assertTrue(bop.summary().allOverworldPassed(), "Provider should show all active Overworld biomes passed");
+
+		assertEquals(2, bop.children().size());
+		ValidationTreeModel.GroupNode legacySub = bop.children().get(1);
+		assertEquals("biomes:biomesoplenty:legacy", legacySub.nodeId());
+		assertTrue(legacySub.defaultCollapsed(), "Legacy subcategory must be collapsed by default");
+		assertTrue(legacySub.summary().isLegacyOnly());
+
+		// Default flatten (empty overrides): provider (1) + overworld (1) + orchard (1) + legacy header (1) = 4
+		// (alps is hidden because legacy subcategory is collapsed by default)
+		List<ValidationTreeModel.VisibleEntry> defaultFlat =
+			ValidationTreeModel.flattenWithOverrides(roots, java.util.Map.of(), false);
+		assertEquals(4, defaultFlat.size());
+		assertTrue(defaultFlat.stream().noneMatch(e ->
+			e instanceof ValidationTreeModel.ItemEntry item && item.item().itemId().equals("biomesoplenty:alps")
+		));
+
+		// Explicit user expand override reveals alps (5 entries)
+		List<ValidationTreeModel.VisibleEntry> expandedFlat = ValidationTreeModel.flattenWithOverrides(
+			roots, java.util.Map.of("biomes:biomesoplenty:legacy", Boolean.FALSE), false
+		);
+		assertEquals(5, expandedFlat.size());
+		assertTrue(expandedFlat.stream().anyMatch(e ->
+			e instanceof ValidationTreeModel.ItemEntry item && item.item().itemId().equals("biomesoplenty:alps")
+		));
+	}
+
+	@Test
 	@DisplayName("Friendly provider display names format namespaces cleanly")
 	void formatsProviderNamesCleanly() {
 		assertEquals("Regions Unexplored", ValidationTreeModel.friendlyProviderName("regions_unexplored"));
@@ -156,7 +200,8 @@ class ValidationTreeModelTest {
 		);
 		PresetValidationSession.RowResult result = switch (status) {
 			case PASSED -> new PresetValidationSession.RowResult(status, 50L, 250L, new BlockPos(100, 64, 200), false);
-			case TIMED_OUT -> new PresetValidationSession.RowResult(status, 30_000L, -1L, null, true);
+			case TIMED_OUT -> new PresetValidationSession.RowResult(status, 60_000L, -1L, null, true);
+			case IMPOSSIBLE -> new PresetValidationSession.RowResult(status, 0L, -1L, null, false);
 			case NON_OVERWORLD -> PresetValidationSession.RowResult.NON_OVERWORLD;
 			default -> PresetValidationSession.RowResult.QUEUED;
 		};

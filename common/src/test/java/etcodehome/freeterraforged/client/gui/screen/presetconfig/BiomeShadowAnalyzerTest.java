@@ -141,6 +141,11 @@ class BiomeShadowAnalyzerTest {
 		assertEquals(3, meadowCrowded.totalDomainCount());
 		assertEquals(2, meadowCrowded.regionCrowders().size());
 
+		List<Component> crowdingLines = BiomeParameterTooltipRenderer.formatCrowdingBiomeLines(meadowCrowded.regionCrowders());
+		assertEquals(2, crowdingLines.size(), "Expected one tooltip line per crowding biome");
+		assertTrue(crowdingLines.stream().anyMatch(c -> c.getString().contains("biomesoplenty:highland")));
+		assertTrue(crowdingLines.stream().anyMatch(c -> c.getString().contains("regions_unexplored:highland_fields")));
+
 		// Case B: One of the modded regions defers meadow's slot back to vanilla -> 55% world weight, not crowded
 		Map<ResourceLocation, BiomeShadowAnalyzer.ShadowDiagnosis> withDeferral = BiomeShadowAnalyzer.analyzeDomains(
 			List.of(

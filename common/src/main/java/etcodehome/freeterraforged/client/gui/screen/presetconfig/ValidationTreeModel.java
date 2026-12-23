@@ -77,6 +77,14 @@ final class ValidationTreeModel {
 
 		boolean isNonOverworld();
 
+		default boolean isLegacy() {
+			return false;
+		}
+
+		default boolean defaultCollapsedSubcategory() {
+			return false;
+		}
+
 		boolean isPassed();
 
 		boolean isFailed();
@@ -92,12 +100,13 @@ final class ValidationTreeModel {
 		int failed,
 		int inProgress,
 		int queued,
-		int nonOverworld
+		int nonOverworld,
+		int legacy
 	) {
-		static final GroupSummary EMPTY = new GroupSummary(0, 0, 0, 0, 0, 0);
+		static final GroupSummary EMPTY = new GroupSummary(0, 0, 0, 0, 0, 0, 0);
 
 		int overworldTotal() {
-			return Math.max(0, this.total - this.nonOverworld);
+			return Math.max(0, this.total - this.nonOverworld - this.legacy);
 		}
 
 		boolean hasFailures() {
@@ -113,6 +122,10 @@ final class ValidationTreeModel {
 			return this.total > 0 && this.nonOverworld == this.total;
 		}
 
+		boolean isLegacyOnly() {
+			return this.total > 0 && this.legacy == this.total;
+		}
+
 		GroupSummary plus(GroupSummary other) {
 			return new GroupSummary(
 				this.total + other.total,
@@ -120,7 +133,8 @@ final class ValidationTreeModel {
 				this.failed + other.failed,
 				this.inProgress + other.inProgress,
 				this.queued + other.queued,
-				this.nonOverworld + other.nonOverworld
+				this.nonOverworld + other.nonOverworld,
+				this.legacy + other.legacy
 			);
 		}
 
@@ -131,8 +145,11 @@ final class ValidationTreeModel {
 			int inProgress = 0;
 			int queued = 0;
 			int nonOverworld = 0;
+			int legacy = 0;
 			for (ValidationItem item : items) {
-				if (item.isNonOverworld()) {
+				if (item.isLegacy()) {
+					legacy++;
+				} else if (item.isNonOverworld()) {
 					nonOverworld++;
 				} else if (item.isPassed()) {
 					passed++;
@@ -144,7 +161,7 @@ final class ValidationTreeModel {
 					queued++;
 				}
 			}
-			return new GroupSummary(total, passed, failed, inProgress, queued, nonOverworld);
+			return new GroupSummary(total, passed, failed, inProgress, queued, nonOverworld, legacy);
 		}
 	}
 
@@ -155,6 +172,7 @@ final class ValidationTreeModel {
 		Component label,
 		@Nullable String secondaryTag,
 		int accentArgb,
+		boolean defaultCollapsed,
 		GroupSummary summary,
 		List<GroupNode> children,
 		List<ValidationItem> items
@@ -241,6 +259,7 @@ final class ValidationTreeModel {
 				domain.displayName(),
 				null,
 				ACCENT_DOMAIN,
+				false,
 				summary,
 				providerNodes,
 				List.of()
@@ -287,6 +306,7 @@ final class ValidationTreeModel {
 				providerDisplayName(namespace),
 				namespace,
 				isMinecraft ? ACCENT_MINECRAFT_PROVIDER : ACCENT_MODDED_PROVIDER,
+				summary.isLegacyOnly(),
 				summary,
 				subcategoryNodes,
 				List.of()
@@ -306,6 +326,7 @@ final class ValidationTreeModel {
 			Component label,
 			int order,
 			int accentArgb,
+			boolean defaultCollapsed,
 			List<ValidationItem> items
 		) {}
 
@@ -317,6 +338,7 @@ final class ValidationTreeModel {
 				item.subcategoryLabel(),
 				item.subcategoryOrder(),
 				item.subcategoryAccentArgb(),
+				item.defaultCollapsedSubcategory(),
 				new ArrayList<>()
 			)).items().add(item);
 		}
@@ -339,6 +361,7 @@ final class ValidationTreeModel {
 				bucket.label(),
 				null,
 				bucket.accentArgb(),
+				bucket.defaultCollapsed(),
 				GroupSummary.ofItems(bucket.items()),
 				List.of(),
 				bucket.items()
@@ -360,27 +383,49 @@ final class ValidationTreeModel {
 		if (roots == null || roots.isEmpty()) {
 			return List.of();
 		}
+		Map<String, Boolean> overrides = new LinkedHashMap<>();
+		if (collapsedNodeIds != null) {
+			for (String id : collapsedNodeIds) {
+				overrides.put(id, Boolean.TRUE);
+			}
+		}
+		return flattenWithOverrides(roots, overrides, autoExpandAll);
+	}
+
+	/**
+	 * Flattens a hierarchical validation tree using per-node user collapse overrides on top of
+	 * each node's {@link GroupNode#defaultCollapsed()} state.
+	 */
+	static List<VisibleEntry> flattenWithOverrides(
+		List<GroupNode> roots,
+		Map<String, Boolean> collapsedOverrides,
+		boolean autoExpandAll
+	) {
+		if (roots == null || roots.isEmpty()) {
+			return List.of();
+		}
 		List<VisibleEntry> out = new ArrayList<>();
 		for (GroupNode root : roots) {
-			appendNode(root, collapsedNodeIds, autoExpandAll, out);
+			appendNode(root, collapsedOverrides, autoExpandAll, out);
 		}
 		return List.copyOf(out);
 	}
 
 	private static void appendNode(
 		GroupNode node,
-		Set<String> collapsedNodeIds,
+		@Nullable Map<String, Boolean> collapsedOverrides,
 		boolean autoExpandAll,
 		List<VisibleEntry> out
 	) {
-		boolean storedCollapsed = collapsedNodeIds != null && collapsedNodeIds.contains(node.nodeId());
+		Boolean override = collapsedOverrides != null ? collapsedOverrides.get(node.nodeId()) : null;
+		boolean storedCollapsed = override != null ? override : node.defaultCollapsed();
 		boolean effectiveCollapsed = !autoExpandAll && storedCollapsed;
 		out.add(new GroupHeaderEntry(node, effectiveCollapsed, autoExpandAll && storedCollapsed));
 		if (effectiveCollapsed) {
 			return;
 		}
 		for (GroupNode child : node.children()) {
-			appendNode(child, collapsedNodeIds, autoExpandAll, out);
+			appendNode(child, collapsedOverrides, autoExpandAll, out);
 		}
 		int idx = 0;
 		for (ValidationItem item : node.items()) {

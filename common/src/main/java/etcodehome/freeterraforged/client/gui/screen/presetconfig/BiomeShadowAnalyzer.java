@@ -38,7 +38,7 @@ import net.minecraft.world.level.biome.Climate;
 final class BiomeShadowAnalyzer {
 	private static final int MAX_SAMPLED_BOXES_PER_BIOME_DOMAIN = 48;
 	private static final int MAX_CROSS_DOMAIN_PROBES = 12;
-	private static final int MAX_TOP_BIOMES_PER_CONTRIBUTOR = 3;
+	private static final int MAX_TOP_BIOMES_PER_CONTRIBUTOR = 6;
 	private static final float REGION_CROWDED_WEIGHT_THRESHOLD = 0.35F;
 
 	enum ShadowKind {

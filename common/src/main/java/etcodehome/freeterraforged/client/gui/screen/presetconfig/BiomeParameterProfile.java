@@ -216,7 +216,8 @@ final class BiomeParameterProfile {
 	enum BiomeSubcategory {
 		OVERWORLD(0, "overworld", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES),
 		SUBSURFACE(1, "subsurface", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES),
-		OTHER_DIMENSION(2, "other_dimensions", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES);
+		OTHER_DIMENSION(2, "other_dimensions", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES),
+		LEGACY(3, "legacy", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES);
 
 		private final int order;
 		private final String key;
@@ -507,6 +508,26 @@ final class BiomeParameterProfile {
 		Set<BiomePlacementPlan.Role> placementRoles,
 		BiomeParameterProfile profile
 	) {
+		return classifySubcategory(dimension, caveTagged, placementRoles, profile, true, false);
+	}
+
+	static BiomeSubcategory classifySubcategory(
+		DimensionClassification dimension,
+		boolean caveTagged,
+		Set<BiomePlacementPlan.Role> placementRoles,
+		BiomeParameterProfile profile,
+		boolean possibleInOverworld,
+		boolean legacyDisplayName
+	) {
+		if (legacyDisplayName) {
+			return BiomeSubcategory.LEGACY;
+		}
+		if (profile != null && profile.replacement().kind() == ReplacementKind.REMOVED) {
+			return BiomeSubcategory.LEGACY;
+		}
+		if (dimension.isOverworld() && !possibleInOverworld) {
+			return BiomeSubcategory.LEGACY;
+		}
 		if (!dimension.isOverworld()) {
 			return BiomeSubcategory.OTHER_DIMENSION;
 		}
@@ -535,6 +556,16 @@ final class BiomeParameterProfile {
 			}
 		}
 		return BiomeSubcategory.OVERWORLD;
+	}
+
+	static boolean hasLegacyOrDeprecatedDisplayName(Component displayName) {
+		if (displayName == null) {
+			return false;
+		}
+		String lower = displayName.getString().toLowerCase(Locale.ROOT);
+		return lower.contains("(removed)")
+			|| lower.contains("(deprecated)")
+			|| lower.contains("(legacy)");
 	}
 
 	static DimensionClassification classifyDimension(
@@ -706,9 +737,11 @@ final class BiomeParameterProfile {
 				? providerDomainsByBiome.getOrDefault(id, Set.of()).size()
 				: (points.isEmpty() ? 0 : 1);
 
-			Set<BiomePlacementPlan.Role> roles = dimension.isOverworld()
-				? placementPlan.classify(candidate -> matchesBiome(candidate, id)).roles()
-				: Set.of();
+			BiomePlacementPlan.TargetRoles targetRoles = dimension.isOverworld()
+				? placementPlan.classify(candidate -> matchesBiome(candidate, id))
+				: null;
+			Set<BiomePlacementPlan.Role> roles = targetRoles != null ? targetRoles.roles() : Set.of();
+			boolean possibleInOverworld = targetRoles != null && targetRoles.possible();
 
 			ReplacementSummary replacementSummary = ReplacementSummary.NONE;
 			if (dimension.isOverworld()) {
@@ -734,6 +767,10 @@ final class BiomeParameterProfile {
 				? shadowByBiome.getOrDefault(id, BiomeShadowAnalyzer.ShadowDiagnosis.NONE)
 				: BiomeShadowAnalyzer.ShadowDiagnosis.NONE;
 
+			Component displayName = Component.translatableWithFallback(
+				Util.makeDescriptionId("biome", id),
+				friendlyBiomeName(id)
+			);
 			BiomeParameterProfile profile = fromParameterPoints(
 				points, domainCount, roles, replacementSummary, shadowDiagnosis
 			);
@@ -741,12 +778,9 @@ final class BiomeParameterProfile {
 				dimension,
 				dimension.isOverworld() && UndergroundBiomeTags.isCave(holder),
 				roles,
-				profile
-			);
-
-			Component displayName = Component.translatableWithFallback(
-				Util.makeDescriptionId("biome", id),
-				friendlyBiomeName(id)
+				profile,
+				possibleInOverworld,
+				hasLegacyOrDeprecatedDisplayName(displayName)
 			);
 			int argbColor = nativeToArgb(BiomePreviewColors.color(holder, id));
 			boolean modded = !ResourceLocation.DEFAULT_NAMESPACE.equals(id.getNamespace());

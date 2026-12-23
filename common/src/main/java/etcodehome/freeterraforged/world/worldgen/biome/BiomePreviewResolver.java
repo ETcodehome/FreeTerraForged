@@ -53,6 +53,9 @@ import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenProviderCatalog;
 import etcodehome.freeterraforged.world.worldgen.search.BiomeLocateSearch;
 import etcodehome.freeterraforged.world.worldgen.search.FTFBiomeLocateQuery;
+import etcodehome.freeterraforged.world.worldgen.search.MultiBiomeOutwardSweep;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 
 public final class BiomePreviewResolver implements AutoCloseable {
 	private final GeneratorContext generatorContext;
@@ -552,6 +555,38 @@ public final class BiomePreviewResolver implements AutoCloseable {
 			runtime.sampler(),
 			runtime.placement(),
 			valid
+		);
+	}
+
+	public BiomePlacementPlan locateBiomePlacement(BooleanSupplier valid) {
+		Objects.requireNonNull(valid, "valid");
+		return this.ensureLocateRuntime(valid).placement();
+	}
+
+	public MultiBiomeOutwardSweep.Result sweepOverworldBiomes(
+		BlockPos origin,
+		Set<ResourceLocation> targetBiomes,
+		Set<ResourceLocation> expectedBiomes,
+		Set<ResourceLocation> subsurfaceBiomes,
+		long timeoutMillis,
+		int workerThreads,
+		BooleanSupplier valid,
+		MultiBiomeOutwardSweep.MatchListener listener
+	) {
+		Objects.requireNonNull(valid, "valid");
+		LocateRuntime runtime = this.ensureLocateRuntime(valid);
+		return MultiBiomeOutwardSweep.sweep(
+			runtime.selection(),
+			this.generatorContext,
+			runtime.sampler(),
+			origin,
+			targetBiomes,
+			expectedBiomes,
+			subsurfaceBiomes,
+			timeoutMillis,
+			workerThreads,
+			valid,
+			listener
 		);
 	}
 

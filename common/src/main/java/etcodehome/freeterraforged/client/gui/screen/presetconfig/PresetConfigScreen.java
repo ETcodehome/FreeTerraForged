@@ -3,8 +3,9 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.ChatFormatting;
@@ -48,7 +49,7 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	private PresetValidationPage.FilterMode validationFilter = PresetValidationPage.FilterMode.ALL;
 	private String validationSearchText = "";
 	private double validationScrollAmount;
-	private final Set<String> validationCollapsedGroups = new HashSet<>();
+	private final Map<String, Boolean> validationCollapsedOverrides = new HashMap<>();
 	private PreviewNavigation previewNavigation;
 	private int lastRenderMouseX = PreviewNavigation.OBSCURED_MOUSE_COORD;
 	private int lastRenderMouseY = PreviewNavigation.OBSCURED_MOUSE_COORD;
@@ -242,8 +243,8 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		return this.validationScrollAmount;
 	}
 
-	Set<String> validationCollapsedGroups() {
-		return this.validationCollapsedGroups;
+	Map<String, Boolean> validationCollapsedOverrides() {
+		return this.validationCollapsedOverrides;
 	}
 
 	void saveValidationViewState(PresetValidationPage.FilterMode filter, String searchText, double scrollAmount) {
