@@ -585,6 +585,11 @@ final class BiomeParameterProfile {
 		if (dimension.isOverworld() && !possibleInOverworld) {
 			return BiomeSubcategory.LEGACY;
 		}
+		if (dimension.isOverworld()
+			&& profile != null
+			&& !BiomeConflictDiagnosis.findDefectiveOutOfRangeAxes(profile).isEmpty()) {
+			return BiomeSubcategory.LEGACY;
+		}
 		if (!dimension.isOverworld()) {
 			return BiomeSubcategory.OTHER_DIMENSION;
 		}
@@ -720,7 +725,8 @@ final class BiomeParameterProfile {
 				rule.ruleId(),
 				List.copyOf(rule.targetBiomes()),
 				rule.proportion(),
-				rule.criterionSummary()
+				rule.criterionSummary(),
+				rule.requiredClimateBounds()
 			);
 			for (ResourceLocation outputId : rule.outputBiomes()) {
 				placementRulesByBiome.computeIfAbsent(outputId, ignored -> new ArrayList<>()).add(summary);

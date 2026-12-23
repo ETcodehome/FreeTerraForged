@@ -120,5 +120,12 @@ class LithostitchedCooperativeSharingTest {
 
 		assertTrue(bogCount >= 25, "Expected Biolith replacement to retain a substantial share of cells, got " + bogCount);
 		assertTrue(fenCount >= 25, "Expected Lithostitched partial replacement to share contested cells instead of starving, got " + fenCount);
+
+		// Verify provenance includes Lithostitched criteria summary (region)
+		assertTrue(
+			lithostitchedStage.provenance().stream()
+				.anyMatch(p -> p.criterionSummary() != null && p.criterionSummary().contains("region=regions_unexplored:fungal_fen_region")),
+			"Expected Lithostitched provenance to capture region criterion summary"
+		);
 	}
 }

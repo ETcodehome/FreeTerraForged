@@ -453,7 +453,9 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 					if (isCoast) {
 						return -0.15F;
 					}
-					if (cell.erosion > ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX && w >= -0.05F && w <= 0.05F) {
+					boolean allowDryMountainValley = cell.erosion <= ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX
+						&& cell.controlPoint >= heightmap.controlPoints().inland;
+					if (!allowDryMountainValley && w >= -0.05F && w <= 0.05F) {
 						return w < 0.0F ? -0.055F : 0.055F;
 					}
 				}

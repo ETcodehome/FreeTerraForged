@@ -306,6 +306,7 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_BADGE_OVERWRITTEN = resolve("gui.validation.badge.overwritten");
 	public static final String GUI_VALIDATION_BADGE_MISSING_PARENT = resolve("gui.validation.badge.missing_parent");
 	public static final String GUI_VALIDATION_BADGE_CLIMATE = resolve("gui.validation.badge.climate");
+	public static final String GUI_VALIDATION_BADGE_DEFECTIVE = resolve("gui.validation.badge.defective");
 	public static final String GUI_VALIDATION_BADGE_RULE_UNMATCHED = resolve("gui.validation.badge.rule_unmatched");
 	public static final String GUI_VALIDATION_DIM_OVERWORLD = resolve("gui.validation.dim.overworld");
 	public static final String GUI_VALIDATION_DIM_NETHER = resolve("gui.validation.dim.nether");
@@ -333,6 +334,8 @@ public final class FTFTranslationKeys {
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN = resolve("gui.validation.tooltip.conflict.overwritten");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT = resolve("gui.validation.tooltip.conflict.missing_parent");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE = resolve("gui.validation.tooltip.conflict.climate");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE = resolve("gui.validation.tooltip.conflict.defective");
+	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL = resolve("gui.validation.tooltip.conflict.defective.detail");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT = resolve("gui.validation.tooltip.conflict.rule_parent_present");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED = resolve("gui.validation.tooltip.conflict.rule_unmatched");
 	public static final String GUI_VALIDATION_TOOLTIP_CONFLICT_RARE = resolve("gui.validation.tooltip.conflict.rare");

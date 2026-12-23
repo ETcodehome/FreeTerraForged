@@ -502,6 +502,19 @@ public final class WorldgenPlans {
 	}
 
 	/**
+	 * A required numeric bound on one of the 6 Minecraft climate axes
+	 * ({@code 0=Temperature, 1=Humidity, 2=Continentalness, 3=Erosion, 4=Depth, 5=Weirdness})
+	 * enforced by a selection-decoration criterion (Biolith or Lithostitched).
+	 */
+	public record ClimateAxisBound(int axisIndex, float min, float max) {
+		public ClimateAxisBound {
+			if (axisIndex < 0 || axisIndex > 5) {
+				throw new IllegalArgumentException("Climate axis index must be in [0..5]: " + axisIndex);
+			}
+		}
+	}
+
+	/**
 	 * Immutable provenance metadata describing how a {@link SelectionDecoration} stage places,
 	 * replaces, or dispatches biomes — used by preset validation diagnostics to explain conflicts.
 	 */
@@ -513,7 +526,8 @@ public final class WorldgenPlans {
 		Set<ResourceLocation> outputBiomes,
 		float proportion,
 		List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints,
-		@org.jetbrains.annotations.Nullable String criterionSummary
+		@org.jetbrains.annotations.Nullable String criterionSummary,
+		List<ClimateAxisBound> requiredClimateBounds
 	) {
 		public SelectionRuleProvenance(
 			ResourceLocation stageId,
@@ -524,7 +538,20 @@ public final class WorldgenPlans {
 			float proportion,
 			List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints
 		) {
-			this(stageId, ruleId, kind, targetBiomes, outputBiomes, proportion, dispatchPoints, null);
+			this(stageId, ruleId, kind, targetBiomes, outputBiomes, proportion, dispatchPoints, null, List.of());
+		}
+
+		public SelectionRuleProvenance(
+			ResourceLocation stageId,
+			ResourceLocation ruleId,
+			SelectionRuleKind kind,
+			Set<ResourceLocation> targetBiomes,
+			Set<ResourceLocation> outputBiomes,
+			float proportion,
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints,
+			@org.jetbrains.annotations.Nullable String criterionSummary
+		) {
+			this(stageId, ruleId, kind, targetBiomes, outputBiomes, proportion, dispatchPoints, criterionSummary, List.of());
 		}
 
 		public SelectionRuleProvenance {
@@ -541,6 +568,7 @@ public final class WorldgenPlans {
 			if (criterionSummary != null && criterionSummary.isBlank()) {
 				criterionSummary = null;
 			}
+			requiredClimateBounds = List.copyOf(Objects.requireNonNull(requiredClimateBounds, "requiredClimateBounds"));
 		}
 	}
 

@@ -313,6 +313,40 @@ final class BiolithCriterionBridge {
 		return raw;
 	}
 
+	/**
+	 * Extracts conjunctive (top-level {@code AllOf}) direct climate value bounds from a Biolith criterion
+	 * so preset validation can immediately detect impossible/out-of-range climate constraints.
+	 */
+	static List<WorldgenPlans.ClimateAxisBound> extractRequiredClimateBounds(Node node) {
+		if (node == null) {
+			return List.of();
+		}
+		List<WorldgenPlans.ClimateAxisBound> bounds = new java.util.ArrayList<>();
+		collectConjunctiveClimateBounds(node, bounds);
+		return List.copyOf(bounds);
+	}
+
+	private static void collectConjunctiveClimateBounds(Node node, List<WorldgenPlans.ClimateAxisBound> out) {
+		if (node instanceof AllOf allOf) {
+			for (Node child : allOf.criteria()) {
+				collectConjunctiveClimateBounds(child, out);
+			}
+		} else if (node instanceof Numeric numeric && numeric.kind() == NumericKind.VALUE) {
+			int axisIndex = switch (numeric.target()) {
+				case TEMPERATURE -> 0;
+				case HUMIDITY -> 1;
+				case CONTINENTALNESS -> 2;
+				case EROSION -> 3;
+				case DEPTH -> 4;
+				case WEIRDNESS -> 5;
+				case PEAKS_VALLEYS, DEPTH_OCEAN -> -1;
+			};
+			if (axisIndex >= 0 && (Float.isFinite(numeric.min()) || Float.isFinite(numeric.max()))) {
+				out.add(new WorldgenPlans.ClimateAxisBound(axisIndex, numeric.min(), numeric.max()));
+			}
+		}
+	}
+
 	private static String formatNode(Node node) {
 		return switch (node) {
 			case Not value -> "not(" + formatNode(value.criterion()) + ")";

@@ -512,7 +512,9 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 			if (!outputs.isEmpty()) {
 				rules.add(new WorldgenPlans.SelectionRuleProvenance(
 					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_FORCE,
-					Set.of(), outputs, -1.0F, List.of()
+					Set.of(), outputs, -1.0F, List.of(),
+					formatCriteriaSummary(injector),
+					extractRequiredClimateBounds(injector)
 				));
 			}
 		}
@@ -525,7 +527,9 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 			if (!outputs.isEmpty()) {
 				rules.add(new WorldgenPlans.SelectionRuleProvenance(
 					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_DISPATCH,
-					Set.of(), outputs, -1.0F, injector.points()
+					Set.of(), outputs, -1.0F, injector.points(),
+					formatCriteriaSummary(injector),
+					extractRequiredClimateBounds(injector)
 				));
 			}
 		}
@@ -538,7 +542,9 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 			if (!outputs.isEmpty()) {
 				rules.add(new WorldgenPlans.SelectionRuleProvenance(
 					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_REPLACE_PARTIAL,
-					targets, outputs, -1.0F, List.of()
+					targets, outputs, -1.0F, List.of(),
+					formatCriteriaSummary(injector),
+					extractRequiredClimateBounds(injector)
 				));
 			}
 		}
@@ -551,11 +557,83 @@ public final class LithostitchedCapabilityProvider implements WorldgenCapability
 			if (!outputs.isEmpty()) {
 				rules.add(new WorldgenPlans.SelectionRuleProvenance(
 					ID, injector.id(), WorldgenPlans.SelectionRuleKind.LITHOSTITCHED_REPLACE_FULL,
-					targets, outputs, 1.0F, List.of()
+					targets, outputs, 1.0F, List.of(),
+					injector.priority() != 0 ? "priority=" + injector.priority() : null,
+					List.of()
 				));
 			}
 		}
 		return List.copyOf(rules);
+	}
+
+	static String formatCriteriaSummary(LithostitchedInjectionBridge.CapturedInjector injector) {
+		List<String> clauses = new ArrayList<>();
+		if (injector.priority() != 0) {
+			clauses.add("priority=" + injector.priority());
+		}
+		LithostitchedInjectionBridge.ParameterCriteria criteria = injector.criteria().orElse(null);
+		if (criteria != null) {
+			criteria.region().ifPresent(region -> clauses.add("region=" + region));
+			for (LithostitchedInjectionBridge.ClimateCriterion climate : criteria.climate()) {
+				clauses.add(climate.axis().serializedName() + " " + formatDoubleRange(climate.range()));
+			}
+			for (LithostitchedInjectionBridge.DensityCriterion density : criteria.density()) {
+				String densityLabel = LithostitchedInjectionBridge.densityFunctionType(density.declaration())
+					.map(ResourceLocation::getPath)
+					.orElse(density.declaration().getClass().getSimpleName());
+				clauses.add("density(" + densityLabel + ") " + formatDoubleRange(density.range()));
+			}
+		}
+		if (clauses.isEmpty()) {
+			return null;
+		}
+		String joined = String.join(" & ", clauses);
+		return joined.length() > 180 ? joined.substring(0, 177) + "..." : joined;
+	}
+
+	private static String formatDoubleRange(LithostitchedInjectionBridge.NumericRange range) {
+		boolean hasMin = range.minInclusive() > -1.0E30D;
+		boolean hasMax = range.maxInclusive() < 1.0E30D;
+		if (hasMin && hasMax) {
+			return String.format(java.util.Locale.ROOT, "[%.2f..%.2f]", range.minInclusive(), range.maxInclusive());
+		}
+		if (hasMin) {
+			return String.format(java.util.Locale.ROOT, ">= %.2f", range.minInclusive());
+		}
+		if (hasMax) {
+			return String.format(java.util.Locale.ROOT, "<= %.2f", range.maxInclusive());
+		}
+		return "any";
+	}
+
+	static List<WorldgenPlans.ClimateAxisBound> extractRequiredClimateBounds(
+		LithostitchedInjectionBridge.CapturedInjector injector
+	) {
+		LithostitchedInjectionBridge.ParameterCriteria criteria = injector.criteria().orElse(null);
+		if (criteria == null || criteria.climate().isEmpty()) {
+			return List.of();
+		}
+		List<WorldgenPlans.ClimateAxisBound> bounds = new ArrayList<>(criteria.climate().size());
+		for (LithostitchedInjectionBridge.ClimateCriterion climate : criteria.climate()) {
+			int axisIndex = switch (climate.axis()) {
+				case TEMPERATURE -> 0;
+				case HUMIDITY -> 1;
+				case CONTINENTALNESS -> 2;
+				case EROSION -> 3;
+				case DEPTH -> 4;
+				case WEIRDNESS -> 5;
+			};
+			float min = climate.range().minInclusive() > -1.0E30D
+				? (float) climate.range().minInclusive()
+				: Float.NEGATIVE_INFINITY;
+			float max = climate.range().maxInclusive() < 1.0E30D
+				? (float) climate.range().maxInclusive()
+				: Float.POSITIVE_INFINITY;
+			if (Float.isFinite(min) || Float.isFinite(max)) {
+				bounds.add(new WorldgenPlans.ClimateAxisBound(axisIndex, min, max));
+			}
+		}
+		return List.copyOf(bounds);
 	}
 
 	private static Set<ResourceLocation> extractBiomeIds(Iterable<Holder<Biome>> holders) {

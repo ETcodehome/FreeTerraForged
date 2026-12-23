@@ -67,6 +67,11 @@ class BiomeParameterRangeTest {
 			int peakNeg = 0;
 			int peakPos = 0;
 			int e0Count = 0;
+			int e01Count = 0;
+			float minE01Sediment = Float.POSITIVE_INFINITY;
+			float maxE01Sediment = Float.NEGATIVE_INFINITY;
+			float minE01AbsW = Float.POSITIVE_INFINITY;
+			int dryMountainValleyCount = 0;
 
 			for (int gz = -4; gz < 4; gz++) {
 				for (int gx = -4; gx < 4; gx++) {
@@ -94,6 +99,15 @@ class BiomeParameterRangeTest {
 								if (fw <= -0.567F && fw >= -0.767F) peakNeg++;
 								if (fw >= 0.567F && fw <= 0.767F) peakPos++;
 								if (c.erosion <= -0.78F) e0Count++;
+								if (c.erosion <= ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX) {
+									e01Count++;
+									minE01Sediment = Math.min(minE01Sediment, c.sediment);
+									maxE01Sediment = Math.max(maxE01Sediment, c.sediment);
+									minE01AbsW = Math.min(minE01AbsW, Math.abs(fw));
+									if (Math.abs(fw) <= 0.05F) {
+										dryMountainValleyCount++;
+									}
+								}
 								if (c.erosion > ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX
 										&& c.terrain != TerrainType.VOLCANO_PIPE) {
 									assertTrue(Math.abs(fw) <= 0.67F, "Normal land weirdness must stay on ascending PV branch (<= 2/3), got " + fw);
@@ -110,8 +124,13 @@ class BiomeParameterRangeTest {
 			assertTrue(land > 200, "Expected sufficient land samples");
 			assertTrue(highOrPeakNeg > 0, "Expected negative HIGH_SLICE/PEAK weirdness for jagged_peaks/stony_peaks");
 			assertTrue(highOrPeakPos > 0, "Expected positive HIGH_SLICE/PEAK weirdness for frozen_peaks/stony_peaks");
-			assertTrue(peakNeg > 0 && peakPos > 0, "Expected both negative and positive PEAK weirdness (|W| >= 0.567)");
+			assertTrue(peakNeg > 0 && peakPos > 0,
+				String.format("Expected both negative and positive PEAK weirdness (|W| >= 0.567); peakNeg=%d peakPos=%d dryMtnValley=%d",
+					peakNeg, peakPos, dryMountainValleyCount));
 			assertTrue(e0Count > 0, "Expected E0 (<= -0.78) erosion samples for peak biomes");
+			assertTrue(dryMountainValleyCount > 0,
+				String.format("Expected dry E0/E1 mountain valley samples (E <= -0.38, |W| <= 0.05); e01Count=%d minSed=%.3f maxSed=%.3f minAbsW=%.4f",
+					e01Count, minE01Sediment, maxE01Sediment, minE01AbsW));
 
 			// Direct check: submerged river in low-erosion inland stays >= -0.37F
 			Cell riverCell = new Cell();
@@ -144,9 +163,11 @@ class BiomeParameterRangeTest {
 		float normalCrest = ReferenceWeirdness.forLandCell(0.95F, 0.75F, 0.0F, TerrainType.HILLS);
 		assertEquals(ReferenceWeirdness.PEAK_MAGNITUDE, normalCrest, 1e-5F);
 
-		// 3A: Dry E0/E1 mountain valley floors dip cleanly into [-0.05, 0.05]
-		float dryMountainValley = ReferenceWeirdness.forLandCell(-0.80F, 0.75F, -0.50F, TerrainType.MOUNTAIN_CHAIN);
+		// 3A: Dry E0/E1 mountain valley floors (sediment <= 0.25) dip cleanly into [-0.05, 0.05] while summits stay at PEAK
+		float dryMountainValley = ReferenceWeirdness.forLandCell(0.22F, 0.75F, -0.50F, TerrainType.MOUNTAIN_CHAIN);
 		assertTrue(Math.abs(dryMountainValley) <= 0.05F, "Dry E0/E1 mountain valley floor must reach |W| <= 0.05, got " + dryMountainValley);
+		float mountainSummit = ReferenceWeirdness.forLandCell(0.60F, 0.75F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
+		assertEquals(ReferenceWeirdness.PEAK_MAGNITUDE, mountainSummit, 1e-5F, "E0/E1 summit at sediment=0.60 must stay at PEAK (2/3)");
 
 		// Lowlands (E > -0.38) stay strictly outside [-0.05, 0.05] to prevent phantom rivers
 		float lowlandFloor = ReferenceWeirdness.forLandCell(-0.90F, 0.75F, 0.10F, TerrainType.PLAINS);

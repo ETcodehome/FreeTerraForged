@@ -372,6 +372,9 @@ public final class BiolithCapabilityProvider implements WorldgenCapabilityProvid
 				String criterionSummary = sub.criterion().node()
 					.map(BiolithCriterionBridge::formatSummary)
 					.orElse(null);
+				List<WorldgenPlans.ClimateAxisBound> climateBounds = sub.criterion().node()
+					.map(BiolithCriterionBridge::extractRequiredClimateBounds)
+					.orElse(List.of());
 				rules.add(new WorldgenPlans.SelectionRuleProvenance(
 					ID,
 					ruleId,
@@ -380,7 +383,8 @@ public final class BiolithCapabilityProvider implements WorldgenCapabilityProvid
 					Set.of(outputId),
 					-1.0F,
 					List.of(),
-					criterionSummary
+					criterionSummary,
+					climateBounds
 				));
 			}
 		}

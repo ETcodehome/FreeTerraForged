@@ -22,11 +22,13 @@ import net.minecraft.resources.ResourceLocation;
  */
 final class BiomeConflictDiagnosis {
 	private static final float CLIMATE_TOLERANCE = 0.02F;
+	private static final float EXPECTED_RANGE_TOLERANCE = 0.05F;
 
 	enum ConflictKind {
 		NONE,
 		OVERWRITTEN_BY_RULE,
 		SHADOWED_IN_TABLE,
+		DEFECTIVE_BIOME_DEFINITION,
 		MISSING_PARENT,
 		CLIMATE_UNREACHABLE,
 		DECORATOR_CRITERIA_UNMATCHED,
@@ -39,7 +41,8 @@ final class BiomeConflictDiagnosis {
 		ResourceLocation ruleId,
 		List<ResourceLocation> targetBiomes,
 		float proportion,
-		@Nullable String criterionSummary
+		@Nullable String criterionSummary,
+		List<WorldgenPlans.ClimateAxisBound> requiredClimateBounds
 	) {
 		PlacementRuleSummary(
 			WorldgenPlans.SelectionRuleKind kind,
@@ -47,7 +50,17 @@ final class BiomeConflictDiagnosis {
 			List<ResourceLocation> targetBiomes,
 			float proportion
 		) {
-			this(kind, ruleId, targetBiomes, proportion, null);
+			this(kind, ruleId, targetBiomes, proportion, null, List.of());
+		}
+
+		PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind kind,
+			ResourceLocation ruleId,
+			List<ResourceLocation> targetBiomes,
+			float proportion,
+			@Nullable String criterionSummary
+		) {
+			this(kind, ruleId, targetBiomes, proportion, criterionSummary, List.of());
 		}
 
 		PlacementRuleSummary {
@@ -57,6 +70,7 @@ final class BiomeConflictDiagnosis {
 			if (criterionSummary != null && criterionSummary.isBlank()) {
 				criterionSummary = null;
 			}
+			requiredClimateBounds = List.copyOf(Objects.requireNonNull(requiredClimateBounds, "requiredClimateBounds"));
 		}
 
 		boolean dependsOnTargetBiomes() {
@@ -102,6 +116,15 @@ final class BiomeConflictDiagnosis {
 			String obs = BiomeParameterProfile.formatCoord(this.observedMin)
 				+ ".." + BiomeParameterProfile.formatCoord(this.observedMax);
 			return "[" + req + "] vs world [" + obs + "]";
+		}
+
+		String formatExpectedCompact() {
+			String req = Math.abs(this.requiredMax - this.requiredMin) <= 0.0005F
+				? BiomeParameterProfile.formatCoord(this.requiredMin)
+				: BiomeParameterProfile.formatCoord(this.requiredMin) + ".." + BiomeParameterProfile.formatCoord(this.requiredMax);
+			String exp = BiomeParameterProfile.formatCoord(this.observedMin)
+				+ ".." + BiomeParameterProfile.formatCoord(this.observedMax);
+			return "[" + req + "] outside expected [" + exp + "]";
 		}
 	}
 
@@ -272,6 +295,26 @@ final class BiomeConflictDiagnosis {
 			);
 		}
 
+		// 2b. Defective biome definition: required climate bounds lie strictly outside expected Overworld ranges
+		List<AxisMismatch> defectiveAxes = findDefectiveOutOfRangeAxes(profile);
+		if (!defectiveAxes.isEmpty()) {
+			PlacementRuleSummary primaryRule = profile.placementRules().isEmpty()
+				? null
+				: profile.placementRules().getFirst();
+			return new Diagnosis(
+				ConflictKind.DEFECTIVE_BIOME_DEFINITION,
+				primaryRule != null ? primaryRule.shortMechanismName() : biomeId.getNamespace(),
+				null,
+				primaryRule != null ? primaryRule.ruleId() : null,
+				primaryRule,
+				List.of(),
+				List.of(),
+				defectiveAxes,
+				sweepRadiusBlocks,
+				List.of()
+			);
+		}
+
 		// 3. Target-dependent placement rule (Biolith replacement/sub-biome, Lithostitched partial/full)
 		List<PlacementRuleSummary> rules = profile.placementRules();
 		boolean onlyDecoratorPlaced = !rules.isEmpty() && (!profile.hasDirectParameters());
@@ -308,6 +351,21 @@ final class BiomeConflictDiagnosis {
 						parentReasons
 					);
 				}
+				List<AxisMismatch> ruleMismatches = findUnreachableRuleClimateAxes(rules, observedClimate);
+				if (!ruleMismatches.isEmpty()) {
+					return new Diagnosis(
+						ConflictKind.CLIMATE_UNREACHABLE,
+						primaryRule.shortMechanismName(),
+						null,
+						primaryRule.ruleId(),
+						primaryRule,
+						missing,
+						present,
+						ruleMismatches,
+						sweepRadiusBlocks,
+						List.of()
+					);
+				}
 				return new Diagnosis(
 					ConflictKind.DECORATOR_CRITERIA_UNMATCHED,
 					primaryRule.shortMechanismName(),
@@ -325,13 +383,17 @@ final class BiomeConflictDiagnosis {
 
 		// 4. 6D climate unreachable in this preset (compared against actual observed sweep envelope)
 		List<AxisMismatch> mismatches = findUnreachableClimateAxes(profile, observedClimate);
+		if (mismatches.isEmpty() && onlyDecoratorPlaced) {
+			mismatches = findUnreachableRuleClimateAxes(rules, observedClimate);
+		}
 		if (!mismatches.isEmpty()) {
+			PlacementRuleSummary primaryRule = rules.isEmpty() ? null : rules.getFirst();
 			return new Diagnosis(
 				ConflictKind.CLIMATE_UNREACHABLE,
+				primaryRule != null ? primaryRule.shortMechanismName() : null,
 				null,
-				null,
-				null,
-				rules.isEmpty() ? null : rules.getFirst(),
+				primaryRule != null ? primaryRule.ruleId() : null,
+				primaryRule,
 				List.of(),
 				List.of(),
 				mismatches,
@@ -382,6 +444,206 @@ final class BiomeConflictDiagnosis {
 			List.of(),
 			sweepRadiusBlocks
 		);
+	}
+
+	/**
+	 * Produces a static {@link ConflictKind#DEFECTIVE_BIOME_DEFINITION} diagnosis when a biome's
+	 * 6D climate parameters or placement-rule criteria lie strictly outside Minecraft's expected
+	 * Overworld climate bounds (e.g., an upstream mod typo like {@code weirdness [-2.00..-1.86]}
+	 * or {@code erosion [1.10..2.00]}). Returns {@link Diagnosis#NONE} if the definition is valid.
+	 */
+	static Diagnosis diagnoseDefectiveDefinition(BiomeParameterProfile.CatalogEntry entry) {
+		if (entry == null || !entry.dimension().isOverworld()) {
+			return Diagnosis.NONE;
+		}
+		List<AxisMismatch> defectiveAxes = findDefectiveOutOfRangeAxes(entry.profile());
+		if (defectiveAxes.isEmpty()) {
+			return Diagnosis.NONE;
+		}
+		List<PlacementRuleSummary> rules = entry.profile().placementRules();
+		PlacementRuleSummary primaryRule = rules.isEmpty() ? null : rules.getFirst();
+		return new Diagnosis(
+			ConflictKind.DEFECTIVE_BIOME_DEFINITION,
+			primaryRule != null ? primaryRule.shortMechanismName() : entry.id().getNamespace(),
+			null,
+			primaryRule != null ? primaryRule.ruleId() : null,
+			primaryRule,
+			List.of(),
+			List.of(),
+			defectiveAxes,
+			0,
+			List.of()
+		);
+	}
+
+	/**
+	 * Checks whether a biome definition's own climate bounds (either all direct 6D parameter boxes
+	 * or all decorator placement rules) fall strictly outside Minecraft's expected Overworld value
+	 * ranges on at least one climate axis.
+	 */
+	static List<AxisMismatch> findDefectiveOutOfRangeAxes(@Nullable BiomeParameterProfile profile) {
+		if (profile == null) {
+			return List.of();
+		}
+		BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+		List<PlacementRuleSummary> rules = profile.placementRules();
+
+		// 1. Direct 6D multi-noise parameter boxes (not inherited from a parent biome)
+		if (profile.hasDirectParameters()) {
+			boolean anyValidBox = false;
+			int[] axisOutCounts = new int[axes.length];
+			for (BiomeParameterProfile.PointSample sample : profile.points()) {
+				boolean boxValid = true;
+				for (int a = 0; a < axes.length; a++) {
+					BiomeParameterProfile.Span span = sample.axes().get(a);
+					if (isStrictlyOutsideExpectedRange(axes[a], span.min(), span.max())) {
+						boxValid = false;
+						axisOutCounts[a]++;
+					}
+				}
+				if (boxValid) {
+					anyValidBox = true;
+					break;
+				}
+			}
+			if (anyValidBox) {
+				return List.of();
+			}
+			// If a placement rule still validly places this biome, do not classify it as defective
+			if (!rules.isEmpty() && hasValidPlacementRuleBounds(rules)) {
+				return List.of();
+			}
+			List<AxisMismatch> mismatches = new ArrayList<>();
+			for (int a = 0; a < axes.length; a++) {
+				if (axisOutCounts[a] == profile.points().size()) {
+					List<BiomeParameterProfile.Span> spans = profile.mergedSpans(axes[a]);
+					if (!spans.isEmpty()) {
+						mismatches.add(new AxisMismatch(
+							axes[a],
+							spans.getFirst().min(),
+							spans.getLast().max(),
+							expectedAxisMin(axes[a]),
+							expectedAxisMax(axes[a])
+						));
+					}
+				}
+			}
+			return List.copyOf(mismatches);
+		}
+
+		// 2. Decorator-placed biomes (Biolith / Lithostitched): defective only if EVERY rule has out-of-range bounds
+		if (rules.isEmpty()) {
+			return List.of();
+		}
+		List<AxisMismatch> firstRuleMismatches = new ArrayList<>();
+		for (PlacementRuleSummary rule : rules) {
+			if (rule.requiredClimateBounds().isEmpty()) {
+				return List.of();
+			}
+			List<AxisMismatch> ruleDefects = new ArrayList<>();
+			for (WorldgenPlans.ClimateAxisBound bound : rule.requiredClimateBounds()) {
+				BiomeParameterProfile.Axis axis = axes[bound.axisIndex()];
+				if (isStrictlyOutsideExpectedRange(axis, bound.min(), bound.max())) {
+					float reqMin = Float.isFinite(bound.min()) ? bound.min() : bound.max();
+					float reqMax = Float.isFinite(bound.max()) ? bound.max() : bound.min();
+					ruleDefects.add(new AxisMismatch(
+						axis, reqMin, reqMax, expectedAxisMin(axis), expectedAxisMax(axis)
+					));
+				}
+			}
+			if (ruleDefects.isEmpty()) {
+				return List.of();
+			}
+			if (firstRuleMismatches.isEmpty()) {
+				firstRuleMismatches.addAll(ruleDefects);
+			}
+		}
+		return List.copyOf(firstRuleMismatches);
+	}
+
+	private static boolean hasValidPlacementRuleBounds(List<PlacementRuleSummary> rules) {
+		BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+		for (PlacementRuleSummary rule : rules) {
+			boolean ruleValid = true;
+			for (WorldgenPlans.ClimateAxisBound bound : rule.requiredClimateBounds()) {
+				if (isStrictlyOutsideExpectedRange(axes[bound.axisIndex()], bound.min(), bound.max())) {
+					ruleValid = false;
+					break;
+				}
+			}
+			if (ruleValid) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isStrictlyOutsideExpectedRange(BiomeParameterProfile.Axis axis, float min, float max) {
+		float expMin = expectedAxisMin(axis) - EXPECTED_RANGE_TOLERANCE;
+		float expMax = expectedAxisMax(axis) + EXPECTED_RANGE_TOLERANCE;
+		boolean tooLow = Float.isFinite(max) && max < expMin;
+		boolean tooHigh = Float.isFinite(min) && min > expMax;
+		return tooLow || tooHigh;
+	}
+
+	static float expectedAxisMin(BiomeParameterProfile.Axis axis) {
+		return switch (axis) {
+			case CONTINENTALNESS -> -1.20F;
+			case DEPTH -> 0.00F;
+			case TEMPERATURE, HUMIDITY, EROSION, WEIRDNESS -> -1.00F;
+		};
+	}
+
+	static float expectedAxisMax(BiomeParameterProfile.Axis axis) {
+		return switch (axis) {
+			case DEPTH -> 2.00F;
+			case TEMPERATURE, HUMIDITY, CONTINENTALNESS, EROSION, WEIRDNESS -> 1.00F;
+		};
+	}
+
+	/**
+	 * Checks whether every decorator placement rule's required numeric climate constraints
+	 * fall completely outside the preset's observed world climate bounds on at least one axis
+	 * (e.g., a Biolith sub-biome requiring {@code weirdness [-2.00..-1.86]} or {@code erosion [1.10..2.00]}).
+	 */
+	static List<AxisMismatch> findUnreachableRuleClimateAxes(
+		List<PlacementRuleSummary> rules,
+		@Nullable MultiBiomeOutwardSweep.ObservedClimateBounds observed
+	) {
+		if (rules == null || rules.isEmpty() || observed == null || !observed.populated()) {
+			return List.of();
+		}
+		BiomeParameterProfile.Axis[] axes = BiomeParameterProfile.Axis.values();
+		List<AxisMismatch> combined = new ArrayList<>();
+		for (PlacementRuleSummary rule : rules) {
+			if (rule.requiredClimateBounds().isEmpty()) {
+				// At least one placement rule has no numeric climate restriction that blocks it
+				return List.of();
+			}
+			List<AxisMismatch> ruleMismatches = new ArrayList<>();
+			for (WorldgenPlans.ClimateAxisBound bound : rule.requiredClimateBounds()) {
+				int a = bound.axisIndex();
+				float obsMin = observed.min(a) - CLIMATE_TOLERANCE;
+				float obsMax = observed.max(a) + CLIMATE_TOLERANCE;
+				boolean tooLow = Float.isFinite(bound.max()) && bound.max() < obsMin;
+				boolean tooHigh = Float.isFinite(bound.min()) && bound.min() > obsMax;
+				if (tooLow || tooHigh) {
+					float reqMin = Float.isFinite(bound.min()) ? bound.min() : bound.max();
+					float reqMax = Float.isFinite(bound.max()) ? bound.max() : bound.min();
+					ruleMismatches.add(new AxisMismatch(
+						axes[a], reqMin, reqMax, observed.min(a), observed.max(a)
+					));
+				}
+			}
+			if (ruleMismatches.isEmpty()) {
+				// At least one rule's numeric climate constraints are reachable
+				return List.of();
+			}
+			if (combined.isEmpty()) {
+				combined.addAll(ruleMismatches);
+			}
+		}
+		return List.copyOf(combined);
 	}
 
 	/**

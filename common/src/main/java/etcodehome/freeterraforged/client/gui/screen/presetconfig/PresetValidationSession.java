@@ -503,10 +503,13 @@ final class PresetValidationSession implements PresetValidationCache.Session {
 			for (BiomeParameterProfile.CatalogEntry entry : catalog) {
 				catalogById.put(entry.id(), entry);
 				if (entry.subcategory() == BiomeParameterProfile.BiomeSubcategory.LEGACY) {
-					// Legacy / deprecated / disabled placeholders sit in their own collapsed subcategory
+					// Legacy / deprecated / defective biomes sit in their own collapsed subcategory
 					// and do not inflate active Overworld totals or failure counts.
+					BiomeConflictDiagnosis.Diagnosis defect = entry.dimension().isOverworld()
+						? BiomeConflictDiagnosis.diagnoseDefectiveDefinition(entry)
+						: BiomeConflictDiagnosis.Diagnosis.NONE;
 					RowResult initial = entry.dimension().isOverworld()
-						? new RowResult(RowStatus.IMPOSSIBLE, 0L, -1L, null, false)
+						? new RowResult(RowStatus.IMPOSSIBLE, 0L, -1L, null, false, defect)
 						: RowResult.NON_OVERWORLD;
 					builtRows.add(new BiomeRow(entry, initial));
 				} else if (entry.dimension().isOverworld()) {

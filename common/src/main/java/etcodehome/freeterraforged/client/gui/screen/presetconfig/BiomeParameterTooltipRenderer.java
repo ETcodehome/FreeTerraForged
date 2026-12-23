@@ -131,6 +131,16 @@ final class BiomeParameterTooltipRenderer {
 						);
 					}
 				}
+				case DEFECTIVE_BIOME_DEFINITION -> {
+					lines.add(formatConflictHeadline(conflict));
+					for (BiomeConflictDiagnosis.AxisMismatch mismatch : conflict.climateMismatches()) {
+						String axisShort = Component.translatable(mismatch.axis().shortKey()).getString();
+						lines.add(
+							Component.literal("• " + axisShort + " " + mismatch.formatExpectedCompact())
+								.withStyle(ChatFormatting.YELLOW)
+						);
+					}
+				}
 				case OVERWRITTEN_BY_RULE, DECORATOR_CRITERIA_UNMATCHED, RARE_NOT_REACHED -> {
 					lines.add(formatConflictHeadline(conflict));
 				}
@@ -339,9 +349,13 @@ final class BiomeParameterTooltipRenderer {
 		topLines.add(formatBiomeIdLine(entry));
 		topLines.add(formatStatusLine(entry, result));
 		if (entry.dimension().isOverworld() && result.status() == PresetValidationSession.RowStatus.IMPOSSIBLE) {
+			boolean defective = result.conflict() != null
+				&& result.conflict().kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION;
 			topLines.add(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL)
-					.withStyle(ChatFormatting.GRAY)
+				Component.translatable(defective
+					? FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL
+					: FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL
+				).withStyle(ChatFormatting.GRAY)
 			);
 		}
 		Component roleLine = formatRoleAndProviderLine(entry, profile);
@@ -478,9 +492,13 @@ final class BiomeParameterTooltipRenderer {
 		topLines.add(idLine);
 		topLines.add(statusLine);
 		if (entry.dimension().isOverworld() && result.status() == PresetValidationSession.RowStatus.IMPOSSIBLE) {
+			boolean defective = result.conflict() != null
+				&& result.conflict().kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION;
 			topLines.add(
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL)
-					.withStyle(ChatFormatting.GRAY)
+				Component.translatable(defective
+					? FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL
+					: FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE_DETAIL
+				).withStyle(ChatFormatting.GRAY)
 			);
 		}
 		if (roleLine != null) {
@@ -1015,8 +1033,14 @@ final class BiomeParameterTooltipRenderer {
 				yield Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_NOT_FOUND)
 					.withStyle(ChatFormatting.RED);
 			}
-			case IMPOSSIBLE -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE)
-				.withStyle(ChatFormatting.RED);
+			case IMPOSSIBLE -> {
+				if (result.conflict() != null
+					&& result.conflict().kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION) {
+					yield formatConflictHeadline(result.conflict());
+				}
+				yield Component.translatable(FTFTranslationKeys.GUI_VALIDATION_STATE_IMPOSSIBLE)
+					.withStyle(ChatFormatting.RED);
+			}
 			case NON_OVERWORLD -> Component.translatable(
 				FTFTranslationKeys.GUI_VALIDATION_STATE_NON_OVERWORLD,
 				entry.dimension().dimensionDisplayName()
@@ -1089,6 +1113,9 @@ final class BiomeParameterTooltipRenderer {
 			case CLIMATE_UNREACHABLE -> Component.translatable(
 				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE
 			).withStyle(ChatFormatting.GOLD);
+			case DEFECTIVE_BIOME_DEFINITION -> Component.translatable(
+				FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE
+			).withStyle(ChatFormatting.RED);
 			case DECORATOR_CRITERIA_UNMATCHED -> {
 				String mech = conflict.primaryRule() != null ? conflict.primaryRule().mechanismDisplayName() : "decorator";
 				String radius = String.format(Locale.ROOT, "%,d", conflict.sweepRadiusBlocks());
@@ -1162,6 +1189,14 @@ final class BiomeParameterTooltipRenderer {
 				String axisShort = Component.translatable(mismatch.axis().shortKey()).getString();
 				out.add(
 					Component.literal("  • " + axisShort + ": " + mismatch.formatCompact())
+						.withStyle(ChatFormatting.YELLOW)
+				);
+			}
+		} else if (conflict.kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION) {
+			for (BiomeConflictDiagnosis.AxisMismatch mismatch : conflict.climateMismatches()) {
+				String axisShort = Component.translatable(mismatch.axis().shortKey()).getString();
+				out.add(
+					Component.literal("  • " + axisShort + ": " + mismatch.formatExpectedCompact())
 						.withStyle(ChatFormatting.YELLOW)
 				);
 			}

@@ -490,7 +490,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES, "Overworld biomes");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES, "Subsurface biomes");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES, "Other dimension biomes");
-			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES, "Legacy / deprecated biomes");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES, "Legacy / deprecated / defective biomes");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_PASSED_TOTAL, "%s/%s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_FAILED, "%s failed");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_GROUP_COUNT_OTHER_DIM, "%s other");
@@ -541,6 +541,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_OVERWRITTEN, "Overwritten: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_MISSING_PARENT, "Missing parent");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_CLIMATE, "Climate: %s");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_DEFECTIVE, "Defective");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_BADGE_RULE_UNMATCHED, "Rule: %s");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_OVERWORLD, "Overworld");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_DIM_NETHER, "Nether");
@@ -568,6 +569,8 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_OVERWRITTEN, "Overwritten 100%% by %s (via %s)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_MISSING_PARENT, "Blocked: requires parent %s (never spawned in preset)");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_CLIMATE, "Climate range unreachable in this preset:");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE, "Defective biome definition: climate values outside expected range");
+			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_DEFECTIVE_DETAIL, "This mod's biome definition specifies climate bounds outside Minecraft's expected Overworld value ranges and cannot generate naturally (upstream mod defect).");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT, "Parent %s spawned, but %s criteria/proportion did not trigger within r=%s blocks");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_UNMATCHED, "Placed via %s (%s), but placement criteria did not match within r=%s blocks");
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RARE, "Unshadowed & climate-reachable, but not hit within r=%s blocks (rare or narrow niche)");

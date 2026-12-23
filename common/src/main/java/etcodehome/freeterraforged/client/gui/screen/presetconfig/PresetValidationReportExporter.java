@@ -137,7 +137,7 @@ final class PresetValidationReportExporter {
 			.append('\n');
 		sb.append("Other Dimension Biomes: ").append(nonOverworldRows.size()).append('\n');
 		if (!legacyRows.isEmpty()) {
-			sb.append("Legacy / Deprecated Biomes: ").append(legacyRows.size()).append('\n');
+			sb.append("Legacy / Deprecated / Defective Biomes: ").append(legacyRows.size()).append('\n');
 		}
 
 		List<ValidationTreeModel.GroupNode> groups = ValidationTreeModel.build(rows);
@@ -154,16 +154,20 @@ final class PresetValidationReportExporter {
 			sb.append("Failed Overworld Biomes Summary\n");
 			sb.append("-------------------------------\n");
 			for (PresetValidationSession.BiomeRow row : failedRows) {
-				String shadowNote = formatShadowNote(row.entry().profile().shadow(), row.result());
-				sb.append("- ")
-					.append(row.entry().id())
-					.append(" [").append(row.result().status().name()).append(']')
-					.append(" time=").append(formatRowTime(row.result()));
-				if (!shadowNote.isEmpty()) {
-					sb.append(" | ").append(shadowNote);
-				}
-				sb.append(" | ").append(formatProfileSummary(row.entry().profile()))
-					.append('\n');
+				appendFailedSummaryEntry(sb, row);
+			}
+		}
+
+		List<PresetValidationSession.BiomeRow> defectiveRows = legacyRows.stream()
+			.filter(r -> r.result().conflict() != null
+				&& r.result().conflict().kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION)
+			.toList();
+		if (!defectiveRows.isEmpty()) {
+			sb.append('\n');
+			sb.append("Defective Biome Definitions Summary\n");
+			sb.append("-----------------------------------\n");
+			for (PresetValidationSession.BiomeRow row : defectiveRows) {
+				appendFailedSummaryEntry(sb, row);
 			}
 		}
 
@@ -235,7 +239,7 @@ final class PresetValidationReportExporter {
 			case "overworld" -> "Overworld biomes";
 			case "subsurface" -> "Subsurface biomes";
 			case "other_dimensions" -> "Other dimension biomes";
-			case "legacy" -> "Legacy / deprecated biomes";
+			case "legacy" -> "Legacy / deprecated / defective biomes";
 			default -> node.label().getString();
 		};
 		ValidationTreeModel.GroupSummary s = node.summary();
@@ -334,7 +338,174 @@ final class PresetValidationReportExporter {
 		return "";
 	}
 
+	private static void appendFailedSummaryEntry(StringBuilder sb, PresetValidationSession.BiomeRow row) {
+		BiomeParameterProfile profile = row.entry().profile();
+		PresetValidationSession.RowResult result = row.result();
+		BiomeShadowAnalyzer.ShadowDiagnosis shadow = profile.shadow();
+		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
+		String shadowNote = formatShadowNote(shadow, result);
+
+		sb.append("- ")
+			.append(row.entry().id())
+			.append(" [").append(result.status().name()).append(']')
+			.append(" share=").append(formatRowRegionShare(shadow))
+			.append(" | time=").append(formatRowTime(result));
+		if (!shadowNote.isEmpty()) {
+			sb.append(" | ").append(shadowNote);
+		}
+		sb.append(" | ").append(formatProfileSummary(profile))
+			.append('\n');
+
+		// 1. Primary human-readable failure cause
+		String causeLine = formatHumanReadableFailureCause(row);
+		if (!causeLine.isEmpty()) {
+			sb.append("    Cause: ").append(causeLine).append('\n');
+		}
+
+		// 2. Blocking climate axes (6D table or placement-rule criterion bounds)
+		if (conflict != null && !conflict.climateMismatches().isEmpty()) {
+			boolean defective = conflict.kind() == BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION;
+			for (BiomeConflictDiagnosis.AxisMismatch mismatch : conflict.climateMismatches()) {
+				sb.append(defective ? "    Out-of-range axis: " : "    Blocking axis: ")
+					.append(mismatch.axis().name().toLowerCase(Locale.ROOT))
+					.append(' ')
+					.append(defective ? mismatch.formatExpectedCompact() : mismatch.formatCompact())
+					.append('\n');
+			}
+		}
+
+		// 3. Missing parent chain reasons
+		if (conflict != null && !conflict.parentBlockReasons().isEmpty()) {
+			for (String reason : conflict.parentBlockReasons()) {
+				sb.append("    Parent blocked: ").append(reason).append('\n');
+			}
+		}
+
+		// 4. Placement rules and exact Biolith / Lithostitched criteria
+		for (BiomeConflictDiagnosis.PlacementRuleSummary rule : profile.placementRules()) {
+			StringBuilder ruleLine = new StringBuilder();
+			ruleLine.append(rule.mechanismDisplayName());
+			if (rule.proportion() >= 0.0F) {
+				ruleLine.append(" (").append(BiomeConflictDiagnosis.formatProportionPercent(rule.proportion())).append(')');
+			}
+			if (!rule.targetBiomes().isEmpty()) {
+				ruleLine.append(" of ").append(rule.targetBiomes().stream()
+					.map(Object::toString)
+					.collect(Collectors.joining(", ")));
+			}
+			ruleLine.append(" [rule=").append(rule.ruleId()).append(']');
+			sb.append("    Placement rule: ").append(ruleLine).append('\n');
+			if (rule.criterionSummary() != null && !rule.criterionSummary().isBlank()) {
+				sb.append("    Criterion: ").append(rule.criterionSummary()).append('\n');
+			}
+		}
+
+		// 5. Biome replacement config override (if any)
+		BiomeParameterProfile.ReplacementSummary replacement = profile.replacement();
+		if (replacement.kind() == BiomeParameterProfile.ReplacementKind.REMOVED) {
+			sb.append("    Replacement config: Removed by biome replacement config\n");
+		} else if (replacement.kind() == BiomeParameterProfile.ReplacementKind.REPLACED_BY
+			&& replacement.targetBiomeId() != null) {
+			sb.append("    Replacement config: Replaced by ").append(replacement.targetBiomeId()).append('\n');
+		}
+
+		// 6. Full 6D shadowing and cross-provider TerraBlender region crowding attribution
+		if (shadow != null) {
+			if (shadow.isInTableShadowed() && !shadow.inTableShadowers().isEmpty()) {
+				String providers = shadow.inTableShadowers().stream()
+					.map(BiomeShadowAnalyzer.ShadowContributor::providerNamespace)
+					.collect(Collectors.joining(", "));
+				String winners = shadow.inTableShadowers().stream()
+					.flatMap(c -> c.topBiomes().stream())
+					.distinct()
+					.limit(8)
+					.map(Object::toString)
+					.collect(Collectors.joining(", "));
+				int pct = shadow.isFullyShadowed() ? 100 : shadow.shadowPercent();
+				sb.append("    Shadowing: ").append(pct).append("% in-table shadowed by ").append(providers);
+				if (!winners.isEmpty()) {
+					sb.append(" (winners: ").append(winners).append(')');
+				}
+				sb.append('\n');
+			}
+			if (shadow.totalDomainCount() > 1 && !shadow.regionCrowders().isEmpty()) {
+				String crowders = shadow.regionCrowders().stream()
+					.map(BiomeShadowAnalyzer.ShadowContributor::providerNamespace)
+					.collect(Collectors.joining(", "));
+				String crowdingBiomes = shadow.regionCrowders().stream()
+					.flatMap(c -> c.topBiomes().stream())
+					.distinct()
+					.limit(8)
+					.map(Object::toString)
+					.collect(Collectors.joining(", "));
+				sb.append("    Region share: ").append(shadow.regionWeightPercent())
+					.append("% (").append(shadow.winningDomainCount()).append('/').append(shadow.totalDomainCount())
+					.append(" providers); replaced in other regions by ").append(crowders);
+				if (!crowdingBiomes.isEmpty()) {
+					sb.append(" (").append(crowdingBiomes).append(')');
+				}
+				sb.append('\n');
+			}
+		}
+	}
+
+	private static String formatHumanReadableFailureCause(PresetValidationSession.BiomeRow row) {
+		PresetValidationSession.RowResult result = row.result();
+		BiomeConflictDiagnosis.Diagnosis conflict = result.conflict();
+		if (conflict != null && conflict.hasConflict()) {
+			return switch (conflict.kind()) {
+				case OVERWRITTEN_BY_RULE -> "Overwritten 100% by "
+					+ (conflict.overwritingBiome() != null ? conflict.overwritingBiome() : "?")
+					+ (conflict.primaryRule() != null
+						? " via " + conflict.primaryRule().mechanismDisplayName() + " (" + conflict.ruleId() + ")"
+						: (conflict.ruleId() != null ? " (" + conflict.ruleId() + ")" : ""));
+				case SHADOWED_IN_TABLE -> "Shadowed 100% inside 6D multi-noise table by "
+					+ (conflict.culpritProvider() != null ? conflict.culpritProvider() : "another provider");
+				case MISSING_PARENT -> "Blocked: requires parent biome(s) "
+					+ conflict.missingParents().stream().map(Object::toString).collect(Collectors.joining(", "))
+					+ " which never spawned within r=" + conflict.sweepRadiusBlocks() + " blocks";
+				case CLIMATE_UNREACHABLE -> conflict.primaryRule() != null
+					? "Placement rule climate range is unreachable in this preset (via "
+						+ conflict.primaryRule().mechanismDisplayName() + " " + conflict.primaryRule().ruleId() + ")"
+					: "6D climate range is unreachable in this preset";
+				case DEFECTIVE_BIOME_DEFINITION -> conflict.primaryRule() != null
+					? "Defective biome definition: placement rule climate values lie outside Minecraft's expected Overworld range (via "
+						+ conflict.primaryRule().mechanismDisplayName() + " " + conflict.primaryRule().ruleId() + ")"
+					: "Defective biome definition: 6D climate parameters lie outside Minecraft's expected Overworld range";
+				case DECORATOR_CRITERIA_UNMATCHED -> {
+					String mech = conflict.primaryRule() != null
+						? conflict.primaryRule().mechanismDisplayName()
+						: "decorator";
+					if (!conflict.presentParents().isEmpty()) {
+						yield "Parent " + conflict.presentParents().stream().map(Object::toString).collect(Collectors.joining(", "))
+							+ " spawned, but " + mech + " criteria/proportion did not trigger within r="
+							+ conflict.sweepRadiusBlocks() + " blocks";
+					}
+					yield "Placed via " + mech + " (" + conflict.ruleId()
+						+ "), but placement criteria did not match within r=" + conflict.sweepRadiusBlocks() + " blocks";
+				}
+				case REGION_CROWDED -> "Crowded across TerraBlender regions by "
+					+ (conflict.culpritProvider() != null ? conflict.culpritProvider() : "other providers")
+					+ " and not encountered within r=" + conflict.sweepRadiusBlocks() + " blocks";
+				case RARE_NOT_REACHED -> "Unshadowed and climate-reachable, but not encountered within r="
+					+ conflict.sweepRadiusBlocks() + " blocks (rare or narrow niche)";
+				case NONE -> "";
+			};
+		}
+		return switch (result.status()) {
+			case TIMED_OUT -> "Timed out after " + formatRowTime(result);
+			case IMPOSSIBLE -> "Not generated by active Overworld plan (disabled or legacy placeholder)";
+			case NOT_FOUND -> "Not found within world search bounds";
+			default -> "";
+		};
+	}
+
 	private static String formatConflictNote(BiomeConflictDiagnosis.Diagnosis conflict) {
+		String criterionSuffix = (conflict.primaryRule() != null
+			&& conflict.primaryRule().criterionSummary() != null
+			&& !conflict.primaryRule().criterionSummary().isBlank())
+			? " criterion=\"" + conflict.primaryRule().criterionSummary() + "\""
+			: "";
 		return switch (conflict.kind()) {
 			case OVERWRITTEN_BY_RULE -> "overwritten=100% by "
 				+ (conflict.overwritingBiome() != null ? conflict.overwritingBiome() : "?")
@@ -346,11 +517,17 @@ final class PresetValidationReportExporter {
 					: " [" + String.join("; ", conflict.parentBlockReasons()) + "]");
 			case CLIMATE_UNREACHABLE -> "climate_unreachable=" + conflict.climateMismatches().stream()
 				.map(m -> m.axis().name().toLowerCase(Locale.ROOT) + " " + m.formatCompact())
-				.collect(Collectors.joining("; "));
+				.collect(Collectors.joining("; "))
+				+ criterionSuffix;
+			case DEFECTIVE_BIOME_DEFINITION -> "defective_definition=" + conflict.climateMismatches().stream()
+				.map(m -> m.axis().name().toLowerCase(Locale.ROOT) + " " + m.formatExpectedCompact())
+				.collect(Collectors.joining("; "))
+				+ criterionSuffix;
 			case DECORATOR_CRITERIA_UNMATCHED -> "rule_unmatched="
 				+ (conflict.primaryRule() != null ? conflict.primaryRule().mechanismDisplayName() : "decorator")
 				+ (conflict.ruleId() != null ? " (" + conflict.ruleId() + ")" : "")
-				+ (conflict.presentParents().isEmpty() ? "" : " parents_present=" + conflict.presentParents().getFirst());
+				+ (conflict.presentParents().isEmpty() ? "" : " parents_present=" + conflict.presentParents().getFirst())
+				+ criterionSuffix;
 			case RARE_NOT_REACHED -> "unreached_in_r=" + conflict.sweepRadiusBlocks();
 			default -> "";
 		};

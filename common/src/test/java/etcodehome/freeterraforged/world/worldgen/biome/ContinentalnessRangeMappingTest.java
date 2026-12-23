@@ -1147,12 +1147,13 @@ public class ContinentalnessRangeMappingTest {
                             landCellCount++;
 
                             float w = CellSampler.Field.WEIRDNESS.read(cell, hm);
-                            // On dry non-mountain land (E > -0.38 where vanilla maps VALLEY to river),
+                            // On dry land where vanilla maps VALLEY to river (E > -0.38 or C < 0.03 Near-Inland),
                             // read weirdness must never be in the VALLEY band [-0.05F, 0.05F].
-                            if (cell.erosion > ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX) {
+                            if (cell.erosion > ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX
+                                    || cell.controlPoint < hm.controlPoints().inland) {
                                 assertFalse(w >= -0.05F && w <= 0.05F,
-                                    String.format("Non-mountain land cell weirdness at zoom %d was in VALLEY band: w=%.4f, e=%.3f, height=%.4f",
-                                        zoom, w, cell.erosion, cell.height));
+                                    String.format("Non-mountain/near-inland land cell weirdness at zoom %d was in VALLEY band: w=%.4f, e=%.3f, cp=%.3f, height=%.4f",
+                                        zoom, w, cell.erosion, cell.controlPoint, cell.height));
                             }
 
                             float c = CellSampler.Field.CONTINENT.read(cell, hm);

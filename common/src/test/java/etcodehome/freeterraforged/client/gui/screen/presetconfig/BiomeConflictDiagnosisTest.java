@@ -382,6 +382,122 @@ class BiomeConflictDiagnosisTest {
 		);
 	}
 
+	@Test
+	@DisplayName("Flags out-of-range biome definitions (e.g. mud_beach) as DEFECTIVE_BIOME_DEFINITION under Legacy/Defective category without false positives")
+	void detectsDefectiveOutOfRangeBiomeDefinitionsAndExportsFullFailureCauses() {
+		ResourceLocation mudBeach = ResourceLocation.fromNamespaceAndPath("nomansland", "mud_beach");
+		ResourceLocation beach = ResourceLocation.fromNamespaceAndPath("minecraft", "beach");
+		String criterionText = "temperature [-0.90..2.00] & weirdness [-2.00..-1.86] & erosion [1.10..2.00]";
+		BiomeConflictDiagnosis.PlacementRuleSummary rule = new BiomeConflictDiagnosis.PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind.BIOLITH_SUB_BIOME,
+			ResourceLocation.fromNamespaceAndPath("nomansland", "biolith_sub_biome/mud_beach"),
+			List.of(beach),
+			-1.0F,
+			criterionText,
+			List.of(
+				new WorldgenPlans.ClimateAxisBound(0, -0.90F, 2.00F),
+				new WorldgenPlans.ClimateAxisBound(5, -2.00F, -1.86F),
+				new WorldgenPlans.ClimateAxisBound(3, 1.10F, 2.00F)
+			)
+		);
+		BiomeParameterProfile profile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-0.45F, 0.55F, -1.0F, 1.0F, -0.20F, -0.11F, -0.38F, 1.0F, 0.0F, 0.0F, -1.0F, 0.40F)),
+			1,
+			Set.of(BiomePlacementPlan.Role.UNKNOWN),
+			BiomeParameterProfile.ReplacementSummary.NONE,
+			BiomeShadowAnalyzer.ShadowDiagnosis.NONE,
+			List.of(rule),
+			true,
+			List.of(beach)
+		);
+
+		// Subcategory automatically routes defective out-of-range biomes into LEGACY (Legacy / deprecated / defective)
+		BiomeParameterProfile.DimensionClassification owDim = new BiomeParameterProfile.DimensionClassification(
+			BiomeParameterProfile.DimensionKind.OVERWORLD, net.minecraft.world.level.dimension.LevelStem.OVERWORLD.location()
+		);
+		assertEquals(
+			BiomeParameterProfile.BiomeSubcategory.LEGACY,
+			BiomeParameterProfile.classifySubcategory(owDim, false, Set.of(BiomePlacementPlan.Role.UNKNOWN), profile, true, false)
+		);
+
+		BiomeParameterProfile.CatalogEntry entry = new BiomeParameterProfile.CatalogEntry(
+			net.minecraft.core.Holder.Reference.createStandAlone(
+				null,
+				net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.BIOME, mudBeach)
+			),
+			mudBeach,
+			Component.literal("Mud Beach"),
+			0xFF887766,
+			true,
+			owDim,
+			BiomeParameterProfile.BiomeSubcategory.LEGACY,
+			profile
+		);
+
+		BiomeConflictDiagnosis.Diagnosis diag = BiomeConflictDiagnosis.diagnoseDefectiveDefinition(entry);
+		assertEquals(BiomeConflictDiagnosis.ConflictKind.DEFECTIVE_BIOME_DEFINITION, diag.kind());
+		assertEquals(2, diag.climateMismatches().size(), "Expected weirdness and erosion defects, got " + diag.climateMismatches());
+		assertTrue(diag.climateMismatches().stream().anyMatch(m -> m.axis() == BiomeParameterProfile.Axis.WEIRDNESS));
+		assertTrue(diag.climateMismatches().stream().anyMatch(m -> m.axis() == BiomeParameterProfile.Axis.EROSION));
+
+		PresetValidationSession.BiomeRow row = new PresetValidationSession.BiomeRow(
+			entry,
+			new PresetValidationSession.RowResult(
+				PresetValidationSession.RowStatus.IMPOSSIBLE, 0L, -1L, null, false, diag
+			)
+		);
+		List<Component> hoverLines = BiomeParameterTooltipRenderer.buildFailureTooltipLines(row);
+		assertTrue(hoverLines.size() >= 3, "Expected defect headline + 2 axis lines, got " + hoverLines);
+		assertTrue(hoverLines.stream().anyMatch(c -> c.getString().contains("[-2.00..-1.86] outside expected [-1.00..1.00]")));
+		assertTrue(hoverLines.stream().anyMatch(c -> c.getString().contains("[1.10..2.00] outside expected [-1.00..1.00]")));
+
+		PresetValidationSession.ProgressSnapshot progress = new PresetValidationSession.ProgressSnapshot(
+			PresetValidationSession.Phase.COMPLETE, 0, 0, 0, 0, 0, 0, 0, null, null, new BlockPos(0, 63, 0), 120_000L
+		);
+		String report = PresetValidationReportExporter.formatPlainTextReport(
+			"Test", "123", 123L, progress, List.of(row), LocalDateTime.of(2026, 12, 23, 20, 25, 0)
+		);
+		assertTrue(report.contains("Legacy / deprecated / defective biomes"), "Missing updated category header:\n" + report);
+		assertTrue(report.contains("Defective Biome Definitions Summary"), "Missing defective summary section:\n" + report);
+		assertTrue(report.contains("Cause: Defective biome definition"), "Missing Cause line:\n" + report);
+		assertTrue(report.contains("Out-of-range axis: weirdness [-2.00..-1.86] outside expected [-1.00..1.00]"), "Missing weirdness defect:\n" + report);
+		assertTrue(report.contains("Out-of-range axis: erosion [1.10..2.00] outside expected [-1.00..1.00]"), "Missing erosion defect:\n" + report);
+		assertTrue(report.contains("Placement rule: Biolith sub-biome of minecraft:beach"), "Missing Placement rule line:\n" + report);
+		assertTrue(report.contains("Criterion: " + criterionText), "Missing Criterion line:\n" + report);
+
+		// Valid wide-range vanilla biome (deep_dark: E=[-2.00..-0.38], D=[1.05..2.00]) overlaps expected bounds -> NOT defective
+		BiomeParameterProfile deepDarkProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-1.0F, 1.0F, -1.0F, 1.0F, -1.0F, 1.0F, -2.0F, -0.38F, 1.05F, 2.0F, -1.0F, 1.0F)),
+			1, Set.of(BiomePlacementPlan.Role.DEEP_CAVE), BiomeParameterProfile.ReplacementSummary.NONE
+		);
+		assertTrue(BiomeConflictDiagnosis.findDefectiveOutOfRangeAxes(deepDarkProfile).isEmpty(),
+			"Valid wide-range vanilla deep_dark must not be flagged as defective");
+
+		// Valid-range placement rule unreachable in a narrower preset still diagnoses as CLIMATE_UNREACHABLE (not defective)
+		BiomeConflictDiagnosis.PlacementRuleSummary validButNarrow = new BiomeConflictDiagnosis.PlacementRuleSummary(
+			WorldgenPlans.SelectionRuleKind.BIOLITH_SUB_BIOME,
+			ResourceLocation.fromNamespaceAndPath("modded", "high_weird_sub"),
+			List.of(beach),
+			-1.0F,
+			"weirdness [0.80..0.95]",
+			List.of(new WorldgenPlans.ClimateAxisBound(5, 0.80F, 0.95F))
+		);
+		BiomeParameterProfile validSubProfile = BiomeParameterProfile.fromParameterPoints(
+			List.of(box(-0.45F, 0.55F, -1.0F, 1.0F, -0.20F, -0.11F, -0.38F, 1.0F, 0.0F, 0.0F, -1.0F, 0.40F)),
+			1, Set.of(BiomePlacementPlan.Role.UNKNOWN), BiomeParameterProfile.ReplacementSummary.NONE,
+			BiomeShadowAnalyzer.ShadowDiagnosis.NONE, List.of(validButNarrow), true, List.of(beach)
+		);
+		assertTrue(BiomeConflictDiagnosis.findDefectiveOutOfRangeAxes(validSubProfile).isEmpty());
+		MultiBiomeOutwardSweep.ObservedClimateBounds narrowerWorld = observedBounds(
+			-1.0F, 1.0F, -1.0F, 1.0F, -1.2F, 1.0F, -1.0F, 1.0F, 0.0F, 1.5F, -0.66F, 0.66F
+		);
+		BiomeConflictDiagnosis.Diagnosis narrowDiag = BiomeConflictDiagnosis.diagnose(
+			catalogEntry(ResourceLocation.fromNamespaceAndPath("modded", "high_weird_sub"), validSubProfile),
+			List.of(), narrowerWorld, Set.of(beach), 114_688
+		);
+		assertEquals(BiomeConflictDiagnosis.ConflictKind.CLIMATE_UNREACHABLE, narrowDiag.kind());
+	}
+
 	private static MultiBiomeOutwardSweep.ObservedClimateBounds observedBounds(
 		float tMin, float tMax,
 		float hMin, float hMax,

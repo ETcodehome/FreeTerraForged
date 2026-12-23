@@ -79,5 +79,22 @@ class BiolithCriterionBridgeTest {
 		String summary = BiolithCriterionBridge.formatSummary(criterion);
 		assertTrue(summary.contains("ratio(edge) >= 0.25"), "Expected ratio clause in summary, got: " + summary);
 		assertTrue(summary.contains("humidity [0.20..1.00]"), "Expected humidity clause in summary, got: " + summary);
+
+		// Extract conjunctive direct climate bounds (e.g. nomansland:mud_beach impossible bounds)
+		BiolithCriterionBridge.Node mudBeachLike = new BiolithCriterionBridge.AllOf(List.of(
+			new BiolithCriterionBridge.Numeric(
+				BiolithCriterionBridge.NumericKind.VALUE, BiolithCriterionBridge.ParameterTarget.TEMPERATURE, -0.90F, 2.00F
+			),
+			new BiolithCriterionBridge.Numeric(
+				BiolithCriterionBridge.NumericKind.VALUE, BiolithCriterionBridge.ParameterTarget.WEIRDNESS, -2.00F, -1.86F
+			),
+			new BiolithCriterionBridge.Numeric(
+				BiolithCriterionBridge.NumericKind.VALUE, BiolithCriterionBridge.ParameterTarget.EROSION, 1.10F, 2.00F
+			)
+		));
+		List<WorldgenPlans.ClimateAxisBound> bounds = BiolithCriterionBridge.extractRequiredClimateBounds(mudBeachLike);
+		assertTrue(bounds.size() == 3, "Expected 3 climate axis bounds, got " + bounds.size());
+		assertTrue(bounds.stream().anyMatch(b -> b.axisIndex() == 5 && b.max() <= -1.85F), "Expected weirdness bound <= -1.86");
+		assertTrue(bounds.stream().anyMatch(b -> b.axisIndex() == 3 && b.min() >= 1.09F), "Expected erosion bound >= 1.10");
 	}
 }

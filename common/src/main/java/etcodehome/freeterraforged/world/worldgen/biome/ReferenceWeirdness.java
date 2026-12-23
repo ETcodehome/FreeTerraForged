@@ -68,9 +68,9 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	public static final float PEAK_MAGNITUDE = 2.0F / 3.0F;
 	/** Maximum erosion (E0/E1) where dry mountain valleys never spawn vanilla rivers and extreme crests may enter the outer wing. */
 	public static final float DRY_MOUNTAIN_VALLEY_EROSION_MAX = -0.38F;
-	/** Sediment threshold below which dry E0/E1 mountain valley floors dip smoothly into VALLEY (|W| <= 0.05). */
-	public static final float DRY_MOUNTAIN_VALLEY_SEDIMENT_START = -0.52F;
-	private static final float DRY_MOUNTAIN_VALLEY_SEDIMENT_FLOOR = -0.82F;
+	/** Sediment ceiling below which dry E0/E1 mountain valley floors reach VALLEY (|W| <= 0.05). */
+	public static final float DRY_MOUNTAIN_VALLEY_SEDIMENT_START = 0.25F;
+	private static final float DRY_MOUNTAIN_VALLEY_SEDIMENT_FLOOR = 0.10F;
 	/** Sediment threshold above which extreme E0/E1 mountain crests enter the outer folded wing (|W| in [0.77, 0.94]). */
 	public static final float OUTER_WING_SEDIMENT_START = 0.68F;
 	private static final float OUTER_WING_SEDIMENT_MAX = 0.90F;
@@ -102,9 +102,12 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	 *   <li><b>Outer folded wing ({@code |W| in [0.77, 0.94]})</b>: on {@link TerrainType#VOLCANO_PIPE} or
 	 *       extreme high-sediment {@code E0/E1} mountain crests ({@code erosion <= -0.38, sediment > 0.68}),
 	 *       enabling outer-wing caldera/crater biomes without inverting normal mountain peaks.</li>
-	 *   <li><b>Dry {@code E0/E1} mountain valley floors ({@code |W| in [0.00, 0.05]})</b>: when
-	 *       {@code erosion <= -0.38} (where vanilla never places rivers) and {@code sediment < -0.52},
-	 *       enabling mountain valley clearing biomes without risking phantom rivers on lowlands.</li>
+	 *   <li><b>Dry {@code E0/E1} mountain valley floors ({@code |W| in [0.00, 0.05]})</b>: because elevated
+	 *       {@code E0/E1} mountains sit above {@code Erosion.HEIGHT_MIDPOINT}, their sediment spans roughly
+	 *       {@code [+0.20, +0.90]}. Remapping {@code [0.10, 0.55]} monotonically onto {@code [0.00, 2/3]}
+	 *       for {@code erosion <= -0.38} (where vanilla never places rivers) restores {@code VALLEY},
+	 *       {@code LOW_SLICE}, and {@code MID_SLICE} mountain clearings/slopes while preserving full
+	 *       {@code PEAK} ({@code +-2/3}) summits at {@code sediment >= 0.55}.</li>
 	 * </ol>
 	 */
 	public static float forLandCell(float sediment, float macroBiomeId, float erosion, Terrain terrain) {
@@ -121,15 +124,21 @@ public enum ReferenceWeirdness implements BiomeParameter {
 				);
 				return sign * NoiseUtil.lerp(PEAK_MAGNITUDE, OUTER_WING_MAX_MAGNITUDE, t);
 			}
-			if (sediment < DRY_MOUNTAIN_VALLEY_SEDIMENT_START) {
+			if (sediment <= DRY_MOUNTAIN_VALLEY_SEDIMENT_START) {
 				float t = NoiseUtil.clamp(
-					(DRY_MOUNTAIN_VALLEY_SEDIMENT_START - sediment)
+					(sediment - DRY_MOUNTAIN_VALLEY_SEDIMENT_FLOOR)
 						/ (DRY_MOUNTAIN_VALLEY_SEDIMENT_START - DRY_MOUNTAIN_VALLEY_SEDIMENT_FLOOR),
 					0.0F,
 					1.0F
 				);
-				return sign * NoiseUtil.lerp(MIN_LAND_MAGNITUDE, 0.0F, t);
+				return sign * NoiseUtil.lerp(0.0F, 0.05F, t);
 			}
+			float t = NoiseUtil.clamp(
+				(sediment - DRY_MOUNTAIN_VALLEY_SEDIMENT_START) / (SEDIMENT_MAX - DRY_MOUNTAIN_VALLEY_SEDIMENT_START),
+				0.0F,
+				1.0F
+			);
+			return sign * NoiseUtil.lerp(0.05F, PEAK_MAGNITUDE, t);
 		}
 		return fromSediment(sediment, macroBiomeId);
 	}

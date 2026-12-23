@@ -1152,6 +1152,10 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 					0xDD423114, 0xFFEAB308, 0xFF854D0E, 0xFFFEF08A
 				);
 			}
+			case DEFECTIVE_BIOME_DEFINITION -> new RowBadge(
+				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_DEFECTIVE).getString(),
+				0xDD4C161D, 0xFFEF4444, 0xFF991B1B, 0xFFFECACA
+			);
 			case DECORATOR_CRITERIA_UNMATCHED -> {
 				String mech = conflict.primaryRule() != null ? conflict.primaryRule().shortMechanismName() : "Rule";
 				yield new RowBadge(
