@@ -11,6 +11,16 @@ accessible class net/minecraft/world/level/levelgen/SurfaceRules$LazyCondition
 accessible class net/minecraft/world/level/levelgen/SurfaceRules$LazyXZCondition
 accessible method net/minecraft/world/level/levelgen/SurfaceRules$Context <init> (Lnet/minecraft/world/level/levelgen/SurfaceSystem;Lnet/minecraft/world/level/levelgen/RandomState;Lnet/minecraft/world/level/chunk/ChunkAccess;Lnet/minecraft/world/level/levelgen/NoiseChunk;Ljava/util/function/Function;Lnet/minecraft/core/Registry;Lnet/minecraft/world/level/levelgen/WorldGenerationContext;)V
 accessible method net/minecraft/world/level/levelgen/SurfaceRules$Context updateXZ (II)V
+accessible method net/minecraft/world/level/levelgen/SurfaceRules$Context updateY (IIIIII)V
+accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context surfaceDepth I
+accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context lastMinSurfaceLevelUpdate J
+accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context minSurfaceLevel I
+accessible field net/minecraft/world/level/levelgen/placement/CountPlacement count Lnet/minecraft/util/valueproviders/IntProvider;
+accessible field net/minecraft/world/level/levelgen/placement/RarityFilter chance I
+accessible field net/minecraft/world/level/levelgen/placement/NoiseThresholdCountPlacement belowNoise I
+accessible field net/minecraft/world/level/levelgen/placement/NoiseThresholdCountPlacement aboveNoise I
+accessible field net/minecraft/world/level/levelgen/placement/NoiseBasedCountPlacement noiseToCountRatio I
+accessible field net/minecraft/world/level/levelgen/placement/NoiseBasedCountPlacement noiseOffset D
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context noiseChunk Lnet/minecraft/world/level/levelgen/NoiseChunk;
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context randomState Lnet/minecraft/world/level/levelgen/RandomState;
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context chunk Lnet/minecraft/world/level/chunk/ChunkAccess;

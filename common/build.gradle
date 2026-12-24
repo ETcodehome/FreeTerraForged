@@ -6,6 +6,25 @@ loom {
     accessWidenerPath = file("src/main/resources/freeterraforged.accesswidener")
 }
 
+sourceSets {
+    voxyStub {
+        java {
+            srcDirs = ["src/voxyStub/java"]
+        }
+        compileClasspath = configurations.compileClasspath
+    }
+}
+
+tasks.named("compileJava") {
+    dependsOn(tasks.named("compileVoxyStubJava"))
+    classpath += sourceSets.voxyStub.output
+}
+
+tasks.named("compileTestJava") {
+    dependsOn(tasks.named("compileVoxyStubJava"))
+    classpath += sourceSets.voxyStub.output
+}
+
 dependencies {
     modImplementation "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
     modImplementation "com.github.glitchfiend:TerraBlender-neoforge:${rootProject.minecraft_version}-${rootProject.terrablender_version}"

@@ -60,7 +60,9 @@
     "MixinCreateWorldScreen",
     "MixinCreateWorldScreenWorldTab",
     "MixinWorldCreationUiState",
-    "ScreenInvoker"
+    "ScreenInvoker",
+    "compat.MixinVoxyWorldUpdater",
+    "compat.MixinVoxyNodeManager"
   ],
   "injectors": {
     "defaultRequire": 1

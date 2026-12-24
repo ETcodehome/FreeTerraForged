@@ -36,6 +36,21 @@ public final class TerrainBiomeRoleSelection {
 	 * the coastal transition band cannot touch dry land within its 8x8 Voronoi footprint.
 	 */
 	private static final float COASTAL_FOOTPRINT_FAST_SKIP_DEPTH_BLOCKS = 24.0F;
+	private static final ThreadLocal<Boolean> SKIP_COASTAL_EXPANSION = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+	public static boolean beginSkipCoastalExpansion() {
+		boolean prev = Boolean.TRUE.equals(SKIP_COASTAL_EXPANSION.get());
+		SKIP_COASTAL_EXPANSION.set(Boolean.TRUE);
+		return prev;
+	}
+
+	public static void endSkipCoastalExpansion(boolean prev) {
+		if (prev) {
+			SKIP_COASTAL_EXPANSION.set(Boolean.TRUE);
+		} else {
+			SKIP_COASTAL_EXPANSION.remove();
+		}
+	}
 
 	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> rivers;
 	private final Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands;
@@ -127,7 +142,7 @@ public final class TerrainBiomeRoleSelection {
 				// Strict channel restriction: dry land must not receive river biomes
 				DeterministicParameterIndex<Holder<Biome>> nonRiverCandidates = this.nonRivers.get(result.candidates());
 				return nonRiverCandidates != null ? nonRiverCandidates.findValue(result.target()) : selected;
-			} else if (this.expandCoastalQuarts && isOceanBiome(selected)) {
+			} else if (this.expandCoastalQuarts && !Boolean.TRUE.equals(SKIP_COASTAL_EXPANSION.get()) && isOceanBiome(selected)) {
 				// Prevent 4x4 quart + BiomeManager Voronoi zoom from smearing minecraft:ocean onto dry
 				// shoreline blocks above sea level (where vanilla surface rules paint grass seaward of beaches).
 				Holder<Biome> coastalLand = resolveCoastalOceanQuart(

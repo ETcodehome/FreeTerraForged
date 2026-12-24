@@ -20,6 +20,7 @@ import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.FTFLanguageProvider;
 import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
+import etcodehome.freeterraforged.client.voxy.FTFVoxyBridge;
 import etcodehome.freeterraforged.platform.neoforge.RegistryUtilImpl;
 import etcodehome.freeterraforged.server.FTFMinecraftServer;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenLifecycle;
@@ -34,11 +35,15 @@ public class FTFNeoForge {
 
 		// Register client-only listeners safely when running on the physical client
 		if (FMLEnvironment.dist == Dist.CLIENT) {
+			FTFVoxyBridge.initializeClient();
 			modEventBus.addListener(FTFNeoForgeClient::registerPresetEditors);
 			modEventBus.addListener(FTFNeoForgePresetKeyMapping::register);
 			NeoForge.EVENT_BUS.addListener(FTFNeoForgePresetKeyMapping::onClientTick);
 			modEventBus.addListener(FTFNeoForgePreviewKeyMapping::register);
 			NeoForge.EVENT_BUS.addListener(FTFNeoForgePreviewKeyMapping::onClientTick);
+			NeoForge.EVENT_BUS.addListener(FTFNeoForgeClient::onClientTick);
+			NeoForge.EVENT_BUS.addListener(FTFNeoForgeClient::onClientLogout);
+			NeoForge.EVENT_BUS.addListener(FTFNeoForgeClient::onRegisterClientCommands);
 		}
 
 		modEventBus.addListener(FTFNeoForge::gatherData);
