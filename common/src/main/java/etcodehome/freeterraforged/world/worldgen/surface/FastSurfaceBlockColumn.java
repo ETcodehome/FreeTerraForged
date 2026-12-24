@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.surface;
 
 import java.util.EnumSet;
+import etcodehome.freeterraforged.world.worldgen.IPalettedContainerBulk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
@@ -114,6 +115,129 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 		this.lastGetZ = z;
 		this.lastGetState = state;
 		return state;
+	}
+
+	/**
+	 * Direct local-coordinate block read for {@code fastBuildSurface}, bypassing {@code columnPos}
+	 * reads and tracking {@code lastGet*} for immediate {@link #setBlock} reuse.
+	 */
+	public BlockState getBlockFast(int lx, int y, int lz) {
+		if (y < this.minBuildHeight || y >= this.maxBuildHeight) {
+			return AIR;
+		}
+		int secIdx = (y >> 4) - this.minSection;
+		if (secIdx != this.cachedSectionIdx) {
+			if (!this.loadSection(secIdx)) {
+				return AIR;
+			}
+		} else if (this.cachedSectionOnlyAir) {
+			return AIR;
+		}
+		BlockState state = this.cachedStates.get(lx, y & 15, lz);
+		this.lastGetX = this.columnPos.getX();
+		this.lastGetY = y;
+		this.lastGetZ = this.columnPos.getZ();
+		this.lastGetState = state;
+		return state;
+	}
+
+	/**
+	 * Scans downward from {@code startY} down to {@code minY} to find the lowest contiguous
+	 * non-air, non-fluid ("stone") block Y coordinate, matching {@code SurfaceSystem.isStone}.
+	 * Skips air-only sections in O(1) and returns {@code minY} when solid to the bottom.
+	 */
+	public int findStoneBottom(int lx, int lz, int startY, int minY) {
+		int y = startY;
+		while (y >= minY) {
+			int secIdx = (y >> 4) - this.minSection;
+			if (secIdx < 0 || secIdx >= this.sectionCount) {
+				return y + 1;
+			}
+			LevelChunkSection section = this.sections[secIdx];
+			if (section.hasOnlyAir()) {
+				return y + 1;
+			}
+			PalettedContainer<BlockState> states = section.getStates();
+			int secBaseY = (secIdx + this.minSection) << 4;
+			int secBottom = Math.max(minY, secBaseY);
+			if (states instanceof IPalettedContainerBulk bulk) {
+				int foundLy = bulk.freeterraforged$findAirOrFluidLy(
+					lx, lz, y - secBaseY, secBottom - secBaseY, this.defaultBlock
+				);
+				if (foundLy >= 0) {
+					return secBaseY + foundLy + 1;
+				}
+			} else {
+				BlockState def = this.defaultBlock;
+				for (int yy = y; yy >= secBottom; yy--) {
+					BlockState s = states.get(lx, yy & 15, lz);
+					if (s != def && (s.isAir() || !s.getFluidState().isEmpty())) {
+						return yy + 1;
+					}
+				}
+			}
+			y = secBottom - 1;
+		}
+		return minY;
+	}
+
+	/**
+	 * Replaces every {@code defaultBlock} occurrence in {@code [bottomY..topY]} at {@code (lx, lz)}
+	 * with a plain opaque rock {@code replacement}, batching section lookups per 16-block section.
+	 */
+	public void fillDefaultBlockSpan(int lx, int lz, int topY, int bottomY, BlockState replacement) {
+		BlockState def = this.defaultBlock;
+		if (replacement == null || replacement == def || topY < bottomY) {
+			return;
+		}
+		int clampedTop = Math.min(topY, this.maxBuildHeight - 1);
+		int clampedBottom = Math.max(bottomY, this.minBuildHeight);
+		if (clampedTop < clampedBottom) {
+			return;
+		}
+		boolean plainRock;
+		if (replacement == this.lastCheckedState) {
+			plainRock = this.lastCheckedPlainRock;
+		} else {
+			plainRock = isPlainOpaqueRock(replacement);
+			this.lastCheckedState = replacement;
+			this.lastCheckedPlainRock = plainRock;
+		}
+		if (!plainRock) {
+			for (int y = clampedTop; y >= clampedBottom; y--) {
+				if (this.getBlockFast(lx, y, lz) == def) {
+					this.setBlock(y, replacement);
+				}
+			}
+			return;
+		}
+		int y = clampedTop;
+		while (y >= clampedBottom) {
+			int secIdx = (y >> 4) - this.minSection;
+			if (secIdx < 0 || secIdx >= this.sectionCount) {
+				break;
+			}
+			LevelChunkSection section = this.sections[secIdx];
+			int secBaseY = (secIdx + this.minSection) << 4;
+			int secBottom = Math.max(clampedBottom, secBaseY);
+			if (!section.hasOnlyAir()) {
+				PalettedContainer<BlockState> states = section.getStates();
+				if (states instanceof IPalettedContainerBulk bulk) {
+					bulk.freeterraforged$replaceColumnSpan(
+						lx, lz, y - secBaseY, secBottom - secBaseY, def, replacement
+					);
+				} else {
+					for (int yy = y; yy >= secBottom; yy--) {
+						int ly = yy & 15;
+						if (states.get(lx, ly, lz) == def) {
+							states.getAndSetUnchecked(lx, ly, lz, replacement);
+						}
+					}
+				}
+			}
+			y = secBottom - 1;
+		}
+		this.lastGetY = Integer.MIN_VALUE;
 	}
 
 	@Override

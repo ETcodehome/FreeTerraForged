@@ -81,6 +81,11 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		this.perfStats = WorldgenPerfTracker.ACTIVE ? WorldgenPerfTracker.stats() : null;
 	}
 
+	@Nullable
+	public StrataRule.SpanApplier strataSpanApplier() {
+		return this.strata instanceof StrataRule.SpanApplier applier ? applier : null;
+	}
+
 	@Override
 	public BlockState tryApply(int x, int y, int z) {
 		Supplier<Holder<Biome>> biomeSup = this.context.biome;
@@ -100,18 +105,17 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			this.isBadlands = resolvedBiome != null && resolvedBiome.is(BiomeTags.IS_BADLANDS);
 		}
 
-		// Fast-path for underground solid rock (stone above Y=8, deepslate below Y=0):
-		if (!this.isBadlands && ((Object) this.context) instanceof ISurfaceContext sc) {
+		// Fast-path for underground solid rock (deepslate below Y=0, stone above Y=8):
+		if (((Object) this.context) instanceof ISurfaceContext sc) {
 			int depthAbove = sc.freeterraforged$getStoneDepthAbove();
 			int depthBelow = sc.freeterraforged$getStoneDepthBelow();
 
 			// Deepslate zone (below Y=0 down to bedrock boundary Y=-58):
-			// Keep depthAbove > 10 and depthBelow > 4 to safely clear cave floors (lush cave clay, dripstone, rooted dirt)
-			// and cave ceiling features (hanging roots, stalactites).
-			// Note: When stone extends to the bottom of the world without caves below, Minecraft's stoneDepthBelow
-			// underflows to <= 0 (currentY - WAY_BELOW_MIN_Y + 1). Thus (depthBelow <= 0 || depthBelow > 4) ensures
-			// we are safe from cave ceilings even in completely solid columns.
-			if (y <= 0 && y > this.minBedrockY && depthAbove > 10 && (depthBelow <= 0 || depthBelow > 4)) {
+			// Even in Badlands biomes, terracotta bands never extend below Y=0 (vanilla SurfaceRuleData
+			// gates all badlands terracotta above Y=60/abovePreliminarySurface). Use depthAbove > 20 in
+			// badlands (and > 10 elsewhere) with depthBelow > 4 to protect cave floors and ceilings.
+			int minDeepslateDepthAbove = this.isBadlands ? 20 : 10;
+			if (y <= 0 && y > this.minBedrockY && depthAbove > minDeepslateDepthAbove && (depthBelow <= 0 || depthBelow > 4)) {
 				if (this.perfStats != null) {
 					this.perfStats.strataFastPathHits++;
 				}
@@ -124,13 +128,13 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 				return Blocks.DEEPSLATE.defaultBlockState();
 			}
 
-			// Stone & Strata zone (above deepslate transition Y > 8):
+			// Stone & Strata zone (above deepslate transition Y > 8, non-badlands):
 			// Use minDepthAbove = 20 to guarantee all vanilla and modded surface materials (sand, sandstone dunes,
 			// gravel beaches, coarse dirt, mud, rooted dirt, and cave floors) are fully resolved before short-circuiting.
 			// Ceilings check depthBelow > 4 to protect hanging ceiling formations.
 			// Note: As above, depthBelow <= 0 indicates solid stone extending to bedrock without any cave below.
 			int minDepthAbove = 20;
-			if (y > 8 && depthAbove > minDepthAbove && (depthBelow <= 0 || depthBelow > 4)) {
+			if (!this.isBadlands && y > 8 && depthAbove > minDepthAbove && (depthBelow <= 0 || depthBelow > 4)) {
 				if (this.perfStats != null) {
 					this.perfStats.strataFastPathHits++;
 				}

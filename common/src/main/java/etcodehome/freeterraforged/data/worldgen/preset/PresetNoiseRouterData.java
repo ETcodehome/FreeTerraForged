@@ -73,8 +73,8 @@ public class PresetNoiseRouterData {
             )
         )));
 
-        DensityFunction height = NoiseRouterData.registerAndWrap(ctx, HEIGHT, DensityFunctions.cache2d(FTFDensityFunctions.cell(CellSampler.Field.HEIGHT)));
-        ctx.register(OFFSET, DensityFunctions.cache2d(DensityFunctions.add(DensityFunctions.constant(-1.0D), DensityFunctions.mul(height, DensityFunctions.constant(2.0D)))));
+        DensityFunction height = NoiseRouterData.registerAndWrap(ctx, HEIGHT, FTFDensityFunctions.cell(CellSampler.Field.HEIGHT));
+        ctx.register(OFFSET, DensityFunctions.add(DensityFunctions.constant(-1.0D), DensityFunctions.mul(height, DensityFunctions.constant(2.0D))));
         ctx.register(DEPTH, FTFDensityFunctions.climateDepth(worldDepth, worldHeight));
                 
         DensityFunction noodleFunction = defaultVerticalRange && caveSettings.noodleCaveProbability == 1.0F
@@ -111,7 +111,7 @@ public class PresetNoiseRouterData {
         DensityFunction aquiferLava = DensityFunctions.noise(noiseParams.getOrThrow(Noises.AQUIFER_LAVA));
         DensityFunction factor = NoiseRouterData.getFunction(densityFunctions, FACTOR);
         DensityFunction depth = NoiseRouterData.getFunction(densityFunctions, DEPTH);
-        DensityFunction offset = DensityFunctions.cache2d(NoiseRouterData.getFunction(densityFunctions, OFFSET));
+        DensityFunction offset = NoiseRouterData.getFunction(densityFunctions, OFFSET);
         DensityFunction terrainDensity = DensityFunctions.add(
             DensityFunctions.yClampedGradient(-worldDepth, worldHeight, yGradientRange(-worldDepth), yGradientRange(worldHeight)),
             offset
@@ -121,8 +121,8 @@ public class PresetNoiseRouterData {
         DensityFunction continents = NoiseRouterData.getFunction(densityFunctions, CONTINENTS);
         DensityFunction erosion = NoiseRouterData.getFunction(densityFunctions, EROSION);
         DensityFunction ridges = NoiseRouterData.getFunction(densityFunctions, RIDGES);
-        DensityFunction initialDensity = NoiseRouterData.noiseGradientDensity(DensityFunctions.cache2d(factor), terrainDensity);
-        DensityFunction slopedCheese = initialDensity;
+        DensityFunction initialDensity = NoiseRouterData.noiseGradientDensity(factor, terrainDensity);
+        DensityFunction slopedCheese = DensityFunctions.cacheOnce(initialDensity);
         DensityFunction entrances = caves.entranceCaveProbability > 0.0F ? DensityFunctions.min(slopedCheese, DensityFunctions.mul(DensityFunctions.constant(5.0D), DensityFunctions.interpolated(NoiseRouterData.getFunction(densityFunctions, ENTRANCES)))) : slopedCheese;
 
         DensityFunction slopedCheeseRange = DensityFunctions.mul(DensityFunctions.rangeChoice(slopedCheese, -1000000.0D, cheeseCaveDepthOffset, entrances, DensityFunctions.interpolated(slideOverworld(underground(caves.cheeseCaveProbability, densityFunctions, noiseParams, slopedCheese), -worldDepth))), DensityFunctions.constant(0.64)).squeeze();

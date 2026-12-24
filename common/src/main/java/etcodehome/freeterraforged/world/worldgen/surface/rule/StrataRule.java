@@ -29,6 +29,7 @@ import net.minecraft.world.level.levelgen.SurfaceRules;
 import net.minecraft.world.level.levelgen.SurfaceRules.Context;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.surface.FTFSurfaceSystem;
+import etcodehome.freeterraforged.world.worldgen.surface.FastSurfaceBlockColumn;
 
 public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Strata> strata, int iterations) implements SurfaceRules.RuleSource {
 	public static final MapCodec<StrataRule> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
@@ -109,7 +110,20 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 		}
 	}
 
-	private class Source implements SurfaceRules.SurfaceRule {
+	public interface SpanApplier {
+		void applySpan(
+			int x,
+			int z,
+			int topY,
+			int bottomY,
+			@Nullable BlockState fallbackState,
+			int localX,
+			int localZ,
+			FastSurfaceBlockColumn column
+		);
+	}
+
+	private class Source implements SurfaceRules.SurfaceRule, SpanApplier {
 		private final Context surfaceContext;
 		private final Noise selector;
 		private final List<List<Layer>> strata;
@@ -170,6 +184,67 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 			this.currentLayerIndex = idx;
 
 			return this.currentMaterials[idx];
+		}
+
+		@Override
+		public void applySpan(
+			int x,
+			int z,
+			int topY,
+			int bottomY,
+			@Nullable BlockState fallbackState,
+			int localX,
+			int localZ,
+			FastSurfaceBlockColumn column
+		) {
+			if (topY < bottomY) {
+				return;
+			}
+			if (this.lastUpdateXZ != this.surfaceContext.lastUpdateXZ) {
+				this.initBuffer(x, z);
+				this.lastUpdateXZ = this.surfaceContext.lastUpdateXZ;
+			}
+
+			int count = this.layerCount;
+			if (count == 0) {
+				if (fallbackState != null) {
+					column.fillDefaultBlockSpan(localX, localZ, topY, bottomY, fallbackState);
+				}
+				return;
+			}
+
+			int idx = this.currentLayerIndex;
+			int[] depths = this.depthBuffer;
+			BlockState[] materials = this.currentMaterials;
+			if (idx > 0 && topY > depths[idx - 1]) {
+				idx = 0;
+			}
+			int last = count - 1;
+			while (idx < last && topY <= depths[idx]) {
+				idx++;
+			}
+
+			int curTop = topY;
+			while (curTop >= bottomY) {
+				int layerBottom = (idx == last) ? bottomY : Math.max(bottomY, depths[idx] + 1);
+				BlockState mat = materials[idx];
+				if (mat == null) {
+					mat = fallbackState;
+				}
+				if (mat != null) {
+					column.fillDefaultBlockSpan(localX, localZ, curTop, layerBottom, mat);
+				}
+				curTop = layerBottom - 1;
+				if (idx < last && curTop >= bottomY) {
+					idx++;
+					while (idx < last && curTop <= depths[idx]) {
+						idx++;
+					}
+				} else {
+					break;
+				}
+			}
+			this.currentLayerIndex = idx;
 		}
 
 		private void initBuffer(int x, int z) {

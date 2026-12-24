@@ -11,4 +11,10 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface LevelChunkSectionAccessor {
 	@Accessor("biomes")
 	void freeterraforged$setBiomes(PalettedContainerRO<Holder<Biome>> biomes);
+
+	@Accessor("nonEmptyBlockCount")
+	short freeterraforged$getNonEmptyBlockCount();
+
+	@Accessor("nonEmptyBlockCount")
+	void freeterraforged$setNonEmptyBlockCount(short count);
 }

@@ -7,6 +7,10 @@
   "mixins": [
     "MixinBeehiveDecorator",
     "BiomeSourceAccessor",
+    "BeardifierAccessor",
+    "CacheAllInCellAccessor",
+    "MixinPalettedContainer",
+    "MixinNoiseInterpolator",
     "MixinNoiseChunk",
     "MixinRandomState",
     "MixinChunkMap",

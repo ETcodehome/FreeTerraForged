@@ -739,6 +739,8 @@ public final class WorldgenBiomeSelection {
 			long[] internalRegionX,
 			long[] internalRegionZ
 		) {
+			boolean perfActive = etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.ACTIVE;
+			long tInit0 = perfActive ? System.nanoTime() : 0L;
 			int maxCoverageZeroThresholdY = Integer.MIN_VALUE;
 			int minCoverageZeroThresholdY = Integer.MAX_VALUE;
 			boolean allAlwaysBgUnderground = true;
@@ -768,6 +770,13 @@ public final class WorldgenBiomeSelection {
 						allUndergroundEqualsSurface = false;
 					}
 				}
+			}
+			long tFill0 = perfActive ? System.nanoTime() : 0L;
+			if (perfActive) {
+				etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.ThreadStats ts =
+					etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.stats();
+				ts.biomesColumnInitCount += 16;
+				ts.biomesColumnInitNanos += (tFill0 - tInit0);
 			}
 
 			LevelHeightAccessor heightAccessor = chunk.getHeightAccessorForGeneration();
@@ -827,6 +836,10 @@ public final class WorldgenBiomeSelection {
 					((etcodehome.freeterraforged.mixin.LevelChunkSectionAccessor) section)
 						.freeterraforged$setBiomes(container);
 				}
+			}
+			if (perfActive) {
+				etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.stats()
+					.biomesSectionFillNanos += (System.nanoTime() - tFill0);
 			}
 		}
 

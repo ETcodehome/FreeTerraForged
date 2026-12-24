@@ -29,11 +29,17 @@ import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
+import etcodehome.freeterraforged.world.worldgen.INoiseInterpolatorRange;
+import etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec;
+import net.minecraft.world.level.levelgen.Beardifier;
+import net.minecraft.server.level.ColumnPos;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
@@ -43,7 +49,9 @@ import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans;
 
 @Mixin(NoiseChunk.class)
-class MixinNoiseChunk implements IChunkCellsHolder {
+abstract class MixinNoiseChunk implements IChunkCellsHolder {
+	@Unique
+	private static final java.util.concurrent.atomic.AtomicBoolean freeterraforged$SOLID_LOGGED = new java.util.concurrent.atomic.AtomicBoolean(false);
 	@Unique
 	private static final ThreadLocal<ChunkAccess> freeterraforged$ACTIVE_CHUNK = new ThreadLocal<>();
 
@@ -53,7 +61,33 @@ class MixinNoiseChunk implements IChunkCellsHolder {
 	private int cellCountY;
 	@Shadow
 	@Final
+	private int cellWidth;
+	@Shadow
+	@Final
 	private int cellHeight;
+	@Shadow
+	@Final
+	List<NoiseChunk.NoiseInterpolator> interpolators;
+	@Shadow
+	@Final
+	List<?> cellCaches;
+	@Shadow
+	@Final
+	private NoiseSettings noiseSettings;
+	@Shadow
+	@Final
+	public DensityFunction initialDensityNoJaggedness;
+	@Shadow
+	int inCellX;
+	@Shadow
+	int inCellY;
+	@Shadow
+	int inCellZ;
+	@Shadow
+	long interpolationCounter;
+
+	@Shadow
+	protected abstract net.minecraft.world.level.block.state.BlockState getInterpolatedState();
 
 	private RandomState randomState;
 	private int chunkX, chunkZ;
@@ -63,6 +97,54 @@ class MixinNoiseChunk implements IChunkCellsHolder {
 	private Cell[] freeterraforged$chunkCells;
 	@Unique
 	private int freeterraforged$clampedCellCountY = -1;
+	@Unique
+	@Nullable
+	private SolidCellFastFillSpec freeterraforged$solidSpec;
+	@Unique
+	private boolean freeterraforged$oreVeinsEnabled;
+	@Unique
+	@Nullable
+	private INoiseInterpolatorRange freeterraforged$entrancesInterp;
+	@Unique
+	@Nullable
+	private INoiseInterpolatorRange freeterraforged$undergroundInterp;
+	@Unique
+	@Nullable
+	private INoiseInterpolatorRange freeterraforged$noodleSelectorInterp;
+	@Unique
+	@Nullable
+	private INoiseInterpolatorRange freeterraforged$noodleThicknessInterp;
+	@Unique
+	@Nullable
+	private INoiseInterpolatorRange freeterraforged$noodleRidgeAInterp;
+	@Unique
+	@Nullable
+	private INoiseInterpolatorRange freeterraforged$noodleRidgeBInterp;
+	@Unique
+	@Nullable
+	private INoiseInterpolatorRange freeterraforged$oreVeininessInterp;
+	@Unique
+	@Nullable
+	private double[] freeterraforged$singleCellCacheValues;
+	@Unique
+	private final int[] freeterraforged$prelimCoords = new int[3];
+	@Unique
+	private final DensityFunction.FunctionContext freeterraforged$prelimCtx = new DensityFunction.FunctionContext() {
+		@Override
+		public int blockX() {
+			return freeterraforged$prelimCoords[0];
+		}
+
+		@Override
+		public int blockY() {
+			return freeterraforged$prelimCoords[1];
+		}
+
+		@Override
+		public int blockZ() {
+			return freeterraforged$prelimCoords[2];
+		}
+	};
 
 	@Inject(
 		method = "forChunk",
@@ -152,6 +234,75 @@ class MixinNoiseChunk implements IChunkCellsHolder {
 				}
 			}
 		}
+	}
+
+	@Inject(
+		method = "<init>",
+		at = @At("RETURN")
+	)
+	private void freeterraforged$bindSolidCellFastPath(
+		int cellCountXZ,
+		RandomState randomState,
+		int minBlockX,
+		int minBlockZ,
+		NoiseSettings noiseSettings,
+		DensityFunctions.BeardifierOrMarker beardifierOrMarker,
+		NoiseGeneratorSettings generatorSettings,
+		Aquifer.FluidPicker fluidPicker,
+		Blender blender,
+		CallbackInfo callback
+	) {
+		if (cellCountXZ <= 1 || blender != Blender.empty()) {
+			return;
+		}
+		if (!freeterraforged$isEmptyBeardifier(beardifierOrMarker)) {
+			return;
+		}
+		if (!((Object) randomState instanceof FTFRandomState ftfRs)) {
+			return;
+		}
+		SolidCellFastFillSpec spec = ftfRs.solidCellFastFillSpec();
+		if (spec == null || this.interpolators == null || this.interpolators.size() != spec.totalInterpolators) {
+			return;
+		}
+		int[] indices = spec.resolveAndVerifyIndices(this.interpolators, minBlockX, minBlockZ);
+		if (indices == null) {
+			return;
+		}
+		NoiseChunk.NoiseInterpolator entrances = indices[0] >= 0 ? this.interpolators.get(indices[0]) : null;
+		NoiseChunk.NoiseInterpolator underground = this.interpolators.get(indices[1]);
+		NoiseChunk.NoiseInterpolator noodleSel = this.interpolators.get(indices[2]);
+		NoiseChunk.NoiseInterpolator oreVein = this.interpolators.get(indices[3]);
+		NoiseChunk.NoiseInterpolator noodleThick = indices[4] >= 0 ? this.interpolators.get(indices[4]) : null;
+		NoiseChunk.NoiseInterpolator noodleRidgeA = indices[5] >= 0 ? this.interpolators.get(indices[5]) : null;
+		NoiseChunk.NoiseInterpolator noodleRidgeB = indices[6] >= 0 ? this.interpolators.get(indices[6]) : null;
+		this.freeterraforged$solidSpec = spec;
+		this.freeterraforged$oreVeinsEnabled = generatorSettings.oreVeinsEnabled();
+		this.freeterraforged$entrancesInterp = entrances != null ? (INoiseInterpolatorRange) (Object) entrances : null;
+		this.freeterraforged$undergroundInterp = (INoiseInterpolatorRange) (Object) underground;
+		this.freeterraforged$noodleSelectorInterp = (INoiseInterpolatorRange) (Object) noodleSel;
+		this.freeterraforged$noodleThicknessInterp = noodleThick != null ? (INoiseInterpolatorRange) (Object) noodleThick : null;
+		this.freeterraforged$noodleRidgeAInterp = noodleRidgeA != null ? (INoiseInterpolatorRange) (Object) noodleRidgeA : null;
+		this.freeterraforged$noodleRidgeBInterp = noodleRidgeB != null ? (INoiseInterpolatorRange) (Object) noodleRidgeB : null;
+		this.freeterraforged$oreVeininessInterp = (INoiseInterpolatorRange) (Object) oreVein;
+		if (this.cellCaches != null && this.cellCaches.size() == 1
+			&& this.cellCaches.get(0) instanceof CacheAllInCellAccessor cacheAcc) {
+			this.freeterraforged$singleCellCacheValues = cacheAcc.freeterraforged$getValues();
+		}
+	}
+
+	@Unique
+	private static boolean freeterraforged$isEmptyBeardifier(DensityFunctions.BeardifierOrMarker beardifier) {
+		if (beardifier == null || beardifier == DensityFunctions.BeardifierMarker.INSTANCE) {
+			return true;
+		}
+		if (beardifier instanceof Beardifier b) {
+			BeardifierAccessor acc = (BeardifierAccessor) b;
+			var pieces = acc.freeterraforged$getPieceIterator();
+			var junctions = acc.freeterraforged$getJunctionIterator();
+			return !pieces.hasNext() && !pieces.hasPrevious() && !junctions.hasNext() && !junctions.hasPrevious();
+		}
+		return false;
 	}
 
 	@ModifyArg(
@@ -310,5 +461,147 @@ class MixinNoiseChunk implements IChunkCellsHolder {
 	@Override
 	public int freeterraforged$getClampedCellCountY() {
 		return this.freeterraforged$clampedCellCountY;
+	}
+
+	@Override
+	public int freeterraforged$cellWidth() {
+		return this.cellWidth;
+	}
+
+	@Override
+	public int freeterraforged$cellHeight() {
+		return this.cellHeight;
+	}
+
+	@Override
+	@Nullable
+	public net.minecraft.world.level.block.state.BlockState freeterraforged$getInterpolatedState() {
+		return this.getInterpolatedState();
+	}
+
+	@Override
+	public boolean freeterraforged$hasSolidCellFastPath() {
+		return this.freeterraforged$solidSpec != null;
+	}
+
+	@Override
+	public boolean freeterraforged$isCellGuaranteedSolidStone(
+		int cellY,
+		int cellZ,
+		int cellBaseY,
+		float minCellHeight,
+		float maxCellHeight
+	) {
+		SolidCellFastFillSpec spec = this.freeterraforged$solidSpec;
+		if (spec == null) {
+			return false;
+		}
+		return spec.isCellGuaranteedSolidStone(
+			cellY,
+			cellZ,
+			cellBaseY,
+			this.cellHeight,
+			minCellHeight,
+			maxCellHeight,
+			this.freeterraforged$oreVeinsEnabled,
+			this.freeterraforged$entrancesInterp,
+			this.freeterraforged$undergroundInterp,
+			this.freeterraforged$noodleSelectorInterp,
+			this.freeterraforged$noodleThicknessInterp,
+			this.freeterraforged$noodleRidgeAInterp,
+			this.freeterraforged$noodleRidgeBInterp,
+			this.freeterraforged$oreVeininessInterp
+		);
+	}
+
+	@Override
+	@Nullable
+	public double[] freeterraforged$getSingleCellCacheValues() {
+		return this.freeterraforged$singleCellCacheValues;
+	}
+
+	@Override
+	public boolean freeterraforged$canSkipOreVeinInCell(int cellY, int cellZ, int cellBaseY) {
+		if (!this.freeterraforged$oreVeinsEnabled) {
+			return true;
+		}
+		SolidCellFastFillSpec spec = this.freeterraforged$solidSpec;
+		if (spec == null) {
+			return false;
+		}
+		int cellTopY = cellBaseY + this.cellHeight - 1;
+		if (cellTopY < spec.oreMinY || cellBaseY >= spec.oreMaxYExcl) {
+			return true;
+		}
+		INoiseInterpolatorRange ore = this.freeterraforged$oreVeininessInterp;
+		return ore != null && ore.freeterraforged$allCornersBetween(cellY, cellZ, -0.3999D, 0.3999D);
+	}
+
+	@WrapMethod(method = "computePreliminarySurfaceLevel")
+	private int freeterraforged$fastPrelimSurface(long packedPos, Operation<Integer> original) {
+		boolean perfActive = WorldgenPerfTracker.ACTIVE;
+		long t0 = perfActive ? System.nanoTime() : 0L;
+		try {
+			SolidCellFastFillSpec spec = this.freeterraforged$solidSpec;
+			if (spec == null || !spec.initialDensityMonotonicAboveSlide || this.cellHeight <= 0) {
+				return original.call(packedPos);
+			}
+			int x = ColumnPos.getX(packedPos);
+			int z = ColumnPos.getZ(packedPos);
+			int minY = this.noiseSettings.minY();
+			int height = this.noiseSettings.height();
+			int step = this.cellHeight;
+			int topK = height / step;
+			int monotonicMinY = spec.initialDensityMonotonicMinY;
+			int monotonicMinK = monotonicMinY <= minY
+				? 0
+				: Math.min(topK, (monotonicMinY - minY + step - 1) / step);
+
+			int[] coords = this.freeterraforged$prelimCoords;
+			coords[0] = x;
+			coords[2] = z;
+			DensityFunction initDf = this.initialDensityNoJaggedness;
+			DensityFunction.FunctionContext ctx = this.freeterraforged$prelimCtx;
+
+			// Binary search largest k in [monotonicMinK..topK] with initDf(x, minY + k * step, z) > 0.390625
+			coords[1] = minY + monotonicMinK * step;
+			if (initDf.compute(ctx) > 0.390625D) {
+				int lo = monotonicMinK;
+				int hi = topK;
+				while (lo < hi) {
+					int mid = (lo + hi + 1) >>> 1;
+					coords[1] = minY + mid * step;
+					if (initDf.compute(ctx) > 0.390625D) {
+						lo = mid;
+					} else {
+						hi = mid - 1;
+					}
+				}
+				return minY + lo * step;
+			}
+			// Below monotonic slide region (typically at most 3 steps near bedrock): linear scan matches vanilla exactly
+			for (int k = monotonicMinK - 1; k >= 0; k--) {
+				int y = minY + k * step;
+				coords[1] = y;
+				if (initDf.compute(ctx) > 0.390625D) {
+					return y;
+				}
+			}
+			return Integer.MAX_VALUE;
+		} finally {
+			if (perfActive) {
+				WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
+				ts.doFillPrelimSurfaceCalls++;
+				ts.doFillPrelimSurfaceNanos += (System.nanoTime() - t0);
+			}
+		}
+	}
+
+	@Override
+	public void freeterraforged$setInCellPos(int localX, int localY, int localZ) {
+		this.inCellX = localX;
+		this.inCellY = localY;
+		this.inCellZ = localZ;
+		this.interpolationCounter++;
 	}
 }

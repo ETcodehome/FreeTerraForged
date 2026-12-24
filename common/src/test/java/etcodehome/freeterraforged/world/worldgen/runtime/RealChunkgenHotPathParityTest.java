@@ -634,6 +634,409 @@ class RealChunkgenHotPathParityTest {
 		}
 	}
 
+	@Test
+	@DisplayName("FilteredChunkCache cooperative work-stealing produces 100% bit-identical Cell[580] across 8 concurrent threads")
+	void verifyFilteredChunkCacheCooperativeWorkStealingParity() throws Exception {
+		Preset preset = Presets.makeFTFDefault();
+		HolderLookup.Provider previewLookups = preset.buildPreviewLookups(registries);
+		HolderGetter<Noise> noises = previewLookups.lookupOrThrow(FTFRegistries.NOISE);
+		long seed = -7442486958049957310L;
+
+		int regionChunkX = 40;
+		int regionChunkZ = -24;
+
+		// Single-threaded reference via RegionFilterGrid.init
+		Cell[][] expectedChunks = new Cell[16][];
+		try (GeneratorContext refCtx = GeneratorContext.make(preset, noises, seed)) {
+			etcodehome.freeterraforged.world.worldgen.cell.filter.RegionFilterGrid refGrid =
+				new etcodehome.freeterraforged.world.worldgen.cell.filter.RegionFilterGrid();
+			refGrid.init(regionChunkX, regionChunkZ, refCtx);
+			if (refCtx.filters != null) {
+				refCtx.filters.apply(refGrid);
+			}
+			for (int lz = 0; lz < 4; lz++) {
+				for (int lx = 0; lx < 4; lx++) {
+					expectedChunks[lz * 4 + lx] = refGrid.extractChunkCells(lx, lz);
+				}
+			}
+		}
+
+		// 8 threads racing simultaneously on different chunks of the exact same 4x4 region
+		try (GeneratorContext concCtx = GeneratorContext.make(preset, noises, seed)) {
+			java.util.concurrent.CountDownLatch startGate = new java.util.concurrent.CountDownLatch(1);
+			java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+			try {
+				List<java.util.concurrent.Future<Cell[]>> futures = new ArrayList<>(16);
+				for (int i = 0; i < 16; i++) {
+					final int lx = i & 3;
+					final int lz = i >> 2;
+					futures.add(pool.submit(() -> {
+						startGate.await();
+						return concCtx.filteredChunkCache.getFilteredChunk(regionChunkX + lx, regionChunkZ + lz);
+					}));
+				}
+				startGate.countDown();
+				for (int i = 0; i < 16; i++) {
+					Cell[] actual = futures.get(i).get(30, java.util.concurrent.TimeUnit.SECONDS);
+					Cell[] expected = expectedChunks[i];
+					assertNotNull(actual);
+					assertEquals(expected.length, actual.length);
+					for (int c = 0; c < expected.length; c++) {
+						assertEquals(Float.floatToIntBits(expected[c].height), Float.floatToIntBits(actual[c].height),
+							"Height bit mismatch at chunk " + i + " cell " + c);
+						assertEquals(Float.floatToIntBits(expected[c].sediment), Float.floatToIntBits(actual[c].sediment),
+							"Sediment bit mismatch at chunk " + i + " cell " + c);
+						assertEquals(Float.floatToIntBits(expected[c].gradient), Float.floatToIntBits(actual[c].gradient),
+							"Gradient bit mismatch at chunk " + i + " cell " + c);
+						assertEquals(expected[c].terrain, actual[c].terrain,
+							"Terrain mismatch at chunk " + i + " cell " + c);
+						assertEquals(expected[c].biomeRegionX, actual[c].biomeRegionX);
+						assertEquals(expected[c].biomeRegionZ, actual[c].biomeRegionZ);
+					}
+				}
+			} finally {
+				pool.shutdownNow();
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("FastSurfaceBlockColumn findStoneBottom and fillDefaultBlockSpan match vanilla block-by-block scan")
+	void verifyFastSurfaceBlockColumnSpanAndFindStoneBottomParity() {
+		LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(-64, 256);
+		ProtoChunk chunkA = new ProtoChunk(ChunkPos.ZERO, UpgradeData.EMPTY, heightAccessor, biomeRegistry, null);
+		ProtoChunk chunkB = new ProtoChunk(ChunkPos.ZERO, UpgradeData.EMPTY, heightAccessor, biomeRegistry, null);
+		chunkA.setPersistedStatus(ChunkStatus.SURFACE);
+		chunkB.setPersistedStatus(ChunkStatus.SURFACE);
+
+		BlockState stone = Blocks.STONE.defaultBlockState();
+		BlockState air = Blocks.AIR.defaultBlockState();
+		BlockState water = Blocks.WATER.defaultBlockState();
+		BlockState deepslate = Blocks.DEEPSLATE.defaultBlockState();
+		BlockState granite = Blocks.GRANITE.defaultBlockState();
+		BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
+
+		BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+		for (int z = 0; z < 16; z++) {
+			for (int x = 0; x < 16; x++) {
+				for (int y = -64; y <= 120; y++) {
+					BlockState s;
+					if (y <= -62) {
+						s = bedrock;
+					} else if (x == 3 && z == 5 && y >= 10 && y <= 14) {
+						s = air;
+					} else if (x == 7 && z == 2 && y >= -20 && y <= -18) {
+						s = water;
+					} else {
+						s = stone;
+					}
+					p.set(x, y, z);
+					chunkA.setBlockState(p, s, false);
+					chunkB.setBlockState(p, s, false);
+				}
+			}
+		}
+
+		BlockPos.MutableBlockPos posB = new BlockPos.MutableBlockPos();
+		BlockColumn fallbackB = new BlockColumn() {
+			@Override public BlockState getBlock(int y) { return chunkB.getBlockState(posB.setY(y)); }
+			@Override public void setBlock(int y, BlockState state) { chunkB.setBlockState(posB.setY(y), state, false); }
+		};
+		FastSurfaceBlockColumn colB = new FastSurfaceBlockColumn(chunkB, posB, stone, fallbackB);
+
+		// Verify findStoneBottom on solid column, air-interrupted column, and water-interrupted column
+		assertEquals(-64, colB.findStoneBottom(0, 0, 120, -64), "Solid column should scan to minY");
+		assertEquals(15, colB.findStoneBottom(3, 5, 120, -64), "Air cave at [10..14] should stop at 15");
+		assertEquals(-17, colB.findStoneBottom(7, 2, 120, -64), "Water pocket at [-20..-18] should stop at -17");
+
+		// Verify fillDefaultBlockSpan matches block-by-block stone replacement across multiple sections
+		for (int y = 0; y >= -58; y--) {
+			p.set(3, y, 5);
+			if (chunkA.getBlockState(p) == stone) {
+				chunkA.setBlockState(p, deepslate, false);
+			}
+			p.set(7, y, 2);
+			if (chunkA.getBlockState(p) == stone) {
+				chunkA.setBlockState(p, granite, false);
+			}
+		}
+		colB.fillDefaultBlockSpan(3, 5, 0, -58, deepslate);
+		colB.fillDefaultBlockSpan(7, 2, 0, -58, granite);
+
+		for (int y = -64; y <= 120; y++) {
+			p.set(3, y, 5);
+			assertEquals(chunkA.getBlockState(p), chunkB.getBlockState(p), "Span mismatch (3, " + y + ", 5)");
+			p.set(7, y, 2);
+			assertEquals(chunkA.getBlockState(p), chunkB.getBlockState(p), "Span mismatch (7, " + y + ", 2)");
+		}
+	}
+
+	@Test
+	@DisplayName("SolidCellFastFillSpec solid-stone 4x8x4 cell proof (incl. noodle ridge & ore vein bounds) is 100% sound")
+	void verifySolidCellFastFillSpecMathematicalSoundness() {
+		// Construct a synthetic FTF overworld NoiseRouter matching PresetNoiseRouterData.overworld()
+		int worldDepth = 256;
+		int worldHeight = 512;
+		float cheeseOff = 0.15F;
+		float noodleThreshold = 0.0F;
+		DensityFunction heightDf = new CellSampler(() -> null, CellSampler.Field.HEIGHT, DensityFunctions.zero());
+		DensityFunction offset = DensityFunctions.add(DensityFunctions.constant(-1.0D), DensityFunctions.mul(heightDf, DensityFunctions.constant(2.0D)));
+		DensityFunction yGrad = DensityFunctions.yClampedGradient(-worldDepth, worldHeight, 1.0F + (worldDepth / 128.0F), 1.0F - (worldHeight / 128.0F));
+		DensityFunction terrainDensity = DensityFunctions.add(yGrad, offset);
+		// Positive constant factor simulating FlatCache(Spline) with [0.625, 6.3]
+		DensityFunction factor = DensityFunctions.flatCache(DensityFunctions.constant(1.25D));
+		DensityFunction initialDensity = net.minecraft.world.level.levelgen.NoiseRouterData.noiseGradientDensity(factor, terrainDensity);
+		DensityFunction slopedCheese = DensityFunctions.cacheOnce(initialDensity);
+		DensityFunction yCoord = DensityFunctions.yClampedGradient(-4064, 4062, -4064.0D, 4062.0D);
+
+		DensityFunction entrancesMarker = DensityFunctions.interpolated(DensityFunctions.constant(0.51D));
+		DensityFunction entrances = DensityFunctions.min(slopedCheese, DensityFunctions.mul(DensityFunctions.constant(5.0D), entrancesMarker));
+		DensityFunction undergroundMarker = DensityFunctions.interpolated(DensityFunctions.constant(0.52D));
+		DensityFunction slopedCheeseRange = DensityFunctions.mul(
+			DensityFunctions.rangeChoice(slopedCheese, -1000000.0D, cheeseOff, entrances, undergroundMarker),
+			DensityFunctions.constant(0.64D)
+		).squeeze();
+
+		DensityFunction nSel = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(yCoord, DensityFunctions.constant(-0.2D), -worldDepth + 4, worldHeight, -1);
+		DensityFunction nThick = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(yCoord, DensityFunctions.constant(-0.08D), -worldDepth + 4, worldHeight, 0);
+		DensityFunction nRidgeA = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(yCoord, DensityFunctions.constant(0.21D), -worldDepth + 4, worldHeight, 0);
+		DensityFunction nRidgeB = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(yCoord, DensityFunctions.constant(-0.22D), -worldDepth + 4, worldHeight, 0);
+		DensityFunction noodle = DensityFunctions.rangeChoice(
+			nSel, -1000000.0D, noodleThreshold,
+			DensityFunctions.constant(64.0D),
+			DensityFunctions.add(nThick, DensityFunctions.mul(DensityFunctions.constant(1.5D), DensityFunctions.max(nRidgeA.abs(), nRidgeB.abs())))
+		);
+		DensityFunction finalDensity = DensityFunctions.min(slopedCheeseRange, noodle);
+		DensityFunction oreVeininess = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(yCoord, DensityFunctions.constant(0.11D), -60, 50, 0);
+		DensityFunction oreVeinA = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(yCoord, DensityFunctions.constant(0.12D), -60, 50, 0).abs();
+		DensityFunction oreVeinB = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(yCoord, DensityFunctions.constant(0.13D), -60, 50, 0).abs();
+		DensityFunction oreVein = DensityFunctions.add(DensityFunctions.constant(-0.08F), DensityFunctions.max(oreVeinA, oreVeinB));
+		DensityFunction slide = DensityFunctions.lerp(
+			DensityFunctions.yClampedGradient(-worldDepth, -worldDepth + 24, 0.0D, 1.0D),
+			15.0D / 128.0D,
+			DensityFunctions.add(initialDensity, DensityFunctions.constant(-90.0D / 128.0D)).clamp(-64.0D, 64.0D)
+		);
+		DensityFunction zero = DensityFunctions.zero();
+		net.minecraft.world.level.levelgen.NoiseRouter router = new net.minecraft.world.level.levelgen.NoiseRouter(
+			zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, slide, finalDensity, oreVeininess, oreVein, zero
+		);
+
+		etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec spec =
+			etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec.analyze(router);
+		assertNotNull(spec, "SolidCellFastFillSpec must match FTF overworld router");
+		assertEquals(9, spec.totalInterpolators);
+		assertEquals(0, spec.entrancesIdx);
+		assertEquals(1, spec.undergroundIdx);
+		assertEquals(2, spec.noodleSelectorIdx);
+		assertEquals(3, spec.noodleThicknessIdx);
+		assertEquals(4, spec.noodleRidgeAIdx);
+		assertEquals(5, spec.noodleRidgeBIdx);
+		assertEquals(6, spec.oreVeininessIdx);
+		assertTrue(spec.initialDensityMonotonicAboveSlide, "FTF slideOverworld initialDensity must be monotonic above slide");
+
+		// Exhaustive randomized proof verification: for 2,000 random cells, whenever
+		// isCellGuaranteedSolidStone returns true, ALL 128 trilinear interior blocks MUST have
+		// finalDensity > 0 AND OreVeinifier == null (|oreVeininess| < 0.4 or y outside [-60, 50]).
+		java.util.Random rng = new java.util.Random(0x5EED1234L);
+		int accepted = 0;
+		int acceptedWithPositiveNoodleSelector = 0;
+		for (int trial = 0; trial < 2000; trial++) {
+			int cellBaseY = -256 + rng.nextInt(70) * 8;
+			float minH = 0.05F + rng.nextFloat() * 1.4F;
+			float maxH = minH + rng.nextFloat() * 0.15F;
+			double[] entC = randomCorners(rng, -0.5, 1.5);
+			double[] undC = randomCorners(rng, -0.2, 1.5);
+			double[] nSelC = randomCorners(rng, -0.6, 0.6);
+			double[] nThickC = randomCorners(rng, -0.1, -0.05);
+			double[] nRidgeAC = randomCorners(rng, -0.4, 0.4);
+			double[] nRidgeBC = randomCorners(rng, -0.4, 0.4);
+			double[] oreC = randomCorners(rng, -0.55, 0.55);
+
+			boolean ok = spec.isCellGuaranteedSolidStone(
+				0, 0, cellBaseY, 8, minH, maxH, true,
+				cornersRange(entC), cornersRange(undC), cornersRange(nSelC),
+				cornersRange(nThickC), cornersRange(nRidgeAC), cornersRange(nRidgeBC),
+				cornersRange(oreC)
+			);
+			if (!ok) {
+				continue;
+			}
+			accepted++;
+			boolean anyPosNoodle = false;
+			for (double v : nSelC) {
+				if (v >= 0.0) anyPosNoodle = true;
+			}
+			if (anyPosNoodle) {
+				acceptedWithPositiveNoodleSelector++;
+			}
+
+			// Evaluate all 128 interior points (4x8x4) at worst-case minH and maxH
+			for (int ly = 0; ly < 8; ly++) {
+				int y = cellBaseY + ly;
+				double dy = ly / 8.0D;
+				for (int lx = 0; lx < 4; lx++) {
+					double dx = lx / 4.0D;
+					for (int lz = 0; lz < 4; lz++) {
+						double dz = lz / 4.0D;
+						double entV = lerp3(dx, dy, dz, entC);
+						double undV = lerp3(dx, dy, dz, undC);
+						double nSelV = lerp3(dx, dy, dz, nSelC);
+						double nThickV = lerp3(dx, dy, dz, nThickC);
+						double nRAV = lerp3(dx, dy, dz, nRidgeAC);
+						double nRBV = lerp3(dx, dy, dz, nRidgeBC);
+						double oreV = lerp3(dx, dy, dz, oreC);
+
+						for (double h : new double[] { minH, maxH }) {
+							double td = spec.yGradient(y) + (-1.0D + 2.0D * h);
+							double prod = td * 1.25D;
+							double sc = 4.0D * (prod > 0.0D ? prod : prod * 0.25D);
+							double branch = (sc >= -1000000.0D && sc < cheeseOff)
+								? Math.min(sc, 5.0D * entV)
+								: undV;
+							double c = net.minecraft.util.Mth.clamp(branch * 0.64D, -1.0D, 1.0D);
+							double sq = c / 2.0D - (c * c * c) / 24.0D;
+							double nood = (nSelV >= -1000000.0D && nSelV < noodleThreshold)
+								? 64.0D
+								: (nThickV + 1.5D * Math.max(Math.abs(nRAV), Math.abs(nRBV)));
+							double fd = Math.min(sq, nood);
+							assertTrue(fd > 0.0D, "Accepted solid cell had non-positive finalDensity=" + fd + " at trial=" + trial + " y=" + y);
+						}
+						if (y >= -60 && y <= 50) {
+							assertTrue(Math.abs(oreV) < 0.4D, "Accepted solid cell violated ore veininess bound: " + oreV);
+						}
+					}
+				}
+			}
+		}
+		assertTrue(accepted > 50, "Expected many solid cells accepted, got " + accepted);
+		assertTrue(acceptedWithPositiveNoodleSelector > 10, "Expected noodle-ridge proof to accept cells with selector >= 0, got " + acceptedWithPositiveNoodleSelector);
+
+		// NaN safety: any NaN corner must return false
+		double[] nanCorners = { 1, 1, 1, 1, Double.NaN, 1, 1, 1 };
+		assertFalse(spec.isCellGuaranteedSolidStone(
+			0, 0, -128, 8, 0.8F, 0.85F, false,
+			cornersRange(nanCorners), cornersRange(nanCorners), cornersRange(nanCorners),
+			cornersRange(nanCorners), cornersRange(nanCorners), cornersRange(nanCorners),
+			cornersRange(nanCorners)
+		), "NaN corners must never be accepted");
+	}
+
+	@Test
+	@DisplayName("Binary-search preliminarySurfaceLevel matches vanilla top-down linear scan across 500 profiles")
+	void verifyBinarySearchPrelimSurfaceParity() {
+		int minY = -256;
+		int height = 768;
+		int step = 8;
+		int topK = height / step;
+		int monotonicMinY = -256 + 24;
+		int monotonicMinK = (monotonicMinY - minY + step - 1) / step;
+		java.util.Random rng = new java.util.Random(0xABCDL);
+
+		for (int trial = 0; trial < 500; trial++) {
+			// Generate a density profile that is monotonically decreasing above monotonicMinY,
+			// with arbitrary bottom-slide values below monotonicMinY (including all-negative and above-top).
+			double surfY = -300.0D + rng.nextDouble() * 900.0D;
+			double slope = 0.005D + rng.nextDouble() * 0.05D;
+			double[] belowSlide = new double[monotonicMinK];
+			for (int k = 0; k < monotonicMinK; k++) {
+				belowSlide[k] = rng.nextBoolean() ? -0.5D : 0.8D;
+			}
+			java.util.function.IntToDoubleFunction eval = y -> {
+				if (y >= monotonicMinY) {
+					return (surfY - y) * slope + 0.390625D;
+				}
+				int k = (y - minY) / step;
+				return (k >= 0 && k < belowSlide.length) ? belowSlide[k] : -1.0D;
+			};
+
+			// Reference: vanilla top-down linear scan
+			int expected = Integer.MAX_VALUE;
+			for (int y = minY + height; y >= minY; y -= step) {
+				if (eval.applyAsDouble(y) > 0.390625D) {
+					expected = y;
+					break;
+				}
+			}
+
+			// Fast: binary search on [monotonicMinK..topK] + linear tail below monotonicMinK
+			int actual = Integer.MAX_VALUE;
+			if (eval.applyAsDouble(minY + monotonicMinK * step) > 0.390625D) {
+				int lo = monotonicMinK;
+				int hi = topK;
+				while (lo < hi) {
+					int mid = (lo + hi + 1) >>> 1;
+					if (eval.applyAsDouble(minY + mid * step) > 0.390625D) {
+						lo = mid;
+					} else {
+						hi = mid - 1;
+					}
+				}
+				actual = minY + lo * step;
+			} else {
+				for (int k = monotonicMinK - 1; k >= 0; k--) {
+					int y = minY + k * step;
+					if (eval.applyAsDouble(y) > 0.390625D) {
+						actual = y;
+						break;
+					}
+				}
+			}
+			assertEquals(expected, actual, "preliminarySurfaceLevel mismatch at trial=" + trial + " surfY=" + surfY);
+		}
+	}
+
+	private static double[] randomCorners(java.util.Random rng, double lo, double hi) {
+		double base = lo + rng.nextDouble() * (hi - lo);
+		double span = (hi - lo) * 0.12D;
+		double[] c = new double[8];
+		for (int i = 0; i < 8; i++) {
+			c[i] = base + (rng.nextDouble() - 0.5D) * span;
+		}
+		return c;
+	}
+
+	private static double lerp3(double dx, double dy, double dz, double[] c) {
+		// c order: [000, 010, 001, 011, 100, 110, 101, 111]
+		return net.minecraft.util.Mth.lerp3(dx, dy, dz, c[0], c[4], c[1], c[5], c[2], c[6], c[3], c[7]);
+	}
+
+	private static etcodehome.freeterraforged.world.worldgen.INoiseInterpolatorRange cornersRange(double[] c) {
+		return new etcodehome.freeterraforged.world.worldgen.INoiseInterpolatorRange() {
+			@Override
+			public boolean freeterraforged$allCornersAbove(int cellY, int cellZ, double threshold) {
+				for (double v : c) {
+					if (!(v > threshold)) return false;
+				}
+				return true;
+			}
+
+			@Override
+			public boolean freeterraforged$allCornersBelow(int cellY, int cellZ, double threshold) {
+				for (double v : c) {
+					if (!(v < threshold)) return false;
+				}
+				return true;
+			}
+
+			@Override
+			public boolean freeterraforged$allCornersBetween(int cellY, int cellZ, double minExclusive, double maxExclusive) {
+				for (double v : c) {
+					if (!(v > minExclusive && v < maxExclusive)) return false;
+				}
+				return true;
+			}
+
+			@Override
+			public double freeterraforged$minCorner(int cellY, int cellZ) {
+				double m = c[0];
+				for (int i = 1; i < c.length; i++) {
+					m = Math.min(m, c[i]);
+				}
+				return m;
+			}
+		};
+	}
+
 	private static PlanDescriptor desc(WorldgenFacet facet) {
 		return new PlanDescriptor(
 			FTFCommon.location("test/" + facet.name().toLowerCase(java.util.Locale.ROOT)),

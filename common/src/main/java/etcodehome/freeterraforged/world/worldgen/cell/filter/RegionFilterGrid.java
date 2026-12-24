@@ -39,6 +39,31 @@ public class RegionFilterGrid implements FilterGrid {
     }
 
     public void init(int regionChunkX, int regionChunkZ, GeneratorContext context) {
+        RawChunkCache rawCache = context != null ? context.rawChunkCache : null;
+        if (rawCache == null) {
+            this.regionChunkX = regionChunkX;
+            this.regionChunkZ = regionChunkZ;
+            this.blockX = (regionChunkX << 4) - BORDER;
+            this.blockZ = (regionChunkZ << 4) - BORDER;
+            return;
+        }
+        int gridDim = REGION_CHUNKS + 2;
+        Cell[][] rawChunks = new Cell[gridDim * gridDim][];
+        int startChunkX = regionChunkX - 1;
+        int startChunkZ = regionChunkZ - 1;
+        for (int dz = 0; dz < gridDim; dz++) {
+            for (int dx = 0; dx < gridDim; dx++) {
+                rawChunks[dz * gridDim + dx] = rawCache.getRawChunk(startChunkX + dx, startChunkZ + dz);
+            }
+        }
+        this.initFromRawChunks(regionChunkX, regionChunkZ, rawChunks);
+    }
+
+    /**
+     * Populates this 88x88 filter grid from a pre-extracted 6x6 array of raw 16x16 chunks
+     * covering {@code [regionChunkX - 1 .. regionChunkX + 4]} x {@code [regionChunkZ - 1 .. regionChunkZ + 4]}.
+     */
+    public void initFromRawChunks(int regionChunkX, int regionChunkZ, Cell[][] rawChunks) {
         this.regionChunkX = regionChunkX;
         this.regionChunkZ = regionChunkZ;
         int minBlockX = regionChunkX << 4;
@@ -48,17 +73,12 @@ public class RegionFilterGrid implements FilterGrid {
         int maxBlockX = this.blockX + TOTAL_SIZE - 1;
         int maxBlockZ = this.blockZ + TOTAL_SIZE - 1;
 
-        RawChunkCache rawCache = context != null ? context.rawChunkCache : null;
-        if (rawCache == null) {
-            return;
-        }
-
+        int gridDim = REGION_CHUNKS + 2;
         int startChunkX = regionChunkX - 1;
-        int endChunkX = regionChunkX + REGION_CHUNKS;
         int startChunkZ = regionChunkZ - 1;
-        int endChunkZ = regionChunkZ + REGION_CHUNKS;
 
-        for (int cz = startChunkZ; cz <= endChunkZ; cz++) {
+        for (int dz = 0; dz < gridDim; dz++) {
+            int cz = startChunkZ + dz;
             int chunkMinZ = cz << 4;
             int chunkMaxZ = chunkMinZ + 15;
             int startBz = Math.max(chunkMinZ, this.blockZ);
@@ -69,7 +89,8 @@ public class RegionFilterGrid implements FilterGrid {
             int startGz = startBz - this.blockZ;
             int lenZ = endBz - startBz + 1;
 
-            for (int cx = startChunkX; cx <= endChunkX; cx++) {
+            for (int dx = 0; dx < gridDim; dx++) {
+                int cx = startChunkX + dx;
                 int chunkMinX = cx << 4;
                 int chunkMaxX = chunkMinX + 15;
                 int startBx = Math.max(chunkMinX, this.blockX);
@@ -80,8 +101,7 @@ public class RegionFilterGrid implements FilterGrid {
                 int startGx = startBx - this.blockX;
                 int lenX = endBx - startBx + 1;
 
-                Cell[] raw = rawCache.getRawChunk(cx, cz);
-
+                Cell[] raw = rawChunks[dz * gridDim + dx];
                 for (int z = 0; z < lenZ; z++) {
                     int srcRow = (startLz + z) * CHUNK_SIZE + startLx;
                     int dstRow = (startGz + z) * TOTAL_SIZE + startGx;

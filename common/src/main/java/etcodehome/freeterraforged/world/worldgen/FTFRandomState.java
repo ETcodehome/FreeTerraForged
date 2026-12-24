@@ -42,6 +42,11 @@ public interface FTFRandomState extends AutoCloseable {
 	}
 
 	@Nullable
+	default SolidCellFastFillSpec solidCellFastFillSpec() {
+		return null;
+	}
+
+	@Nullable
 	Preset preset();
 
 	@Nullable

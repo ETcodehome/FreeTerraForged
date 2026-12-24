@@ -10,6 +10,7 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.tags.FTFDensityFunctionTags;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
+import etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.NoiseFunction;
@@ -53,6 +54,7 @@ class MixinRandomState {
 	@Unique private boolean freeterraforged$has2DClimateAndFtfDepth = false;
 	@Unique private int freeterraforged$climateDepthWorldDepth = 0;
 	@Unique private int freeterraforged$climateDepthWorldHeight = 0;
+	@Unique @Nullable private SolidCellFastFillSpec freeterraforged$solidCellFastFillSpec = null;
 	@Nullable private volatile GeneratorContext generatorContext;
 	@Nullable private volatile Preset preset;
 	@Nullable private volatile WorldgenEpoch worldgenEpoch;
@@ -125,6 +127,7 @@ class MixinRandomState {
 			this.freeterraforged$climateDepthWorldDepth = depthFn.worldDepth();
 			this.freeterraforged$climateDepthWorldHeight = depthFn.worldHeight();
 		}
+		this.freeterraforged$solidCellFastFillSpec = SolidCellFastFillSpec.analyze(mapped);
 		return mapped;
 	}
 
@@ -138,6 +141,11 @@ class MixinRandomState {
 
 	public int freeterraforged$FTFRandomState$climateDepthWorldHeight() {
 		return this.freeterraforged$climateDepthWorldHeight;
+	}
+
+	@Nullable
+	public SolidCellFastFillSpec freeterraforged$FTFRandomState$solidCellFastFillSpec() {
+		return this.freeterraforged$solidCellFastFillSpec;
 	}
 
 	public synchronized void freeterraforged$FTFRandomState$initialize(WorldgenEpoch epoch) {
