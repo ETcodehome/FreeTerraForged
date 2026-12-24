@@ -15,12 +15,6 @@ accessible method net/minecraft/world/level/levelgen/SurfaceRules$Context update
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context surfaceDepth I
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context lastMinSurfaceLevelUpdate J
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context minSurfaceLevel I
-accessible field net/minecraft/world/level/levelgen/placement/CountPlacement count Lnet/minecraft/util/valueproviders/IntProvider;
-accessible field net/minecraft/world/level/levelgen/placement/RarityFilter chance I
-accessible field net/minecraft/world/level/levelgen/placement/NoiseThresholdCountPlacement belowNoise I
-accessible field net/minecraft/world/level/levelgen/placement/NoiseThresholdCountPlacement aboveNoise I
-accessible field net/minecraft/world/level/levelgen/placement/NoiseBasedCountPlacement noiseToCountRatio I
-accessible field net/minecraft/world/level/levelgen/placement/NoiseBasedCountPlacement noiseOffset D
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context noiseChunk Lnet/minecraft/world/level/levelgen/NoiseChunk;
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context randomState Lnet/minecraft/world/level/levelgen/RandomState;
 accessible field net/minecraft/world/level/levelgen/SurfaceRules$Context chunk Lnet/minecraft/world/level/chunk/ChunkAccess;

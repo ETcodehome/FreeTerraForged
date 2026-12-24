@@ -434,7 +434,7 @@ class RealChunkgenBenchmarkTest {
 	}
 
 	@Test
-	@DisplayName("LodBiomeSurfaceRules preserves custom third-party BiomeTag/AllOf conditions dynamically")
+	@DisplayName("BiomeSurfaceRulePruner preserves custom third-party BiomeTag/AllOf conditions dynamically")
 	void verifyCustomModdedConditionsStayDynamic() {
 		HolderLookup.RegistryLookup<NoiseGeneratorSettings> settingsLookup = vanillaLookup.lookupOrThrow(Registries.NOISE_SETTINGS);
 		Holder<NoiseGeneratorSettings> overworldHolder = settingsLookup.getOrThrow(NoiseGeneratorSettings.OVERWORLD);
@@ -469,7 +469,7 @@ class RealChunkgenBenchmarkTest {
 				SurfaceRules.ifTrue(new BiomeTagConditionSource(), SurfaceRules.state(clay)),
 				SurfaceRules.state(dirt)
 		);
-		SurfaceRules.RuleSource pruned = etcodehome.freeterraforged.world.worldgen.lod.LodBiomeSurfaceRules.pruneForBiome(tree, plains);
+		SurfaceRules.RuleSource pruned = etcodehome.freeterraforged.world.worldgen.surface.rule.BiomeSurfaceRulePruner.pruneForBiome(tree, plains);
 
 		LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(-64, 384);
 		NoiseBasedChunkGenerator dummyGen = new NoiseBasedChunkGenerator(new FixedBiomeSource(plains), overworldHolder);

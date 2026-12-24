@@ -1,7 +1,5 @@
-package etcodehome.freeterraforged.world.worldgen.lod;
+package etcodehome.freeterraforged.world.worldgen.surface.rule;
 
-import etcodehome.freeterraforged.world.worldgen.surface.rule.AcquiredSurfaceRule;
-import etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -17,21 +15,19 @@ import net.minecraft.world.level.levelgen.SurfaceRules;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Specializes and prunes a dimension's {@link SurfaceRules.RuleSource} tree per {@link Biome} for
- * background LOD generation.
+ * Specializes and prunes a dimension's {@link SurfaceRules.RuleSource} tree per {@link Biome}.
  *
  * <p>In heavily modded packs (TerraBlender, Biolith, Terralith, Expanded Ecosphere, BOP, BWG, etc.),
  * the shared root surface rule tree can contain thousands of nodes and hundreds of biome branches.
- * Since each LOD column has a single known surface biome, evaluating biome/namespace tests once per
- * unique biome collapses a ~3,500-node tree down to the handful of active rules for that biome with
- * bit-identical output.
+ * Evaluating biome and namespace predicates once per unique biome collapses a multi-thousand-node
+ * tree down to the handful of active rules for that biome with bit-identical output.
  */
-public final class LodBiomeSurfaceRules {
+public final class BiomeSurfaceRulePruner {
 	private static final SurfaceRules.SurfaceRule NULL_SURFACE_RULE = (x, y, z) -> null;
 	private static final SurfaceRules.RuleSource EMPTY_RULE = new SurfaceRules.RuleSource() {
 		@Override
 		public net.minecraft.util.KeyDispatchDataCodec<? extends SurfaceRules.RuleSource> codec() {
-			throw new UnsupportedOperationException("LOD pruned empty rule is runtime-only");
+			throw new UnsupportedOperationException("Pruned empty surface rule is runtime-only");
 		}
 
 		@Override
@@ -60,13 +56,13 @@ public final class LodBiomeSurfaceRules {
 	private final SurfaceRules.RuleSource root;
 	private final Map<Holder<Biome>, SurfaceRules.RuleSource> cache = new ConcurrentHashMap<>();
 
-	public LodBiomeSurfaceRules(SurfaceRules.RuleSource root) {
+	public BiomeSurfaceRulePruner(SurfaceRules.RuleSource root) {
 		this.root = root;
 	}
 
 	/**
 	 * Returns a pruned {@link SurfaceRules.RuleSource} equivalent to {@code root} when evaluated
-	 * strictly in {@code biome}. Shared safely across all LOD worker threads.
+	 * strictly in {@code biome}. Shared safely across all worldgen worker threads.
 	 */
 	public SurfaceRules.RuleSource forBiome(@Nullable Holder<Biome> biome) {
 		if (biome == null) {
@@ -333,7 +329,7 @@ public final class LodBiomeSurfaceRules {
 
 	private static @Nullable Class<?> findClass(String name) {
 		try {
-			return Class.forName(name, false, LodBiomeSurfaceRules.class.getClassLoader());
+			return Class.forName(name, false, BiomeSurfaceRulePruner.class.getClassLoader());
 		} catch (ClassNotFoundException | LinkageError ignored) {
 			return null;
 		}

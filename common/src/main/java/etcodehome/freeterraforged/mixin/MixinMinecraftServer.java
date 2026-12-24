@@ -22,7 +22,6 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.test.PresetValidationRunner;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
-import etcodehome.freeterraforged.world.worldgen.lod.LodBenchmarkRunner;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenBenchmarkRunner;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenResourceRevision;
 
@@ -99,7 +98,6 @@ class MixinMinecraftServer implements WorldgenResourceRevision {
 	@Inject(at = @At("TAIL"), method = "tickServer")
 	private void freeterraforged$onTickServer(BooleanSupplier hasTimeLeft, CallbackInfo ci) {
 		WorldgenBenchmarkRunner.onServerTick((MinecraftServer) (Object) this);
-		LodBenchmarkRunner.onServerTick((MinecraftServer) (Object) this);
 		PresetValidationRunner.onServerTick((MinecraftServer) (Object) this);
 	}
 }

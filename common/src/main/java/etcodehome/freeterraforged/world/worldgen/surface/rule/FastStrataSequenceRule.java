@@ -18,7 +18,6 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.SurfaceRules;
-import etcodehome.freeterraforged.world.worldgen.lod.LodBiomeSurfaceRules;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.surface.ISurfaceContext;
 
@@ -40,7 +39,7 @@ import etcodehome.freeterraforged.world.worldgen.surface.ISurfaceContext;
 public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	private final SurfaceRules.Context context;
 	private final SurfaceRules.RuleSource unprunedBaseSource;
-	private final @Nullable LodBiomeSurfaceRules biomePruner;
+	private final @Nullable BiomeSurfaceRulePruner biomePruner;
 	private final @Nullable SurfaceRules.SurfaceRule strata;
 	private final int minBedrockY;
 	private final @Nullable WorldgenPerfTracker.ThreadStats perfStats;
@@ -70,7 +69,7 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	private FastStrataSequenceRule(
 			SurfaceRules.Context context,
 			SurfaceRules.RuleSource unprunedBaseSource,
-			LodBiomeSurfaceRules biomePruner,
+			BiomeSurfaceRulePruner biomePruner,
 			@Nullable SurfaceRules.SurfaceRule strata
 	) {
 		this.context = context;
@@ -199,7 +198,7 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		StrataRule strata = findStrataRule(root);
 		SurfaceRules.RuleSource base = strata != null ? removeStrataRule(root, strata) : root;
 		SurfaceRules.RuleSource effectiveBase = base != null ? base : SurfaceRules.sequence();
-		return new Source(effectiveBase, strata, new LodBiomeSurfaceRules(effectiveBase));
+		return new Source(effectiveBase, strata, new BiomeSurfaceRulePruner(effectiveBase));
 	}
 
 	public static StrataRule findStrataRule(SurfaceRules.RuleSource source) {
@@ -327,7 +326,7 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	public record Source(
 			SurfaceRules.RuleSource base,
 			@Nullable StrataRule strata,
-			@Nullable LodBiomeSurfaceRules biomePruner
+			@Nullable BiomeSurfaceRulePruner biomePruner
 	) implements SurfaceRules.RuleSource {
 		public Source(SurfaceRules.RuleSource base, @Nullable StrataRule strata) {
 			this(base, strata, null);

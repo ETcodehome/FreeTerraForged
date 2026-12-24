@@ -43,12 +43,6 @@ public final class CompatibilityMixinPlugin implements IMixinConfigPlugin {
 		if (mixinClassName.endsWith(".compat.MixinTerraBlenderLevelUtils")) {
 			return ModLoaderUtil.isLoaded("terrablender");
 		}
-		if (mixinClassName.endsWith(".compat.MixinVoxyWorldUpdater")
-			|| mixinClassName.endsWith(".compat.MixinVoxyNodeManager")) {
-			return ModLoaderUtil.isLoaded("voxy")
-				|| CompatibilityMixinPlugin.class.getClassLoader()
-					.getResource("me/cortex/voxy/common/world/WorldEngine.class") != null;
-		}
 		return true;
 	}
 

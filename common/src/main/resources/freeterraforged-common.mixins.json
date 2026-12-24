@@ -53,8 +53,6 @@
     "MixinServerLevel",
     "compat.MixinBiolithDimensionBiomePlacement",
     "MixinContext",
-    "MixinLodTreeFeature",
-    "MixinLodFoliagePlacer",
     "compat.MixinLithostitchedBiomeInjectorManager",
     "compat.MixinLithostitchedEvent",
     "compat.MixinTerraBlenderLevelUtils"
@@ -67,9 +65,7 @@
     "MixinCreateWorldScreen",
     "MixinCreateWorldScreenWorldTab",
     "MixinWorldCreationUiState",
-    "ScreenInvoker",
-    "compat.MixinVoxyWorldUpdater",
-    "compat.MixinVoxyNodeManager"
+    "ScreenInvoker"
   ],
   "injectors": {
     "defaultRequire": 1
