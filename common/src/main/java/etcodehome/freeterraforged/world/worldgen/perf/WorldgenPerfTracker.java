@@ -343,23 +343,50 @@ public final class WorldgenPerfTracker {
 		double chunksPerSec = effectiveChunks / wallSec;
 		double wallMsPerChunk = (wallNanos / 1_000_000.0) / effectiveChunks;
 
+		long[] totalStageNanos = new long[Stage.values().length];
+		long[] totalStageCounts = new long[Stage.values().length];
 		long surfaceRulesNanos = 0;
-		long totalSurfaceCount = 0;
 		long gridGenerateCount = 0;
 		long gridGenerateNanos = 0;
 		long filterErosionNanos = 0;
 		for (ThreadStats s : ALL_STATS) {
+			for (int i = 0; i < Stage.values().length; i++) {
+				totalStageNanos[i] += s.stageNanos[i];
+				totalStageCounts[i] += s.stageCounts[i];
+			}
 			surfaceRulesNanos += s.surfaceRulesNanos;
-			totalSurfaceCount += s.stageCounts[Stage.SURFACE.ordinal()];
 			gridGenerateCount += s.gridGenerateCount;
 			gridGenerateNanos += s.gridGenerateNanos;
 			filterErosionNanos += s.filterErosionNanos;
 		}
+		long totalSurfaceCount = totalStageCounts[Stage.SURFACE.ordinal()];
+		long totalStageWorkNanos = 0L;
+		double steadyStateCpuMsPerChunk = 0.0;
+		for (int i = 0; i < Stage.values().length; i++) {
+			totalStageWorkNanos += totalStageNanos[i];
+			if (totalStageCounts[i] > 0) {
+				steadyStateCpuMsPerChunk += (totalStageNanos[i] / 1_000_000.0) / totalStageCounts[i];
+			}
+		}
+		double totalStageWorkMs = totalStageWorkNanos / 1_000_000.0;
+		double effectiveParallelism = totalStageWorkNanos / (double) wallNanos;
+		double steadyStateChunksPerSec = steadyStateCpuMsPerChunk > 0.0
+			? (effectiveParallelism * 1000.0) / steadyStateCpuMsPerChunk
+			: chunksPerSec;
+		double steadyStateWallMsPerChunk = steadyStateChunksPerSec > 0.0
+			? 1000.0 / steadyStateChunksPerSec
+			: wallMsPerChunk;
+		double borderOverheadPct = totalStageWorkMs > 0.0 && steadyStateCpuMsPerChunk > 0.0
+			? Math.max(0.0, (1.0 - (effectiveChunks * steadyStateCpuMsPerChunk) / totalStageWorkMs) * 100.0)
+			: 0.0;
 
 		List<String> highlights = new ArrayList<>();
 		highlights.add(String.format(Locale.ROOT,
-			"[FTF-Perf] Benchmark Complete: %d FULL chunks in %.2f s (%.2f chunks/s | %.2f ms/chunk wall)",
-			effectiveChunks, wallSec, chunksPerSec, wallMsPerChunk));
+			"[FTF-Perf] Benchmark Complete: %d FULL chunks in %.2f s",
+			effectiveChunks, wallSec));
+		highlights.add(String.format(Locale.ROOT,
+			"[FTF-Perf] Throughput: %.2f chunks/s real (%.2f ms/ch wall, %.1f%% border overhead) | %.2f chunks/s steady-state (%.2f ms/ch)",
+			chunksPerSec, wallMsPerChunk, borderOverheadPct, steadyStateChunksPerSec, steadyStateWallMsPerChunk));
 
 		if (!completedChunkTotals.isEmpty()) {
 			double sumNanos = 0;
@@ -493,8 +520,12 @@ public final class WorldgenPerfTracker {
 		}
 
 		long totalStageWorkNanos = 0L;
-		for (long n : totalStageNanos) {
-			totalStageWorkNanos += n;
+		double steadyStateCpuMsPerChunk = 0.0;
+		for (int i = 0; i < Stage.values().length; i++) {
+			totalStageWorkNanos += totalStageNanos[i];
+			if (totalStageCounts[i] > 0) {
+				steadyStateCpuMsPerChunk += (totalStageNanos[i] / 1_000_000.0) / totalStageCounts[i];
+			}
 		}
 		double totalStageWorkMs = totalStageWorkNanos / 1_000_000.0;
 		double effectiveParallelism = totalStageWorkNanos / (double) wallNanos;
@@ -511,6 +542,15 @@ public final class WorldgenPerfTracker {
 		int effectiveChunks = targetChunksCompleted > 0 ? targetChunksCompleted : Math.max(1, fullChunksCount);
 		double chunksPerSec = effectiveChunks / wallSec;
 		double wallMsPerChunk = wallMs / effectiveChunks;
+		double steadyStateChunksPerSec = steadyStateCpuMsPerChunk > 0.0
+			? (effectiveParallelism * 1000.0) / steadyStateCpuMsPerChunk
+			: chunksPerSec;
+		double steadyStateWallMsPerChunk = steadyStateChunksPerSec > 0.0
+			? 1000.0 / steadyStateChunksPerSec
+			: wallMsPerChunk;
+		double borderOverheadPct = totalStageWorkMs > 0.0 && steadyStateCpuMsPerChunk > 0.0
+			? Math.max(0.0, (1.0 - (effectiveChunks * steadyStateCpuMsPerChunk) / totalStageWorkMs) * 100.0)
+			: 0.0;
 
 		List<String> lines = new ArrayList<>();
 		lines.add("================================================================================");
@@ -519,18 +559,21 @@ public final class WorldgenPerfTracker {
 		lines.add(String.format(Locale.ROOT,
 			"1. OVERALL THROUGHPUT & PARALLELISM:"));
 		lines.add(String.format(Locale.ROOT,
-			"   Wall-Clock Time       : %8.1f ms (%.2f s)", wallMs, wallSec));
+			"   Wall-Clock Time             : %8.1f ms (%.2f s)", wallMs, wallSec));
 		lines.add(String.format(Locale.ROOT,
-			"   Target Chunks         : %d completed / %d requested (Total Full Chunks Touched: %d)",
+			"   Target Chunks               : %d completed / %d requested (Total Full Chunks Touched: %d)",
 			targetChunksCompleted, targetChunksRequested, fullChunksCount));
 		lines.add(String.format(Locale.ROOT,
-			"   Throughput            : %8.2f chunks/sec | %.2f ms/chunk (wall)",
-			chunksPerSec, wallMsPerChunk));
+			"   Real Throughput (Observed)  : %8.2f chunks/sec | %.2f ms/chunk (wall, incl. %.1f%% border-halo work)",
+			chunksPerSec, wallMsPerChunk, borderOverheadPct));
 		lines.add(String.format(Locale.ROOT,
-			"   Cumulative Thread Work: %8.1f ms across %d active threads",
+			"   Steady-State Throughput     : %8.2f chunks/sec | %.2f ms/chunk (border-adjusted at %.2f ms/ch stage sum)",
+			steadyStateChunksPerSec, steadyStateWallMsPerChunk, steadyStateCpuMsPerChunk));
+		lines.add(String.format(Locale.ROOT,
+			"   Cumulative Thread Work      : %8.1f ms across %d active threads",
 			totalStageWorkMs, activeThreads.size()));
 		lines.add(String.format(Locale.ROOT,
-			"   Effective Parallelism : %8.2fx (Available Processors: %d)",
+			"   Effective Parallelism       : %8.2fx (Available Processors: %d)",
 			effectiveParallelism, Runtime.getRuntime().availableProcessors()));
 
 		if (!completedChunkTotals.isEmpty()) {

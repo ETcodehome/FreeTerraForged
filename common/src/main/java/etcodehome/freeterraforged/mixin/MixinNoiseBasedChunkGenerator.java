@@ -16,8 +16,10 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -82,21 +84,18 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 			if ((Object) randomState instanceof FTFRandomState ftfRandomState) {
 				GeneratorContext genCtx = ftfRandomState.generatorContext();
 				if (genCtx != null && chunk instanceof IChunkCellsHolder cellsHolder) {
-					Cell[] cells = cellsHolder.freeterraforged$getChunkCells();
+					Cell[] cells = cellsHolder.freeterraforged$getOrCreateChunkCells(genCtx);
 					if (cells != null && cells.length > 0) {
-						float maxHeight = cells[0].height;
-						for (int i = 1; i < cells.length; i++) {
-							if (cells[i].height > maxHeight) {
-								maxHeight = cells[i].height;
-							}
-						}
-						int maxTerrainY = genCtx.levels.scale(maxHeight);
 						int seaLevel = ((NoiseBasedChunkGenerator) (Object) this).getSeaLevel();
-						int targetMaxY = Math.max(maxTerrainY, seaLevel) + 16;
 						int cellHeight = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().noiseSettings().getCellHeight();
 						int minY = minCellY * cellHeight;
-						int neededCells = Math.floorDiv(targetMaxY - minY + cellHeight - 1, cellHeight);
-						effectiveCellCountY = Math.min(cellCountY, Math.max(1, neededCells));
+						effectiveCellCountY = IChunkCellsHolder.computeEffectiveCellCountY(
+							cells, genCtx.levels, seaLevel, minY, cellHeight, cellCountY
+						);
+						int noiseChunkClamped = cellsHolder.freeterraforged$getClampedCellCountY();
+						if (noiseChunkClamped > 0 && effectiveCellCountY > noiseChunkClamped) {
+							effectiveCellCountY = noiseChunkClamped;
+						}
 						if (perfActive) {
 							WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
 							ts.doFillCellsTotal += cellCountY;
@@ -149,6 +148,10 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 					chunkHolder.freeterraforged$setChunkCells(cells);
 				} else if (chunkHolder.freeterraforged$getChunkCells() != null) {
 					noiseChunkHolder.freeterraforged$setChunkCells(chunkHolder.freeterraforged$getChunkCells());
+				}
+				int clampedY = noiseChunkHolder.freeterraforged$getClampedCellCountY();
+				if (clampedY > 0) {
+					chunkHolder.freeterraforged$setClampedCellCountY(clampedY);
 				}
 			}
 		}
@@ -263,5 +266,59 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 			});
 		}
 		return blender.getBiomeResolver(source);
+	}
+
+	@Redirect(
+		method = "doCreateBiomes",
+		at = @At(
+			value = "INVOKE",
+			target = "Lnet/minecraft/world/level/chunk/ChunkAccess;fillBiomesFromNoise(Lnet/minecraft/world/level/biome/BiomeResolver;Lnet/minecraft/world/level/biome/Climate$Sampler;)V"
+		)
+	)
+	private void freeterraforged$fastFillBiomesFromNoise(
+		ChunkAccess targetChunk,
+		BiomeResolver biomeResolver,
+		Climate.Sampler sampler,
+		Blender blender,
+		RandomState randomState,
+		StructureManager structureManager,
+		ChunkAccess chunk
+	) {
+		if ((Object) this instanceof TerraForgedChunkGenerator generator
+			&& (Object) randomState instanceof FTFRandomState ftfRandomState
+			&& ftfRandomState.generatorContext() != null
+			&& blender == Blender.empty()
+			&& targetChunk instanceof ProtoChunk
+			&& targetChunk.getBelowZeroRetrogen() == null
+			&& targetChunk instanceof IChunkCellsHolder holder
+			&& generator.isUnifiedBiomeSource(this.biomeSource)) {
+			GeneratorContext generatorContext = ftfRandomState.generatorContext();
+			etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.ColumnResolver colResolver =
+				generator.createBiomeColumnResolver(sampler, randomState);
+			if (colResolver != null) {
+				Cell[] chunkCells = holder.freeterraforged$getOrCreateChunkCells(generatorContext);
+				if (chunkCells != null) {
+					long[] internalRegionX = new long[16];
+					long[] internalRegionZ = new long[16];
+					for (int qz = 0; qz < 4; qz++) {
+						for (int qx = 0; qx < 4; qx++) {
+							Cell cell = chunkCells[(qz * 4) * 16 + (qx * 4)];
+							int idx = qz * 4 + qx;
+							internalRegionX[idx] = cell.biomeRegionX;
+							internalRegionZ[idx] = cell.biomeRegionZ;
+						}
+					}
+					colResolver.fillChunkBiomes(
+						targetChunk,
+						targetChunk.getPos().x << 2,
+						targetChunk.getPos().z << 2,
+						internalRegionX,
+						internalRegionZ
+					);
+					return;
+				}
+			}
+		}
+		targetChunk.fillBiomesFromNoise(biomeResolver, sampler);
 	}
 }

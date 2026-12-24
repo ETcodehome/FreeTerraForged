@@ -3,7 +3,10 @@ package etcodehome.freeterraforged.mixin;
 import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -44,12 +47,22 @@ class MixinNoiseChunk implements IChunkCellsHolder {
 	@Unique
 	private static final ThreadLocal<ChunkAccess> freeterraforged$ACTIVE_CHUNK = new ThreadLocal<>();
 
+	@Shadow
+	@Final
+	@Mutable
+	private int cellCountY;
+	@Shadow
+	@Final
+	private int cellHeight;
+
 	private RandomState randomState;
 	private int chunkX, chunkZ;
 	@Nullable
 	private Aquifer.FluidPicker freeterraforged$fluidPicker;
 	@Nullable
 	private Cell[] freeterraforged$chunkCells;
+	@Unique
+	private int freeterraforged$clampedCellCountY = -1;
 
 	@Inject(
 		method = "forChunk",
@@ -121,6 +134,18 @@ class MixinNoiseChunk implements IChunkCellsHolder {
 						this.freeterraforged$chunkCells = holder.freeterraforged$getOrCreateChunkCells(generatorContext);
 					} else {
 						this.freeterraforged$chunkCells = generatorContext.filteredChunkCache.getFilteredChunk(this.chunkX, this.chunkZ);
+					}
+					if (this.freeterraforged$chunkCells != null && blender == Blender.empty()) {
+						int clamped = IChunkCellsHolder.computeEffectiveCellCountY(
+							this.freeterraforged$chunkCells,
+							generatorContext.levels,
+							generatorSettings.seaLevel(),
+							noiseSettings.minY(),
+							this.cellHeight,
+							this.cellCountY
+						);
+						this.cellCountY = clamped;
+						this.freeterraforged$clampedCellCountY = clamped;
 					}
 				} else {
 					this.freeterraforged$chunkCells = generatorContext.filteredChunkCache.getIfPresent(this.chunkX, this.chunkZ);
@@ -280,5 +305,10 @@ class MixinNoiseChunk implements IChunkCellsHolder {
 	public Cell freeterraforged$getCell(int localX, int localZ, GeneratorContext context) {
 		Cell[] cells = this.freeterraforged$getOrCreateChunkCells(context);
 		return cells[(localZ & 15) * 16 + (localX & 15)];
+	}
+
+	@Override
+	public int freeterraforged$getClampedCellCountY() {
+		return this.freeterraforged$clampedCellCountY;
 	}
 }

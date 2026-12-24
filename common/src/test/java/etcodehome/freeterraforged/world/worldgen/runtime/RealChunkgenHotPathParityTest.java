@@ -521,6 +521,119 @@ class RealChunkgenHotPathParityTest {
 		}
 	}
 
+	@Test
+	@DisplayName("IChunkCellsHolder.computeEffectiveCellCountY clamps sky cells safely while preserving terrain + seaLevel + headroom")
+	void verifyEffectiveCellCountYClamp() {
+		Preset preset = Presets.makeFTFDefault();
+		HolderLookup.Provider previewLookups = preset.buildPreviewLookups(registries);
+		HolderGetter<Noise> noises = previewLookups.lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = GeneratorContext.makeUncached(preset, noises, 42L, IPreviewHandler.FACTOR, 0, 1)) {
+			int minY = -preset.world().properties.worldDepth;
+			int height = preset.world().properties.worldDepth + preset.world().properties.worldHeight;
+			int cellHeight = 8;
+			int fullCells = Math.floorDiv(height, cellHeight);
+			int seaLevel = ctx.levels.waterY;
+
+			// Ocean chunk (height below sea level): must still cover seaLevel + 16
+			Cell[] oceanCells = new Cell[16];
+			for (int i = 0; i < oceanCells.length; i++) {
+				oceanCells[i] = new Cell();
+				oceanCells[i].height = 0.05F;
+			}
+			int oceanClamped = etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder.computeEffectiveCellCountY(
+				oceanCells, ctx.levels, seaLevel, minY, cellHeight, fullCells
+			);
+			assertTrue(oceanClamped < fullCells, "Ocean chunk should clamp sky cells");
+			assertTrue(minY + oceanClamped * cellHeight >= seaLevel + 16, "Ocean clamp must cover seaLevel + 16");
+
+			// Extreme peak chunk above max build height: must never exceed fullCells
+			Cell[] peakCells = new Cell[16];
+			for (int i = 0; i < peakCells.length; i++) {
+				peakCells[i] = new Cell();
+				peakCells[i].height = 2.5F;
+			}
+			int peakClamped = etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder.computeEffectiveCellCountY(
+				peakCells, ctx.levels, seaLevel, minY, cellHeight, fullCells
+			);
+			assertEquals(fullCells, peakClamped, "Peak chunk should cap at fullCellCountY");
+
+			// Null/empty cells fallback to fullCells
+			assertEquals(fullCells, etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder.computeEffectiveCellCountY(
+				null, ctx.levels, seaLevel, minY, cellHeight, fullCells
+			));
+		}
+	}
+
+	@Test
+	@DisplayName("PalettedContainer section template copy preserves 100% biome parity and section independence")
+	void verifyBiomeSectionTemplateCopyIndependence() {
+		LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(-256, 768);
+		ProtoChunk chunk = new ProtoChunk(ChunkPos.ZERO, UpgradeData.EMPTY, heightAccessor, biomeRegistry, null);
+		Holder<Biome> plains = biomeRegistry.getHolderOrThrow(Biomes.PLAINS);
+		Holder<Biome> forest = biomeRegistry.getHolderOrThrow(Biomes.FOREST);
+		Holder<Biome> river = biomeRegistry.getHolderOrThrow(Biomes.RIVER);
+
+		LevelChunkSection firstSection = chunk.getSection(0);
+		net.minecraft.world.level.chunk.PalettedContainer<Holder<Biome>> template = firstSection.getBiomes().recreate();
+		for (int qx = 0; qx < 4; qx++) {
+			for (int qz = 0; qz < 4; qz++) {
+				Holder<Biome> b = (qx == 0) ? river : ((qz & 1) == 0 ? plains : forest);
+				for (int qy = 0; qy < 4; qy++) {
+					template.getAndSetUnchecked(qx, qy, qz, b);
+				}
+			}
+		}
+		net.minecraft.world.level.chunk.PalettedContainer<Holder<Biome>> copy = template.copy();
+		assertNotSame(template, copy);
+		for (int qx = 0; qx < 4; qx++) {
+			for (int qy = 0; qy < 4; qy++) {
+				for (int qz = 0; qz < 4; qz++) {
+					assertEquals(template.get(qx, qy, qz), copy.get(qx, qy, qz));
+				}
+			}
+		}
+		// Mutating copy must NOT affect template
+		copy.getAndSetUnchecked(1, 2, 3, river);
+		assertEquals(river, copy.get(1, 2, 3));
+		assertEquals(forest, template.get(1, 2, 3));
+	}
+
+	@Test
+	@DisplayName("WorldgenPerfTracker reports both observed real throughput and border-adjusted steady-state throughput")
+	void verifyPerfReportRealVsSteadyStateThroughput() {
+		etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.start("test-border-overhead");
+		try {
+			// Simulate 10 target chunks + 10 border chunks doing BIOMES/NOISE (50% extra border work on those stages)
+			for (int i = 0; i < 20; i++) {
+				etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.recordStage(
+					i, 0, etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.Stage.BIOMES, 10_000_000L
+				);
+				etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.recordStage(
+					i, 0, etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.Stage.NOISE, 30_000_000L
+				);
+			}
+			for (int i = 0; i < 10; i++) {
+				etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.recordStage(
+					i, 0, etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.Stage.FEATURES, 10_000_000L
+				);
+			}
+			etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.stop();
+
+			String report = etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.buildReport("test", 10, 10);
+			assertTrue(report.contains("Real Throughput (Observed)"), "Missing observed throughput line:\n" + report);
+			assertTrue(report.contains("Steady-State Throughput"), "Missing steady-state throughput line:\n" + report);
+			// Total stage work = 20*10 + 20*30 + 10*10 = 900 ms; 10 target chunks * (10+30+10=50ms) = 500 ms -> 44.4% border overhead
+			assertTrue(report.contains("44.4% border-halo work"), "Expected exact 44.4% border overhead:\n" + report);
+			assertTrue(report.contains("50.00 ms/ch stage sum"), "Expected exact 50.00 ms/ch stage sum:\n" + report);
+
+			List<String> highlights = etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.buildHighlightLines(10, 10);
+			assertTrue(highlights.stream().anyMatch(s -> s.contains("steady-state") && s.contains("44.4% border overhead")),
+				"Expected steady-state throughput in highlight lines: " + highlights);
+		} finally {
+			etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.stop();
+		}
+	}
+
 	private static PlanDescriptor desc(WorldgenFacet facet) {
 		return new PlanDescriptor(
 			FTFCommon.location("test/" + facet.name().toLowerCase(java.util.Locale.ROOT)),

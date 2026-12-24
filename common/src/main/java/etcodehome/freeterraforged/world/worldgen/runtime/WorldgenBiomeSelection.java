@@ -10,8 +10,12 @@ import com.mojang.datafixers.util.Pair;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
@@ -719,6 +723,140 @@ public final class WorldgenBiomeSelection {
 				state = this.initColumn(quartX, quartZ, biomeCellX, biomeCellZ);
 				this.slots[slotIndex] = state;
 			}
+			return this.resolveWithState(state, quartX, quartY, quartZ, biomeCellX, biomeCellZ);
+		}
+
+		/**
+		 * Fast section-aware biome fill for {@code doCreateBiomes} when blending and below-zero
+		 * retrogen are inactive. Clones a single 2D {@link PalettedContainer} template for all
+		 * sky/surface-shell sections (and for all deep underground sections in non-cave chunks),
+		 * while filling transition and cave-eligible sections directly.
+		 */
+		public void fillChunkBiomes(
+			ChunkAccess chunk,
+			int chunkQuartX,
+			int chunkQuartZ,
+			long[] internalRegionX,
+			long[] internalRegionZ
+		) {
+			int maxCoverageZeroThresholdY = Integer.MIN_VALUE;
+			int minCoverageZeroThresholdY = Integer.MAX_VALUE;
+			boolean allAlwaysBgUnderground = true;
+			boolean allUndergroundEqualsSurface = true;
+
+			for (int qz = 0; qz < 4; qz++) {
+				for (int qx = 0; qx < 4; qx++) {
+					int slot = qz * 4 + qx;
+					ColumnState state = this.slots[slot];
+					if (state == null) {
+						state = this.initColumn(
+							chunkQuartX + qx, chunkQuartZ + qz,
+							internalRegionX[slot], internalRegionZ[slot]
+						);
+						this.slots[slot] = state;
+					}
+					if (state.coverageZeroThresholdY > maxCoverageZeroThresholdY) {
+						maxCoverageZeroThresholdY = state.coverageZeroThresholdY;
+					}
+					if (state.coverageZeroThresholdY < minCoverageZeroThresholdY) {
+						minCoverageZeroThresholdY = state.coverageZeroThresholdY;
+					}
+					if (!state.alwaysBackgroundUnderground) {
+						allAlwaysBgUnderground = false;
+					}
+					if (!state.surfaceBiome.equals(state.undergroundBackgroundBiome)) {
+						allUndergroundEqualsSurface = false;
+					}
+				}
+			}
+
+			LevelHeightAccessor heightAccessor = chunk.getHeightAccessorForGeneration();
+			int minSection = heightAccessor.getMinSection();
+			int maxSection = heightAccessor.getMaxSection();
+			PalettedContainer<Holder<Biome>> skyTemplate = null;
+			PalettedContainer<Holder<Biome>> undergroundBgTemplate = null;
+
+			for (int sectionY = minSection; sectionY < maxSection; sectionY++) {
+				LevelChunkSection section = chunk.getSection(chunk.getSectionIndexFromSectionY(sectionY));
+				int sectionQuartY = QuartPos.fromSection(sectionY);
+				int sectionBottomBlockY = QuartPos.toBlock(sectionQuartY);
+				int sectionTopQuartBlockY = sectionBottomBlockY + 12;
+
+				if (sectionBottomBlockY >= maxCoverageZeroThresholdY) {
+					PalettedContainer<Holder<Biome>> container;
+					if (skyTemplate == null) {
+						skyTemplate = build2DSectionTemplate(section, this.slots, true);
+						container = skyTemplate;
+					} else {
+						container = skyTemplate.copy();
+					}
+					((etcodehome.freeterraforged.mixin.LevelChunkSectionAccessor) section)
+						.freeterraforged$setBiomes(container);
+				} else if (allAlwaysBgUnderground && sectionTopQuartBlockY < minCoverageZeroThresholdY) {
+					PalettedContainer<Holder<Biome>> container;
+					if (undergroundBgTemplate == null) {
+						if (allUndergroundEqualsSurface && skyTemplate != null) {
+							undergroundBgTemplate = skyTemplate.copy();
+						} else {
+							undergroundBgTemplate = build2DSectionTemplate(section, this.slots, false);
+						}
+						container = undergroundBgTemplate;
+					} else {
+						container = undergroundBgTemplate.copy();
+					}
+					((etcodehome.freeterraforged.mixin.LevelChunkSectionAccessor) section)
+						.freeterraforged$setBiomes(container);
+				} else {
+					PalettedContainer<Holder<Biome>> container = section.getBiomes().recreate();
+					for (int qx = 0; qx < 4; qx++) {
+						int quartX = chunkQuartX + qx;
+						for (int qz = 0; qz < 4; qz++) {
+							int slot = qz * 4 + qx;
+							ColumnState state = this.slots[slot];
+							int quartZ = chunkQuartZ + qz;
+							long rx = internalRegionX[slot];
+							long rz = internalRegionZ[slot];
+							for (int qy = 0; qy < 4; qy++) {
+								container.getAndSetUnchecked(
+									qx, qy, qz,
+									this.resolveWithState(state, quartX, sectionQuartY + qy, quartZ, rx, rz)
+								);
+							}
+						}
+					}
+					((etcodehome.freeterraforged.mixin.LevelChunkSectionAccessor) section)
+						.freeterraforged$setBiomes(container);
+				}
+			}
+		}
+
+		private static PalettedContainer<Holder<Biome>> build2DSectionTemplate(
+			LevelChunkSection section,
+			ColumnState[] slots,
+			boolean useSurface
+		) {
+			PalettedContainer<Holder<Biome>> container = section.getBiomes().recreate();
+			for (int qx = 0; qx < 4; qx++) {
+				for (int qz = 0; qz < 4; qz++) {
+					ColumnState state = slots[qz * 4 + qx];
+					Holder<Biome> biome = useSurface ? state.surfaceBiome : state.undergroundBackgroundBiome;
+					container.getAndSetUnchecked(qx, 0, qz, biome);
+					container.getAndSetUnchecked(qx, 1, qz, biome);
+					container.getAndSetUnchecked(qx, 2, qz, biome);
+					container.getAndSetUnchecked(qx, 3, qz, biome);
+				}
+			}
+			return container;
+		}
+
+		private Holder<Biome> resolveWithState(
+			ColumnState state,
+			int quartX,
+			int quartY,
+			int quartZ,
+			long biomeCellX,
+			long biomeCellZ
+		) {
 			int blockY = QuartPos.toBlock(quartY);
 			if (blockY >= state.coverageZeroThresholdY) {
 				return state.surfaceBiome;

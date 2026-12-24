@@ -25,6 +25,7 @@
     "MixinChunkAccess",
     "MixinLevel",
     "MixinLevelChunk",
+    "LevelChunkSectionAccessor",
     "MixinNoiseBasedChunkGenerator",
     "MixinPlanBackedBiomeDecoration",
     "MixinFloatyBoaty",
