@@ -3,7 +3,10 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.ChatFormatting;
@@ -14,6 +17,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 
 import com.mojang.datafixers.util.Pair;
@@ -40,6 +44,15 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	private final PreviewComputationCache previewCache = new PreviewComputationCache();
 	private final PreviewRequestPool previewRequests = new PreviewRequestPool();
 	private final PreviewRequestKeyFactory previewRequestKeys = new PreviewRequestKeyFactory();
+	private final PresetValidationCache validationCache = new PresetValidationCache();
+	private int previewNavigationX;
+	private int previewNavigationZ;
+	private boolean previewNavigated;
+	private PresetValidationPage.FilterMode validationFilter = PresetValidationPage.FilterMode.ALL;
+	private String validationSearchText = "";
+	private double validationScrollAmount;
+	private final Map<String, Boolean> validationCollapsedOverrides = new HashMap<>();
+	private final Set<ResourceLocation> validationExpandedBiomes = new HashSet<>();
 	private PreviewNavigation previewNavigation;
 	private int lastRenderMouseX = PreviewNavigation.OBSCURED_MOUSE_COORD;
 	private int lastRenderMouseY = PreviewNavigation.OBSCURED_MOUSE_COORD;
@@ -186,6 +199,67 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		return this.previewRequestKeys;
 	}
 
+	PresetValidationCache validationCache() {
+		return this.validationCache;
+	}
+
+	void invalidateValidation() {
+		this.validationCache.invalidate();
+	}
+
+	void onPresetMutated() {
+		this.previewRequestKeys.invalidatePreset();
+		this.validationCache.invalidate();
+	}
+
+	int previewNavigationX() {
+		return this.previewNavigationX;
+	}
+
+	int previewNavigationZ() {
+		return this.previewNavigationZ;
+	}
+
+	boolean previewNavigated() {
+		return this.previewNavigated;
+	}
+
+	void setPreviewNavigation(int x, int z) {
+		this.previewNavigationX = x;
+		this.previewNavigationZ = z;
+		this.previewNavigated = true;
+	}
+
+	void resetPreviewNavigation() {
+		this.previewNavigated = false;
+	}
+
+	PresetValidationPage.FilterMode validationFilter() {
+		return this.validationFilter;
+	}
+
+	String validationSearchText() {
+		return this.validationSearchText;
+	}
+
+	double validationScrollAmount() {
+		return this.validationScrollAmount;
+	}
+
+	Map<String, Boolean> validationCollapsedOverrides() {
+		return this.validationCollapsedOverrides;
+	}
+
+	Set<ResourceLocation> validationExpandedBiomes() {
+		return this.validationExpandedBiomes;
+	}
+
+	void saveValidationViewState(PresetValidationPage.FilterMode filter, String searchText, double scrollAmount) {
+		this.validationFilter = filter != null ? filter : PresetValidationPage.FilterMode.ALL;
+		this.validationSearchText = searchText != null ? searchText : "";
+		this.validationScrollAmount = Math.max(0.0D, scrollAmount);
+	}
+
 	public <T extends GuiEventListener & Renderable & NarratableEntry> T addWidgetToScreen(T widget) {
 		return this.addRenderableWidget(widget);
 	}
@@ -218,6 +292,9 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		super.render(guiGraphics, backgroundMouseX, backgroundMouseY, partialTicks);
 		if (this.previewNavigation != null) {
 			this.previewNavigation.renderSuggestions(guiGraphics, mouseX, mouseY, partialTicks);
+		}
+		if (this.currentPage instanceof PresetValidationPage validationPage) {
+			validationPage.renderOverlay(guiGraphics, mouseX, mouseY, partialTicks);
 		}
 	}
 
@@ -348,6 +425,7 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		this.resourcesClosed = true;
 		closeAll(
 			this.currentPage::onCancel,
+			this.validationCache::close,
 			this.previewRequests::close,
 			this.previewCache::close,
 			this.previewRequestKeys::close

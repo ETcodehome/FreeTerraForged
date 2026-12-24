@@ -37,7 +37,9 @@ public final class WorldgenBiomeSelection {
 			.forEach(entry -> possible.add(entry.getSecond())));
 		plan.biomeComposition().entries().forEach(entry -> possible.add(entry.getSecond()));
 		plan.providerSelection().directInput().ifPresent(input -> possible.addAll(input.possibleOutputs()));
-		possible.addAll(plan.selectionDecoration().possibleOutputs());
+		plan.selectionDecoration().possibleOutputs()
+			.forEach(possible::add);
+		plan.providerSelection().deferredPlaceholder().ifPresent(possible::remove);
 		Set<Holder<Biome>> transformed = plan.biomeReplacement().plan().transformPossible(possible);
 		if (plan.owner().selectedStem().generator() instanceof TerraForgedChunkGenerator terraForged) {
 			Set<Holder<Biome>> external = terraForged.externalPossibleBiomes();
