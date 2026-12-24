@@ -18,6 +18,12 @@ public interface Noise {
     });
     
 	float compute(float x, float z, int seed);
+
+	default void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		for (int i = 0; i < count; i++) {
+			out[i] = this.compute(xs[i], zs[i], seed);
+		}
+	}
 	
 	float minValue();
 	

@@ -90,6 +90,8 @@ public class Cell {
     public RiverZone riverZone = RiverZone.None;
     public byte flowAngle;
     public boolean hasFlow;
+    /** Transient per-row slot index used during batched heightfield evaluation (not copied by copyFrom). */
+    public int batchIndex = -1;
 
     public Cell() {
         this.biomeRegionEdge = 1.0F;

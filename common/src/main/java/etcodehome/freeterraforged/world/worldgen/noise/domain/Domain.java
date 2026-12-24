@@ -26,4 +26,19 @@ public interface Domain {
     default float getZ(float x, float z, int seed) {
         return z + this.getOffsetZ(x, z, seed);
     }
+
+    default void getOffsetsBatch(float[] xs, float[] zs, float[] outOffX, float[] outOffZ, int count, int seed) {
+        for (int i = 0; i < count; i++) {
+            outOffX[i] = this.getOffsetX(xs[i], zs[i], seed);
+            outOffZ[i] = this.getOffsetZ(xs[i], zs[i], seed);
+        }
+    }
+
+    default void getWarpedBatch(float[] xs, float[] zs, float[] outX, float[] outZ, int count, int seed) {
+        this.getOffsetsBatch(xs, zs, outX, outZ, count, seed);
+        for (int i = 0; i < count; i++) {
+            outX[i] = xs[i] + outX[i];
+            outZ[i] = zs[i] + outZ[i];
+        }
+    }
 }

@@ -25,6 +25,21 @@ public record LegacyMoisture(Noise source, int power) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.source.computeBatch(xs, zs, out, count, seed);
+		int p = this.power;
+		if (p < 2) {
+			return;
+		}
+		for (int i = 0; i < count; i++) {
+			float noise = (out[i] - 0.5F) * 2.0F;
+			float value = NoiseUtil.pow(noise, p);
+			value = NoiseUtil.copySign(value, noise);
+			out[i] = NoiseUtil.map(value, -1.0F, 1.0F, 2.0F);
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}

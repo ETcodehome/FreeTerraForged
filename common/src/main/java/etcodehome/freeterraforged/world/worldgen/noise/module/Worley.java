@@ -54,25 +54,27 @@ record Worley(float frequency, float distance, CellFunction cellFunction, Distan
         int yi = NoiseUtil.floor(y);
         int cellX = xi;
         int cellY = yi;
-        NoiseUtil.Vec2f vec2f = null;
+        int bestIdx = 0;
         float nearest = Float.MAX_VALUE;
+        float[] cellXs = NoiseUtil.CELL_2D_X;
+        float[] cellYs = NoiseUtil.CELL_2D_Y;
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
                 int cx = xi + dx;
                 int cy = yi + dy;
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(seed, cx, cy);
-                float deltaX = cx + vec.x() * distance - x;
-                float deltaY = cy + vec.y() * distance - y;
+                int idx = NoiseUtil.hash2D(seed, cx, cy) & 0xFF;
+                float deltaX = cx + cellXs[idx] * distance - x;
+                float deltaY = cy + cellYs[idx] * distance - y;
                 float dist = distanceFunction.apply(deltaX, deltaY);
                 if (dist < nearest) {
                     nearest = dist;
-                    vec2f = vec;
+                    bestIdx = idx;
                     cellX = cx;
                     cellY = cy;
                 }
             }
         }
-        return cellFunction.apply(seed, cellX, cellY, nearest, vec2f, lookup);
+        return cellFunction.apply(seed, cellX, cellY, nearest, NoiseUtil.CELL_2D[bestIdx], lookup);
     }
     
     private static float min(CellFunction function, Noise lookup) {

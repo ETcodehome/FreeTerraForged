@@ -51,6 +51,11 @@ record Billow(float frequency, int octaves, float lacunarity, float gain, Interp
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		PerlinRidge.computeRidgeBatch(xs, zs, out, count, seed, this.frequency, this.octaves, this.lacunarity, this.gain, this.interpolation, this.spectralWeights, this.min, this.max, true);
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}

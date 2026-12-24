@@ -114,6 +114,9 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 	private int[] surfaceHeightY = new int[0];
 	private int[] topVoxel = new int[0];
 	private boolean[] waterCellFlags = new boolean[0];
+	private Cell[] rowBatchCells = new Cell[0];
+	private float[] rowBatchXs = new float[0];
+	private float[] rowBatchZs = new float[0];
 	private final BitSet floodedColumns = new BitSet();
 
 	// Recycled area & tile buffers (valid until the next generateGroup call on this thread)
@@ -175,6 +178,9 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 		this.surfaceHeightY = new int[0];
 		this.topVoxel = new int[0];
 		this.waterCellFlags = new boolean[0];
+		this.rowBatchCells = new Cell[0];
+		this.rowBatchXs = new float[0];
+		this.rowBatchZs = new float[0];
 		this.biomeCache.clear();
 		this.realTrees.releaseScratch();
 	}
@@ -260,22 +266,53 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 		boolean hasDefaultFluid = !this.view.defaultFluid.isAir();
 		int seaLevel = this.view.seaLevel;
 
-		// Pass 1: Sample 2D FTF Cells and resolve base solid height + river/lake/wetland water heights.
+		// Pass 1: Sample 2D FTF Cells in row batches (vectorized noise + cached erosion) and resolve
+		// base solid height + river/lake/wetland water heights.
 		ProfileStats prof = this.profile;
 		long tCell0 = prof != null ? System.nanoTime() : 0L;
+		this.ensureRowBatchBuffers(size);
+		var filteredCache = includeRivers && this.lookup.getContext() != null
+				? this.lookup.getContext().filteredChunkCache
+				: null;
+		Cell[] batchCells = this.rowBatchCells;
+		float[] batchXs = this.rowBatchXs;
+		float[] batchZs = this.rowBatchZs;
 		for (int z = 0; z < size; z++) {
 			int blockZ = originZ + z * step + half;
 			int zRow = z * size;
+			int missCount = 0;
 			for (int x = 0; x < size; x++) {
 				int blockX = originX + x * step + half;
 				int col = x + zRow;
 				Cell cell = this.cellGrid[col];
 				cell.reset();
-				if (includeRivers) {
-					this.lookup.applyCell(cell, blockX, blockZ, false, true);
-				} else {
-					this.sampleCoarseCell(cell, blockX, blockZ);
+				if (filteredCache != null) {
+					Cell cached = filteredCache.getExistingFilteredCell(blockX, blockZ);
+					if (cached != null) {
+						cell.copyFrom(cached);
+						continue;
+					}
 				}
+				batchCells[missCount] = cell;
+				batchXs[missCount] = blockX;
+				batchZs[missCount] = blockZ;
+				missCount++;
+			}
+
+			if (missCount > 0) {
+				this.heightmap.applyBatch(batchCells, batchXs, batchZs, missCount, includeRivers, true);
+				for (int m = 0; m < missCount; m++) {
+					Cell cell = batchCells[m];
+					if (cell.terrain == TerrainType.COAST && cell.height > this.oceanLevel && cell.height <= this.beachLevel) {
+						cell.terrain = TerrainType.BEACH;
+						cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.heightmap.controlPoints());
+					}
+				}
+			}
+
+			for (int x = 0; x < size; x++) {
+				int col = x + zRow;
+				Cell cell = this.cellGrid[col];
 
 				// levels.scale(cell.height) is the first free block above solid ground (matching resolveBaseHeight).
 				int terrainY = this.levels.scale(cell.height);
@@ -644,6 +681,14 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			this.surfaceHeightY = new int[cols];
 			this.topVoxel = new int[cols];
 			this.waterCellFlags = new boolean[cols];
+		}
+	}
+
+	private void ensureRowBatchBuffers(int size) {
+		if (this.rowBatchCells.length < size) {
+			this.rowBatchCells = new Cell[size];
+			this.rowBatchXs = new float[size];
+			this.rowBatchZs = new float[size];
 		}
 	}
 
