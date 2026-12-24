@@ -183,7 +183,9 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SCALE, "Continent Scale");
 			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_JITTER, "Continent Jitter");
 			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SKIPPING, "Continent Skipping");
+			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SPREAD, "Continent Spread");
 			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SPAWN_RADIUS, "Continent Spawn Radius");
+			this.add(FTFTranslationKeys.GUI_SLIDER_MAX_PLATES_PER_CONTINENT, "Max Plates Per Continent");
 			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SIZE_VARIANCE, "Continent Size Variance");
 			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_NOISE_OCTAVES , "Continent Noise Octaves");
 			this.add(FTFTranslationKeys.GUI_SLIDER_CONTINENT_NOISE_GAIN, "Continent Noise Gain");
@@ -356,7 +358,9 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SCALE), "Controls the size of continents. You may also need to adjust the transition points to ensure beaches etc still form.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_JITTER), "Controls how much continent centers are offset from the underlying noise grid.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SKIPPING), "Reduces the number of continents to create more vast oceans.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SPREAD), "Spreads continents further apart without distorting continent sizes, coastlines, tectonic ridges, or archipelagos. At 0, standard global continent generation is used unchanged. Above 0, bounded multi-plate continents spread smoothly apart up to ~10 continent widths of ocean at 10.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SPAWN_RADIUS), "This setting restricts the maximum distance from the world origin where continents and archipelagos can spawn using an exponential scale. At 0, only the default continent spawns. At 1.0, continents and archipelagos spawn all the way out to the world border.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_MAX_PLATES_PER_CONTINENT), "Active when Continent Spread > 0. Caps the maximum number of tectonic plates that can bridge together into a single continent cluster (1 = single-plate continents, 4 = classic multi-plate continents, 9 = massive 3x3 supercontinents).");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_SIZE_VARIANCE), "Increases the variance of continent sizes.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_NOISE_OCTAVES), "The number of octaves of noise used to distort the continent.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CONTINENT_NOISE_GAIN), "The contribution strength of each noise octave.");
