@@ -38,6 +38,7 @@ public final class FTFLodWorldView {
 	public final Climate.Sampler climateSampler;
 	public final NoiseGeneratorSettings settings;
 	public final SurfaceRules.RuleSource surfaceRule;
+	public final LodBiomeSurfaceRules biomeSurfaceRules;
 	public final BiomeSource biomeSource;
 	public final RegistryAccess registries;
 	public final Registry<Biome> biomeRegistry;
@@ -68,6 +69,7 @@ public final class FTFLodWorldView {
 		this.climateSampler = randomState.sampler();
 		this.settings = settings;
 		this.surfaceRule = FastStrataSequenceRule.optimize(surfaceRule);
+		this.biomeSurfaceRules = new LodBiomeSurfaceRules(this.surfaceRule);
 		this.biomeSource = generator.getBiomeSource();
 		this.registries = level.registryAccess();
 		this.biomeRegistry = this.registries.registryOrThrow(Registries.BIOME);

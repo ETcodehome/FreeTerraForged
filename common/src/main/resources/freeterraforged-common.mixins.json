@@ -48,6 +48,8 @@
     "MixinServerLevel",
     "compat.MixinBiolithDimensionBiomePlacement",
     "MixinContext",
+    "MixinLodTreeFeature",
+    "MixinLodFoliagePlacer",
     "compat.MixinLithostitchedBiomeInjectorManager",
     "compat.MixinLithostitchedEvent",
     "compat.MixinTerraBlenderLevelUtils"

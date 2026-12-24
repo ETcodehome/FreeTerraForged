@@ -165,12 +165,13 @@ public final class LodBenchmarkRunner {
 				}
 				long wallNanos = System.nanoTime() - wall0;
 				double wallSec = wallNanos / 1e9;
-				double tilesPerSec = merged.tiles / Math.max(0.0001, wallSec);
+				long effChunks = merged.tiles * (4L << (2 * lvl));
+				double effChunksPerSec = effChunks / Math.max(0.0001, wallSec);
 				double msPerGroupWall = (wallNanos / 1e6) / Math.max(1L, merged.groups);
 				double msPerTileCpu = (merged.totalNanos / 1e6) / Math.max(1L, merged.tiles);
 				sb.append(String.format(
-						"LOD %d (%2db/vox): %d groups (%d tiles) in %.2fs | %.1f tiles/s | %.2f ms/group wall | %.2f ms/tile CPU\n",
-						lvl, 1 << lvl, merged.groups, merged.tiles, wallSec, tilesPerSec, msPerGroupWall, msPerTileCpu
+						"LOD %d (%2db/vox): %d groups (%d eff chunks) in %.2fs | %.1f eff chunks/s | %.2f ms/group wall | %.2f ms/tile CPU\n",
+						lvl, 1 << lvl, merged.groups, effChunks, wallSec, effChunksPerSec, msPerGroupWall, msPerTileCpu
 				));
 				double mtInv = 100.0 / Math.max(1L, merged.totalNanos);
 				sb.append(String.format(
@@ -202,14 +203,15 @@ public final class LodBenchmarkRunner {
 		double wallMs = wallNanos / 1e6;
 		double msPerTile = totalMs / Math.max(1L, s.tiles);
 		double msPerGroup = totalMs / Math.max(1L, s.groups);
-		double tilesPerSec = s.tiles / Math.max(0.0001, wallNanos / 1e9);
+		long effChunks = s.tiles * (4L << (2 * lvl));
+		double effChunksPerSec = effChunks / Math.max(0.0001, wallNanos / 1e9);
 		double inv = 100.0 / Math.max(1L, s.totalNanos);
 		double rulesPerCol = (double) s.surfaceRuleCalls / Math.max(1L, s.columns);
 		double waterPct = 100.0 * s.waterColumns / Math.max(1L, s.columns);
 
 		sb.append(String.format(
-				"LOD %d (%2db/vox): %d groups (%d tiles) | %.2f ms/group | %.2f ms/tile | %.1f tiles/s | rules/col=%.1f | water=%.1f%%\n",
-				lvl, 1 << lvl, s.groups, s.tiles, msPerGroup, msPerTile, tilesPerSec, rulesPerCol, waterPct
+				"LOD %d (%2db/vox): %d groups (%d eff chunks) | %.2f ms/group | %.2f ms/tile | %.1f eff chunks/s | rules/col=%.1f | water=%.1f%%\n",
+				lvl, 1 << lvl, s.groups, effChunks, msPerGroup, msPerTile, effChunksPerSec, rulesPerCol, waterPct
 		));
 		sb.append(String.format(
 				"  Stages (%% of total %.1fms): cells=%.1f%% (%.2fms/t) | gasket=%.1f%% | biomes=%.1f%% (%.2fms/t) | tint=%.1f%% | surface=%.1f%% (%.2fms/t) | realTrees=%.1f%% (%.2fms/t) | canopy=%.1f%% | frost=%.1f%% | cut=%.1f%%\n",

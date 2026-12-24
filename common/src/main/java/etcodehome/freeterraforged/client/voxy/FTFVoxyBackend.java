@@ -56,8 +56,21 @@ final class FTFVoxyBackend {
 		if (current == null || mc.gameRenderer == null || mc.gameRenderer.getMainCamera() == null) {
 			return;
 		}
-		Vec3 pos = mc.gameRenderer.getMainCamera().getPosition();
-		current.tick(pos.x, pos.z, () -> FTFVoxyDetailRule.current(mc, config));
+		net.minecraft.client.Camera camera = mc.gameRenderer.getMainCamera();
+		Vec3 pos = camera.getPosition();
+		org.joml.Vector3f look = camera.getLookVector();
+		double lookX = look.x();
+		double lookZ = look.z();
+		double lookLen = Math.hypot(lookX, lookZ);
+		if (lookLen > 1e-4) {
+			lookX /= lookLen;
+			lookZ /= lookLen;
+		} else {
+			lookX = 0.0;
+			lookZ = 0.0;
+		}
+		int fov = Math.max(30, mc.options.fov().get());
+		current.tick(pos.x, pos.z, lookX, lookZ, fov, () -> FTFVoxyDetailRule.current(mc, config));
 		if (ticks % SAVE_INTERVAL_TICKS == 0) {
 			current.saveSoon();
 		}

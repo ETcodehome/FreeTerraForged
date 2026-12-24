@@ -36,10 +36,10 @@ public final class FTFVoxyConfig {
 			return Mth.clamp(this.threads, 1, 16);
 		}
 		int cores = Runtime.getRuntime().availableProcessors();
-		int byCores = Math.max(1, cores / 2 - 1);
+		int byCores = Math.max(1, cores / 2);
 		long maxHeapMiB = Math.max(512L, Runtime.getRuntime().maxMemory() / (1024L * 1024L));
 		int byHeap = (int) Math.max(1L, maxHeapMiB / 2048L);
-		return Mth.clamp(Math.min(byCores, byHeap), 1, 8);
+		return Mth.clamp(Math.min(byCores, byHeap), 1, 12);
 	}
 
 	public String decorationKey() {

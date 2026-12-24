@@ -11,6 +11,8 @@ import etcodehome.freeterraforged.world.worldgen.runtime.TerrainBiomeRoleSelecti
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -57,7 +59,9 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 	private final BiomeResolver biomeResolver;
 	private final LodSurfaceChunk surfaceChunk;
 	private final SurfaceRules.Context ruleContext;
-	private final SurfaceRules.SurfaceRule compiledSurfaceRule;
+	private final Map<Holder<Biome>, SurfaceRules.SurfaceRule> compiledBiomeRules = new IdentityHashMap<>();
+	private @Nullable Holder<Biome> lastRuleBiome;
+	private @Nullable SurfaceRules.SurfaceRule lastCompiledRule;
 	private final LodTreePlanter treePlanter;
 	private final LodRealTrees realTrees;
 	private final LodFrost frost;
@@ -140,7 +144,6 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 				view.biomeRegistry,
 				view.genContext
 		);
-		this.compiledSurfaceRule = view.surfaceRule.apply(this.ruleContext);
 		this.treePlanter = new LodTreePlanter(view.trees, view.seed);
 		this.realTrees = new LodRealTrees(view, this.biomeResolver);
 		this.frost = new LodFrost(view);
@@ -192,6 +195,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 				groupX * size - margin,
 				groupZ * size - margin,
 				size + 2 * margin,
+				margin,
 				this.spareArea[clampedLvl]
 		);
 
@@ -233,7 +237,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 		return group;
 	}
 
-	private LodTile buildTerrainArea(int lvl, int voxelX, int voxelZ, int size, @Nullable LodTile spare) {
+	private LodTile buildTerrainArea(int lvl, int voxelX, int voxelZ, int size, int margin, @Nullable LodTile spare) {
 		int step = 1 << lvl;
 		int half = step >> 1;
 		int originX = voxelX * step;
@@ -454,8 +458,8 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 		long tSurface0 = prof != null ? System.nanoTime() : 0L;
 		this.surfaceChunk.bind(originX, originZ, lvl, size, this.surfaceHeightY);
 		int maxSolidY = -1;
-		// Top 2 voxels at LOD 0-2 (for tree dirt/podzol check), top 1 voxel at LOD 3-4, plus any side-exposed cliff voxels.
-		int baseRuleVoxels = lvl <= LodRealTrees.MAX_LEVEL ? 2 : 1;
+		// Topmost voxel on flat ground (neighbors trigger full exposedFloor on any step/cliff).
+		int baseRuleVoxels = 1;
 		int maxCliffVoxels = Math.max(baseRuleVoxels, Math.ceilDiv(MAX_CLIFF_RULE_DEPTH, step));
 		BlockState defaultBlock = this.view.defaultBlock;
 		BlockState defaultFluid = hasDefaultFluid ? this.view.defaultFluid : Blocks.WATER.defaultBlockState();
@@ -466,11 +470,13 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			int zPrev = Math.max(z - 1, 0) * size;
 			int zNext = Math.min(z + 1, size - 1) * size;
 			boolean zEdge = z == 0 || z == size - 1;
+			boolean zMargin = margin > 0 && (z < margin || z >= size - margin);
 			for (int x = 0; x < size; x++) {
 				int blockX = originX + x * step + half;
 				int col = x + zRow;
 				Holder<Biome> biome = tileBiomes[col];
 				this.biomeCache.setColumn(biome);
+				SurfaceRules.SurfaceRule columnRule = this.ruleForBiome(biome);
 				this.surfaceChunk.setChunkOrigin(blockX & ~15, blockZ & ~15);
 				this.ruleContext.updateXZ(blockX, blockZ);
 				// Pre-populate minSurfaceLevel from FTF's exact 2D surface height so getMinSurfaceLevel() never touches NoiseChunk.
@@ -494,8 +500,9 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 
 				// Evaluate surface rules only on the visible cap plus any side-exposed cliff voxels.
 				int ruleFloorVy;
-				if (wvy > svy + 1) {
-					// Submerged seabed under >= 2 voxels of water only needs its topmost bed voxel.
+				boolean inMargin = zMargin || (margin > 0 && (x < margin || x >= size - margin));
+				if (inMargin || wvy > svy + 1) {
+					// Outer margin columns (discarded by cut()) and submerged seabeds only need their top cap.
 					ruleFloorVy = Math.max(0, svy);
 				} else if (!zEdge && x > 0 && x < size - 1) {
 					int minNbVy = Math.min(
@@ -505,7 +512,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 					int exposedFloor = Math.max(svy - maxCliffVoxels, minNbVy);
 					ruleFloorVy = Math.max(0, Math.min(svy - baseRuleVoxels + 1, exposedFloor));
 				} else {
-					// Tile edge columns keep modest depth in case the neighboring tile drops steeply.
+					// Tile edge columns (when margin == 0) keep modest depth in case the neighboring tile drops steeply.
 					int edgeVoxels = Math.max(baseRuleVoxels, Math.ceilDiv(RULE_DEPTH_BLOCKS, step));
 					ruleFloorVy = Math.max(0, svy - edgeVoxels + 1);
 				}
@@ -513,7 +520,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 				this.fillColumn(
 						tile, col, blockX, blockZ, step, half,
 						svy, wvy, wTopBlock, startY, ruleFloorVy,
-						defaultBlock, defaultFluid
+						columnRule, defaultBlock, defaultFluid
 				);
 			}
 		}
@@ -523,6 +530,20 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 
 		tile.maxSolidY = maxSolidY;
 		return tile;
+	}
+
+	private SurfaceRules.SurfaceRule ruleForBiome(Holder<Biome> biome) {
+		if (biome == this.lastRuleBiome && this.lastCompiledRule != null) {
+			return this.lastCompiledRule;
+		}
+		SurfaceRules.SurfaceRule rule = this.compiledBiomeRules.get(biome);
+		if (rule == null) {
+			rule = this.view.biomeSurfaceRules.forBiome(biome).apply(this.ruleContext);
+			this.compiledBiomeRules.put(biome, rule);
+		}
+		this.lastRuleBiome = biome;
+		this.lastCompiledRule = rule;
+		return rule;
 	}
 
 	private void fillColumn(
@@ -537,6 +558,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			int waterTopBlockY,
 			int startY,
 			int ruleFloorVy,
+			SurfaceRules.SurfaceRule columnRule,
 			BlockState defaultBlock,
 			BlockState defaultFluid
 	) {
@@ -586,7 +608,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			stoneAbove++;
 			int depthBelow = Math.max(1, blockY - this.view.minY + 1);
 			this.ruleContext.updateY(depthAbove, depthBelow, waterHeightForRules, blockX, blockY, blockZ);
-			BlockState applied = this.compiledSurfaceRule.tryApply(blockX, blockY, blockZ);
+			BlockState applied = columnRule.tryApply(blockX, blockY, blockZ);
 			if (prof != null) prof.surfaceRuleCalls++;
 			states[idx] = applied != null ? applied : defaultBlock;
 			light[idx] = 0;

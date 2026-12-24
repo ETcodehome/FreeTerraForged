@@ -36,17 +36,22 @@ import me.cortex.voxy.common.world.WorldEngine;
  * Voxy's save-queue rate limiter, and persists completed group keys next to Voxy's world database.
  */
 public final class FTFVoxySession {
-	private static final int FILE_VERSION = 4;
+	private static final int FILE_VERSION = 5;
 	private static final int REPLAN_DISTANCE = 64;
 	private static final int RULE_CHECK_INTERVAL_TICKS = 40;
+	/** Cosine of ~15 degrees: reprioritize queue when player turns beyond this angle. */
+	private static final double TURN_REPRIORITIZE_DOT = 0.966;
+	/** Immediate omnidirectional radius (blocks) around player always kept at 1.0x weight. */
+	private static final double NEAR_OMNI_RADIUS = 192.0;
+	/** Distance penalty slope outside the player's horizontal FOV cone (1.0x inside, ~3.25x behind). */
+	private static final double BEHIND_WEIGHT = 1.5;
 	/**
-	 * Tight geometric radial lead (blocks) per LOD level: {@code LEVEL_LEAD[lvl] - LEVEL_LEAD[lvl + 1] == groupSpan(lvl)}.
-	 * Because any child group's center is at most {@code 0.707 * groupSpan(lvl)} from its parent's center,
-	 * this strictly guarantees every parent (LOD 4 -> 3 -> 2 -> 1) runs before its finer children while
-	 * starting full-detail LOD 0 around the player after only ~16 coarse groups (~0.25s) instead of waiting
-	 * for thousands of distant coarse tiles.
+	 * Geometric radial lead (blocks) per LOD level calibrated to the 1-Lipschitz FOV-weighted metric:
+	 * {@code LEVEL_LEAD[lvl] - LEVEL_LEAD[lvl + 1] >= 2.30 * groupSpan(lvl)}.
+	 * Guarantees every coarse parent (LOD 4 -> 3 -> 2 -> 1) strictly precedes its finer children at every
+	 * angle and distance, while launching full-detail LOD 0 inside the player's FOV after only ~26 coarse groups.
 	 */
-	public static final long[] LEVEL_LEAD = {960L, 896L, 768L, 512L, 0L};
+	public static final long[] LEVEL_LEAD = {2560L, 2380L, 2040L, 1360L, 0L};
 
 	public record Job(int lvl, int groupX, int groupZ, long priority) implements Comparable<Job> {
 		@Override
@@ -73,6 +78,7 @@ public final class FTFVoxySession {
 	private final List<Thread> workers = new ArrayList<>();
 	private final AtomicInteger busy = new AtomicInteger();
 	private final AtomicLong tilesDone = new AtomicLong();
+	private final AtomicLong chunksDone = new AtomicLong();
 	private final AtomicLong failedGroups = new AtomicLong();
 	private final AtomicLong generateNanos = new AtomicLong();
 	private final AtomicLong waitingNanos = new AtomicLong();
@@ -82,6 +88,9 @@ public final class FTFVoxySession {
 	private boolean dirty;
 	private double planX = Double.NaN;
 	private double planZ = Double.NaN;
+	private double planLookX = 0.0;
+	private double planLookZ = 0.0;
+	private double planCosHalfCone = 0.5;
 	private int[] lastReach;
 	private int tickCount;
 
@@ -123,36 +132,73 @@ public final class FTFVoxySession {
 		}
 	}
 
-	void tick(double x, double z, Supplier<FTFVoxyDetailRule> ruleSupplier) {
+	void tick(
+			double x,
+			double z,
+			double lookX,
+			double lookZ,
+			int fovDegrees,
+			Supplier<FTFVoxyDetailRule> ruleSupplier
+	) {
 		this.tickCount++;
 		boolean moved = Double.isNaN(this.planX)
 				|| Math.abs(x - this.planX) > REPLAN_DISTANCE
 				|| Math.abs(z - this.planZ) > REPLAN_DISTANCE;
+		boolean hasLook = lookX != 0.0 || lookZ != 0.0;
+		boolean hasPlanLook = this.planLookX != 0.0 || this.planLookZ != 0.0;
+		boolean turned = !moved && hasLook && !this.queue.isEmpty()
+				&& (!hasPlanLook || (lookX * this.planLookX + lookZ * this.planLookZ) < TURN_REPRIORITIZE_DOT);
 		FTFVoxyDetailRule current = null;
 		boolean ruleChanged = false;
 		if (moved || this.tickCount % RULE_CHECK_INTERVAL_TICKS == 0) {
 			current = ruleSupplier.get();
 			ruleChanged = !Arrays.equals(current.reach(), this.lastReach);
 		}
-		if ((!moved && !ruleChanged) || !this.planning.compareAndSet(false, true)) {
+		if ((!moved && !ruleChanged && !turned) || !this.planning.compareAndSet(false, true)) {
 			return;
 		}
-		this.planX = x;
-		this.planZ = z;
-		this.lastReach = current.reach().clone();
-		FTFVoxyDetailRule plannedRule = current;
-		this.housekeep(() -> {
-			try {
-				this.plan((int) x, (int) z, plannedRule);
-			} catch (Throwable t) {
-				FTFCommon.LOGGER.error("[FTF-Voxy] Failed to plan LOD jobs", t);
-				if (t instanceof VirtualMachineError err) {
-					throw err;
+		double cosHalfCone = cosHalfConeForFov(fovDegrees);
+		this.planLookX = lookX;
+		this.planLookZ = lookZ;
+		this.planCosHalfCone = cosHalfCone;
+		if (moved || ruleChanged) {
+			this.planX = x;
+			this.planZ = z;
+			this.lastReach = current.reach().clone();
+			FTFVoxyDetailRule plannedRule = current;
+			this.housekeep(() -> {
+				try {
+					this.plan((int) x, (int) z, lookX, lookZ, cosHalfCone, plannedRule);
+				} catch (Throwable t) {
+					FTFCommon.LOGGER.error("[FTF-Voxy] Failed to plan LOD jobs", t);
+					if (t instanceof VirtualMachineError err) {
+						throw err;
+					}
+				} finally {
+					this.planning.set(false);
 				}
-			} finally {
-				this.planning.set(false);
-			}
-		});
+			});
+		} else {
+			int px = (int) x;
+			int pz = (int) z;
+			this.housekeep(() -> {
+				try {
+					this.reprioritizeQueue(px, pz, lookX, lookZ, cosHalfCone);
+				} catch (Throwable t) {
+					FTFCommon.LOGGER.error("[FTF-Voxy] Failed to reprioritize LOD jobs", t);
+					if (t instanceof VirtualMachineError err) {
+						throw err;
+					}
+				} finally {
+					this.planning.set(false);
+				}
+			});
+		}
+	}
+
+	private static double cosHalfConeForFov(double fovDegrees) {
+		double halfConeDeg = Math.max(35.0, Math.min(80.0, fovDegrees * 0.65 + 15.0));
+		return Math.cos(Math.toRadians(halfConeDeg));
 	}
 
 	void saveSoon() {
@@ -178,7 +224,7 @@ public final class FTFVoxySession {
 		}
 	}
 
-	private void plan(int x, int z, FTFVoxyDetailRule rule) {
+	private void plan(int x, int z, double lookX, double lookZ, double cosHalfCone, FTFVoxyDetailRule rule) {
 		if (this.realUnknown) {
 			this.realUnknown = false;
 			this.real.complete = !FTFVoxyLodTree.hasUnrecordedData(this.engine, this.real, x, z);
@@ -192,17 +238,51 @@ public final class FTFVoxySession {
 
 		List<Job> jobs;
 		synchronized (this.done) {
-			jobs = planJobs(x, z, rule, this.done, this.inFlight);
+			jobs = planJobs(x, z, lookX, lookZ, cosHalfCone, rule, this.done, this.inFlight);
 		}
-		// jobs is already sorted nearest-first BEFORE touching the blocking queue so waking workers
-		// always pop the closest job, never far-corner jobs mid-insertion.
+		// jobs is already sorted nearest/FOV-first BEFORE touching the blocking queue so waking workers
+		// always pop the highest-priority visible job first.
 		this.queue.clear();
 		this.queue.addAll(jobs);
 	}
 
+	private void reprioritizeQueue(int x, int z, double lookX, double lookZ, double cosHalfCone) {
+		List<Job> drained = new ArrayList<>(this.queue.size());
+		this.queue.drainTo(drained);
+		if (drained.isEmpty()) {
+			return;
+		}
+		boolean directional = lookX != 0.0 || lookZ != 0.0;
+		List<Job> rescored = new ArrayList<>(drained.size());
+		for (Job job : drained) {
+			int groupSpan = 2 * LodTile.SIZE << job.lvl;
+			long dx = (long) job.groupX * groupSpan + (groupSpan / 2L) - x;
+			long dz = (long) job.groupZ * groupSpan + (groupSpan / 2L) - z;
+			double centerDist = Math.hypot(dx, dz);
+			long priority = computePriority(job.lvl, dx, dz, centerDist, lookX, lookZ, cosHalfCone, directional);
+			rescored.add(new Job(job.lvl, job.groupX, job.groupZ, priority));
+		}
+		rescored.sort(null);
+		this.queue.addAll(rescored);
+	}
+
 	public static List<Job> planJobs(int x, int z, FTFVoxyDetailRule rule, LongSet done, LongSet inFlight) {
+		return planJobs(x, z, 0.0, 0.0, 0.5, rule, done, inFlight);
+	}
+
+	public static List<Job> planJobs(
+			int x,
+			int z,
+			double lookX,
+			double lookZ,
+			double cosHalfCone,
+			FTFVoxyDetailRule rule,
+			LongSet done,
+			LongSet inFlight
+	) {
 		List<Job> jobs = new ArrayList<>();
 		int[] reach = rule.reach();
+		boolean directional = lookX != 0.0 || lookZ != 0.0;
 		for (int lvl = WorldEngine.MAX_LOD_LAYER; lvl >= 0; lvl--) {
 			int radius = reach[lvl];
 			if (radius <= 0) {
@@ -213,8 +293,6 @@ public final class FTFVoxySession {
 			int max = Math.floorDiv(radius, groupSpan) + 1;
 			int cx = Math.floorDiv(x, groupSpan);
 			int cz = Math.floorDiv(z, groupSpan);
-			long levelOffset = LEVEL_LEAD[lvl];
-			int tieBreak = WorldEngine.MAX_LOD_LAYER - lvl;
 			for (int gz = cz + min; gz <= cz + max; gz++) {
 				for (int gx = cx + min; gx <= cx + max; gx++) {
 					long dx = (long) gx * groupSpan + (groupSpan / 2L) - x;
@@ -228,17 +306,34 @@ public final class FTFVoxySession {
 					if (done.contains(key) || inFlight.contains(key)) {
 						continue;
 					}
-					// Coarse-before-fine radial wave: every parent at (lvl + 1) is strictly prioritized before
-					// its finer children at (lvl), guaranteeing Voxy's octree always has populated parent meshes
-					// while refining outward from the player without waiting for the far horizon.
-					long waveDist = Math.round(centerDist) + levelOffset;
-					long priority = (waveDist << 3) + tieBreak;
+					long priority = computePriority(lvl, dx, dz, centerDist, lookX, lookZ, cosHalfCone, directional);
 					jobs.add(new Job(lvl, gx, gz, priority));
 				}
 			}
 		}
 		jobs.sort(null);
 		return jobs;
+	}
+
+	private static long computePriority(
+			int lvl,
+			long dx,
+			long dz,
+			double centerDist,
+			double lookX,
+			double lookZ,
+			double cosHalfCone,
+			boolean directional
+	) {
+		double weightedDist = centerDist;
+		if (directional) {
+			double forward = dx * lookX + dz * lookZ;
+			double behind = Math.max(0.0, cosHalfCone * centerDist - forward - NEAR_OMNI_RADIUS * (1.0 + cosHalfCone));
+			weightedDist = centerDist + BEHIND_WEIGHT * behind;
+		}
+		long waveDist = Math.round(weightedDist) + LEVEL_LEAD[lvl];
+		int tieBreak = WorldEngine.MAX_LOD_LAYER - lvl;
+		return (waveDist << 3) + tieBreak;
 	}
 
 	private void work() {
@@ -278,6 +373,7 @@ public final class FTFVoxySession {
 					this.waitingNanos.addAndGet(ready - generated);
 					this.generateNanos.addAndGet(generated - start);
 					this.tilesDone.addAndGet(4);
+					this.chunksDone.addAndGet(16L << (2 * job.lvl));
 					synchronized (this.done) {
 						this.done.add(key);
 						this.dirty = true;
@@ -312,17 +408,18 @@ public final class FTFVoxySession {
 		}
 		double secs = Math.max(0.001, (System.nanoTime() - this.startedAt) / 1e9);
 		long tiles = this.tilesDone.get();
+		long chunks = this.chunksDone.get();
 		long failed = this.failedGroups.get();
 		double divisor = 1e6 * Math.max(1L, tiles);
 		String failedPart = failed > 0 ? ", failed " + failed : "";
 		return String.format(
-				"queued %d, busy %d/%d, done groups l0..l4 %d/%d/%d/%d/%d%s, %.1f tiles/s, gen %.2f, wait %.2f, write %.2f ms/tile",
+				"queued %d, busy %d/%d, done groups l0..l4 %d/%d/%d/%d/%d%s, %.1f eff chunks/s, gen %.2f, wait %.2f, write %.2f ms/tile",
 				this.queue.size(),
 				this.busy.get(),
 				this.workers.size(),
 				perLevel[0], perLevel[1], perLevel[2], perLevel[3], perLevel[4],
 				failedPart,
-				tiles / secs,
+				chunks / secs,
 				this.generateNanos.get() / divisor,
 				this.waitingNanos.get() / divisor,
 				this.writeNanos.get() / divisor

@@ -9,6 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
@@ -16,13 +17,18 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
+import net.minecraft.world.level.levelgen.feature.foliageplacers.FoliagePlacer;
+import net.minecraft.world.level.levelgen.feature.stateproviders.BlockStateProvider;
 import net.minecraft.world.level.levelgen.placement.BiomeFilter;
 import net.minecraft.world.level.levelgen.placement.CountOnEveryLayerPlacement;
 import net.minecraft.world.level.levelgen.placement.InSquarePlacement;
@@ -31,19 +37,62 @@ import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementFilter;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
+import net.minecraft.world.level.material.Fluids;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * Executes real biome tree features into LOD 0-2 areas using vanilla decoration seeds against a
- * tile-backed {@link LodStagedLevel}. At LOD 1-2, trunks take precedence over leaves and neither clears
- * existing voxels, matching Voxy's coarse mip appearance.
+ * Executes real biome tree features into LOD 0-1 areas using vanilla decoration seeds against a
+ * tile-backed {@link LodStagedLevel}. Coarser levels (LOD 2-4) use {@link LodTreePlanter} statistical
+ * canopies so coarse voxels never suffer 4x4 trunk bloating or multi-tree column collisions.
  */
-final class LodRealTrees {
-	static final int MAX_LEVEL = 2;
+public final class LodRealTrees {
+	/** Real feature placement runs on LOD 0 (1x1) and LOD 1 (2x2); LOD 2-4 use fast canopy placement. */
+	static final int MAX_LEVEL = 1;
 	/** Margin in blocks around a group so trees straddling the border reach inside. */
 	static final int MARGIN = 4;
+	/** Hard safety cap on single-tree vertical reach above its own origin to prevent runaway modded poles. */
+	static final int MAX_TREE_HEIGHT = 64;
 
-	private static final int UNKNOWN = Integer.MIN_VALUE;
 	private static final AtomicBoolean LOGGED_TREE_ERROR = new AtomicBoolean(false);
+
+	/** Zero-allocation reusable thread-local callbacks for {@code MixinLodTreeFeature}. */
+	public static final class FastTreeCallbacks {
+		public static final ThreadLocal<FastTreeCallbacks> LOCAL = ThreadLocal.withInitial(FastTreeCallbacks::new);
+
+		public WorldGenLevel level;
+		public Stage stage;
+		public boolean placedAny;
+		public final BiConsumer<BlockPos, BlockState> rootSetter = (pos, state) -> this.level.setBlock(pos, state, 19);
+		public final BiConsumer<BlockPos, BlockState> trunkSetter = (pos, state) -> {
+			this.placedAny = true;
+			this.level.setBlock(pos, state, 19);
+		};
+		public final DirectFoliageSetter foliageSetter = new DirectFoliageSetter();
+
+		public final class DirectFoliageSetter implements FoliagePlacer.FoliageSetter {
+			public FastTreeCallbacks owner() {
+				return FastTreeCallbacks.this;
+			}
+
+			@Override
+			public void set(BlockPos pos, BlockState state) {
+				FastTreeCallbacks.this.placedAny = true;
+				FastTreeCallbacks.this.level.setBlock(pos, state, 19);
+			}
+
+			@Override
+			public boolean isSet(BlockPos pos) {
+				Stage st = FastTreeCallbacks.this.stage;
+				return st != null && st.isLeavesAt(pos);
+			}
+		}
+
+		public void reset(WorldGenLevel level) {
+			this.level = level;
+			this.stage = level instanceof Stage st ? st : null;
+			this.placedAny = false;
+		}
+	}
 
 	private final FTFLodWorldView view;
 	private final int minSectionY;
@@ -54,7 +103,7 @@ final class LodRealTrees {
 	private final BitSet areaBits = new BitSet();
 	private final BitSet chunkBits = new BitSet();
 	private final List<LodBiomeFeatures.IndexedTree> activeTrees = new ArrayList<>();
-	private final int[] activeTreeSlots = new int[256];
+	private int[] activeTreeSlots = new int[256];
 
 	LodRealTrees(FTFLodWorldView view, BiomeResolver biomes) {
 		this.view = view;
@@ -63,8 +112,7 @@ final class LodRealTrees {
 	}
 
 	void releaseScratch() {
-		Arrays.fill(this.stage.tops, null);
-		this.stage.area = null;
+		this.stage.releaseScratch();
 	}
 
 	private BitSet bitsFor(Holder<Biome> biome) {
@@ -101,10 +149,10 @@ final class LodRealTrees {
 		int activeCount = 0;
 		for (int i = this.areaBits.nextSetBit(0); i >= 0; i = this.areaBits.nextSetBit(i + 1)) {
 			this.activeTrees.add(this.view.features.trees.get(i));
-			if (activeCount < this.activeTreeSlots.length) {
-				this.activeTreeSlots[activeCount] = i;
+			if (activeCount >= this.activeTreeSlots.length) {
+				this.activeTreeSlots = Arrays.copyOf(this.activeTreeSlots, this.activeTreeSlots.length * 2);
 			}
-			activeCount++;
+			this.activeTreeSlots[activeCount++] = i;
 		}
 		if (activeCount == 0) {
 			return;
@@ -125,7 +173,7 @@ final class LodRealTrees {
 				}
 			}
 		} finally {
-			this.stage.area = null;
+			this.stage.unbind();
 		}
 	}
 
@@ -158,19 +206,24 @@ final class LodRealTrees {
 		BlockPos origin = new BlockPos(cx * 16, this.minSectionY * 16, cz * 16);
 		long decorationSeed = this.random.setDecorationSeed(this.view.seed, origin.getX(), origin.getZ());
 		for (int a = 0; a < activeCount; a++) {
-			int slot = a < this.activeTreeSlots.length ? this.activeTreeSlots[a] : -1;
-			if (!singleBiome && slot >= 0 && !this.chunkBits.get(slot)) {
+			int slot = this.activeTreeSlots[a];
+			if (!singleBiome && !this.chunkBits.get(slot)) {
 				continue;
 			}
 			LodBiomeFeatures.IndexedTree tree = this.activeTrees.get(a);
 			this.random.setFeatureSeed(decorationSeed, tree.index(), LodBiomeFeatures.VEGETAL_STEP);
+			this.stage.beginFeature();
 			try {
-				this.filtered(tree.feature(), slot >= 0 ? slot : a)
+				this.filtered(tree.feature(), slot)
 						.place(this.stage, this.view.generator, this.random, origin);
 			} catch (RuntimeException e) {
+				// Roll back any partial trunk blocks written before the modded feature failed.
+				this.stage.rollbackFeature();
 				if (LOGGED_TREE_ERROR.compareAndSet(false, true)) {
 					FTFCommon.LOGGER.warn("[FTF-Voxy] Skipping tree feature that failed during LOD staging: {}", e.toString());
 				}
+			} finally {
+				this.stage.endFeature();
 			}
 		}
 	}
@@ -243,7 +296,7 @@ final class LodRealTrees {
 		}
 	}
 
-	static final class Stage extends LodStagedLevel {
+	public static final class Stage extends LodStagedLevel {
 		LodTile area;
 		int step;
 		int minX;
@@ -251,17 +304,45 @@ final class LodRealTrees {
 		int span;
 		int seaVy;
 		int[] baseTopVoxel;
-		final int[][] tops = new int[Heightmap.Types.values().length][];
-		int activeTopsCount;
-		final int[][] activeTops = new int[Heightmap.Types.values().length][];
-		int[] colMaxVy = new int[0];
-		boolean[] colDirty = new boolean[0];
+		int[] baseWaterTopVy = new int[0];
 		private final BitSet flooded = new BitSet();
+		final BlockPos.MutableBlockPos scratchPos = new BlockPos.MutableBlockPos();
 		private final Reference2BooleanOpenHashMap<BlockState> leavesCache = new Reference2BooleanOpenHashMap<>();
 		private final Reference2BooleanOpenHashMap<BlockState> logsCache = new Reference2BooleanOpenHashMap<>();
+		private final Reference2BooleanOpenHashMap<BlockState> replaceableCache = new Reference2BooleanOpenHashMap<>();
+
+		// Active tree guard + undo log for clean rollback if a modded tree throws mid-placement
+		private int activeTreeOriginY = Integer.MIN_VALUE;
+		private int[] undoIdx = new int[512];
+		private int[] undoCol = new int[512];
+		private int[] undoColTop = new int[512];
+		private int[] undoRockTop = new int[512];
+		private @Nullable BlockState[] undoState = new BlockState[512];
+		private byte[] undoLight = new byte[512];
+		private int undoCount;
+		private int undoSavedMaxSolidY;
+		private boolean recordingUndo;
 
 		Stage(FTFLodWorldView view, BiomeResolver biomes) {
 			super(view, biomes);
+		}
+
+		void releaseScratch() {
+			this.area = null;
+			this.baseTopVoxel = null;
+			this.baseWaterTopVy = new int[0];
+			this.undoCount = 0;
+			this.recordingUndo = false;
+			if (this.undoState.length > 2048) {
+				this.undoIdx = new int[512];
+				this.undoCol = new int[512];
+				this.undoColTop = new int[512];
+				this.undoRockTop = new int[512];
+				this.undoState = new BlockState[512];
+				this.undoLight = new byte[512];
+			} else {
+				Arrays.fill(this.undoState, null);
+			}
 		}
 
 		void bind(LodTile area, int[] topVoxel, BitSet floodedColumns) {
@@ -272,36 +353,148 @@ final class LodRealTrees {
 			this.minZ = area.voxelZ * this.step;
 			this.span = area.size * this.step;
 			int columns = area.size * area.size;
-			if (this.colMaxVy.length < columns) {
-				this.colMaxVy = new int[columns];
-				this.colDirty = new boolean[columns];
-			} else {
-				Arrays.fill(this.colDirty, 0, columns, false);
+			if (this.baseWaterTopVy.length < columns) {
+				this.baseWaterTopVy = new int[columns];
 			}
 			this.seaVy = this.view.defaultFluid.isAir()
 					? -1
 					: Mth.clamp(Math.floorDiv(this.view.seaLevel - 1 - (this.step >> 1), this.step) - area.voxelMinY, -1, area.voxelsY - 1);
 			for (int i = 0; i < columns; i++) {
-				this.colMaxVy[i] = Math.max(topVoxel[i], this.seaVy);
+				this.baseWaterTopVy[i] = Math.max(topVoxel[i], this.seaVy);
 			}
 			this.flooded.clear();
 			for (int i = floodedColumns.nextSetBit(0); i >= 0; i = floodedColumns.nextSetBit(i + 1)) {
-				this.colDirty[i] = true;
-				this.colMaxVy[i] = Math.max(this.colMaxVy[i], area.columnTop(i));
+				this.baseWaterTopVy[i] = Math.max(this.baseWaterTopVy[i], area.columnTop(i));
 				this.flooded.set(i);
 			}
-			this.activeTopsCount = 0;
-			for (int i = 0; i < this.tops.length; i++) {
-				int[] cached = this.tops[i];
-				if (cached != null) {
-					if (cached.length < columns) {
-						this.tops[i] = null;
-					} else {
-						Arrays.fill(cached, 0, columns, UNKNOWN);
-						this.activeTops[this.activeTopsCount++] = cached;
-					}
+			this.activeTreeOriginY = Integer.MIN_VALUE;
+			this.undoCount = 0;
+			this.recordingUndo = false;
+		}
+
+		void unbind() {
+			this.activeTreeOriginY = Integer.MIN_VALUE;
+			this.recordingUndo = false;
+			if (this.undoCount > 0) {
+				Arrays.fill(this.undoState, 0, this.undoCount, null);
+				this.undoCount = 0;
+			}
+			this.area = null;
+		}
+
+		void beginFeature() {
+			this.undoCount = 0;
+			this.undoSavedMaxSolidY = this.area != null ? this.area.maxSolidY : -1;
+			this.activeTreeOriginY = Integer.MIN_VALUE;
+			this.recordingUndo = true;
+		}
+
+		void rollbackFeature() {
+			LodTile a = this.area;
+			if (a == null || this.undoCount == 0) {
+				return;
+			}
+			for (int i = this.undoCount - 1; i >= 0; i--) {
+				int idx = this.undoIdx[i];
+				int col = this.undoCol[i];
+				a.states[idx] = this.undoState[i];
+				a.light[idx] = this.undoLight[i];
+				a.colTop[col] = this.undoColTop[i];
+				a.rockTop[col] = this.undoRockTop[i];
+				this.undoState[i] = null;
+			}
+			a.maxSolidY = this.undoSavedMaxSolidY;
+			this.undoCount = 0;
+		}
+
+		void endFeature() {
+			this.recordingUndo = false;
+			this.activeTreeOriginY = Integer.MIN_VALUE;
+			if (this.undoCount > 0) {
+				Arrays.fill(this.undoState, 0, this.undoCount, null);
+				this.undoCount = 0;
+			}
+		}
+
+		private void recordUndo(LodTile a, int col, int idx, @Nullable BlockState prevState, byte prevLight) {
+			if (!this.recordingUndo) {
+				return;
+			}
+			int n = this.undoCount;
+			if (n >= this.undoIdx.length) {
+				int nextLen = this.undoIdx.length * 2;
+				this.undoIdx = Arrays.copyOf(this.undoIdx, nextLen);
+				this.undoCol = Arrays.copyOf(this.undoCol, nextLen);
+				this.undoColTop = Arrays.copyOf(this.undoColTop, nextLen);
+				this.undoRockTop = Arrays.copyOf(this.undoRockTop, nextLen);
+				this.undoState = Arrays.copyOf(this.undoState, nextLen);
+				this.undoLight = Arrays.copyOf(this.undoLight, nextLen);
+			}
+			this.undoIdx[n] = idx;
+			this.undoCol[n] = col;
+			this.undoColTop[n] = a.colTop[col];
+			this.undoRockTop[n] = a.rockTop[col];
+			this.undoState[n] = prevState;
+			this.undoLight[n] = prevLight;
+			this.undoCount = n + 1;
+		}
+
+		public boolean isFlooded(BlockPos pos) {
+			LodTile a = this.area;
+			if (a == null) {
+				return false;
+			}
+			int col = a.column(pos.getX(), pos.getZ());
+			return col >= 0 && this.flooded.get(col);
+		}
+
+		/**
+		 * Returns the pre-tree solid ground surface Y at {@code (blockX, blockZ)}, or {@code Integer.MIN_VALUE}
+		 * if outside the area.
+		 */
+		public int terrainSurfaceY(int blockX, int blockZ) {
+			LodTile a = this.area;
+			if (a == null) {
+				return Integer.MIN_VALUE;
+			}
+			int col = a.column(blockX, blockZ);
+			if (col < 0) {
+				return Integer.MIN_VALUE;
+			}
+			int vy = this.baseTopVoxel[col];
+			return vy < 0 ? this.view.minY : (a.voxelMinY + vy + 1) << a.lvl;
+		}
+
+		/**
+		 * Validates and starts a single {@code TreeFeature} placement on this staged area.
+		 * Rejects origins in water, floating far above terrain, or colliding with an existing solid trunk.
+		 */
+		public boolean beginTreeAt(BlockPos origin) {
+			LodTile a = this.area;
+			if (a == null) {
+				return false;
+			}
+			int col = a.column(origin.getX(), origin.getZ());
+			if (col < 0 || this.flooded.get(col)) {
+				return false;
+			}
+			int groundY = this.terrainSurfaceY(origin.getX(), origin.getZ());
+			if (groundY == Integer.MIN_VALUE || origin.getY() > groundY + 4 || origin.getY() < groundY - 4) {
+				return false;
+			}
+			int idx = a.blockIndex(origin.getX(), origin.getY(), origin.getZ());
+			if (idx >= 0) {
+				BlockState existing = a.states[idx];
+				if (existing != null && !this.isReplaceableByTrees(existing)) {
+					return false;
 				}
 			}
+			this.activeTreeOriginY = origin.getY();
+			return true;
+		}
+
+		public void endTree() {
+			this.activeTreeOriginY = Integer.MIN_VALUE;
 		}
 
 		private boolean isLeaves(BlockState state) {
@@ -322,10 +515,161 @@ final class LodRealTrees {
 			return v;
 		}
 
-		private void invalidateTops(int column) {
-			for (int i = 0; i < this.activeTopsCount; i++) {
-				this.activeTops[i][column] = UNKNOWN;
+		private boolean isReplaceableByTrees(BlockState state) {
+			if (this.replaceableCache.containsKey(state)) {
+				return this.replaceableCache.getBoolean(state);
 			}
+			boolean v = state.is(BlockTags.REPLACEABLE_BY_TREES);
+			this.replaceableCache.put(state, v);
+			return v;
+		}
+
+		public boolean isValidTreePos(BlockPos pos) {
+			int idx = this.area.blockIndex(pos.getX(), pos.getY(), pos.getZ());
+			if (idx < 0) {
+				return true;
+			}
+			BlockState cur = this.area.states[idx];
+			return cur == null || this.isReplaceableByTrees(cur);
+		}
+
+		public boolean isAirOrLeaves(BlockPos pos) {
+			int idx = this.area.blockIndex(pos.getX(), pos.getY(), pos.getZ());
+			if (idx < 0) {
+				return true;
+			}
+			BlockState cur = this.area.states[idx];
+			return cur == null || this.isLeaves(cur);
+		}
+
+		boolean isLeavesAt(BlockPos pos) {
+			int idx = this.area.blockIndex(pos.getX(), pos.getY(), pos.getZ());
+			if (idx < 0) {
+				return false;
+			}
+			BlockState cur = this.area.states[idx];
+			return cur != null && this.isLeaves(cur);
+		}
+
+		public int leafVy(int blockY) {
+			LodTile a = this.area;
+			int vy = (blockY >> a.lvl) - a.voxelMinY;
+			return vy < 0 || vy >= a.voxelsY ? -1 : vy;
+		}
+
+		private boolean exceedsTreeHeightCap(int blockY, int col) {
+			int baseY = this.activeTreeOriginY;
+			if (baseY == Integer.MIN_VALUE) {
+				int vy = this.baseTopVoxel[col];
+				baseY = vy < 0 ? this.view.minY : (this.area.voxelMinY + vy + 1) << this.area.lvl;
+			}
+			return blockY > baseY + MAX_TREE_HEIGHT;
+		}
+
+		/**
+		 * Fast row-hoisted leaf placement called from {@code MixinLodFoliagePlacer.placeLeavesRow}:
+		 * zero {@code MutableBlockPos}, zero property-map mutations on open air, and direct tile writes.
+		 */
+		public void fastPlaceLeafXYZ(
+				FoliagePlacer.FoliageSetter setter,
+				RandomSource random,
+				BlockStateProvider provider,
+				@Nullable BlockState constLeaf,
+				int bx,
+				int by,
+				int bz,
+				int vy,
+				@Nullable FastTreeCallbacks directOwner
+		) {
+			LodTile a = this.area;
+			int col = a.column(bx, bz);
+			if (col < 0 || this.flooded.get(col) || this.exceedsTreeHeightCap(by, col)) {
+				return;
+			}
+			int idx = vy + col * a.voxelsY;
+			BlockState cur = a.states[idx];
+			if (cur != null) {
+				if (a.lvl > 0) {
+					// At LOD 1 (2x2), allow canopy leaves to show instead of letting a 1-block trunk turn conifers brown.
+					int canopyFloor = this.activeTreeOriginY != Integer.MIN_VALUE ? this.activeTreeOriginY + 4 : Integer.MAX_VALUE;
+					if (!(this.isLogs(cur) && by > canopyFloor)) {
+						return;
+					}
+				} else if (!this.isReplaceableByTrees(cur)) {
+					return;
+				}
+			}
+			BlockState leaf;
+			if (constLeaf != null) {
+				leaf = constLeaf;
+			} else {
+				this.scratchPos.set(bx, by, bz);
+				leaf = provider.getState(random, this.scratchPos);
+			}
+			if (cur != null && !cur.getFluidState().isEmpty()
+					&& leaf.hasProperty(BlockStateProperties.WATERLOGGED)) {
+				leaf = leaf.setValue(
+						BlockStateProperties.WATERLOGGED,
+						cur.getFluidState().isSourceOfType(Fluids.WATER)
+				);
+			}
+			if (directOwner != null) {
+				directOwner.placedAny = true;
+				this.recordUndo(a, col, idx, cur, a.light[idx]);
+				a.states[idx] = leaf;
+				a.light[idx] = 15;
+				a.recordWrite(col, vy, true);
+				return;
+			}
+			this.scratchPos.set(bx, by, bz);
+			setter.set(this.scratchPos, leaf);
+		}
+
+		public boolean fastTryPlaceLeaf(
+				FoliagePlacer.FoliageSetter setter,
+				RandomSource random,
+				TreeConfiguration config,
+				BlockPos pos
+		) {
+			LodTile a = this.area;
+			int col = a.column(pos.getX(), pos.getZ());
+			if (col < 0 || this.flooded.get(col) || this.exceedsTreeHeightCap(pos.getY(), col)) {
+				return false;
+			}
+			int vy = (pos.getY() >> a.lvl) - a.voxelMinY;
+			if (vy < 0 || vy >= a.voxelsY) {
+				return false;
+			}
+			int idx = vy + col * a.voxelsY;
+			BlockState cur = a.states[idx];
+			if (cur != null) {
+				if (a.lvl > 0) {
+					int canopyFloor = this.activeTreeOriginY != Integer.MIN_VALUE ? this.activeTreeOriginY + 4 : Integer.MAX_VALUE;
+					if (!(this.isLogs(cur) && pos.getY() > canopyFloor)) {
+						return false;
+					}
+				} else if (!this.isReplaceableByTrees(cur)) {
+					return false;
+				}
+			}
+			BlockState leaf = config.foliageProvider.getState(random, pos);
+			if (cur != null && !cur.getFluidState().isEmpty()
+					&& leaf.hasProperty(BlockStateProperties.WATERLOGGED)) {
+				leaf = leaf.setValue(
+						BlockStateProperties.WATERLOGGED,
+						cur.getFluidState().isSourceOfType(Fluids.WATER)
+				);
+			}
+			if (setter instanceof FastTreeCallbacks.DirectFoliageSetter dfs) {
+				dfs.owner().placedAny = true;
+				this.recordUndo(a, col, idx, cur, a.light[idx]);
+				a.states[idx] = leaf;
+				a.light[idx] = 15;
+				a.recordWrite(col, vy, true);
+				return true;
+			}
+			setter.set(pos, leaf);
+			return true;
 		}
 
 		Holder<Biome> surfaceBiome(int x, int z) {
@@ -356,7 +700,7 @@ final class LodRealTrees {
 		public boolean setBlock(BlockPos pos, BlockState state, int flags, int recursionLeft) {
 			LodTile a = this.area;
 			int col = a.column(pos.getX(), pos.getZ());
-			if (col < 0 || this.flooded.get(col)) {
+			if (col < 0 || this.flooded.get(col) || this.exceedsTreeHeightCap(pos.getY(), col)) {
 				return false;
 			}
 			int vy = (pos.getY() >> a.lvl) - a.voxelMinY;
@@ -370,18 +714,20 @@ final class LodRealTrees {
 				if (air) {
 					return true;
 				}
-				if (current != null && (!this.isLeaves(current) || !this.isLogs(state))) {
-					return true;
+				if (current != null) {
+					// At LOD 1 (2x2), preserve leaves in the upper canopy and preserve exposed lower trunks.
+					int canopyFloor = this.activeTreeOriginY != Integer.MIN_VALUE ? this.activeTreeOriginY + 4 : Integer.MAX_VALUE;
+					boolean allowLeafOverLog = this.isLogs(current) && this.isLeaves(state) && pos.getY() > canopyFloor;
+					boolean allowLowerLogOverLeaf = this.isLeaves(current) && this.isLogs(state) && pos.getY() <= canopyFloor;
+					if (!allowLeafOverLog && !allowLowerLogOverLeaf) {
+						return true;
+					}
 				}
 			}
+			this.recordUndo(a, col, idx, current, a.light[idx]);
 			a.states[idx] = air ? null : state;
 			a.light[idx] = 15;
 			a.recordWrite(col, vy, !air);
-			if (!air && vy > this.colMaxVy[col]) {
-				this.colMaxVy[col] = vy;
-			}
-			this.colDirty[col] = true;
-			this.invalidateTops(col);
 			return true;
 		}
 
@@ -391,27 +737,13 @@ final class LodRealTrees {
 			if (col < 0) {
 				return this.view.minY;
 			}
-			if (!this.colDirty[col]) {
-				int vy = switch (type) {
-					case OCEAN_FLOOR, OCEAN_FLOOR_WG -> this.baseTopVoxel[col];
-					case WORLD_SURFACE, WORLD_SURFACE_WG, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES ->
-							Math.max(this.baseTopVoxel[col], this.seaVy);
-				};
-				return vy < 0 ? this.view.minY : (this.area.voxelMinY + vy + 1) << this.area.lvl;
-			}
-			int ordinal = type.ordinal();
-			int[] cached = this.tops[ordinal];
-			if (cached == null) {
-				cached = this.tops[ordinal] = new int[this.area.size * this.area.size];
-				Arrays.fill(cached, UNKNOWN);
-				this.activeTops[this.activeTopsCount++] = cached;
-			}
-			int top = cached[col];
-			if (top != UNKNOWN) {
-				return top;
-			}
-			int maxVy = Math.min(this.area.voxelsY - 1, this.colMaxVy[col]);
-			return cached[col] = this.area.heightFrom(col, maxVy, type.isOpaque(), this.view.minY);
+			// Always return the pre-tree terrain/water heightmap so trees never stack vertically atop earlier trunks.
+			int vy = switch (type) {
+				case OCEAN_FLOOR, OCEAN_FLOOR_WG -> this.baseTopVoxel[col];
+				case WORLD_SURFACE, WORLD_SURFACE_WG, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES ->
+						this.baseWaterTopVy[col];
+			};
+			return vy < 0 ? this.view.minY : (this.area.voxelMinY + vy + 1) << this.area.lvl;
 		}
 
 		@Override

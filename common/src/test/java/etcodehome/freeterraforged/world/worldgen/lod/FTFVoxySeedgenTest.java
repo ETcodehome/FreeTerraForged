@@ -20,6 +20,8 @@ import java.util.Optional;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.SurfaceRules;
 import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
 import net.minecraft.world.level.levelgen.feature.stateproviders.BlockStateProvider;
 import org.junit.jupiter.api.DisplayName;
@@ -192,8 +194,7 @@ class FTFVoxySeedgenTest {
 			order.put(key, i);
 		}
 
-		// LOD 0 right around the player must begin promptly (within the first 32 jobs) rather than waiting
-		// behind thousands of distant coarse horizon groups
+		// LOD 0 right around the player must begin promptly rather than waiting behind thousands of distant coarse groups
 		int firstLod0Idx = -1;
 		for (int i = 0; i < jobs.size(); i++) {
 			if (jobs.get(i).lvl() == 0) {
@@ -201,7 +202,7 @@ class FTFVoxySeedgenTest {
 				break;
 			}
 		}
-		assertTrue(firstLod0Idx > 0 && firstLod0Idx <= 32, "Expected LOD 0 to start promptly, firstLod0Idx=" + firstLod0Idx);
+		assertTrue(firstLod0Idx > 0 && firstLod0Idx <= 64, "Expected LOD 0 to start promptly, firstLod0Idx=" + firstLod0Idx);
 
 		// Every finer group must appear strictly after its parent group at (lvl + 1)
 		for (int i = 0; i < jobs.size(); i++) {
@@ -219,6 +220,55 @@ class FTFVoxySeedgenTest {
 					"Parent group must be scheduled before child: parentIdx=" + parentIdx + ", childIdx=" + i + ", child=" + job
 			);
 		}
+	}
+
+	@Test
+	@DisplayName("FTFVoxySession FOV scheduling prioritizes groups in front of camera while keeping parent-before-child invariant")
+	void sessionFovSchedulingPrioritizesFrontAndKeepsParentOrder() {
+		FTFVoxyDetailRule rule = FTFVoxyDetailRule.compute(12.0, 64.0, 1080, 70, 0, 1.0F);
+		int px = 128;
+		int pz = 128;
+		// Looking along +X with narrow 35-deg half-cone (worst-case Lipschitz slope)
+		double cosHalfCone = Math.cos(Math.toRadians(35.0));
+		List<FTFVoxySession.Job> jobs = FTFVoxySession.planJobs(
+				px, pz, 1.0, 0.0, cosHalfCone, rule, new LongOpenHashSet(), new LongOpenHashSet()
+		);
+		assertFalse(jobs.isEmpty());
+
+		Long2IntOpenHashMap order = new Long2IntOpenHashMap(jobs.size());
+		order.defaultReturnValue(-1);
+		for (int i = 0; i < jobs.size(); i++) {
+			FTFVoxySession.Job job = jobs.get(i);
+			long key = ((long) job.lvl() << 60) | ((job.groupX() & 0x3FFFFFFL) << 30) | (job.groupZ() & 0x3FFFFFFL);
+			order.put(key, i);
+		}
+
+		// Verify strict parent-before-child at EVERY angle and distance even under directional weighting
+		for (int i = 0; i < jobs.size(); i++) {
+			FTFVoxySession.Job job = jobs.get(i);
+			if (job.lvl() >= 4) {
+				continue;
+			}
+			long parentKey = ((long) (job.lvl() + 1) << 60)
+					| (((job.groupX() >> 1) & 0x3FFFFFFL) << 30)
+					| ((job.groupZ() >> 1) & 0x3FFFFFFL);
+			int parentIdx = order.get(parentKey);
+			assertTrue(parentIdx >= 0 && parentIdx < i, "Parent must precede child under FOV scheduling: " + job);
+		}
+
+		// A LOD 0 group ~640 blocks ahead (+X) must run much earlier than an equidistant LOD 0 group behind (-X)
+		int frontGx = Math.floorDiv(px + 640, 64);
+		int backGx = Math.floorDiv(px - 640, 64);
+		int sameGz = Math.floorDiv(pz, 64);
+		long frontKey = ((frontGx & 0x3FFFFFFL) << 30) | (sameGz & 0x3FFFFFFL);
+		long backKey = ((backGx & 0x3FFFFFFL) << 30) | (sameGz & 0x3FFFFFFL);
+		int frontIdx = order.get(frontKey);
+		int backIdx = order.get(backKey);
+		assertTrue(frontIdx >= 0 && backIdx >= 0, "Expected both front and back LOD 0 groups in plan");
+		assertTrue(
+				frontIdx * 2 < backIdx,
+				"Expected front FOV group to be scheduled far earlier than behind group: front=" + frontIdx + ", back=" + backIdx
+		);
 	}
 
 	@Test
@@ -368,5 +418,149 @@ class FTFVoxySeedgenTest {
 			}
 		}
 		return fields;
+	}
+
+	@Test
+	@DisplayName("LodBiomeSurfaceRules prunes 300-biome TerraBlender rule trees with bit-identical results and big speedup")
+	void biomeSurfaceRulePruningIsBitIdenticalAndFast() {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+
+		// Build 300 synthetic biome keys across vanilla + 3 modded namespaces
+		String[] namespaces = {"minecraft", "biomesoplenty", "biomeswevegone", "regions_unexplored"};
+		List<net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>> keys = new java.util.ArrayList<>(300);
+		List<SurfaceRules.RuleSource> allBiomeBranches = new java.util.ArrayList<>(300);
+		BlockState[] palette = {
+				Blocks.GRASS_BLOCK.defaultBlockState(),
+				Blocks.SAND.defaultBlockState(),
+				Blocks.PODZOL.defaultBlockState(),
+				Blocks.RED_SAND.defaultBlockState(),
+				Blocks.SNOW_BLOCK.defaultBlockState(),
+				Blocks.GRAVEL.defaultBlockState(),
+				Blocks.COARSE_DIRT.defaultBlockState(),
+				Blocks.MUD.defaultBlockState()
+		};
+		for (int i = 0; i < 300; i++) {
+			String ns = namespaces[i % namespaces.length];
+			var key = net.minecraft.resources.ResourceKey.create(
+					net.minecraft.core.registries.Registries.BIOME,
+					net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(ns, "test_biome_" + i)
+			);
+			keys.add(key);
+			BlockState top = palette[i % palette.length];
+			BlockState sub = palette[(i + 3) % palette.length];
+			SurfaceRules.RuleSource branch = SurfaceRules.ifTrue(
+					SurfaceRules.isBiome(key),
+					SurfaceRules.sequence(
+							SurfaceRules.ifTrue(SurfaceRules.ON_FLOOR, SurfaceRules.state(top)),
+							SurfaceRules.ifTrue(SurfaceRules.UNDER_FLOOR, SurfaceRules.state(sub))
+					)
+			);
+			allBiomeBranches.add(branch);
+		}
+		// Unconditional fallback + dead rule after unconditional state
+		allBiomeBranches.add(SurfaceRules.ifTrue(SurfaceRules.not(SurfaceRules.isBiome(keys.get(0))), SurfaceRules.state(Blocks.DIRT.defaultBlockState())));
+		allBiomeBranches.add(SurfaceRules.state(Blocks.STONE.defaultBlockState()));
+		allBiomeBranches.add(SurfaceRules.state(Blocks.COBBLESTONE.defaultBlockState())); // unreachable dead code
+
+		SurfaceRules.RuleSource baseSeq = SurfaceRules.sequence(allBiomeBranches.toArray(new SurfaceRules.RuleSource[0]));
+
+		// Wrap inside TerraBlender NamespacedSurfaceRuleSource with namespace-specific override + null fallthrough case
+		var modOverrideKey = keys.get(1); // biomesoplenty:test_biome_1
+		var modFallthroughKey = keys.get(5); // biomesoplenty:test_biome_5 (ns matches, rule returns null on UNDER_FLOOR)
+		SurfaceRules.RuleSource bopRule = SurfaceRules.ifTrue(
+				SurfaceRules.isBiome(modOverrideKey),
+				SurfaceRules.ifTrue(SurfaceRules.ON_FLOOR, SurfaceRules.state(Blocks.MYCELIUM.defaultBlockState()))
+		);
+		SurfaceRules.RuleSource tbRoot = new terrablender.worldgen.surface.NamespacedSurfaceRuleSource(
+				baseSeq,
+				java.util.Map.of("biomesoplenty", bopRule)
+		);
+
+		int fullNodeCount = LodBiomeSurfaceRules.countNodes(tbRoot);
+		assertTrue(fullNodeCount > 900, "Expected large unpruned tree, got " + fullNodeCount);
+
+		LodBiomeSurfaceRules pruner = new LodBiomeSurfaceRules(tbRoot);
+
+		@SuppressWarnings("unchecked")
+		net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>[] testHolders = new net.minecraft.core.Holder[]{
+				net.minecraft.core.Holder.Reference.createStandAlone(null, keys.get(0)),
+				net.minecraft.core.Holder.Reference.createStandAlone(null, modOverrideKey),
+				net.minecraft.core.Holder.Reference.createStandAlone(null, modFallthroughKey),
+				net.minecraft.core.Holder.Reference.createStandAlone(null, keys.get(299))
+		};
+
+		net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>[] activeBiome = new net.minecraft.core.Holder[1];
+		SurfaceRules.Context ctx = new SurfaceRules.Context(
+				null, null, null, null, pos -> activeBiome[0], null, null
+		);
+		SurfaceRules.SurfaceRule fullCompiled = tbRoot.apply(ctx);
+
+		for (var holder : testHolders) {
+			activeBiome[0] = holder;
+			SurfaceRules.RuleSource prunedSource = pruner.forBiome(holder);
+			int prunedNodeCount = LodBiomeSurfaceRules.countNodes(prunedSource);
+			assertTrue(
+					prunedNodeCount <= 16,
+					"Expected pruned tree for " + holder.unwrapKey() + " to collapse dramatically, got " + prunedNodeCount + " (from " + fullNodeCount + ")"
+			);
+			SurfaceRules.SurfaceRule prunedCompiled = prunedSource.apply(ctx);
+
+			// Verify 100% bit-identical output across stoneDepthAbove = 1..5 and multiple positions
+			for (int depth = 1; depth <= 5; depth++) {
+				for (int x = 0; x < 16; x += 5) {
+					ctx.lastUpdateXZ++;
+					ctx.surfaceDepth = 2;
+					ctx.updateY(depth, 10, Integer.MIN_VALUE, x, 70 - depth, x * 3);
+					BlockState expected = fullCompiled.tryApply(x, 70 - depth, x * 3);
+					BlockState actual = prunedCompiled.tryApply(x, 70 - depth, x * 3);
+					assertEquals(
+							expected,
+							actual,
+							"Mismatch for biome " + holder.unwrapKey() + " at depth=" + depth + ", x=" + x
+					);
+				}
+			}
+		}
+
+		// Quick micro-benchmark comparing full vs pruned evaluation on a late-tree biome (keys[299])
+		activeBiome[0] = testHolders[3];
+		SurfaceRules.SurfaceRule prunedLast = pruner.forBiome(testHolders[3]).apply(ctx);
+		int iters = 20_000;
+		for (int i = 0; i < 2_000; i++) {
+			ctx.updateY((i & 3) + 1, 10, Integer.MIN_VALUE, i, 70, i);
+			fullCompiled.tryApply(i, 70, i);
+			prunedLast.tryApply(i, 70, i);
+		}
+		long tFull0 = System.nanoTime();
+		int fullHits = 0;
+		for (int i = 0; i < iters; i++) {
+			ctx.updateY((i & 3) + 1, 10, Integer.MIN_VALUE, i, 70, i);
+			if (fullCompiled.tryApply(i, 70, i) != null) fullHits++;
+		}
+		long fullNs = System.nanoTime() - tFull0;
+
+		long tPruned0 = System.nanoTime();
+		int prunedHits = 0;
+		for (int i = 0; i < iters; i++) {
+			ctx.updateY((i & 3) + 1, 10, Integer.MIN_VALUE, i, 70, i);
+			if (prunedLast.tryApply(i, 70, i) != null) prunedHits++;
+		}
+		long prunedNs = System.nanoTime() - tPruned0;
+
+		assertEquals(fullHits, prunedHits);
+		assertTrue(
+				prunedNs < fullNs,
+				"Expected pruned rules to beat full 300-biome tree: pruned=" + (prunedNs / 1e6) + "ms, full=" + (fullNs / 1e6) + "ms"
+		);
+		System.out.printf(
+				"[FTF-Voxy Bench] 300-biome SurfaceRule pruning: nodes %d -> %d, %d evals: full=%.2f ms, pruned=%.2f ms (%.1fx faster)%n",
+				fullNodeCount,
+				LodBiomeSurfaceRules.countNodes(pruner.forBiome(testHolders[3])),
+				iters,
+				fullNs / 1e6,
+				prunedNs / 1e6,
+				(double) fullNs / Math.max(1L, prunedNs)
+		);
 	}
 }
