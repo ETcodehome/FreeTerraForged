@@ -2,6 +2,7 @@ package etcodehome.freeterraforged.client.voxy;
 
 import it.unimi.dsi.fastutil.longs.Long2LongMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
@@ -31,6 +32,8 @@ public final class FTFVoxyLodTree {
 	public static final long UNWRITTEN = Mapper.airWithLight(15);
 
 	private static final Map<WorldEngine, RealChunks> REAL = Collections.synchronizedMap(new WeakHashMap<>());
+	private static final Map<WorldEngine, RealChunks> SEEDGEN_ENGINES = Collections.synchronizedMap(new WeakHashMap<>());
+	private static volatile boolean anySeedgenEngine;
 
 	private FTFVoxyLodTree() {
 	}
@@ -41,6 +44,27 @@ public final class FTFVoxyLodTree {
 
 	public static RealChunks real(WorldEngine engine) {
 		return REAL.computeIfAbsent(engine, e -> new RealChunks());
+	}
+
+	/**
+	 * Registers {@code engine} as having active (or previously written) FTF coarse LOD seedgen data so
+	 * {@code MixinVoxyWorldUpdater} coordinates real chunk inserts with coarse leaves for this engine.
+	 */
+	public static RealChunks registerSeedgenEngine(WorldEngine engine) {
+		RealChunks rc = real(engine);
+		SEEDGEN_ENGINES.put(engine, rc);
+		anySeedgenEngine = true;
+		return rc;
+	}
+
+	/** Fast zero-allocation check so non-seedgen worlds/sessions bypass all FTF Voxy hooks completely. */
+	public static boolean hasAnySeedgenEngine() {
+		return anySeedgenEngine;
+	}
+
+	/** Returns the {@link RealChunks} tracker ONLY if FTF seedgen has been attached to {@code engine}. */
+	public static @Nullable RealChunks realIfSeedgen(WorldEngine engine) {
+		return anySeedgenEngine ? SEEDGEN_ENGINES.get(engine) : null;
 	}
 
 	public static int isNotAirInt(long id) {
@@ -390,11 +414,27 @@ public final class FTFVoxyLodTree {
 	public static final class RealChunks {
 		private static final int SECTION_Y_OFFSET = 16;
 		private final Long2LongOpenHashMap sections = new Long2LongOpenHashMap();
+		private final LongOpenHashSet coarseMacros = new LongOpenHashSet();
+		private volatile boolean anyCoarseMacro;
 		private boolean changed;
 		volatile boolean complete;
 
 		public RealChunks() {
 			this.sections.defaultReturnValue(0L);
+		}
+
+		public synchronized void markCoarseMacro(int lvl4X, int lvl4Z) {
+			this.coarseMacros.add(key(lvl4X, lvl4Z));
+			this.anyCoarseMacro = true;
+		}
+
+		public boolean hasCoarseMacro(int lvl4X, int lvl4Z) {
+			if (!this.anyCoarseMacro) {
+				return false;
+			}
+			synchronized (this) {
+				return this.coarseMacros.contains(key(lvl4X, lvl4Z));
+			}
 		}
 
 		public static long sectionBit(int sectionY) {

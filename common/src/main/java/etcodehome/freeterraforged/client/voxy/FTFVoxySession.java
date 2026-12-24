@@ -118,7 +118,7 @@ public final class FTFVoxySession {
 		this.biomeBlend = config.biomeBlend;
 		this.trees = config.trees;
 		this.engine.acquireRef();
-		this.real = FTFVoxyLodTree.real(engine);
+		this.real = FTFVoxyLodTree.registerSeedgenEngine(engine);
 		this.loadDone();
 		this.checkDecoration();
 
@@ -488,7 +488,14 @@ public final class FTFVoxySession {
 			this.real.complete = in.readBoolean();
 			int doneCount = in.readInt();
 			for (int i = 0; i < doneCount; i++) {
-				this.done.add(in.readLong());
+				long k = in.readLong();
+				this.done.add(k);
+				int lvl = (int) (k >>> 60);
+				if (lvl >= 1 && lvl <= WorldEngine.MAX_LOD_LAYER) {
+					int gx = (int) (((k >>> 30) & 0x3FFFFFFL) << 6) >> 6;
+					int gz = (int) ((k & 0x3FFFFFFL) << 6) >> 6;
+					this.markDoneGroupCoarseMacros(lvl, gx, gz);
+				}
 			}
 			int pairCount = in.readInt();
 			long[] realPairs = new long[pairCount * 2];
@@ -546,6 +553,20 @@ public final class FTFVoxySession {
 		this.saveIfDirty();
 		if (this.engine.isLive()) {
 			this.engine.releaseRef();
+		}
+	}
+
+	private void markDoneGroupCoarseMacros(int lvl, int groupX, int groupZ) {
+		int shift = WorldEngine.MAX_LOD_LAYER - lvl;
+		if (shift == 0) {
+			int baseX = groupX * 2;
+			int baseZ = groupZ * 2;
+			this.real.markCoarseMacro(baseX, baseZ);
+			this.real.markCoarseMacro(baseX + 1, baseZ);
+			this.real.markCoarseMacro(baseX, baseZ + 1);
+			this.real.markCoarseMacro(baseX + 1, baseZ + 1);
+		} else {
+			this.real.markCoarseMacro((groupX * 2) >> shift, (groupZ * 2) >> shift);
 		}
 	}
 

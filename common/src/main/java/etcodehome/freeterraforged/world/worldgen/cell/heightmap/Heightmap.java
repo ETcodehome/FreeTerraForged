@@ -97,7 +97,29 @@ public record Heightmap(
 		if (count <= 0) {
 			return;
 		}
+		if (!WorldgenPerfTracker.ACTIVE) {
+			this.applyTerrainBatch(cells, xs, zs, count);
+			if (includeRivers) {
+				int lastContX = Integer.MIN_VALUE;
+				int lastContZ = Integer.MIN_VALUE;
+				Rivermap lastRivermap = null;
+				for (int i = 0; i < count; i++) {
+					Cell cell = cells[i];
+					if (lastRivermap == null || cell.continentX != lastContX || cell.continentZ != lastContZ) {
+						lastContX = cell.continentX;
+						lastContZ = cell.continentZ;
+						lastRivermap = this.continent.getRivermap(cell);
+					}
+					this.applyRivers(cell, xs[i], zs[i], lastRivermap);
+				}
+			}
+			this.applyClimateBatch(cells, xs, zs, count, applyClimate);
+			return;
+		}
+		WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
+		long t0 = System.nanoTime();
 		this.applyTerrainBatch(cells, xs, zs, count);
+		long t1 = System.nanoTime();
 		if (includeRivers) {
 			int lastContX = Integer.MIN_VALUE;
 			int lastContZ = Integer.MIN_VALUE;
@@ -112,7 +134,14 @@ public record Heightmap(
 				this.applyRivers(cell, xs[i], zs[i], lastRivermap);
 			}
 		}
+		long t2 = System.nanoTime();
 		this.applyClimateBatch(cells, xs, zs, count, applyClimate);
+		long t3 = System.nanoTime();
+		ts.heightmapApplyCount += count;
+		ts.heightmapApplyNanos += (t3 - t0);
+		ts.cellTerrainNanos += (t1 - t0);
+		ts.cellRiverNanos += (t2 - t1);
+		ts.cellClimateNanos += (t3 - t2);
 	}
 
 	public void applyTerrainBatch(Cell[] cells, float[] xs, float[] zs, int count) {

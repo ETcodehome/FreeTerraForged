@@ -11,7 +11,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.SurfaceRules;
@@ -138,44 +137,8 @@ public final class LodBiomeSurfaceRules {
 				return CondEval.dynamic(cond);
 			}
 		}
-		// Safe optional handling for modded composite boolean conditions (AllOf / And / AnyOf) and BiomeTag conditions.
-		String simple = cls.getSimpleName();
-		if (simple.contains("BiomeTag")) {
-			TagKey<Biome> tag = findBiomeTagField(cond);
-			if (tag != null) {
-				return biome.is(tag) ? CondEval.TRUE : CondEval.FALSE;
-			}
-		} else if (simple.equals("AllOfCondition") || simple.equals("AndConditionSource")) {
-			List<SurfaceRules.ConditionSource> children = findConditionList(cond);
-			if (children != null) {
-				boolean allTrue = true;
-				for (SurfaceRules.ConditionSource child : children) {
-					CondEval ev = evalCondition(child, biome, biomeKey);
-					if (ev.kind == CondKind.ALWAYS_FALSE) {
-						return CondEval.FALSE;
-					}
-					if (ev.kind != CondKind.ALWAYS_TRUE) {
-						allTrue = false;
-					}
-				}
-				return allTrue ? CondEval.TRUE : CondEval.dynamic(cond);
-			}
-		} else if (simple.equals("AnyOfCondition") || simple.equals("OrConditionSource")) {
-			List<SurfaceRules.ConditionSource> children = findConditionList(cond);
-			if (children != null) {
-				boolean allFalse = true;
-				for (SurfaceRules.ConditionSource child : children) {
-					CondEval ev = evalCondition(child, biome, biomeKey);
-					if (ev.kind == CondKind.ALWAYS_TRUE) {
-						return CondEval.TRUE;
-					}
-					if (ev.kind != CondKind.ALWAYS_FALSE) {
-						allFalse = false;
-					}
-				}
-				return allFalse ? CondEval.FALSE : CondEval.dynamic(cond);
-			}
-		}
+		// Keep all non-vanilla / third-party modded conditions dynamic rather than guessing
+		// their fields or negation semantics via simple-name reflection.
 		return CondEval.dynamic(cond);
 	}
 
@@ -254,13 +217,6 @@ public final class LodBiomeSurfaceRules {
 				return pruneRule(base, biome, biomeKey);
 			} catch (ReflectiveOperationException | RuntimeException ignored) {
 				return new Pruned(rule, false);
-			}
-		}
-		// Unwrap sequence-like merged wrappers (e.g., Biolith's TransientMergedRule) safely.
-		if (cls.getSimpleName().equals("TransientMergedRule")) {
-			List<SurfaceRules.RuleSource> children = FastStrataSequenceRule.getChildren(rule);
-			if (children != null) {
-				return pruneSequence(children, biome, biomeKey);
 			}
 		}
 		return new Pruned(rule, false);
@@ -370,45 +326,6 @@ public final class LodBiomeSurfaceRules {
 				return (BlockState) m.invoke(rule);
 			} catch (ReflectiveOperationException | RuntimeException ignored) {
 				return null;
-			}
-		}
-		return null;
-	}
-
-	@SuppressWarnings("unchecked")
-	private static @Nullable TagKey<Biome> findBiomeTagField(Object cond) {
-		for (Field f : cond.getClass().getDeclaredFields()) {
-			if (TagKey.class.isAssignableFrom(f.getType())) {
-				try {
-					f.setAccessible(true);
-					Object val = f.get(cond);
-					if (val instanceof TagKey<?> tag) {
-						return (TagKey<Biome>) tag;
-					}
-				} catch (IllegalAccessException | RuntimeException ignored) {
-				}
-			}
-		}
-		return null;
-	}
-
-	@SuppressWarnings("unchecked")
-	private static @Nullable List<SurfaceRules.ConditionSource> findConditionList(Object cond) {
-		for (Field f : cond.getClass().getDeclaredFields()) {
-			if (List.class.isAssignableFrom(f.getType())) {
-				try {
-					f.setAccessible(true);
-					Object val = f.get(cond);
-					if (val instanceof List<?> list) {
-						for (Object elem : list) {
-							if (!(elem instanceof SurfaceRules.ConditionSource)) {
-								return null;
-							}
-						}
-						return (List<SurfaceRules.ConditionSource>) list;
-					}
-				} catch (IllegalAccessException | RuntimeException ignored) {
-				}
 			}
 		}
 		return null;

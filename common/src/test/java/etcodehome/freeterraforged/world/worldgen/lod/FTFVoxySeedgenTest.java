@@ -563,4 +563,17 @@ class FTFVoxySeedgenTest {
 				(double) fullNs / Math.max(1L, prunedNs)
 		);
 	}
+
+	@Test
+	@DisplayName("FTFVoxyLodTree RealChunks gates coarse-leaf work to macro-columns that actually received coarse tiles")
+	void coarseMacroColumnGating() {
+		FTFVoxyLodTree.RealChunks rc = new FTFVoxyLodTree.RealChunks();
+		assertFalse(rc.hasCoarseMacro(0, 0));
+		assertFalse(rc.hasCoarseMacro(-3, 7));
+
+		rc.markCoarseMacro(-3, 7);
+		assertTrue(rc.hasCoarseMacro(-3, 7));
+		assertFalse(rc.hasCoarseMacro(-3, 8));
+		assertFalse(rc.hasCoarseMacro(0, 0));
+	}
 }

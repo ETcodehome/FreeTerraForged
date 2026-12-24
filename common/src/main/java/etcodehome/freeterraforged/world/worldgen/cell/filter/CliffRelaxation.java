@@ -87,30 +87,31 @@ public class CliffRelaxation implements Filter {
 
         final Scratch scratch = SCRATCH.get();
         scratch.reserve(total);
-        final float[] heights = scratch.heights;
-        final float[] next = scratch.next;
+        float[] heights = scratch.heights;
+        float[] next = scratch.next;
         final float[] mods = scratch.mods;
+        final float[] rimFloors = scratch.rimFloors;
         final float[] rateMul = scratch.rateMul;
         final float[] reliefMul = scratch.reliefMul;
 
-        // Pre-extract initial height state into a flat primitive array.
+        // Pre-extract initial height, modifier, and lake-rim floor state in a single pass.
+        boolean hasRimFloor = false;
         for (int i = 0; i < total; ++i) {
-            heights[i] = cells[i].height;
+            final Cell cell = cells[i];
+            final float h = cell.height;
+            heights[i] = h;
+            mods[i] = (cell.erosionMask || !Float.isFinite(h)) ? 0.0f : this.modifier.modify(cell, 1.0F);
+            final float rf = cell.lakeRimFloor;
+            rimFloors[i] = rf;
+            if (rf > 0.0f) {
+                hasRimFloor = true;
+            }
         }
 
         final float cellSpacing = map.getCellSpacing() > 0.0F ? map.getCellSpacing() : 1.0F;
         final float minRelief = (MIN_CLIFF_BLOCKS * cellSpacing) / this.worldHeight;
         final float maxRelief = (MAX_CLIFF_BLOCKS * cellSpacing) / this.worldHeight;
         final float reliefSpan = Math.max(1e-5f, maxRelief - minRelief);
-
-        // Modifier.modify depends only on per-cell state, and cell.height is not committed until after all
-        // passes, so its factor is identical in every pass. Evaluate it once here.
-        // 0 marks cells that are masked, non-finite, or have a zero factor: they never change, so the passes
-        // skip them without reading their neighbors.
-        for (int i = 0; i < total; ++i) {
-            final Cell cell = cells[i];
-            mods[i] = (cell.erosionMask || !Float.isFinite(heights[i])) ? 0.0f : this.modifier.modify(cell, 1.0F);
-        }
 
         // Per-cell lateral variation, computed once (constant across passes). World-space so chunks match.
         // Only cells that can change need it.
@@ -136,50 +137,82 @@ public class CliffRelaxation implements Filter {
             }
         }
 
+        final int last = tileSize - 1;
         for (int pass = 0; pass < CLIFF_PASSES; ++pass) {
             for (int z = 0; z < tileSize; ++z) {
                 final int row = z * tileSize;
-                final int zPrevRow = Math.max(0, z - 1) * tileSize;
-                final int zNextRow = Math.min(tileSize - 1, z + 1) * tileSize;
+                final int zPrevRow = (z > 0 ? z - 1 : 0) * tileSize;
+                final int zNextRow = (z < last ? z + 1 : last) * tileSize;
 
-                for (int x = 0; x < tileSize; ++x) {
-                    final int idx = row + x;
-                    final float c = heights[idx];
-                    final float m = mods[idx];
+                // Left border (x = 0)
+                relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, hasRimFloor,
+                        row, row, row + Math.min(last, 1), zPrevRow, zNextRow, minRelief, reliefSpan);
 
-                    if (m == 0.0f) {
-                        next[idx] = c;
-                        continue;
+                // Interior (x = 1 .. last - 1): zero index clamping branches
+                if (!hasRimFloor) {
+                    for (int x = 1; x < last; ++x) {
+                        final int idx = row + x;
+                        final float c = heights[idx];
+                        final float m = mods[idx];
+                        if (m == 0.0f) {
+                            next[idx] = c;
+                            continue;
+                        }
+                        final float l = heights[idx - 1];
+                        final float r = heights[idx + 1];
+                        final float d = heights[zPrevRow + x];
+                        final float u = heights[zNextRow + x];
+                        final float avg = 0.25f * (l + r + d + u);
+                        final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
+                        final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
+                        final float rm = reliefMul[idx];
+                        final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
+                        final float mask = t * t * (3.0f - 2.0f * t);
+                        final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
+                        next[idx] = c + m * ((avg - c) * mask * rate);
                     }
-
-                    final float l = heights[row + Math.max(0, x - 1)];
-                    final float r = heights[row + Math.min(tileSize - 1, x + 1)];
-                    final float d = heights[zPrevRow + x];
-                    final float u = heights[zNextRow + x];
-
-                    final float avg = 0.25f * (l + r + d + u);
-
-                    // Symmetric local relief: includes the center, so spikes and pits are detected too.
-                    final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
-                    final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
-
-                    // Laterally varied thresholds: scaling both ends keeps the ramp shape, shifts where it bites.
-                    final float rm = reliefMul[idx];
-                    final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
-                    final float mask = t * t * (3.0f - 2.0f * t); // smoothstep, no hard kinks
-
-                    final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
-                    final float delta = (avg - c) * mask * rate;
-                    float updated = c + m * delta;
-                    final float rimFloor = cells[idx].lakeRimFloor;
-                    if (rimFloor > 0.0f && updated < rimFloor) {
-                        updated = rimFloor;
+                } else {
+                    for (int x = 1; x < last; ++x) {
+                        final int idx = row + x;
+                        final float c = heights[idx];
+                        final float m = mods[idx];
+                        if (m == 0.0f) {
+                            next[idx] = c;
+                            continue;
+                        }
+                        final float l = heights[idx - 1];
+                        final float r = heights[idx + 1];
+                        final float d = heights[zPrevRow + x];
+                        final float u = heights[zNextRow + x];
+                        final float avg = 0.25f * (l + r + d + u);
+                        final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
+                        final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
+                        final float rm = reliefMul[idx];
+                        final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
+                        final float mask = t * t * (3.0f - 2.0f * t);
+                        final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
+                        float updated = c + m * ((avg - c) * mask * rate);
+                        final float rimFloor = rimFloors[idx];
+                        if (rimFloor > 0.0f && updated < rimFloor) {
+                            updated = rimFloor;
+                        }
+                        next[idx] = updated;
                     }
-                    next[idx] = updated;
+                }
+
+                // Right border (x = last)
+                if (last > 0) {
+                    relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, hasRimFloor,
+                            row + last, row + last - 1, row + last, zPrevRow + last, zNextRow + last, minRelief, reliefSpan);
                 }
             }
-            System.arraycopy(next, 0, heights, 0, total);
+            // Swap buffers instead of copying 7,744 floats per pass
+            float[] tmp = heights;
+            heights = next;
+            next = tmp;
         }
+        scratch.heights = heights;
+        scratch.next = next;
 
         // Commit to cells once, after all passes.
         // Cells with a 0 factor were never changed, so there is nothing to commit for them.
@@ -192,6 +225,39 @@ public class CliffRelaxation implements Filter {
             cell.heightErosion += (h - cell.height);
             cell.height = h;
         }
+    }
+
+    private static void relaxCell(
+            float[] heights, float[] next, float[] mods, float[] rimFloors,
+            float[] rateMul, float[] reliefMul, boolean hasRimFloor,
+            int idx, int idxL, int idxR, int idxD, int idxU,
+            float minRelief, float reliefSpan
+    ) {
+        final float c = heights[idx];
+        final float m = mods[idx];
+        if (m == 0.0f) {
+            next[idx] = c;
+            return;
+        }
+        final float l = heights[idxL];
+        final float r = heights[idxR];
+        final float d = heights[idxD];
+        final float u = heights[idxU];
+        final float avg = 0.25f * (l + r + d + u);
+        final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
+        final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
+        final float rm = reliefMul[idx];
+        final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
+        final float mask = t * t * (3.0f - 2.0f * t);
+        final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
+        float updated = c + m * ((avg - c) * mask * rate);
+        if (hasRimFloor) {
+            final float rimFloor = rimFloors[idx];
+            if (rimFloor > 0.0f && updated < rimFloor) {
+                updated = rimFloor;
+            }
+        }
+        next[idx] = updated;
     }
 
     /**
@@ -236,6 +302,7 @@ public class CliffRelaxation implements Filter {
         float[] heights = new float[0];
         float[] next = new float[0];      // Jacobi back-buffer
         float[] mods = new float[0];      // Modifier factor per cell, constant across passes
+        float[] rimFloors = new float[0]; // Per-cell lake rim floor extracted once
         float[] rateMul = new float[0];   // Per-cell relax rate multiplier (lateral strength variation)
         float[] reliefMul = new float[0]; // Per-cell relief threshold multiplier (lateral threshold variation)
 
@@ -245,6 +312,7 @@ public class CliffRelaxation implements Filter {
                 this.heights = new float[n];
                 this.next = new float[n];
                 this.mods = new float[n];
+                this.rimFloors = new float[n];
                 this.rateMul = new float[n];
                 this.reliefMul = new float[n];
             }

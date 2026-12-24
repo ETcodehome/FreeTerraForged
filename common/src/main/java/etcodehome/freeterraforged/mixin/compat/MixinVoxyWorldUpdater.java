@@ -32,13 +32,30 @@ public abstract class MixinVoxyWorldUpdater {
 			VoxelizedSection section,
 			Operation<Void> original
 	) {
+		if (!FTFVoxyLodTree.hasAnySeedgenEngine()) {
+			original.call(into, section);
+			return;
+		}
+		FTFVoxyLodTree.RealChunks real = FTFVoxyLodTree.realIfSeedgen(into);
+		if (real == null) {
+			original.call(into, section);
+			return;
+		}
 		int x = section.x;
 		int y = section.y;
 		int z = section.z;
 		boolean hasBlocks = section.lvl0NonAirCount > 0;
+		boolean hasCoarse = real.hasCoarseMacro(x >> 5, z >> 5);
+		if (!hasCoarse) {
+			if (hasBlocks) {
+				real.addSection(x, y, z);
+			}
+			original.call(into, section);
+			return;
+		}
 		freeterraforged$withColumn(x, z, () -> {
 			if (hasBlocks) {
-				FTFVoxyLodTree.real(into).addSection(x, y, z);
+				real.addSection(x, y, z);
 			}
 			if (into.isLive()) {
 				FTFVoxyLodTree.prepareRealInsert(into, x, y, z);
@@ -52,13 +69,23 @@ public abstract class MixinVoxyWorldUpdater {
 			} finally {
 				last[0] = Integer.MIN_VALUE;
 			}
-			if (reached >= 0 && reached < WorldEngine.MAX_LOD_LAYER && into.isLive()) {
+			if (hasBlocks && reached >= 0 && reached < WorldEngine.MAX_LOD_LAYER && into.isLive()) {
 				FTFVoxyLodTree.syncUpperLevels(into, section, reached + 1);
 			}
 		});
+		if (!hasBlocks) {
+			return;
+		}
 		for (int[] side : FTF_SIDES) {
 			int nx = x + side[0];
 			int nz = z + side[1];
+			// Only cross-boundary neighbors in a different lvl-0 tile can expose an unsplit neighbor leaf.
+			if ((nx >> 1) == (x >> 1) && (nz >> 1) == (z >> 1)) {
+				continue;
+			}
+			if (!real.hasCoarseMacro(nx >> 5, nz >> 5)) {
+				continue;
+			}
 			freeterraforged$withColumn(nx, nz, () -> {
 				if (into.isLive()) {
 					FTFVoxyLodTree.prepareRealInsert(into, nx, y, nz);
@@ -83,9 +110,11 @@ public abstract class MixinVoxyWorldUpdater {
 			int z,
 			Operation<WorldSection> original
 	) {
-		int[] last = FTF_LAST_LEVEL.get();
-		if (last[0] >= -1) {
-			last[0] = Math.max(last[0], lvl);
+		if (FTFVoxyLodTree.hasAnySeedgenEngine()) {
+			int[] last = FTF_LAST_LEVEL.get();
+			if (last[0] >= -1) {
+				last[0] = Math.max(last[0], lvl);
+			}
 		}
 		return original.call(instance, lvl, x, y, z);
 	}

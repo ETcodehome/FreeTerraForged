@@ -69,6 +69,9 @@ final class FTFVoxyWriter {
 		try {
 			this.pendingParentBits.clear();
 			int childLvl = tiles[0].lvl;
+			if (childLvl >= 1) {
+				this.real.markCoarseMacro(lvl4X, lvl4Z);
+			}
 			for (LodTile tile : tiles) {
 				this.writeTile(tile);
 			}

@@ -50,6 +50,8 @@ class MixinSurfaceSystem {
 	private static final int[] NEIGHBOR_Z = {-1, 1, 0, 0};
 	private RandomState randomState;
 	private volatile Map<ResourceLocation, List<List<StrataRule.Layer>>> strata;
+	@Unique
+	private volatile SurfaceRules.RuleSource[] freeterraforged$ruleCachePair;
 
 	@Inject(
 			at = @At("TAIL"),
@@ -77,7 +79,13 @@ class MixinSurfaceSystem {
 	)
 	private SurfaceRules.RuleSource freeterraforged$optimizeSurfaceRule(SurfaceRules.RuleSource ruleSource) {
 		if ((Object) this.randomState instanceof FTFRandomState ftfRandomState && ftfRandomState.generatorContext() != null) {
-			return etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(ruleSource);
+			SurfaceRules.RuleSource[] pair = this.freeterraforged$ruleCachePair;
+			if (pair != null && pair[0] == ruleSource) {
+				return pair[1];
+			}
+			SurfaceRules.RuleSource optimized = etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(ruleSource);
+			this.freeterraforged$ruleCachePair = new SurfaceRules.RuleSource[]{ruleSource, optimized};
+			return optimized;
 		}
 		return ruleSource;
 	}

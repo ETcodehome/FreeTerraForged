@@ -6,7 +6,10 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 import net.minecraft.core.Holder;
 import net.minecraft.tags.BiomeTags;
@@ -15,6 +18,7 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.SurfaceRules;
+import etcodehome.freeterraforged.world.worldgen.lod.LodBiomeSurfaceRules;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.surface.ISurfaceContext;
 
@@ -35,12 +39,19 @@ import etcodehome.freeterraforged.world.worldgen.surface.ISurfaceContext;
  */
 public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	private final SurfaceRules.Context context;
-	private final SurfaceRules.SurfaceRule base;
+	private final SurfaceRules.RuleSource unprunedBaseSource;
+	private final @Nullable LodBiomeSurfaceRules biomePruner;
 	private final @Nullable SurfaceRules.SurfaceRule strata;
 	private final int minBedrockY;
+	private @Nullable SurfaceRules.SurfaceRule fallbackBaseRule;
+	private final Map<Holder<Biome>, SurfaceRules.SurfaceRule> compiledBiomeRules = new IdentityHashMap<>(8);
 	private long lastCheckedXZ = Long.MIN_VALUE;
+	private int lastCheckedY = Integer.MIN_VALUE;
 	private boolean isBadlands;
 	private boolean isDesert;
+	private @Nullable Supplier<Holder<Biome>> lastBiomeSupplier;
+	private @Nullable Holder<Biome> lastBiome;
+	private @Nullable SurfaceRules.SurfaceRule lastCompiledBase;
 
 	public FastStrataSequenceRule(
 			SurfaceRules.Context context,
@@ -48,19 +59,45 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			@Nullable SurfaceRules.SurfaceRule strata
 	) {
 		this.context = context;
-		this.base = base;
+		this.unprunedBaseSource = null;
+		this.biomePruner = null;
+		this.fallbackBaseRule = base;
+		this.strata = strata;
+		this.minBedrockY = (context.context != null ? context.context.getMinGenY() : (context.chunk != null ? context.chunk.getMinBuildHeight() : -64)) + 5;
+	}
+
+	private FastStrataSequenceRule(
+			SurfaceRules.Context context,
+			SurfaceRules.RuleSource unprunedBaseSource,
+			LodBiomeSurfaceRules biomePruner,
+			@Nullable SurfaceRules.SurfaceRule strata
+	) {
+		this.context = context;
+		this.unprunedBaseSource = unprunedBaseSource;
+		this.biomePruner = biomePruner;
 		this.strata = strata;
 		this.minBedrockY = (context.context != null ? context.context.getMinGenY() : (context.chunk != null ? context.chunk.getMinBuildHeight() : -64)) + 5;
 	}
 
 	@Override
 	public BlockState tryApply(int x, int y, int z) {
-		if (this.lastCheckedXZ != this.context.lastUpdateXZ) {
-			this.lastCheckedXZ = this.context.lastUpdateXZ;
-			Holder<Biome> biomeHolder = this.context.biome != null ? this.context.biome.get() : null;
-			this.isBadlands = biomeHolder != null && biomeHolder.is(BiomeTags.IS_BADLANDS);
-			this.isDesert = biomeHolder != null && (biomeHolder.is(Biomes.DESERT)
-					|| biomeHolder.unwrapKey().map(k -> k.location().getPath().contains("desert")).orElse(false));
+		Supplier<Holder<Biome>> biomeSup = this.context.biome;
+		Holder<Biome> resolvedBiome = null;
+		long updateXZ = this.context.lastUpdateXZ;
+		if (this.lastCheckedXZ != updateXZ) {
+			this.lastCheckedXZ = updateXZ;
+			if (biomeSup != null) {
+				resolvedBiome = biomeSup.get();
+				this.lastCheckedY = y;
+				this.lastBiomeSupplier = biomeSup;
+				if (resolvedBiome != this.lastBiome) {
+					this.lastBiome = resolvedBiome;
+					this.lastCompiledBase = null;
+				}
+			}
+			this.isBadlands = resolvedBiome != null && resolvedBiome.is(BiomeTags.IS_BADLANDS);
+			this.isDesert = resolvedBiome != null && (resolvedBiome.is(Biomes.DESERT)
+					|| resolvedBiome.unwrapKey().map(k -> k.location().getPath().contains("desert")).orElse(false));
 		}
 
 		// Fast-path for underground solid rock (stone above Y=8, deepslate below Y=0):
@@ -104,11 +141,53 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		if (WorldgenPerfTracker.ACTIVE) {
 			WorldgenPerfTracker.stats().strataBaseCalls++;
 		}
-		BlockState state = this.base.tryApply(x, y, z);
+		SurfaceRules.SurfaceRule baseRule = this.resolveBaseRule(biomeSup, resolvedBiome, y);
+		BlockState state = baseRule.tryApply(x, y, z);
 		if (state != null) {
 			return state;
 		}
 		return this.strata != null ? this.strata.tryApply(x, y, z) : null;
+	}
+
+	private SurfaceRules.SurfaceRule resolveBaseRule(
+			@Nullable Supplier<Holder<Biome>> biomeSup,
+			@Nullable Holder<Biome> alreadyResolved,
+			int y
+	) {
+		if (this.biomePruner == null || biomeSup == null) {
+			if (this.fallbackBaseRule == null && this.unprunedBaseSource != null) {
+				this.fallbackBaseRule = this.unprunedBaseSource.apply(this.context);
+			}
+			return this.fallbackBaseRule;
+		}
+		// Must check y in addition to biomeSup identity: surface loops that reuse a single
+		// mutable Supplier across Y levels (e.g. WGA/C2ME) change Y without changing biomeSup.
+		if (this.lastCheckedY == y && biomeSup == this.lastBiomeSupplier && this.lastCompiledBase != null) {
+			return this.lastCompiledBase;
+		}
+		Holder<Biome> biome = alreadyResolved != null ? alreadyResolved : biomeSup.get();
+		this.lastCheckedY = y;
+		this.lastBiomeSupplier = biomeSup;
+		if (biome == null) {
+			if (this.fallbackBaseRule == null) {
+				this.fallbackBaseRule = this.unprunedBaseSource.apply(this.context);
+			}
+			return this.fallbackBaseRule;
+		}
+		if (biome == this.lastBiome && this.lastCompiledBase != null) {
+			return this.lastCompiledBase;
+		}
+		SurfaceRules.SurfaceRule compiled = this.compiledBiomeRules.get(biome);
+		if (compiled == null) {
+			compiled = this.biomePruner.forBiome(biome).apply(this.context);
+			this.compiledBiomeRules.put(biome, compiled);
+		}
+		this.lastBiome = biome;
+		this.lastCompiledBase = compiled;
+		this.isBadlands = biome.is(BiomeTags.IS_BADLANDS);
+		this.isDesert = biome.is(Biomes.DESERT)
+				|| biome.unwrapKey().map(k -> k.location().getPath().contains("desert")).orElse(false);
+		return compiled;
 	}
 
 	public static SurfaceRules.RuleSource optimize(SurfaceRules.RuleSource root) {
@@ -117,7 +196,8 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		}
 		StrataRule strata = findStrataRule(root);
 		SurfaceRules.RuleSource base = strata != null ? removeStrataRule(root, strata) : root;
-		return new Source(base != null ? base : SurfaceRules.sequence(), strata);
+		SurfaceRules.RuleSource effectiveBase = base != null ? base : SurfaceRules.sequence();
+		return new Source(effectiveBase, strata, new LodBiomeSurfaceRules(effectiveBase));
 	}
 
 	public static StrataRule findStrataRule(SurfaceRules.RuleSource source) {
@@ -242,11 +322,22 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		return true;
 	}
 
-	public record Source(SurfaceRules.RuleSource base, @Nullable StrataRule strata) implements SurfaceRules.RuleSource {
+	public record Source(
+			SurfaceRules.RuleSource base,
+			@Nullable StrataRule strata,
+			@Nullable LodBiomeSurfaceRules biomePruner
+	) implements SurfaceRules.RuleSource {
+		public Source(SurfaceRules.RuleSource base, @Nullable StrataRule strata) {
+			this(base, strata, null);
+		}
+
 		@Override
 		public SurfaceRules.SurfaceRule apply(SurfaceRules.Context context) {
-			SurfaceRules.SurfaceRule baseRule = this.base.apply(context);
 			SurfaceRules.SurfaceRule strataRule = this.strata != null ? this.strata.apply(context) : null;
+			if (this.biomePruner != null) {
+				return new FastStrataSequenceRule(context, this.base, this.biomePruner, strataRule);
+			}
+			SurfaceRules.SurfaceRule baseRule = this.base.apply(context);
 			return new FastStrataSequenceRule(context, baseRule, strataRule);
 		}
 
