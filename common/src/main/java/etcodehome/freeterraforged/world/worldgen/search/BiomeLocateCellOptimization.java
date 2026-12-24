@@ -539,10 +539,15 @@ final class BiomeLocateCellOptimization {
 				cMax = Math.max(-1850L, qC);
 			}
 
-			float w1 = ReferenceWeirdness.fromSediment(-1.0F, raw.macroBiomeId);
-			float w2 = ReferenceWeirdness.fromSediment(1.0F, raw.macroBiomeId);
+			float w1 = ReferenceWeirdness.forLandCell(-1.0F, raw.macroBiomeId, raw.erosion, raw.terrain);
+			float w2 = ReferenceWeirdness.forLandCell(1.0F, raw.macroBiomeId, raw.erosion, raw.terrain);
 			long wMin = Climate.quantizeCoord(Math.min(w1, w2));
 			long wMax = Climate.quantizeCoord(Math.max(w1, w2));
+			if (raw.height <= this.context.levels.water) {
+				long oceanW = Climate.quantizeCoord(ReferenceWeirdness.forOcean(raw.macroBiomeId));
+				wMin = Math.min(wMin, oceanW);
+				wMax = Math.max(wMax, oceanW);
+			}
 			boolean isIsland = raw.terrain.getCategory() == etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory.ISLAND;
 			boolean isMountain = raw.terrain.isMountain() || raw.terrain == TerrainType.ISLAND_MOUNTAINS;
 			boolean isCoast = !isMountain && raw.terrain != TerrainType.MUSHROOM_FIELDS && (
@@ -552,8 +557,8 @@ final class BiomeLocateCellOptimization {
 				|| (!isIsland && raw.controlPoint <= this.context.heightmap.controlPoints().coast)
 			);
 			if (isCoast) {
-				wMin = Math.min(wMin, -1500L);
-				wMax = Math.max(wMax, 0L);
+				wMin = Math.min(wMin, -6667L);
+				wMax = Math.max(wMax, 6667L);
 			} else if (raw.height <= this.context.levels.ground(16)) {
 				wMin = Math.min(wMin, -550L);
 				wMax = Math.max(wMax, 550L);

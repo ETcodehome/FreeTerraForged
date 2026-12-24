@@ -345,7 +345,8 @@ public class Erosion implements Filter {
                     // the mask at its initial value, so the same update is written directly.
                     cell.sediment = NoiseUtil.clamp(
                             cell.sediment + heightFade * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
-                    cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
+                    cell.weirdness = ReferenceWeirdness.forLandCell(
+                            cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
                     continue;
                 }
 
@@ -447,7 +448,8 @@ public class Erosion implements Filter {
                 }
 
                 cell.sediment = NoiseUtil.clamp(cell.sediment + ridgeMapFadeTarget * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
-                cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
+                cell.weirdness = ReferenceWeirdness.forLandCell(
+                        cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
 
                 // The smoothed gate can be closed while the raw gate is open, or erosionFactor can be 0.
                 // Sediment is already recorded above, so there is nothing left to carve for this cell.
@@ -502,12 +504,17 @@ public class Erosion implements Filter {
                     || (isHydrology && cell.height <= waterLevel);
             if (isWater) {
                 cell.sediment = -0.5f;
-                cell.weirdness = 0.0f;
-                if (isHydrology && cell.erosion < -0.37F) {
-                    cell.erosion = -0.37F;
+                if (isHydrology) {
+                    cell.weirdness = 0.0f;
+                    if (cell.erosion < -0.37F) {
+                        cell.erosion = -0.37F;
+                    }
+                } else {
+                    cell.weirdness = ReferenceWeirdness.forOcean(cell.macroBiomeId);
                 }
             } else {
-                cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
+                cell.weirdness = ReferenceWeirdness.forLandCell(
+                        cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
             }
         }
     }

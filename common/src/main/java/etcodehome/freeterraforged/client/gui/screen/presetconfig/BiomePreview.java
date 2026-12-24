@@ -27,6 +27,8 @@ import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenContributionRevision;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenProviderCatalog;
 import etcodehome.freeterraforged.world.worldgen.search.BiomeLocateSearch;
+import etcodehome.freeterraforged.world.worldgen.search.MultiBiomeOutwardSweep;
+import net.minecraft.core.BlockPos;
 
 final class BiomePreview implements AutoCloseable {
     private static final ResourceLocation UNREGISTERED = FTFCommon.location("unregistered");
@@ -184,6 +186,37 @@ final class BiomePreview implements AutoCloseable {
 
 	BiomeLocateSearch.Query biomeLocateQuery(BooleanSupplier valid) {
 		return this.resolver.biomeLocateQuery(valid);
+	}
+
+	etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan locateBiomePlacement(BooleanSupplier valid) {
+		return this.resolver.locateBiomePlacement(valid);
+	}
+
+	MultiBiomeOutwardSweep.Result sweepOverworldBiomes(
+		BlockPos origin,
+		java.util.Set<ResourceLocation> targetBiomes,
+		java.util.Set<ResourceLocation> expectedBiomes,
+		java.util.Set<ResourceLocation> subsurfaceBiomes,
+		long timeoutMillis,
+		int workerThreads,
+		BooleanSupplier valid,
+		MultiBiomeOutwardSweep.MatchListener listener
+	) {
+		return this.resolver.sweepOverworldBiomes(
+			origin, targetBiomes, expectedBiomes, subsurfaceBiomes, timeoutMillis, workerThreads, valid, listener
+		);
+	}
+
+	etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan plan() {
+		return this.resolver.plan();
+	}
+
+	etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan biomePlacement() {
+		return this.resolver.biomePlacement();
+	}
+
+	java.util.Set<Holder<Biome>> possibleBiomes() {
+		return this.resolver.possibleBiomes();
 	}
 
     static int hatchPhase(int worldX, int worldZ, int zoom) {

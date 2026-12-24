@@ -327,9 +327,11 @@ public final class MinecraftWorldgenPlanCompiler {
 		WorldgenPlans.SamplerDecoration samplerPlan = new WorldgenPlans.SamplerDecoration(
 			descriptor(WorldgenFacet.SAMPLER_DECORATION, CapabilityState.NORMALIZED,
 				"Realized and request-owned samplers receive purpose-scoped owner-local plan and FTF state"),
-			purpose == WorldgenCompilationPurpose.BIOME_PREVIEW
-				? ClimateQueryPolicy.SURFACE_PREVIEW
-				: ClimateQueryPolicy.WORLDGEN,
+			switch (purpose) {
+				case BIOME_PREVIEW -> ClimateQueryPolicy.SURFACE_PREVIEW;
+				case BIOME_LOCATE -> ClimateQueryPolicy.BIOME_LOCATE;
+				case WORLDGEN -> ClimateQueryPolicy.WORLDGEN;
+			},
 			Optional.empty()
 		);
 
@@ -604,7 +606,11 @@ public final class MinecraftWorldgenPlanCompiler {
 				plan.owner().seed(), List.of(domain), Optional.of(id), Optional.empty(), Optional.empty()
 			);
 			providerChanged = true;
-		} else if (!providers.providers().isEmpty() && !candidateOperations.stages().isEmpty()) {
+		} else if (!providers.providers().isEmpty()
+			&& (!candidateOperations.stages().isEmpty()
+				|| (providers.rootCompositionDomain().isPresent()
+					&& !composition.entries().isEmpty()
+					&& composition.descriptor().state() != CapabilityState.UNAVAILABLE))) {
 			ResourceLocation rootDomain = providers.rootCompositionDomain().orElse(null);
 			if (rootDomain == null || composition.entries().isEmpty()
 				|| composition.descriptor().state() == CapabilityState.UNAVAILABLE) {
@@ -890,7 +896,10 @@ public final class MinecraftWorldgenPlanCompiler {
 		} else if (mechanisms.stages().isEmpty()) {
 			finalized = policy;
 		} else {
-			CapabilityState state = mechanisms.descriptor().state() == CapabilityState.PROVIDER_CONTRACT
+			WorldgenPlans.SelectionDecoration rescuedMechanisms = SplitBiomeRescueAnalyzer.decorateIfNeeded(
+				plan.providerSelection(), mechanisms, plan.owner().seed()
+			);
+			CapabilityState state = rescuedMechanisms.descriptor().state() == CapabilityState.PROVIDER_CONTRACT
 				? CapabilityState.PROVIDER_CONTRACT
 				: CapabilityState.NORMALIZED;
 			PlanDescriptor descriptor = new PlanDescriptor(
@@ -901,7 +910,7 @@ public final class MinecraftWorldgenPlanCompiler {
 				"Mechanism decorators execute in declared order before FTF's final selection policy",
 				Optional.empty()
 			);
-			finalized = mechanisms.append(policy, descriptor);
+			finalized = rescuedMechanisms.append(policy, descriptor);
 		}
 
 		WorldgenQueryMode queryMode = mechanisms.stages().isEmpty()
@@ -1002,8 +1011,9 @@ public final class MinecraftWorldgenPlanCompiler {
 		ResourceLocation fallback = providers.rootCompositionDomain().orElseThrow(
 			() -> new IllegalStateException("The executable candidate-provider plan has no root composition domain")
 		);
+		Holder<Biome> deferredPlaceholder = providers.deferredPlaceholder().orElse(null);
 		TerrainBiomeRoleSelection terrainRoles = new TerrainBiomeRoleSelection(
-			providers, purpose != WorldgenCompilationPurpose.BIOME_PREVIEW
+			providers, purpose == WorldgenCompilationPurpose.WORLDGEN
 		);
 		if (purpose == WorldgenCompilationPurpose.BIOME_PREVIEW) {
 			Map<ResourceLocation, SurfaceBiomeFilter<Holder<Biome>>> filters = providers.providers().stream()
@@ -1011,6 +1021,7 @@ public final class MinecraftWorldgenPlanCompiler {
 					WorldgenPlans.ProviderDomain::id,
 					domain -> surfaceFilter(domain.candidates())
 				));
+			SurfaceBiomeFilter<Holder<Biome>> fallbackFilter = filters.get(fallback);
 			return selectionPolicy(
 				"Provider-neutral surface filtering executes after all mechanism decorators",
 				(result, spatial, target, quartX, quartY, quartZ, sampler, surfaceContext) -> {
@@ -1020,6 +1031,12 @@ public final class MinecraftWorldgenPlanCompiler {
 						throw new IllegalStateException("No surface policy for candidate domain " + domain);
 					}
 					Holder<Biome> selected = filter.resolve(target, result.biome());
+					if (deferredPlaceholder != null && deferredPlaceholder.equals(selected) && fallbackFilter != null) {
+						Climate.TargetPoint fallbackTarget = providers.fallback().isPresent()
+							? providers.projectTarget(fallback, true, target)
+							: target;
+						selected = fallbackFilter.resolve(fallbackTarget, providers.resolveRequired(fallback, fallbackTarget).biome());
+					}
 					return terrainRoles.resolve(
 						result, target, selected, quartX, quartY, quartZ, sampler, surfaceContext
 					);
@@ -1036,6 +1053,7 @@ public final class MinecraftWorldgenPlanCompiler {
 					UndergroundBiomeTags::isCave
 				)
 			));
+		UndergroundBiomeBanding.Layout<Holder<Biome>> fallbackLayout = layouts.get(fallback);
 		return selectionPolicy(
 			"Provider-neutral FTF underground policy executes after all mechanism decorators",
 			(result, spatial, target, quartX, quartY, quartZ, sampler, surfaceContext) -> {
@@ -1055,6 +1073,19 @@ public final class MinecraftWorldgenPlanCompiler {
 					resolved = applyUndergroundPolicy(
 						preset, layout, selected, target, quartX, quartY, quartZ, sampler, targetSampler
 					);
+					if (deferredPlaceholder != null
+						&& deferredPlaceholder.equals(resolved)
+						&& fallbackLayout != null
+						&& !domain.equals(fallback)) {
+						Climate.TargetPoint fallbackTarget = providers.fallback().isPresent()
+							? providers.projectTarget(fallback, true, target)
+							: target;
+						Holder<Biome> fallbackBase = providers.resolveRequired(fallback, fallbackTarget).biome();
+						targetSampler.init(sampler, samplerDecoration, providers, fallback, providers.fallback().isPresent());
+						resolved = applyUndergroundPolicy(
+							preset, fallbackLayout, fallbackBase, fallbackTarget, quartX, quartY, quartZ, sampler, targetSampler
+						);
+					}
 				} finally {
 					targetSampler.clear();
 				}
@@ -1121,6 +1152,9 @@ public final class MinecraftWorldgenPlanCompiler {
 		float coverage = UndergroundBiomeSurfaceProtection.coverageFactor(
 			sampler, target, quartX, quartY, quartZ
 		);
+		if (coverage <= 0.0F && !layout.isCaveCandidate(selected)) {
+			return selected;
+		}
 		if (layout.appliesAt(target)) {
 			return layout.findValue(target, quartX, quartY, quartZ, coverage, targetSampler);
 		}

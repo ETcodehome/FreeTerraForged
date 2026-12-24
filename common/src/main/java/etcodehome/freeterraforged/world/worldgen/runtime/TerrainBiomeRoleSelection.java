@@ -56,10 +56,11 @@ public final class TerrainBiomeRoleSelection {
 			new IdentityHashMap<>();
 		IdentityHashMap<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonOceans =
 			new IdentityHashMap<>();
+		Holder<Biome> deferredPlaceholder = providers.deferredPlaceholder().orElse(null);
 		for (WorldgenPlans.ProviderDomain provider : providers.providers()) {
-			addCandidates(rivers, wetlands, nonRivers, nonOceans, provider.candidates());
+			addCandidates(rivers, wetlands, nonRivers, nonOceans, provider.candidates(), deferredPlaceholder);
 		}
-		providers.fallback().ifPresent(table -> addCandidates(rivers, wetlands, nonRivers, nonOceans, table));
+		providers.fallback().ifPresent(table -> addCandidates(rivers, wetlands, nonRivers, nonOceans, table, deferredPlaceholder));
 		this.rivers = rivers;
 		this.wetlands = wetlands;
 		this.nonRivers = nonRivers;
@@ -254,32 +255,34 @@ public final class TerrainBiomeRoleSelection {
 		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> wetlands,
 		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonRivers,
 		Map<Climate.ParameterList<Holder<Biome>>, DeterministicParameterIndex<Holder<Biome>>> nonOceans,
-		Climate.ParameterList<Holder<Biome>> source
+		Climate.ParameterList<Holder<Biome>> source,
+		@org.jetbrains.annotations.Nullable Holder<Biome> deferredPlaceholder
 	) {
 		if (rivers.containsKey(source) || wetlands.containsKey(source)
 				|| nonRivers.containsKey(source) || nonOceans.containsKey(source)) {
 			return;
 		}
+		Predicate<Holder<Biome>> notDeferred = holder -> deferredPlaceholder == null || !deferredPlaceholder.equals(holder);
 		Climate.ParameterList<Holder<Biome>> riverList = taggedSurfaceCandidates(
-			source, holder -> holder.is(BiomeTags.IS_RIVER)
+			source, holder -> notDeferred.test(holder) && holder.is(BiomeTags.IS_RIVER)
 		);
 		if (riverList != null) {
 			rivers.put(source, DeterministicParameterIndex.from(riverList));
 		}
 		Climate.ParameterList<Holder<Biome>> wetlandList = taggedSurfaceCandidates(
-			source, WetlandBiomeTags::isWetland
+			source, holder -> notDeferred.test(holder) && WetlandBiomeTags.isWetland(holder)
 		);
 		if (wetlandList != null) {
 			wetlands.put(source, DeterministicParameterIndex.from(wetlandList));
 		}
 		Climate.ParameterList<Holder<Biome>> nonRiverList = taggedSurfaceCandidates(
-			source, holder -> !holder.is(BiomeTags.IS_RIVER)
+			source, holder -> notDeferred.test(holder) && !holder.is(BiomeTags.IS_RIVER)
 		);
 		if (nonRiverList != null) {
 			nonRivers.put(source, DeterministicParameterIndex.from(nonRiverList));
 		}
 		Climate.ParameterList<Holder<Biome>> nonOceanList = taggedSurfaceCandidates(
-			source, holder -> !isOceanBiome(holder) && !holder.is(BiomeTags.IS_RIVER)
+			source, holder -> notDeferred.test(holder) && !isOceanBiome(holder) && !holder.is(BiomeTags.IS_RIVER)
 		);
 		if (nonOceanList != null) {
 			nonOceans.put(source, DeterministicParameterIndex.from(nonOceanList));

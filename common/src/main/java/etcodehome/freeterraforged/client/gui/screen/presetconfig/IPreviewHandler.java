@@ -198,48 +198,14 @@ public interface IPreviewHandler {
             PreparedContext.Lease lease = null;
             try {
 				cancellation.check();
-				BiomePreview.CacheKey requestedKey = page.previewRequestKeys().create(
-					requestedInput, cancellation::isCancelled
+				lease = acquirePreparedContext(
+					page.previewRequestKeys(),
+					page.previewCache(),
+					page.previewRequests(),
+					requestedInput,
+					cancellation::isCancelled
 				);
-				page.previewCache().advance(requestedKey);
-				page.previewRequests().advance(requestedKey);
-				lease = page.previewRequests().acquire(
-					requestedKey,
-					cancellation::isCancelled,
-					poolCancelled -> {
-					if (poolCancelled.getAsBoolean()) {
-						throw new java.util.concurrent.CancellationException(
-							"Preview owner construction was superseded"
-						);
-					}
-					RegistryAccess.Frozen registries = requestedKey.registrySnapshot();
-					HolderLookup.Provider provider = requestedInput.preset().buildPreviewLookups(registries);
-                    HolderGetter<Preset> presets = provider.lookupOrThrow(FTFRegistries.PRESET);
-                    HolderGetter<Noise> noises = provider.lookupOrThrow(FTFRegistries.NOISE);
-                    Preset preparedPreset = presets.getOrThrow(Preset.KEY).value();
-                    PerformanceConfig config = PerformanceConfig.read(PerformanceConfig.DEFAULT_FILE_PATH)
-                            .resultOrPartial(FTFCommon.LOGGER::error)
-                            .orElseGet(PerformanceConfig::makeDefault);
-					GeneratorContext generatorContext = GeneratorContext.makeUncached(
-                            preparedPreset, noises, seed, FACTOR, 0, config.batchCount()
-                    );
-					try {
-						if (poolCancelled.getAsBoolean()) {
-							throw new java.util.concurrent.CancellationException(
-								"Preview owner construction was superseded"
-							);
-						}
-						return new PreparedContext(requestedKey, generatorContext, provider, preparedPreset);
-					} catch (RuntimeException | Error failure) {
-						try {
-							generatorContext.close();
-						} catch (RuntimeException | Error cleanupFailure) {
-							failure.addSuppressed(cleanupFailure);
-						}
-						throw failure;
-					}
-					}
-				);
+				BiomePreview.CacheKey requestedKey = lease.owner().cacheKey;
 				cancellation.check();
                 PreparedContext prepared = lease.owner();
                 BiomePreview biomePreview = null;
@@ -682,6 +648,10 @@ public interface IPreviewHandler {
 
     default String getSpawnCoords() {
         PreviewState state = state();
+        WorldSettings.Properties frameProps = state.frameProperties;
+        if (frameProps != null && frameProps.spawnType == SpawnType.CONTINENT_CENTER) {
+            return getSpawnCoords(frameProps.spawnX, frameProps.spawnZ);
+        }
         return getSpawnCoords(state.centerX, state.centerZ);
     }
 
@@ -765,6 +735,56 @@ public interface IPreviewHandler {
                 }
             }
         };
+    }
+
+    static PreparedContext.Lease acquirePreparedContext(
+        PreviewRequestKeyFactory keyFactory,
+        PreviewComputationCache cache,
+        PreviewRequestPool pool,
+        PreviewRequestKeyFactory.Input requestedInput,
+        java.util.function.BooleanSupplier cancelled
+    ) {
+        BiomePreview.CacheKey requestedKey = keyFactory.create(requestedInput, cancelled);
+        cache.advance(requestedKey);
+        pool.advance(requestedKey);
+        long seed = requestedInput.seed();
+        return pool.acquire(
+            requestedKey,
+            cancelled,
+            poolCancelled -> {
+                if (poolCancelled.getAsBoolean()) {
+                    throw new java.util.concurrent.CancellationException(
+                        "Preview owner construction was superseded"
+                    );
+                }
+                RegistryAccess.Frozen registries = requestedKey.registrySnapshot();
+                HolderLookup.Provider provider = requestedInput.preset().buildPreviewLookups(registries);
+                HolderGetter<Preset> presets = provider.lookupOrThrow(FTFRegistries.PRESET);
+                HolderGetter<Noise> noises = provider.lookupOrThrow(FTFRegistries.NOISE);
+                Preset preparedPreset = presets.getOrThrow(Preset.KEY).value();
+                PerformanceConfig config = PerformanceConfig.read(PerformanceConfig.DEFAULT_FILE_PATH)
+                    .resultOrPartial(FTFCommon.LOGGER::error)
+                    .orElseGet(PerformanceConfig::makeDefault);
+                GeneratorContext generatorContext = GeneratorContext.makeUncached(
+                    preparedPreset, noises, seed, FACTOR, 0, config.batchCount()
+                );
+                try {
+                    if (poolCancelled.getAsBoolean()) {
+                        throw new java.util.concurrent.CancellationException(
+                            "Preview owner construction was superseded"
+                        );
+                    }
+                    return new PreparedContext(requestedKey, generatorContext, provider, preparedPreset);
+                } catch (RuntimeException | Error failure) {
+                    try {
+                        generatorContext.close();
+                    } catch (RuntimeException | Error cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                    throw failure;
+                }
+            }
+        );
     }
 
     // ------------------------------------------------------------------
