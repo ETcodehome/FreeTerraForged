@@ -13,10 +13,13 @@ import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrol
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.surface.FTFSurfaceSystem;
+import etcodehome.freeterraforged.world.worldgen.surface.FastSurfaceBlockColumn;
 import etcodehome.freeterraforged.world.worldgen.surface.rule.StrataRule;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Implements;
 import org.spongepowered.asm.mixin.Interface;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -32,7 +35,10 @@ import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.BlockColumn;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
@@ -48,6 +54,11 @@ class MixinSurfaceSystem {
 	private static final ResourceLocation GEOLOGY_RANDOM = FTFCommon.location("geology");
 	private static final int[] NEIGHBOR_X = {0, 0, 1, -1};
 	private static final int[] NEIGHBOR_Z = {-1, 1, 0, 0};
+	@Unique
+	private static final ThreadLocal<BlockPos.MutableBlockPos> freeterraforged$activeColumnPos = new ThreadLocal<>();
+	@Shadow
+	@Final
+	private BlockState defaultBlock;
 	private RandomState randomState;
 	private volatile Map<ResourceLocation, List<List<StrataRule.Layer>>> strata;
 	@Unique
@@ -88,6 +99,46 @@ class MixinSurfaceSystem {
 			return optimized;
 		}
 		return ruleSource;
+	}
+
+	@ModifyVariable(
+			method = "buildSurface",
+			at = @At("STORE"),
+			ordinal = 0
+	)
+	private BlockPos.MutableBlockPos freeterraforged$captureColumnPos(BlockPos.MutableBlockPos columnPos) {
+		if ((Object) this.randomState instanceof FTFRandomState ftfRandomState && ftfRandomState.generatorContext() != null) {
+			freeterraforged$activeColumnPos.set(columnPos);
+		}
+		return columnPos;
+	}
+
+	@ModifyVariable(
+			method = "buildSurface",
+			at = @At("STORE"),
+			ordinal = 0
+	)
+	private BlockColumn freeterraforged$wrapBlockColumn(
+			BlockColumn original,
+			RandomState randomState,
+			BiomeManager biomeManager,
+			Registry<Biome> biomes,
+			boolean useLegacyRandom,
+			WorldGenerationContext context,
+			ChunkAccess chunk,
+			NoiseChunk noiseChunk,
+			SurfaceRules.RuleSource ruleSource
+	) {
+		BlockPos.MutableBlockPos columnPos = freeterraforged$activeColumnPos.get();
+		if (columnPos != null) {
+			freeterraforged$activeColumnPos.remove();
+			if (chunk instanceof ProtoChunk proto
+					&& proto.getPersistedStatus().isBefore(ChunkStatus.INITIALIZE_LIGHT)
+					&& FastSurfaceBlockColumn.isPlainOpaqueRock(this.defaultBlock)) {
+				return new FastSurfaceBlockColumn(proto, columnPos, this.defaultBlock, original);
+			}
+		}
+		return original;
 	}
 
 	// INJECT AT HEAD to carve out rivers and lakes before surface rules run

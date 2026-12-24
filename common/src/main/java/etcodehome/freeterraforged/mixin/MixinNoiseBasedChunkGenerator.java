@@ -217,13 +217,22 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 				hasInternalCells = false;
 			}
 
+			final boolean unifiedSource = generator.isUnifiedBiomeSource(source);
+			final etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.ColumnResolver[] columnResolverRef =
+				unifiedSource
+					? new etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.ColumnResolver[1]
+					: null;
+			final boolean[] columnResolverInit = unifiedSource ? new boolean[1] : null;
+
 			return blender.getBiomeResolver((quartX, quartY, quartZ, sampler) -> {
 				int localQx = quartX - chunkQuartX;
 				int localQz = quartZ - chunkQuartZ;
 				long regionX;
 				long regionZ;
-				if (hasInternalCells && localQx >= 0 && localQx < 4 && localQz >= 0 && localQz < 4) {
-					int idx = localQz * 4 + localQx;
+				boolean isInternal = hasInternalCells && localQx >= 0 && localQx < 4 && localQz >= 0 && localQz < 4;
+				int idx = -1;
+				if (isInternal) {
+					idx = localQz * 4 + localQx;
 					regionX = internalRegionX[idx];
 					regionZ = internalRegionZ[idx];
 				} else {
@@ -232,10 +241,21 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 					regionX = colCache.regionX;
 					regionZ = colCache.regionZ;
 				}
-				if (!generator.isUnifiedBiomeSource(source)) {
+				if (!unifiedSource) {
 					BiomeColumnCache colCache = BiomeColumnCache.get();
 					colCache.store(generatorContext.cacheGenerationId(), quartX, quartZ, regionX, regionZ);
 					return source.getNoiseBiome(quartX, quartY, quartZ, sampler);
+				}
+				if (isInternal) {
+					etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.ColumnResolver colResolver = columnResolverRef[0];
+					if (!columnResolverInit[0]) {
+						columnResolverInit[0] = true;
+						colResolver = generator.createBiomeColumnResolver(sampler, randomState);
+						columnResolverRef[0] = colResolver;
+					}
+					if (colResolver != null && colResolver.matchesSampler(sampler)) {
+						return colResolver.resolveInternal(idx, quartX, quartY, quartZ, regionX, regionZ);
+					}
 				}
 				return generator.resolveBiomeInCell(
 					quartX, quartY, quartZ, sampler, regionX, regionZ

@@ -1056,44 +1056,114 @@ public final class MinecraftWorldgenPlanCompiler {
 		UndergroundBiomeBanding.Layout<Holder<Biome>> fallbackLayout = layouts.get(fallback);
 		return selectionPolicy(
 			"Provider-neutral FTF underground policy executes after all mechanism decorators",
-			(result, spatial, target, quartX, quartY, quartZ, sampler, surfaceContext) -> {
-				Holder<Biome> selected = result.biome();
-				if (!selected.equals(result.baseBiome())) {
-					return selected;
-				}
-				ResourceLocation domain = result.usedFallback() ? fallback : result.domain();
-				UndergroundBiomeBanding.Layout<Holder<Biome>> layout = layouts.get(domain);
-				if (layout == null) {
-					throw new IllegalStateException("No underground policy for candidate domain " + domain);
-				}
-				DecoratedTargetSampler targetSampler = TARGET_SAMPLER.get();
-				Holder<Biome> resolved;
-				try {
-					targetSampler.init(sampler, samplerDecoration, providers, domain, result.usedFallback());
-					resolved = applyUndergroundPolicy(
-						preset, layout, selected, target, quartX, quartY, quartZ, sampler, targetSampler
-					);
-					if (deferredPlaceholder != null
-						&& deferredPlaceholder.equals(resolved)
-						&& fallbackLayout != null
-						&& !domain.equals(fallback)) {
-						Climate.TargetPoint fallbackTarget = providers.fallback().isPresent()
-							? providers.projectTarget(fallback, true, target)
-							: target;
-						Holder<Biome> fallbackBase = providers.resolveRequired(fallback, fallbackTarget).biome();
-						targetSampler.init(sampler, samplerDecoration, providers, fallback, providers.fallback().isPresent());
-						resolved = applyUndergroundPolicy(
-							preset, fallbackLayout, fallbackBase, fallbackTarget, quartX, quartY, quartZ, sampler, targetSampler
-						);
-					}
-				} finally {
-					targetSampler.clear();
-				}
-				return terrainRoles.resolve(
-					result, target, resolved, quartX, quartY, quartZ, sampler, surfaceContext
-				);
-			}
+			new FtfUndergroundPolicyDecorator(
+				preset, providers, samplerDecoration, layouts, fallback, fallbackLayout, deferredPlaceholder, terrainRoles
+			)
 		);
+	}
+
+	static final class FtfUndergroundPolicyDecorator implements WorldgenPlans.BiomeSelectionDecorator {
+		private final Preset preset;
+		private final WorldgenPlans.ProviderSelection providers;
+		private final WorldgenPlans.SamplerDecoration samplerDecoration;
+		private final Map<ResourceLocation, UndergroundBiomeBanding.Layout<Holder<Biome>>> layouts;
+		private final ResourceLocation fallback;
+		@org.jetbrains.annotations.Nullable
+		private final UndergroundBiomeBanding.Layout<Holder<Biome>> fallbackLayout;
+		@org.jetbrains.annotations.Nullable
+		private final Holder<Biome> deferredPlaceholder;
+		private final TerrainBiomeRoleSelection terrainRoles;
+
+		FtfUndergroundPolicyDecorator(
+			Preset preset,
+			WorldgenPlans.ProviderSelection providers,
+			WorldgenPlans.SamplerDecoration samplerDecoration,
+			Map<ResourceLocation, UndergroundBiomeBanding.Layout<Holder<Biome>>> layouts,
+			ResourceLocation fallback,
+			@org.jetbrains.annotations.Nullable UndergroundBiomeBanding.Layout<Holder<Biome>> fallbackLayout,
+			@org.jetbrains.annotations.Nullable Holder<Biome> deferredPlaceholder,
+			TerrainBiomeRoleSelection terrainRoles
+		) {
+			this.preset = preset;
+			this.providers = providers;
+			this.samplerDecoration = samplerDecoration;
+			this.layouts = layouts;
+			this.fallback = fallback;
+			this.fallbackLayout = fallbackLayout;
+			this.deferredPlaceholder = deferredPlaceholder;
+			this.terrainRoles = terrainRoles;
+		}
+
+		@org.jetbrains.annotations.Nullable
+		UndergroundBiomeBanding.Layout<Holder<Biome>> layoutForDomain(ResourceLocation domain) {
+			return this.layouts.get(domain);
+		}
+
+		ResourceLocation fallbackDomain() {
+			return this.fallback;
+		}
+
+		@org.jetbrains.annotations.Nullable
+		UndergroundBiomeBanding.Layout<Holder<Biome>> fallbackLayout() {
+			return this.fallbackLayout;
+		}
+
+		@org.jetbrains.annotations.Nullable
+		Holder<Biome> deferredPlaceholder() {
+			return this.deferredPlaceholder;
+		}
+
+		TerrainBiomeRoleSelection terrainRoles() {
+			return this.terrainRoles;
+		}
+
+		@Override
+		public Holder<Biome> apply(
+			WorldgenPlans.ProviderResult result,
+			WorldgenPlans.SpatialResult spatial,
+			Climate.TargetPoint target,
+			int quartX,
+			int quartY,
+			int quartZ,
+			Climate.Sampler sampler,
+			GeneratorContext surfaceContext
+		) {
+			Holder<Biome> selected = result.biome();
+			if (!selected.equals(result.baseBiome())) {
+				return selected;
+			}
+			ResourceLocation domain = result.usedFallback() ? this.fallback : result.domain();
+			UndergroundBiomeBanding.Layout<Holder<Biome>> layout = this.layouts.get(domain);
+			if (layout == null) {
+				throw new IllegalStateException("No underground policy for candidate domain " + domain);
+			}
+			DecoratedTargetSampler targetSampler = TARGET_SAMPLER.get();
+			Holder<Biome> resolved;
+			try {
+				targetSampler.init(sampler, this.samplerDecoration, this.providers, domain, result.usedFallback());
+				resolved = applyUndergroundPolicy(
+					this.preset, layout, selected, target, quartX, quartY, quartZ, sampler, targetSampler
+				);
+				if (this.deferredPlaceholder != null
+					&& this.deferredPlaceholder.equals(resolved)
+					&& this.fallbackLayout != null
+					&& !domain.equals(this.fallback)) {
+					Climate.TargetPoint fallbackTarget = this.providers.fallback().isPresent()
+						? this.providers.projectTarget(this.fallback, true, target)
+						: target;
+					Holder<Biome> fallbackBase = this.providers.resolveRequired(this.fallback, fallbackTarget).biome();
+					targetSampler.init(sampler, this.samplerDecoration, this.providers, this.fallback, this.providers.fallback().isPresent());
+					resolved = applyUndergroundPolicy(
+						this.preset, this.fallbackLayout, fallbackBase, fallbackTarget, quartX, quartY, quartZ, sampler, targetSampler
+					);
+				}
+			} finally {
+				targetSampler.clear();
+			}
+			return this.terrainRoles.resolve(
+				result, target, resolved, quartX, quartY, quartZ, sampler, surfaceContext
+			);
+		}
 	}
 
 	private static WorldgenPlans.SelectionDecoration selectionPolicy(

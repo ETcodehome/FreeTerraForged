@@ -293,8 +293,12 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	public class CacheChunk implements MarkerFunction.Mapped {
 		@Nullable
 		private final Cell[] chunkCells;
+		@Nullable
+		private final double[] paddedHeights;
 		private final int minBlockX;
 		private final int minBlockZ;
+		private final int paddedOriginX;
+		private final int paddedOriginZ;
 		private int lastX = Integer.MIN_VALUE;
 		private int lastZ = Integer.MIN_VALUE;
 		private double lastValue;
@@ -305,7 +309,27 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			this.chunkCells = chunkCells;
 			this.minBlockX = minBlockX;
 			this.minBlockZ = minBlockZ;
+			this.paddedOriginX = minBlockX - 1;
+			this.paddedOriginZ = minBlockZ - 1;
 			this.perfStats = WorldgenPerfTracker.ACTIVE ? WorldgenPerfTracker.stats() : null;
+			double[] extractedHeights = null;
+			if (CellSampler.this.field == Field.HEIGHT
+					&& chunkCells != null
+					&& chunkCells.length >= etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.HOLDER_ARRAY_LENGTH
+					&& CellSampler.this.deferredLookup.get() != null) {
+				int offset = etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.PADDED_OFFSET;
+				int count = etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.PADDED_SIZE
+						* etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.PADDED_SIZE;
+				extractedHeights = new double[count];
+				for (int i = 0; i < count; i++) {
+					float h = chunkCells[offset + i].height;
+					if (!Float.isFinite(h)) {
+						throw new IllegalStateException("Non-finite FTF cell density field height: " + h);
+					}
+					extractedHeights[i] = h;
+				}
+			}
+			this.paddedHeights = extractedHeights;
 		}
 
 		public CacheChunk(@Nullable Cache2d cache2d) {
@@ -320,6 +344,18 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		public double compute(FunctionContext ctx) {
 			int bx = ctx.blockX();
 			int bz = ctx.blockZ();
+			double[] heights = this.paddedHeights;
+			if (heights != null) {
+				int rx = bx - this.paddedOriginX;
+				int rz = bz - this.paddedOriginZ;
+				if ((rx | rz) >= 0 && rx < 18 && rz < 18) {
+					if (this.perfStats != null) {
+						this.perfStats.cellSamplerChunkHits++;
+						this.perfStats.fieldReadCounts[0]++;
+					}
+					return heights[rz * 18 + rx];
+				}
+			}
 			if (bx == this.lastX && bz == this.lastZ) {
 				return this.lastValue;
 			}
@@ -354,6 +390,33 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			this.lastZ = bz;
 			this.lastValue = val;
 			return val;
+		}
+
+		@Override
+		public void fillArray(double[] arr, ContextProvider ctx) {
+			double[] heights = this.paddedHeights;
+			if (heights != null) {
+				int baseX = this.paddedOriginX;
+				int baseZ = this.paddedOriginZ;
+				int hits = 0;
+				for (int i = 0; i < arr.length; i++) {
+					FunctionContext fc = ctx.forIndex(i);
+					int rx = fc.blockX() - baseX;
+					int rz = fc.blockZ() - baseZ;
+					if ((rx | rz) >= 0 && rx < 18 && rz < 18) {
+						arr[i] = heights[rz * 18 + rx];
+						hits++;
+					} else {
+						arr[i] = this.compute(fc);
+					}
+				}
+				if (this.perfStats != null && hits > 0) {
+					this.perfStats.cellSamplerChunkHits += hits;
+					this.perfStats.fieldReadCounts[0] += hits;
+				}
+				return;
+			}
+			ctx.fillAllDirectly(arr, this);
 		}
 
 		@Override

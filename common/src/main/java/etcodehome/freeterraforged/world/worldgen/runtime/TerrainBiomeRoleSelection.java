@@ -100,6 +100,31 @@ public final class TerrainBiomeRoleSelection {
 			) > 0.0F) {
 			return selected;
 		}
+		return this.resolveAtSurfaceWithRivers(result, selected, quartX, quartZ, context, riverCandidates);
+	}
+
+	Holder<Biome> resolveAtSurface(
+		WorldgenPlans.ProviderResult result,
+		Holder<Biome> selected,
+		int quartX,
+		int quartZ,
+		GeneratorContext context
+	) {
+		DeterministicParameterIndex<Holder<Biome>> riverCandidates = this.rivers.get(result.candidates());
+		if (riverCandidates == null || !result.biome().equals(result.baseBiome())) {
+			return selected;
+		}
+		return this.resolveAtSurfaceWithRivers(result, selected, quartX, quartZ, context, riverCandidates);
+	}
+
+	private Holder<Biome> resolveAtSurfaceWithRivers(
+		WorldgenPlans.ProviderResult result,
+		Holder<Biome> selected,
+		int quartX,
+		int quartZ,
+		GeneratorContext context,
+		DeterministicParameterIndex<Holder<Biome>> riverCandidates
+	) {
 		boolean perfActive = WorldgenPerfTracker.isActive();
 		WorldgenPerfTracker.ThreadStats ts = perfActive ? WorldgenPerfTracker.threadStats() : null;
 		WorldgenPerfTracker.ApplyCellCaller prevCaller = null;

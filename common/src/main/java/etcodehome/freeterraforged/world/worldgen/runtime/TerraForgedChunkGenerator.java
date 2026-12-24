@@ -71,6 +71,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 	private WorldgenProviderCatalog providerCatalog;
 	private volatile WorldgenRuntimeBinding runtime;
 	private volatile FTFRandomState randomState;
+	private volatile SurfaceRules.RuleSource[] optimizedSurfaceRulePair;
 	private final ThreadLocal<BiomeDecorationPlan> activeBiomeDecoration = new ThreadLocal<>();
 	private final ThreadLocal<WorldgenPlans.Structures> activeStructures = new ThreadLocal<>();
 	private static final ThreadLocal<Cell> SCRATCH_CELL = ThreadLocal.withInitial(Cell::new);
@@ -479,6 +480,18 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		}
 	}
 
+	@org.jetbrains.annotations.Nullable
+	public WorldgenBiomeSelection.ColumnResolver createBiomeColumnResolver(
+			Climate.Sampler sampler,
+			RandomState randomState
+	) {
+		WorldgenRuntimeBinding binding = this.runtime;
+		if (binding == null) {
+			return null;
+		}
+		return binding.current().biomeSelection().createColumnResolver(sampler, randomState);
+	}
+
 	public Holder<Biome> resolveBiomeInCell(
 			int quartX,
 			int quartY,
@@ -597,6 +610,14 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		NoiseChunk noiseChunk = chunk.getOrCreateNoiseChunk(
 				value -> this.createNoiseChunk(value, structureManager, blender, randomState)
 		);
+		SurfaceRules.RuleSource optimizedRule;
+		SurfaceRules.RuleSource[] cachedPair = this.optimizedSurfaceRulePair;
+		if (cachedPair != null && cachedPair[0] == surfaceRule) {
+			optimizedRule = cachedPair[1];
+		} else {
+			optimizedRule = etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(surfaceRule);
+			this.optimizedSurfaceRulePair = new SurfaceRules.RuleSource[] { surfaceRule, optimizedRule };
+		}
 		randomState.surfaceSystem().buildSurface(
 				randomState,
 				biomeManager,
@@ -605,7 +626,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 				context,
 				chunk,
 				noiseChunk,
-				etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(surfaceRule)
+				optimizedRule
 		);
 	}
 
@@ -836,6 +857,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		FTFRandomState closingRandomState = this.randomState;
 		this.runtime = null;
 		this.randomState = null;
+		this.optimizedSurfaceRulePair = null;
 		this.providerCatalog = null;
 		this.preServerFailures.set(Map.of());
 		this.activeBiomeDecoration.remove();

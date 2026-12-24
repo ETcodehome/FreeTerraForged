@@ -43,12 +43,12 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	private final @Nullable LodBiomeSurfaceRules biomePruner;
 	private final @Nullable SurfaceRules.SurfaceRule strata;
 	private final int minBedrockY;
+	private final @Nullable WorldgenPerfTracker.ThreadStats perfStats;
 	private @Nullable SurfaceRules.SurfaceRule fallbackBaseRule;
 	private final Map<Holder<Biome>, SurfaceRules.SurfaceRule> compiledBiomeRules = new IdentityHashMap<>(8);
 	private long lastCheckedXZ = Long.MIN_VALUE;
 	private int lastCheckedY = Integer.MIN_VALUE;
 	private boolean isBadlands;
-	private boolean isDesert;
 	private @Nullable Supplier<Holder<Biome>> lastBiomeSupplier;
 	private @Nullable Holder<Biome> lastBiome;
 	private @Nullable SurfaceRules.SurfaceRule lastCompiledBase;
@@ -64,6 +64,7 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		this.fallbackBaseRule = base;
 		this.strata = strata;
 		this.minBedrockY = (context.context != null ? context.context.getMinGenY() : (context.chunk != null ? context.chunk.getMinBuildHeight() : -64)) + 5;
+		this.perfStats = WorldgenPerfTracker.ACTIVE ? WorldgenPerfTracker.stats() : null;
 	}
 
 	private FastStrataSequenceRule(
@@ -77,6 +78,7 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		this.biomePruner = biomePruner;
 		this.strata = strata;
 		this.minBedrockY = (context.context != null ? context.context.getMinGenY() : (context.chunk != null ? context.chunk.getMinBuildHeight() : -64)) + 5;
+		this.perfStats = WorldgenPerfTracker.ACTIVE ? WorldgenPerfTracker.stats() : null;
 	}
 
 	@Override
@@ -96,8 +98,6 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 				}
 			}
 			this.isBadlands = resolvedBiome != null && resolvedBiome.is(BiomeTags.IS_BADLANDS);
-			this.isDesert = resolvedBiome != null && (resolvedBiome.is(Biomes.DESERT)
-					|| resolvedBiome.unwrapKey().map(k -> k.location().getPath().contains("desert")).orElse(false));
 		}
 
 		// Fast-path for underground solid rock (stone above Y=8, deepslate below Y=0):
@@ -112,8 +112,8 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			// underflows to <= 0 (currentY - WAY_BELOW_MIN_Y + 1). Thus (depthBelow <= 0 || depthBelow > 4) ensures
 			// we are safe from cave ceilings even in completely solid columns.
 			if (y <= 0 && y > this.minBedrockY && depthAbove > 10 && (depthBelow <= 0 || depthBelow > 4)) {
-				if (WorldgenPerfTracker.ACTIVE) {
-					WorldgenPerfTracker.stats().strataFastPathHits++;
+				if (this.perfStats != null) {
+					this.perfStats.strataFastPathHits++;
 				}
 				if (this.strata != null) {
 					BlockState strataState = this.strata.tryApply(x, y, z);
@@ -131,15 +131,15 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			// Note: As above, depthBelow <= 0 indicates solid stone extending to bedrock without any cave below.
 			int minDepthAbove = 20;
 			if (y > 8 && depthAbove > minDepthAbove && (depthBelow <= 0 || depthBelow > 4)) {
-				if (WorldgenPerfTracker.ACTIVE) {
-					WorldgenPerfTracker.stats().strataFastPathHits++;
+				if (this.perfStats != null) {
+					this.perfStats.strataFastPathHits++;
 				}
 				return this.strata != null ? this.strata.tryApply(x, y, z) : null;
 			}
 		}
 
-		if (WorldgenPerfTracker.ACTIVE) {
-			WorldgenPerfTracker.stats().strataBaseCalls++;
+		if (this.perfStats != null) {
+			this.perfStats.strataBaseCalls++;
 		}
 		SurfaceRules.SurfaceRule baseRule = this.resolveBaseRule(biomeSup, resolvedBiome, y);
 		BlockState state = baseRule.tryApply(x, y, z);
@@ -185,8 +185,6 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		this.lastBiome = biome;
 		this.lastCompiledBase = compiled;
 		this.isBadlands = biome.is(BiomeTags.IS_BADLANDS);
-		this.isDesert = biome.is(Biomes.DESERT)
-				|| biome.unwrapKey().map(k -> k.location().getPath().contains("desert")).orElse(false);
 		return compiled;
 	}
 

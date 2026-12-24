@@ -50,6 +50,9 @@ class MixinRandomState {
 	private boolean hasContext;
 	@Shadow	@Final private Climate.Sampler sampler;
 	@Unique private boolean freeterraforged$isFTFDimension = false; // Tracks if the base router belongs to an initialized FTF epoch
+	@Unique private boolean freeterraforged$has2DClimateAndFtfDepth = false;
+	@Unique private int freeterraforged$climateDepthWorldDepth = 0;
+	@Unique private int freeterraforged$climateDepthWorldHeight = 0;
 	@Nullable private volatile GeneratorContext generatorContext;
 	@Nullable private volatile Preset preset;
 	@Nullable private volatile WorldgenEpoch worldgenEpoch;
@@ -110,7 +113,31 @@ class MixinRandomState {
 			}
 		};
 
-		return router.mapAll(this.densityFunctionWrapper);
+		NoiseRouter mapped = router.mapAll(this.densityFunctionWrapper);
+		ClimateDepthFunction depthFn = etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.extractClimateDepth(mapped.depth());
+		if (depthFn != null
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.temperature())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.vegetation())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.continents())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.erosion())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.ridges())) {
+			this.freeterraforged$has2DClimateAndFtfDepth = true;
+			this.freeterraforged$climateDepthWorldDepth = depthFn.worldDepth();
+			this.freeterraforged$climateDepthWorldHeight = depthFn.worldHeight();
+		}
+		return mapped;
+	}
+
+	public boolean freeterraforged$FTFRandomState$has2DClimateAndFtfDepth() {
+		return this.freeterraforged$has2DClimateAndFtfDepth;
+	}
+
+	public int freeterraforged$FTFRandomState$climateDepthWorldDepth() {
+		return this.freeterraforged$climateDepthWorldDepth;
+	}
+
+	public int freeterraforged$FTFRandomState$climateDepthWorldHeight() {
+		return this.freeterraforged$climateDepthWorldHeight;
 	}
 
 	public synchronized void freeterraforged$FTFRandomState$initialize(WorldgenEpoch epoch) {

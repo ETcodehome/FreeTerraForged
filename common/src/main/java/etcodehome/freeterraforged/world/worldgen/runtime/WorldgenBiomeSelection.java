@@ -6,18 +6,27 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import com.mojang.datafixers.util.Pair;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
 import etcodehome.freeterraforged.world.worldgen.biome.ClimateQuerySemantics;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
+import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeTags;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.ClimateDepthFunction;
 
 public final class WorldgenBiomeSelection {
+	private static final Class<?> CONSTANT_DENSITY_CLASS = DensityFunctions.zero().getClass();
 	private static final Set<WorldgenFacet> QUERY_FACETS = Set.of(
 		WorldgenFacet.PROVIDER_SELECTION,
 		WorldgenFacet.SELECTION_DECORATION,
@@ -142,6 +151,41 @@ public final class WorldgenBiomeSelection {
 		return new Executable(plan, possibleBiomes, fallbackSemantics, ownerBinding);
 	}
 
+	@org.jetbrains.annotations.Nullable
+	public static ClimateDepthFunction extractClimateDepth(DensityFunction fn) {
+		DensityFunction cur = fn;
+		for (int i = 0; i < 8 && cur != null; i++) {
+			if (cur instanceof ClimateDepthFunction depth) {
+				return depth;
+			}
+			if (cur instanceof DensityFunctions.HolderHolder holder) {
+				cur = holder.function().value();
+			} else if (cur instanceof DensityFunctions.MarkerOrMarked marker) {
+				cur = marker.wrapped();
+			} else {
+				return null;
+			}
+		}
+		return null;
+	}
+
+	public static boolean is2DHorizontalFunction(DensityFunction fn) {
+		DensityFunction cur = fn;
+		for (int i = 0; i < 8 && cur != null; i++) {
+			if (cur instanceof CellSampler || cur instanceof CellSampler.CacheChunk || cur.getClass() == CONSTANT_DENSITY_CLASS) {
+				return true;
+			}
+			if (cur instanceof DensityFunctions.HolderHolder holder) {
+				cur = holder.function().value();
+			} else if (cur instanceof DensityFunctions.MarkerOrMarked marker) {
+				cur = marker.wrapped();
+			} else {
+				return false;
+			}
+		}
+		return false;
+	}
+
 	public static final class Executable {
 		private final WorldgenPlan plan;
 		private final BiomeSourcePlanInput directInput;
@@ -153,6 +197,8 @@ public final class WorldgenBiomeSelection {
 		private final WorldgenExecution execution;
 		private final boolean isolatedParallelRead;
 		private final Set<Holder<Biome>> possibleBiomes;
+		@org.jetbrains.annotations.Nullable
+		private final MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator columnPolicy;
 
 		@org.jetbrains.annotations.Nullable
 		private final ClimateQuerySemantics fallbackSemantics;
@@ -181,6 +227,158 @@ public final class WorldgenBiomeSelection {
 			this.execution = plan.execution();
 			this.isolatedParallelRead = this.execution.supportsIsolatedParallelRead(QUERY_FACETS);
 			this.possibleBiomes = Set.copyOf(possibleBiomes);
+			this.columnPolicy = detectColumnPolicy(
+				this.directInput,
+				this.isolatedParallelRead,
+				this.samplerDecoration,
+				this.decoration,
+				this.providers,
+				this.replacement
+			);
+		}
+
+		@org.jetbrains.annotations.Nullable
+		private static MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator detectColumnPolicy(
+			@org.jetbrains.annotations.Nullable BiomeSourcePlanInput directInput,
+			boolean isolatedParallelRead,
+			WorldgenPlans.SamplerDecoration samplerDecoration,
+			WorldgenPlans.SelectionDecoration decoration,
+			WorldgenPlans.ProviderSelection providers,
+			BiomeReplacementPlan replacement
+		) {
+			if (directInput != null || !isolatedParallelRead || !samplerDecoration.stages().isEmpty()) {
+				return null;
+			}
+			if (decoration.stages().size() != 1
+				|| !(decoration.stages().getFirst().decorator() instanceof MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator policy)) {
+				return null;
+			}
+			if (!replacement.removals().isEmpty()) {
+				return null;
+			}
+			if (!hasDepthInvariantSurfaceCandidates(providers)) {
+				return null;
+			}
+			return policy;
+		}
+
+		private static boolean hasDepthInvariantSurfaceCandidates(WorldgenPlans.ProviderSelection providers) {
+			if (providers.providers().isEmpty()) {
+				return false;
+			}
+			for (WorldgenPlans.ProviderDomain domain : providers.providers()) {
+				if (!isDepthInvariantSurfaceTable(domain.candidates())) {
+					return false;
+				}
+			}
+			if (providers.fallback().isPresent() && !isDepthInvariantSurfaceTable(providers.fallback().get())) {
+				return false;
+			}
+			return true;
+		}
+
+		private static boolean isDepthInvariantSurfaceTable(Climate.ParameterList<Holder<Biome>> list) {
+			Climate.Parameter firstDepth = null;
+			Climate.Parameter secondDepth = null;
+			java.util.ArrayList<Pair<Climate.ParameterPoint, Holder<Biome>>> firstList = new java.util.ArrayList<>();
+			java.util.ArrayList<Pair<Climate.ParameterPoint, Holder<Biome>>> secondList = new java.util.ArrayList<>();
+			for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : list.values()) {
+				Climate.Parameter depth = entry.getFirst().depth();
+				if (UndergroundBiomeTags.isCave(entry.getSecond())) {
+					if (depth.min() <= 0L) {
+						return false;
+					}
+					continue;
+				}
+				if (firstDepth == null || sameParameter(firstDepth, depth)) {
+					firstDepth = depth;
+					firstList.add(entry);
+				} else if (secondDepth == null || sameParameter(secondDepth, depth)) {
+					secondDepth = depth;
+					secondList.add(entry);
+				} else {
+					return false;
+				}
+			}
+			if (firstList.isEmpty()) {
+				return false;
+			}
+			if (secondDepth == null) {
+				return true;
+			}
+			if (firstList.size() != secondList.size()) {
+				return false;
+			}
+			for (int i = 0; i < firstList.size(); i++) {
+				Pair<Climate.ParameterPoint, Holder<Biome>> a = firstList.get(i);
+				Pair<Climate.ParameterPoint, Holder<Biome>> b = secondList.get(i);
+				if (!sameHorizontalPoint(a.getFirst(), b.getFirst()) || !a.getSecond().equals(b.getSecond())) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		private static boolean sameParameter(Climate.Parameter a, Climate.Parameter b) {
+			return a.min() == b.min() && a.max() == b.max();
+		}
+
+		private static boolean sameHorizontalPoint(Climate.ParameterPoint a, Climate.ParameterPoint b) {
+			return sameParameter(a.temperature(), b.temperature())
+				&& sameParameter(a.humidity(), b.humidity())
+				&& sameParameter(a.continentalness(), b.continentalness())
+				&& sameParameter(a.erosion(), b.erosion())
+				&& sameParameter(a.weirdness(), b.weirdness())
+				&& a.offset() == b.offset();
+		}
+
+		/**
+		 * Creates a per-chunk vertical column biome resolver for {@code doCreateBiomes} when the
+		 * compiled plan and climate sampler provably satisfy 2D horizontal climate invariance and
+		 * depth-invariant surface candidates. Returns {@code null} when the full per-quart path
+		 * must be used.
+		 */
+		@org.jetbrains.annotations.Nullable
+		public ColumnResolver createColumnResolver(Climate.Sampler sampler) {
+			return this.createColumnResolver(sampler, null);
+		}
+
+		@org.jetbrains.annotations.Nullable
+		public ColumnResolver createColumnResolver(
+			Climate.Sampler sampler,
+			@org.jetbrains.annotations.Nullable net.minecraft.world.level.levelgen.RandomState randomState
+		) {
+			MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator policy = this.columnPolicy;
+			if (policy == null || !((Object) sampler instanceof FTFClimateSampler rtfSampler)) {
+				return null;
+			}
+			int worldDepth;
+			int worldHeight;
+			ClimateDepthFunction depthFn = extractClimateDepth(sampler.depth());
+			if (depthFn != null
+				&& is2DHorizontalFunction(sampler.temperature())
+				&& is2DHorizontalFunction(sampler.humidity())
+				&& is2DHorizontalFunction(sampler.continentalness())
+				&& is2DHorizontalFunction(sampler.erosion())
+				&& is2DHorizontalFunction(sampler.weirdness())) {
+				worldDepth = depthFn.worldDepth();
+				worldHeight = depthFn.worldHeight();
+			} else if ((Object) randomState instanceof etcodehome.freeterraforged.world.worldgen.FTFRandomState ftfRs
+				&& ftfRs.has2DClimateAndFtfDepth()) {
+				worldDepth = ftfRs.climateDepthWorldDepth();
+				worldHeight = ftfRs.climateDepthWorldHeight();
+			} else {
+				return null;
+			}
+			GeneratorContext generatorContext = rtfSampler.climateQuerySemantics().surfaceContext();
+			if (generatorContext == null) {
+				generatorContext = this.adoptFallbackSemantics(
+					rtfSampler, "FTF biome selection requires its owned sampler context"
+				);
+			}
+			return new ColumnResolver(
+				this, policy, sampler, generatorContext, worldDepth, worldHeight
+			);
 		}
 
 		public WorldgenPlan plan() {
@@ -469,6 +667,205 @@ public final class WorldgenBiomeSelection {
 				throw new IllegalStateException("FTF biome selection requires its owned climate sampler");
 			}
 			return rtfSampler;
+		}
+	}
+
+	/**
+	 * Per-chunk vertical column cache for {@code doCreateBiomes}. Evaluates horizontal climate,
+	 * spatial ownership, provider 6D R-Tree lookup, surface biome envelope, and terrain-role
+	 * resolution once per {@code (quartX, quartZ)} column instead of 192 times vertically, while
+	 * remaining bit-identical to {@link Executable#resolveInCell} across sky, surface shells,
+	 * rivers, wetlands, coastal beaches, shallow caves, and deep caves.
+	 */
+	public static final class ColumnResolver {
+		private final Executable executable;
+		private final MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator policy;
+		private final Climate.Sampler sampler;
+		private final GeneratorContext generatorContext;
+		private final int worldDepth;
+		private final int worldHeight;
+		private final ColumnState[] slots = new ColumnState[16];
+
+		ColumnResolver(
+			Executable executable,
+			MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator policy,
+			Climate.Sampler sampler,
+			GeneratorContext generatorContext,
+			int worldDepth,
+			int worldHeight
+		) {
+			this.executable = executable;
+			this.policy = policy;
+			this.sampler = sampler;
+			this.generatorContext = generatorContext;
+			this.worldDepth = worldDepth;
+			this.worldHeight = worldHeight;
+		}
+
+		public boolean matchesSampler(Climate.Sampler sampler) {
+			return this.sampler == sampler;
+		}
+
+		public Holder<Biome> resolveInternal(
+			int slotIndex,
+			int quartX,
+			int quartY,
+			int quartZ,
+			long biomeCellX,
+			long biomeCellZ
+		) {
+			ColumnState state = this.slots[slotIndex];
+			if (state == null) {
+				state = this.initColumn(quartX, quartZ, biomeCellX, biomeCellZ);
+				this.slots[slotIndex] = state;
+			}
+			int blockY = QuartPos.toBlock(quartY);
+			if (blockY >= state.coverageZeroThresholdY) {
+				return state.surfaceBiome;
+			}
+			if (state.alwaysBackgroundUnderground) {
+				return state.undergroundBackgroundBiome;
+			}
+			if (state.fallbackUnderground) {
+				return this.executable.resolveOwnedInCell(
+					quartX, quartY, quartZ, this.sampler, biomeCellX, biomeCellZ
+				);
+			}
+			long qDepth = Climate.quantizeCoord(
+				(float) ClimateDepthFunction.computeDepth(blockY, state.rawSurfaceY, this.worldDepth, this.worldHeight)
+			);
+			UndergroundBiomeBanding.Layout<Holder<Biome>> layout = state.layout;
+			if (qDepth < layout.bandingStart()) {
+				return this.executable.resolveOwnedInCell(
+					quartX, quartY, quartZ, this.sampler, biomeCellX, biomeCellZ
+				);
+			}
+			if (qDepth < layout.deepStart() && state.shallowAlwaysBackground) {
+				return state.undergroundBackgroundBiome;
+			}
+			float coverage = UndergroundBiomeSurfaceProtection.coverageFactorForKnownEnvelope(
+				state.minimumSurfaceY, blockY
+			);
+			Climate.TargetPoint projected = new Climate.TargetPoint(
+				state.pT, state.pH, state.pC, state.pE, qDepth, state.pW
+			);
+			Holder<Biome> resolved = layout.findValueWithKnownBackground(
+				projected, quartX, quartY, quartZ, coverage, state.regionRoll, state.rawBackgroundBiome
+			);
+			Holder<Biome> placeholder = this.policy.deferredPlaceholder();
+			if (resolved == null || (placeholder != null && placeholder.equals(resolved))) {
+				return this.executable.resolveOwnedInCell(
+					quartX, quartY, quartZ, this.sampler, biomeCellX, biomeCellZ
+				);
+			}
+			return this.executable.replacement.apply(resolved, resolved);
+		}
+
+		private ColumnState initColumn(int quartX, int quartZ, long biomeCellX, long biomeCellZ) {
+			int blockX = QuartPos.toBlock(quartX);
+			int blockZ = QuartPos.toBlock(quartZ);
+			Cell localCell = CellSampler.getCachedOrLookup(this.generatorContext.lookup, blockX, blockZ, false);
+			int rawSurfaceY = this.generatorContext.levels.scale(localCell.height);
+			int clampedLocalSurfaceY = Math.min(this.generatorContext.levels.worldHeight - 1, rawSurfaceY);
+			int minimumSurfaceY = this.generatorContext.biomeSurfaceEnvelope.minimumSurfaceY(
+				this.generatorContext, quartX, quartZ
+			);
+			int coverageZeroThresholdY = UndergroundBiomeSurfaceProtection.coverageZeroThresholdY(
+				clampedLocalSurfaceY, minimumSurfaceY
+			);
+
+			DensityFunction.SinglePointContext ctx = new DensityFunction.SinglePointContext(blockX, 0, blockZ);
+			long qT = Climate.quantizeCoord((float) this.sampler.temperature().compute(ctx));
+			long qH = Climate.quantizeCoord((float) this.sampler.humidity().compute(ctx));
+			long qC = Climate.quantizeCoord((float) this.sampler.continentalness().compute(ctx));
+			long qE = Climate.quantizeCoord((float) this.sampler.erosion().compute(ctx));
+			long qW = Climate.quantizeCoord((float) this.sampler.weirdness().compute(ctx));
+
+			WorldgenPlans.SpatialResult spatial = this.executable.requireSpatialResolver()
+				.resolve(biomeCellX, biomeCellZ);
+			Climate.TargetPoint zeroDepthTarget = new Climate.TargetPoint(qT, qH, qC, qE, 0L, qW);
+			WorldgenPlans.ProviderResult surfaceSelection = this.executable.providerSelection(spatial, zeroDepthTarget);
+
+			ResourceLocation activeDomain = surfaceSelection.usedFallback()
+				? this.policy.fallbackDomain()
+				: surfaceSelection.domain();
+			UndergroundBiomeBanding.Layout<Holder<Biome>> layout = this.policy.layoutForDomain(activeDomain);
+			Holder<Biome> placeholder = this.policy.deferredPlaceholder();
+
+			Holder<Biome> rawBg = surfaceSelection.biome();
+			if (layout != null && layout.isCaveCandidate(rawBg)) {
+				rawBg = layout.backgroundValue(surfaceSelection.target());
+			}
+			if (placeholder != null && placeholder.equals(rawBg)
+				&& this.policy.fallbackLayout() != null && !activeDomain.equals(this.policy.fallbackDomain())) {
+				Climate.TargetPoint fallbackTarget = this.executable.providers.fallback().isPresent()
+					? this.executable.providers.projectTarget(this.policy.fallbackDomain(), true, surfaceSelection.target())
+					: surfaceSelection.target();
+				Holder<Biome> fb = this.executable.providers.resolveRequired(this.policy.fallbackDomain(), fallbackTarget).biome();
+				rawBg = this.policy.fallbackLayout().isCaveCandidate(fb)
+					? this.policy.fallbackLayout().backgroundValue(fallbackTarget)
+					: fb;
+			}
+
+			Holder<Biome> surfaceDecorated = this.policy.terrainRoles().resolveAtSurface(
+				surfaceSelection, rawBg, quartX, quartZ, this.generatorContext
+			);
+			Holder<Biome> surfaceBiome = this.executable.replacement.apply(surfaceDecorated, surfaceSelection.baseBiome());
+			Holder<Biome> undergroundBgBiome = this.executable.replacement.apply(rawBg, surfaceSelection.baseBiome());
+
+			boolean fallbackUnderground = layout == null
+				|| (surfaceSelection.usedFallback() && placeholder != null);
+			if (surfaceSelection.usedFallback() && placeholder != null) {
+				// Deferred TerraBlender column: only cache sky + exact surface (depth <= 0) where
+				// cave entries cannot outrank the deferred placeholder.
+				coverageZeroThresholdY = Math.max(coverageZeroThresholdY, rawSurfaceY);
+			}
+			float regionRoll = !fallbackUnderground ? layout.computeRegionRoll(blockX, blockZ) : 1.0F;
+			boolean alwaysBackgroundUnderground = !fallbackUnderground
+				&& layout.alwaysReturnsBackgroundForColumn(blockX, blockZ, regionRoll);
+			boolean shallowAlwaysBackground = !fallbackUnderground
+				&& !alwaysBackgroundUnderground
+				&& layout.alwaysReturnsBackgroundForShallow(regionRoll);
+
+			Climate.TargetPoint projected = surfaceSelection.target();
+			return new ColumnState(
+				rawSurfaceY,
+				minimumSurfaceY,
+				coverageZeroThresholdY,
+				projected.temperature(),
+				projected.humidity(),
+				projected.continentalness(),
+				projected.erosion(),
+				projected.weirdness(),
+				regionRoll,
+				alwaysBackgroundUnderground,
+				shallowAlwaysBackground,
+				fallbackUnderground,
+				layout,
+				rawBg,
+				surfaceBiome,
+				undergroundBgBiome
+			);
+		}
+
+		private record ColumnState(
+			int rawSurfaceY,
+			int minimumSurfaceY,
+			int coverageZeroThresholdY,
+			long pT,
+			long pH,
+			long pC,
+			long pE,
+			long pW,
+			float regionRoll,
+			boolean alwaysBackgroundUnderground,
+			boolean shallowAlwaysBackground,
+			boolean fallbackUnderground,
+			@org.jetbrains.annotations.Nullable UndergroundBiomeBanding.Layout<Holder<Biome>> layout,
+			Holder<Biome> rawBackgroundBiome,
+			Holder<Biome> surfaceBiome,
+			Holder<Biome> undergroundBackgroundBiome
+		) {
 		}
 	}
 
