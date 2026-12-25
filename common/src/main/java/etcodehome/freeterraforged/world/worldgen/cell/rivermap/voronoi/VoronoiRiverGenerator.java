@@ -33,11 +33,26 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
     public Rivermap generateRivers(int x, int z) {
         Continent continent = heightmap.continent();
 
-        // Fast skip for open-ocean Voronoi cells (skipped continents or sub-coastal cells)
+        // Fast skip for open-ocean Voronoi cells (skipped continents or sub-coastal cells),
+        // unless an oceanic meta-region landmass (e.g., standalone oceanic stratovolcano island) resides inside.
         float centerEdge = continent.getEdgeValue(x, z);
         if (centerEdge < heightmap.controlPoints().shallowOcean) {
             // Double-check if Uplift bridged cluster has land before skipping
             if (!(continent instanceof UpliftContinentGenerator uplift) || !uplift.hasLandNearCentroid(x, z)) {
+                var metaRegions = heightmap.metaRegions();
+                if (metaRegions != null) {
+                    int halfSpan = Math.round(tectonicScale * 0.72F);
+                    int[] oceanicBounds = metaRegions.findOceanicLandBounds(x - halfSpan, z - halfSpan, x + halfSpan, z + halfSpan);
+                    if (oceanicBounds != null) {
+                        HydrologyGraph graph = VoronoiHydrologySolver.solveDomain(
+                                heightmap, settings, worldSeed,
+                                oceanicBounds[0], oceanicBounds[1], oceanicBounds[2], oceanicBounds[3],
+                                true, PosUtil.pack(x, z)
+                        );
+                        VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, worldSeed);
+                        return new Rivermap(x, z, carver);
+                    }
+                }
                 if (HydrologyPerfMetrics.isActive()) {
                     HydrologyPerfMetrics.current().oceanFastSkips++;
                 }

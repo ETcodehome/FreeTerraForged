@@ -216,6 +216,16 @@ public final class FTFTranslationKeys {
 	public static final String GUI_LABEL_TORRIDONIAN = resolve("gui.label.torridonian");
 	public static final String GUI_LABEL_MOUNTAINS = resolve("gui.label.mountains");
 	public static final String GUI_LABEL_VOLCANO = resolve("gui.label.volcano");
+	public static final String GUI_LABEL_STRATOVOLCANO = resolve("gui.label.stratovolcano");
+	public static final String GUI_BUTTON_STRATOVOLCANO_ENABLED = resolve("gui.button.stratovolcano.enabled");
+	public static final String GUI_SLIDER_STRATOVOLCANO_CHANCE = resolve("gui.slider.stratovolcano.chance");
+	public static final String GUI_SLIDER_STRATOVOLCANO_OCEANIC_CHANCE = resolve("gui.slider.stratovolcano.oceanicChance");
+	public static final String GUI_SLIDER_STRATOVOLCANO_FOOTPRINT_SCALE = resolve("gui.slider.stratovolcano.footprintScale");
+	public static final String GUI_SLIDER_STRATOVOLCANO_HEIGHT_SCALE = resolve("gui.slider.stratovolcano.heightScale");
+	public static final String GUI_SLIDER_STRATOVOLCANO_RADIAL_EROSION = resolve("gui.slider.stratovolcano.radialErosion");
+	public static final String GUI_SLIDER_STRATOVOLCANO_PARASITIC_CONES = resolve("gui.slider.stratovolcano.parasiticCones");
+	public static final String GUI_SLIDER_STRATOVOLCANO_REMNANT_RANGE_CHANCE = resolve("gui.slider.stratovolcano.remnantRangeChance");
+	public static final String GUI_SLIDER_STRATOVOLCANO_ACTIVE_CRATER_CHANCE = resolve("gui.slider.stratovolcano.activeCraterChance");
 	public static final String GUI_LABEL_RIVER_CHANNELS = resolve("gui.label.riverChannels");
 	public static final String GUI_LABEL_LAKES = resolve("gui.label.lakes");
 	public static final String GUI_LABEL_DELTAS = resolve("gui.label.deltas");

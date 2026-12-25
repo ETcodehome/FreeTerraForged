@@ -60,7 +60,25 @@ public class TerrainProvider {
         }
 
         TerrainPopulator surroundingFlats = Populators.makePlains(terrainSeed.split(), ground, settings.plains, verticalScale);
-        unmixable.add(new VolcanoPopulator(terrainSeed, config, levels, surroundingFlats.erosion(), surroundingFlats.weirdness(), settings.volcano.weight));
+        if (settings.stratovolcano == null || !settings.stratovolcano.enabled) {
+            unmixable.add(new VolcanoPopulator(terrainSeed, config, levels, surroundingFlats.erosion(), surroundingFlats.weirdness(), settings.volcano.weight));
+        } else {
+            // Preserve the exact seed draws, list slot, and weight of legacy VolcanoPopulator so
+            // Collections.shuffle and RegionSelector weight indexing remain identical for all
+            // non-volcano terrain regions across existing seeds, replacing small region volcanoes
+            // with surrounding plains while MetaRegionLayer supplies massive stratovolcanoes.
+            for (int i = 0; i < 4; i++) {
+                terrainSeed.next();
+            }
+            unmixable.add(new TerrainPopulator(
+                surroundingFlats.type(),
+                surroundingFlats.base(),
+                surroundingFlats.height(),
+                surroundingFlats.erosion(),
+                surroundingFlats.weirdness(),
+                settings.volcano.weight
+            ));
+        }
 
         List<TerrainPopulator> mixed = combine(mixable, (t1, t2) -> {
         	return combine(t1, t2, terrainSeed, levels, config.scale() / 2);
