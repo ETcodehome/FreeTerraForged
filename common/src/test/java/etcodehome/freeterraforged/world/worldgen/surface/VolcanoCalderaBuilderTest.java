@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import javax.imageio.ImageIO;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -79,6 +80,12 @@ public class VolcanoCalderaBuilderTest {
 			.forEach(ref -> Registry.register(biomeRegistry, ref.key(), ref.value()));
 	}
 
+	@AfterAll
+	static void tearDownRegistries() {
+		registries = null;
+		biomeRegistry = null;
+	}
+
 	@Test
 	@DisplayName("Active stratovolcano caldera fills with contained lava (>10k blocks) and organic twisting subterranean magma pipe")
 	void testActiveStratovolcanoCalderaAndSubterraneanPipe() throws IOException {
@@ -133,7 +140,19 @@ public class VolcanoCalderaBuilderTest {
 			BlockState air = Blocks.AIR.defaultBlockState();
 
 			long totalLava = 0;
-			long lakeSurfaceTotal = 0, lakeSurfaceLava = 0, lakeSurfaceMagma = 0, lakeSurfaceCrust = 0;
+			long lakeCols = 0, lakeOpenLava = 0, lakePlateCols = 0, lakePlateMagma = 0;
+			long centerCols = 0, centerOpenLava = 0;
+			int maxPlateTopOffset = 0;
+			int maxPlateKeelDepth = 0;
+			long platesWithSubmergedKeel = 0;
+			long platesAboveLava = 0;
+
+			// Track radial bulbous accretion height fading outward from center
+			long innerAccCols = 0, innerAccSum = 0;
+			int maxInnerAccH = 0;
+			long midAccCols = 0, midAccSum = 0;
+			long farAccCols = 0, farAccSum = 0;
+
 			long surfaceMagma = 0, surfaceWallTotal = 0;
 			long deepMagma = 0, deepWallTotal = 0;
 			long obsidianCount = 0, cryingObsidianCount = 0, gildedCount = 0, basaltCount = 0, blackstoneCount = 0;
@@ -147,6 +166,7 @@ public class VolcanoCalderaBuilderTest {
 			// Capture top-down surface and E-W cross-section slice through centerZ for visual verification
 			Block[][] topBlocks = new Block[gridBlocks][gridBlocks];
 			int[][] topHeights = new int[gridBlocks][gridBlocks];
+			int[][] origHeights = new int[gridBlocks][gridBlocks];
 			int sliceZ = centerZ;
 			Block[][] crossSection = new Block[heightSpan][gridBlocks];
 			long[] lavaCenterXSumByY = new long[heightSpan];
@@ -169,11 +189,14 @@ public class VolcanoCalderaBuilderTest {
 					// Populate solid stone terrain + bedrock + a synthetic underground cave tunnel intersecting the conduit
 					for (int lz = 0; lz < 16; lz++) {
 						int wz = (cz << 4) + lz;
+						int gz = dcz * 16 + lz;
 						for (int lx = 0; lx < 16; lx++) {
 							int wx = (cx << 4) + lx;
+							int gx = dcx * 16 + lx;
 							probe.reset();
 							ctx.heightmap.applyTerrain(probe, wx, wz);
 							int h = Math.clamp(ctx.levels.scale(probe.height), minY + 6, maxY - 2);
+							origHeights[gz][gx] = h;
 							for (int y = minY; y <= h; y++) {
 								pos.set(wx, y, wz);
 								if (y < minY + 5) {
@@ -197,8 +220,87 @@ public class VolcanoCalderaBuilderTest {
 							int wx = (cx << 4) + lx;
 							int gx = dcx * 16 + lx;
 							int topY = Math.clamp(chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz), minY, maxY - 1);
+							// Walk down if WORLD_SURFACE_WG landed on air, or up if blocks were placed above
+							while (topY < maxY - 1 && !chunk.getBlockState(pos.set(wx, topY + 1, wz)).isAir()) {
+								topY++;
+							}
+							while (topY > minY && chunk.getBlockState(pos.set(wx, topY, wz)).isAir()) {
+								topY--;
+							}
 							topHeights[gz][gx] = topY;
-							topBlocks[gz][gx] = chunk.getBlockState(pos.set(wx, topY, wz)).getBlock();
+							Block topBlock = chunk.getBlockState(pos.set(wx, topY, wz)).getBlock();
+							topBlocks[gz][gx] = topBlock;
+
+							// Classify flooded lake vs crater wall/rim accretion bands
+							float dxC = wx - inst.centerX;
+							float dzC = wz - inst.centerZ;
+							float distC = (float) Math.hypot(dxC, dzC);
+							float thetaC = (float) Math.atan2(dzC, dxC);
+							float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, thetaC);
+							float normRim = distC / Math.max(1.0F, localRimR);
+							int origH = origHeights[gz][gx];
+							boolean inLake = normRim < 0.94F && origH < metrics.calderaLavaY();
+
+							if (inLake) {
+								lakeCols++;
+								double ang = thetaC < 0.0F ? thetaC + Math.PI * 2.0 : thetaC;
+								int sector = Math.min(15, (int) ((ang / (Math.PI * 2.0)) * 16.0));
+								if (distC > maxLavaRBySector[sector]) {
+									maxLavaRBySector[sector] = distC;
+								}
+								double focalDist = Math.hypot(wx - metrics.focalX(), wz - metrics.focalZ());
+								if (focalDist <= 8.0) {
+									centerCols++;
+									if (topY == metrics.calderaLavaY() && topBlock == Blocks.LAVA) {
+										centerOpenLava++;
+									}
+								}
+								if (topY == metrics.calderaLavaY() && topBlock == Blocks.LAVA) {
+									lakeOpenLava++;
+								} else {
+									lakePlateCols++;
+									if (topBlock == Blocks.MAGMA_BLOCK) {
+										lakePlateMagma++;
+									}
+									int topOff = topY - metrics.calderaLavaY();
+									if (topOff > maxPlateTopOffset) {
+										maxPlateTopOffset = topOff;
+									}
+									if (topOff >= 1) {
+										platesAboveLava++;
+									}
+									// Measure submerged plate keel depth (solid crust below calderaLavaY resting over liquid LAVA)
+									int keel = 0;
+									boolean overLiquidLava = false;
+									for (int ky = metrics.calderaLavaY() - 1; ky > origH; ky--) {
+										Block kb = chunk.getBlockState(pos.set(wx, ky, wz)).getBlock();
+										if (kb == Blocks.LAVA) {
+											overLiquidLava = true;
+											break;
+										}
+										keel++;
+									}
+									if (overLiquidLava && keel >= 1) {
+										platesWithSubmergedKeel++;
+										if (keel > maxPlateKeelDepth) {
+											maxPlateKeelDepth = keel;
+										}
+									}
+								}
+							} else if (origH >= metrics.calderaLavaY() - 3) {
+								int accH = Math.max(0, topY - origH);
+								if (normRim >= 0.55F && normRim < 1.05F) {
+									innerAccCols++;
+									innerAccSum += accH;
+									if (accH > maxInnerAccH) maxInnerAccH = accH;
+								} else if (normRim >= 1.05F && normRim < 1.38F) {
+									midAccCols++;
+									midAccSum += accH;
+								} else if (normRim >= 1.38F && normRim < 1.75F) {
+									farAccCols++;
+									farAccSum += accH;
+								}
+							}
 
 							// Check bedrock preservation
 							if (!chunk.getBlockState(pos.set(wx, minY + 2, wz)).is(Blocks.BEDROCK)) {
@@ -215,17 +317,6 @@ public class VolcanoCalderaBuilderTest {
 								if (b == Blocks.LAVA) {
 									lavaCenterXSumByY[yi] += wx;
 									lavaCountByY[yi]++;
-									if (y == metrics.calderaLavaY() - 1) {
-										double dxL = wx - inst.centerX;
-										double dzL = wz - inst.centerZ;
-										double distL = Math.hypot(dxL, dzL);
-										double ang = Math.atan2(dzL, dxL);
-										if (ang < 0.0) ang += Math.PI * 2.0;
-										int sector = Math.min(15, (int) ((ang / (Math.PI * 2.0)) * 16.0));
-										if (distL > maxLavaRBySector[sector]) {
-											maxLavaRBySector[sector] = distL;
-										}
-									}
 									// Inside the cave band (y in [40..55]), lava must never touch cave air directly!
 									if (y >= 40 && y <= 55 && lx > 0 && lx < 15 && lz > 0 && lz < 15) {
 										if (chunk.getBlockState(pos.set(wx + 1, y, wz)).isAir()
@@ -234,16 +325,6 @@ public class VolcanoCalderaBuilderTest {
 												|| chunk.getBlockState(pos.set(wx, y, wz - 1)).isAir()) {
 											caveSealed = false;
 										}
-									}
-								}
-								// Inspect lake surface (y == calderaLavaY directly above liquid lava at y - 1)
-								if (y == metrics.calderaLavaY() && chunk.getBlockState(pos.set(wx, y - 1, wz)).is(Blocks.LAVA)) {
-									lakeSurfaceTotal++;
-									if (b == Blocks.LAVA) lakeSurfaceLava++;
-									else if (b == Blocks.MAGMA_BLOCK) lakeSurfaceMagma++;
-									else if (b == Blocks.BLACKSTONE || b == Blocks.OBSIDIAN || b == Blocks.BASALT
-											|| b == Blocks.SMOOTH_BASALT || b == Blocks.COBBLED_DEEPSLATE) {
-										lakeSurfaceCrust++;
 									}
 								}
 								// Above the synthetic cave band (y > 60), NO lava or volcanic block may hover over air!
@@ -315,18 +396,25 @@ public class VolcanoCalderaBuilderTest {
 			Cell flankClimate = new Cell();
 			ctx.heightmap.apply(flankClimate, inst.centerX + metrics.rimRadius() * 5.0F, inst.centerZ, true);
 
-			double lakeCrustFrac = lakeSurfaceTotal > 0 ? (double) lakeSurfaceCrust / lakeSurfaceTotal : 0.0;
-			double lakeLavaFrac = lakeSurfaceTotal > 0 ? (double) lakeSurfaceLava / lakeSurfaceTotal : 0.0;
-			double lakeMagmaFrac = lakeSurfaceTotal > 0 ? (double) lakeSurfaceMagma / lakeSurfaceTotal : 0.0;
+			double lakeOpenLavaFrac = lakeCols > 0 ? (double) lakeOpenLava / lakeCols : 0.0;
+			double lakePlateFrac = lakeCols > 0 ? (double) lakePlateCols / lakeCols : 0.0;
+			double centerOpenLavaFrac = centerCols > 0 ? (double) centerOpenLava / centerCols : 0.0;
+			double meanInnerAccH = innerAccCols > 0 ? (double) innerAccSum / innerAccCols : 0.0;
+			double meanMidAccH = midAccCols > 0 ? (double) midAccSum / midAccCols : 0.0;
+			double meanFarAccH = farAccCols > 0 ? (double) farAccSum / farAccCols : 0.0;
 
 			System.out.printf(Locale.ROOT,
 				"[VolcanoCaldera] ModernDefault seed=%d center=(%d,%d) floorY=%d lavaY=%d minRimY=%d avgRimY=%d | "
 					+ "totalLava=%d neckMinArea=%d chamberMaxArea=%d maxTwistX=%.1f hollow=%d lakeIrreg=%.2f (%.1f..%.1f) | "
-					+ "lakeSurf lava=%.1f%% magma=%.1f%% crust=%.1f%% | temp rim=%.2f (heat=%.2f) vs flank=%.2f | "
+					+ "lake openLava=%.1f%% centerOpen=%.1f%% plates=%.1f%% (magmaRim=%d, raisedCols=%d, maxTop=+%d, keelCols=%d, maxKeel=%d) | "
+					+ "accretions maxInner=+%d mean(inner=%.2f > mid=%.2f > far=%.2f) | "
+					+ "temp rim=%.2f (heat=%.2f) vs flank=%.2f | "
 					+ "magmaFrac surface=%.1f%% deep=%.1f%% obsidian=%d crying=%d gilded=%d basalt=%d blackstone=%d%n",
 				seed, centerX, centerZ, metrics.floorY(), metrics.calderaLavaY(), metrics.minRimY(), metrics.avgRimY(),
 				totalLava, neckMinArea, chamberMaxArea, maxCenterShift, hollowOverhangBlocks, irregularityRatio, minSectorR, maxSectorR,
-				lakeLavaFrac * 100.0, lakeMagmaFrac * 100.0, lakeCrustFrac * 100.0,
+				lakeOpenLavaFrac * 100.0, centerOpenLavaFrac * 100.0, lakePlateFrac * 100.0,
+				lakePlateMagma, platesAboveLava, maxPlateTopOffset, platesWithSubmergedKeel, maxPlateKeelDepth,
+				maxInnerAccH, meanInnerAccH, meanMidAccH, meanFarAccH,
 				rimClimate.temperature, rimClimate.geothermalHeat, flankClimate.temperature,
 				surfaceMagmaFrac * 100.0, deepMagmaFrac * 100.0,
 				obsidianCount, cryingObsidianCount, gildedCount, basaltCount, blackstoneCount
@@ -345,9 +433,20 @@ public class VolcanoCalderaBuilderTest {
 			assertTrue(rimClimate.geothermalHeat > 0.5F && rimClimate.temperature > flankClimate.temperature + 0.25F,
 				"Active caldera must establish a warmer geothermal climate aura around the summit (rimTemp="
 					+ rimClimate.temperature + ", flankTemp=" + flankClimate.temperature + ")");
-			assertTrue(lakeCrustFrac > 0.25 && lakeLavaFrac > 0.08 && lakeMagmaFrac > 0.05,
-				"Caldera surface must show cooled pahoehoe crust fractured by dendritic lava/magma splines (lava="
-					+ lakeLavaFrac + ", magma=" + lakeMagmaFrac + ", crust=" + lakeCrustFrac + ")");
+			assertTrue(centerOpenLavaFrac >= 0.85,
+				"Center of the lava lake must stay openly molten (never crusted over), got " + (centerOpenLavaFrac * 100.0) + "%");
+			assertTrue(lakeOpenLavaFrac >= 0.40 && lakePlateFrac >= 0.20,
+				"Caldera lake must maintain a large open molten surface alongside floating crust plates (openLava="
+					+ (lakeOpenLavaFrac * 100.0) + "%, plates=" + (lakePlateFrac * 100.0) + "%)");
+			assertTrue(maxPlateTopOffset >= 2 && platesAboveLava > 100,
+				"Floating lava lake plates must have 3D relief above lava level (maxTop=+" + maxPlateTopOffset + ", raisedCols=" + platesAboveLava + ")");
+			assertTrue(maxPlateKeelDepth >= 2 && platesWithSubmergedKeel > 100,
+				"Floating lava lake plates must have submerged 3D keel thickness over liquid lava (maxKeel=" + maxPlateKeelDepth + ", keelCols=" + platesWithSubmergedKeel + ")");
+			assertTrue(maxInnerAccH >= 5 && meanInnerAccH > 1.2,
+				"Inner caldera walls and rim must feature dense 3D bulbous volcanic accretions (maxInner=+" + maxInnerAccH + ", meanInner=" + meanInnerAccH + ")");
+			assertTrue(meanInnerAccH > meanMidAccH && meanMidAccH > meanFarAccH,
+				"Bulbous volcanic accretions must fade smoothly outward from the caldera center (inner="
+					+ meanInnerAccH + ", mid=" + meanMidAccH + ", far=" + meanFarAccH + ")");
 			assertTrue(gildedCount > 50 && cryingObsidianCount > 50,
 				"Deep magma chamber walls should include hydrothermal gilded blackstone & crying obsidian mineralization");
 			assertTrue(totalLava > 10_000,

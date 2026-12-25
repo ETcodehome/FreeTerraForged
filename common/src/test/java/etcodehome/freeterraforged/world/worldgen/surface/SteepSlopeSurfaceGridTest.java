@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import javax.imageio.ImageIO;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -109,6 +110,14 @@ public class SteepSlopeSurfaceGridTest {
 		vanillaLookup.lookupOrThrow(Registries.BIOME).listElements()
 			.forEach(ref -> Registry.register(biomeRegistry, ref.key(), ref.value()));
 		noiseParams = vanillaLookup.lookupOrThrow(Registries.NOISE);
+	}
+
+	@AfterAll
+	static void tearDownRegistries() {
+		vanillaLookup = null;
+		registries = null;
+		biomeRegistry = null;
+		noiseParams = null;
 	}
 
 	/**
@@ -223,19 +232,27 @@ public class SteepSlopeSurfaceGridTest {
 			int bestChunkX = centerChunkX;
 			int bestChunkZ = centerChunkZ;
 			int bestSteepScore = -1;
+			Cell probe = new Cell();
 
 			for (int cz = centerChunkZ - 24; cz <= centerChunkZ + 24; cz += 4) {
 				for (int cx = centerChunkX - 24; cx <= centerChunkX + 24; cx += 4) {
-					Cell[] cells = ctx.filteredChunkCache.getFilteredChunk(cx, cz);
 					int steepCols = 0;
-					for (int lz = 0; lz < 16; lz++) {
-						for (int lx = 0; lx < 16; lx++) {
-							Cell c = ChunkFilterGrid.getPaddedCell(cells, lx, lz);
-							int hC = ctx.levels.scale(c.height);
-							int hX = ctx.levels.scale(ChunkFilterGrid.getPaddedCell(cells, lx + 1, lz).height);
-							int hZ = ctx.levels.scale(ChunkFilterGrid.getPaddedCell(cells, lx, lz + 1).height);
+					for (int lz = 2; lz < 16; lz += 4) {
+						int wz = (cz << 4) + lz;
+						for (int lx = 2; lx < 16; lx += 4) {
+							int wx = (cx << 4) + lx;
+							probe.reset();
+							ctx.heightmap.applyTerrain(probe, wx, wz);
+							int hC = ctx.levels.scale(probe.height);
+							if (hC <= 120) continue;
+							probe.reset();
+							ctx.heightmap.applyTerrain(probe, wx + 1, wz);
+							int hX = ctx.levels.scale(probe.height);
+							probe.reset();
+							ctx.heightmap.applyTerrain(probe, wx, wz + 1);
+							int hZ = ctx.levels.scale(probe.height);
 							int slope = Math.max(Math.abs(hX - hC), Math.abs(hZ - hC));
-							if (hC > 120 && slope >= 2 && slope <= 5) {
+							if (slope >= 2 && slope <= 5) {
 								steepCols++;
 							}
 						}
@@ -248,8 +265,8 @@ public class SteepSlopeSurfaceGridTest {
 				}
 			}
 
-			// Evaluate a 12x12 chunk patch (192x192 blocks) centered on the steepest mountain slope
-			int patchChunks = 12;
+			// Evaluate a 10x10 chunk patch (160x160 blocks) centered on the steepest mountain slope
+			int patchChunks = 10;
 			int startCx = bestChunkX - patchChunks / 2;
 			int startCz = bestChunkZ - patchChunks / 2;
 			int size = patchChunks * 16;

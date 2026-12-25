@@ -23,22 +23,24 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.Stratovolcano
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 /**
- * Generates realistic active volcanic calderas and organic twisting subterranean magma conduits:
+ * Generates deeply sculpted 3D active volcanic calderas and organic twisting subterranean magma conduits:
  * <ul>
- *   <li><b>Crusted lava lake with dendritic incandescent fissures</b>: a blazing off-center molten upwelling
- *       vent radiating multi-tier wiggly dendritic {@code LAVA}/{@code MAGMA_BLOCK} splines across dark
- *       cooled pahoehoe crust plates ({@code BLACKSTONE}, {@code BASALT}, {@code DEEPSLATE}, {@code OBSIDIAN}),
- *       with 100% solid molten lava filling the deep basin underneath (&gt;800k source blocks).</li>
- *   <li><b>Climbing wall magma splines</b>: branching glowing fissures radiating off the lake shore up the
- *       steep charred inner caldera walls, tapering from incandescent magma into obsidian/blackstone fractures.</li>
- *   <li><b>3D bulbous volcanic accretions</b>: pillowy spatter mounds and hornito domes clustered along the
- *       inner crater bench and rim shoulder with glowing magma seams tucked into lobe creases.</li>
- *   <li><b>Ordered Bayer-dithered lithology transitions</b>: smooth 5-zone volcanic fade
- *       ({@code BLACKSTONE/OBSIDIAN} &rarr; {@code BASALT/DEEPSLATE} &rarr; {@code SMOOTH_BASALT/TUFF} &rarr;
- *       {@code ANDESITE/GRAVEL} &rarr; host rock) eliminating sharp borders.</li>
- *   <li><b>Detailed subterranean conduit &amp; basal chamber sidewalls</b>: depth-stratified columnar basalt
- *       pilasters, helical 3D glowing magma veins with quenched obsidian chill margins, horizontal cooling
- *       benches, and rare epithermal {@code GILDED_BLACKSTONE} &amp; {@code CRYING_OBSIDIAN} mineralization.</li>
+ *   <li><b>Open central molten lava lake with 3D sculpted floating crust plates</b>: a broad blazing open
+ *       molten focal cauldron radiating wide dendritic {@code LAVA}/{@code MAGMA_BLOCK} channels between
+ *       thick, domed 3D floating basalt/obsidian crust rafts (+1..+4 blocks relief above lava level with
+ *       1..3 block submerged keels), never crusting over the center of the lake.</li>
+ *   <li><b>High-frequency multi-scale cellular bulbous volcanic accretions</b>: dense overlapping Voronoi
+ *       pillow-lava tumuli and spatter mounds (+3..+11 blocks vertical relief) packing the inner caldera
+ *       walls and rim crest with glowing magma-lined inter-lobe creases, fading smoothly outward across
+ *       the flanks.</li>
+ *   <li><b>Climbing dendritic magma splines</b>: sinuous branching incandescent fissures climbing from the
+ *       molten lake channels up the steep charred inner caldera walls.</li>
+ *   <li><b>Dithered geological transitions</b>: cohesive rocky patches with 4x4 ordered Bayer dithering
+ *       along zone boundaries ({@code BLACKSTONE/OBSIDIAN} &rarr; {@code BASALT/DEEPSLATE} &rarr;
+ *       {@code SMOOTH_BASALT/TUFF} &rarr; {@code ANDESITE/GRAVEL} &rarr; native rock).</li>
+ *   <li><b>Detailed subterranean conduit &amp; basal chamber sidewalls</b>: vertical columnar basalt
+ *       pilasters, helical 3D glowing magma veins with quenched obsidian chill margins, chamber cooling
+ *       benches, and rare epithermal {@code GILDED_BLACKSTONE} &amp; {@code CRYING_OBSIDIAN} veins.</li>
  * </ul>
  */
 public final class VolcanoCalderaBuilder {
@@ -62,7 +64,7 @@ public final class VolcanoCalderaBuilder {
 	private static final float[] RIM_PROBE_FRACS = { 0.80F, 0.94F, 1.08F, 1.24F };
 	private static final float TWO_PI = (float) (Math.PI * 2.0D);
 
-	// 4x4 Bayer ordered-dithering threshold table in [0, 1) for organic band transitions
+	// 4x4 Bayer ordered-dithering threshold table in [0, 1)
 	private static final float[] BAYER_4X4 = {
 		 0.0F / 16.0F,  8.0F / 16.0F,  2.0F / 16.0F, 10.0F / 16.0F,
 		12.0F / 16.0F,  4.0F / 16.0F, 14.0F / 16.0F,  6.0F / 16.0F,
@@ -120,8 +122,8 @@ public final class VolcanoCalderaBuilder {
 	}
 
 	/**
-	 * Probes the full irregular 360-degree caldera rim crest, crater pit floor, dendritic spline
-	 * network, and bulbous spatter accretion domes once per volcano and caches the immutable result.
+	 * Probes the full irregular 360-degree caldera rim crest, crater pit floor, focal upwelling vent,
+	 * and dendritic spline network once per volcano and caches the immutable result.
 	 */
 	public static CalderaMetrics getOrComputeMetrics(
 		GeneratorContext genCtx,
@@ -219,14 +221,14 @@ public final class VolcanoCalderaBuilder {
 		float phaseC = rng.nextFloat() * TWO_PI;
 		float phaseD = rng.nextFloat() * TWO_PI;
 
-		// Off-center blazing focal upwelling vent inside the irregular lava lake (like Erta Ale / Nyiragongo)
+		// Slightly off-center blazing open molten pool inside the lake (guaranteed open lava core)
 		float focalAngle = rng.nextFloat() * TWO_PI;
-		float focalDist = lakeRadius * rng.nextRange(0.14F, 0.28F);
+		float focalDist = lakeRadius * rng.nextRange(0.10F, 0.22F);
 		float focalX = inst.centerX + (float) Math.cos(focalAngle) * focalDist;
 		float focalZ = inst.centerZ + (float) Math.sin(focalAngle) * focalDist;
 
-		// Two-tier branching dendritic magma spline azimuths radiating out from the focal vent
-		int nPrimary = 9 + rng.nextInt(4); // 9..12 main lightning-like lava fractures
+		// Two-tier branching dendritic magma spline azimuths radiating out from the open molten core
+		int nPrimary = 8 + rng.nextInt(4); // 8..11 bold primary molten channels
 		float[] primaryAngles = new float[nPrimary];
 		float step1 = TWO_PI / nPrimary;
 		for (int i = 0; i < nPrimary; i++) {
@@ -234,7 +236,7 @@ public final class VolcanoCalderaBuilder {
 		}
 		Arrays.sort(primaryAngles);
 
-		int nSecondary = nPrimary * 2; // 18..24 bifurcating dendritic sub-veins
+		int nSecondary = nPrimary * 2; // 16..22 bifurcating dendritic sub-channels
 		float[] secondaryAngles = new float[nSecondary];
 		for (int i = 0; i < nPrimary; i++) {
 			float a = primaryAngles[i];
@@ -245,33 +247,6 @@ public final class VolcanoCalderaBuilder {
 		}
 		Arrays.sort(secondaryAngles);
 
-		// 3D bulbous volcanic spatter accretions / pillow-lava mounds clustered around the inner bench & rim
-		int clusterCount = 7 + rng.nextInt(4); // 7..10 accretion clusters
-		int totalBulbs = clusterCount * 2;
-		AccretionBulb[] bulbs = new AccretionBulb[totalBulbs];
-		for (int c = 0; c < clusterCount; c++) {
-			float baseAngle = wrapAngle((c * TWO_PI) / clusterCount + rng.nextRange(-0.30F, 0.30F));
-			float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, baseAngle);
-			float radialFrac = rng.nextRange(0.60F, 0.94F);
-			float cx = inst.centerX + (float) Math.cos(baseAngle) * (localRimR * radialFrac);
-			float cz = inst.centerZ + (float) Math.sin(baseAngle) * (localRimR * radialFrac);
-			float r1 = rng.nextRange(5.5F, 10.5F);
-			float h1 = rng.nextRange(3.5F, 7.5F);
-			boolean hornito = (c % 3 == 0);
-			bulbs[c * 2] = new AccretionBulb(cx, cz, r1, r1 * r1, h1, hornito);
-
-			// Paired overlapping lobe to create organic pillowy bulbous clusters with glowing crease seams
-			float subAngle = rng.nextFloat() * TWO_PI;
-			float subOff = r1 * rng.nextRange(0.45F, 0.78F);
-			float r2 = r1 * rng.nextRange(0.58F, 0.82F);
-			float h2 = h1 * rng.nextRange(0.55F, 0.85F);
-			bulbs[c * 2 + 1] = new AccretionBulb(
-				cx + (float) Math.cos(subAngle) * subOff,
-				cz + (float) Math.sin(subAngle) * subOff,
-				r2, r2 * r2, h2, false
-			);
-		}
-
 		CalderaMetrics computed = new CalderaMetrics(
 			floorY,
 			minRimCrestY,
@@ -279,6 +254,7 @@ public final class VolcanoCalderaBuilder {
 			calderaLavaY,
 			baseRimR,
 			lakeRadius,
+			seed,
 			phaseA,
 			phaseB,
 			phaseC,
@@ -286,8 +262,7 @@ public final class VolcanoCalderaBuilder {
 			focalX,
 			focalZ,
 			primaryAngles,
-			secondaryAngles,
-			bulbs
+			secondaryAngles
 		);
 		METRICS_CACHE.put(key, computed);
 		return computed;
@@ -304,7 +279,7 @@ public final class VolcanoCalderaBuilder {
 		int minBlockZ = chunkPos.getMinBlockZ();
 		int minPipeY = chunk.getMinBuildHeight() + 5; // Preserve bedrock floor
 		int maxBuildY = chunk.getMaxBuildHeight() - 1;
-		int calderaLavaY = Math.min(m.calderaLavaY, maxBuildY - 2);
+		int calderaLavaY = Math.min(m.calderaLavaY, maxBuildY - 6);
 		if (calderaLavaY <= minPipeY + 4) {
 			return 0;
 		}
@@ -352,6 +327,10 @@ public final class VolcanoCalderaBuilder {
 			coreRadiusAtY[yi] = Math.max(4.0F, r);
 		}
 
+		// Scratch buffer for cellular Voronoi pillow-lava accretion evaluation (2 floats: [domeHeight, creaseMask])
+		float[] cellOutA = new float[2];
+		float[] cellOutB = new float[2];
+
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		int lavaPlaced = 0;
 
@@ -373,16 +352,16 @@ public final class VolcanoCalderaBuilder {
 				int surfaceY = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
 				float dither = orderedDither(wx, wz);
 
-				// Evaluate radiating dendritic magma spline intensity (used on both lake crust and inner crater walls!)
-				float splineSignal = normRimRaw < 1.25F
+				// Radiating dendritic magma spline signal across both the lake surface and steep inner walls
+				float splineSignal = normRimRaw < 1.30F
 					? evalDendriticMagmaSpline(wx, wz, m, localRimR)
 					: 0.0F;
 
-				// 1. Summit caldera lava lake: flooded solid-rock basin topped by dark cooled pahoehoe crust
-				//    fractured by the blazing focal upwelling vent and radiating dendritic molten splines!
+				// 1. Summit caldera lava lake: guaranteed wide open molten focal cauldron + broad radiating
+				//    molten channels separating thick, 3D-domed floating basalt/obsidian crust rafts!
 				boolean inFloodedBowl = normRimRaw < 0.94F && surfaceY < calderaLavaY;
 				if (inFloodedBowl) {
-					// Line the submerged crater bowl floor with volcanic obsidian/basalt/magma
+					// Line submerged crater bowl floor with volcanic obsidian/basalt/magma
 					int floorLineBottom = Math.max(minPipeY, surfaceY - 3);
 					for (int y = surfaceY; y >= floorLineBottom; y--) {
 						pos.set(wx, y, wz);
@@ -391,109 +370,134 @@ public final class VolcanoCalderaBuilder {
 						}
 					}
 
-					// Fill solid molten LAVA from surfaceY + 1 up to calderaLavaY - 1 (100% liquid volume below crust!)
-					for (int y = surfaceY + 1; y < calderaLavaY; y++) {
+					// Fill solid molten LAVA throughout the flooded depression first (guarantees zero air under plates!)
+					for (int y = surfaceY + 1; y <= calderaLavaY; y++) {
 						pos.set(wx, y, wz);
 						chunk.setBlockState(pos, LAVA, false);
 						lavaPlaced++;
 					}
 
-					// Top surface y == calderaLavaY: blazing focal upwelling + dendritic molten fissures + cooled pahoehoe plates
-					pos.set(wx, calderaLavaY, wz);
+					// Compute guaranteed open molten lake center + radiating dendritic channels vs 3D floating crust rafts
 					float fDx = wx - m.focalX;
 					float fDz = wz - m.focalZ;
 					float focalDist = NoiseUtil.sqrt(fDx * fDx + fDz * fDz);
-					float focalRadius = NoiseUtil.clamp(m.lakeRadius * 0.16F, 4.0F, 8.5F);
-					float focalWarp = coherentField(wx * 0.18F + m.phaseA, wz * 0.18F + m.phaseB) * 2.2F;
-					float inFocalCore = 1.0F - smoothstep(focalRadius * 0.55F, focalRadius * 1.15F, focalDist + focalWarp);
+					// Generous open central lava cauldron (~34% of lake radius) so the center ALWAYS stays blazing open!
+					float openCoreR = NoiseUtil.clamp(m.lakeRadius * 0.34F, 10.0F, 18.0F);
+					float coreWarp = coherentField(wx * 0.14F + m.phaseA, wz * 0.14F + m.phaseB) * 3.0F;
+					float inOpenCenter = 1.0F - smoothstep(openCoreR * 0.72F, openCoreR * 1.18F, focalDist + coreWarp);
 
-					// Fine ropy cellular cracks connecting the dendritic splines across the dark crust plates
-					float cellCrackField = 1.0F - Math.abs(coherentField(wx * 0.13F + m.phaseC, wz * 0.13F - m.phaseD));
-					float fineCrack = smoothstep(0.86F, 0.98F, cellCrackField) * 0.72F;
-					float surfaceHeat = Math.max(inFocalCore, Math.max(splineSignal, fineCrack));
+					// Cellular crack lines breaking crust into distinct drifting volcanic rafts
+					float cellCrack = 1.0F - Math.abs(coherentField(wx * 0.11F + m.phaseC, wz * 0.11F - m.phaseD));
+					float riftCrack = smoothstep(0.84F, 0.97F, cellCrack) * 0.76F;
 
-					// Shoreline tension crack (thin glowing ring where crust pulls away from solid crater wall)
+					// Combine open center + broad dendritic channels + rift cracks
+					float moltenChannel = Math.max(inOpenCenter, Math.max(splineSignal * 1.06F, riftCrack));
+
+					// Keep shoreline slightly notched with molten tension cracks where crust meets rock
 					int lakeDepthHere = calderaLavaY - surfaceY;
 					if (lakeDepthHere <= 2) {
-						float shoreGap = coherentField(wx * 0.22F - m.phaseB, wz * 0.22F + m.phaseC);
-						if (shoreGap > 0.20F) {
-							surfaceHeat = Math.max(surfaceHeat, 0.52F + shoreGap * 0.35F);
+						float shoreGap = coherentField(wx * 0.20F - m.phaseB, wz * 0.20F + m.phaseC);
+						if (shoreGap > 0.26F) {
+							moltenChannel = Math.max(moltenChannel, 0.56F + shoreGap * 0.30F);
 						}
 					}
 
-					if (surfaceHeat > 0.64F) {
-						chunk.setBlockState(pos, LAVA, false);
-						lavaPlaced++;
-					} else if (surfaceHeat > 0.42F) {
-						// Glowing incandescent magma vein shoulders & hot cracks (dithered smoothly into dark crust)
-						BlockState edgeState = (surfaceHeat - 0.42F) / 0.22F > dither * 0.65F
-							? MAGMA
-							: (dither < 0.45F ? OBSIDIAN : BLACKSTONE);
-						chunk.setBlockState(pos, edgeState, false);
-					} else {
-						// Cooled silvery-dark ropy pahoehoe crust plates (coherent flow ripples + ordered dithering)
-						BlockState crust = pickPahoehoeCrustBlock(wx, wz, surfaceHeat, dither, m);
-						chunk.setBlockState(pos, crust, false);
+					// Only accrete 3D floating crust plates where moltenChannel <= 0.50 (leaves >=45-60% open molten lava!)
+					if (moltenChannel <= 0.50F) {
+						float plateInterior = smoothstep(0.50F, 0.04F, moltenChannel);
+						// Evaluate bulbous relief on each floating raft so slabs have genuine 3D domed topography!
+						evalPillowCell(wx, wz, 8.5F, m.seed ^ 0x3A17B5, cellOutA);
+						float raftDome = cellOutA[0];
+						float raftCrease = cellOutA[1];
+						// Gentle beveled margin at the lava contact edge rising to bold +2..+3 domed interior (no thin spikes)
+						float edgeLip = smoothstep(0.02F, 0.62F, plateInterior);
+
+						// Height ABOVE lava surface: +0 at glowing rim, rising smoothly to +2..+3 on domed plate cores
+						float shoreBoost = lakeDepthHere <= 3 ? 0.55F * edgeLip : 0.0F;
+						float plateReliefF = (0.30F + raftDome * 2.25F + shoreBoost) * edgeLip
+							+ coherentField(wx * 0.24F + m.phaseD, wz * 0.24F) * 0.35F * edgeLip;
+						int plateTopOffset = Math.clamp(Math.round(plateReliefF), 0, 3);
+
+						// Substantial submerged keel depth BELOW calderaLavaY (1..4 blocks deep -> 2..7 blocks total slab depth!)
+						int keelDepth = Math.min(
+							Math.max(0, lakeDepthHere - 1),
+							Math.clamp(1 + Math.round(plateInterior * 2.4F + raftDome * 1.0F), 1, 4)
+						);
+						int plateBottomY = Math.max(surfaceY + 1, calderaLavaY - keelDepth);
+						int plateTopY = Math.min(maxBuildY - 1, calderaLavaY + plateTopOffset);
+
+						boolean rimGlowEdge = moltenChannel > 0.36F;
+						boolean raftCreaseGlow = raftCrease > 0.58F && plateInterior > 0.25F && plateTopOffset <= 1;
+
+						for (int y = plateBottomY; y <= plateTopY; y++) {
+							pos.set(wx, y, wz);
+							if (y <= calderaLavaY) {
+								lavaPlaced--; // Replacing lava block with submerged/waterline plate block
+							}
+							BlockState plateState;
+							if (y == plateBottomY && keelDepth >= 1 && (mixHash(wx, y, wz) & 3) == 0) {
+								// Glowing chilled underside where molten lava contacts the submerged raft keel
+								plateState = ((mixHash(wx, y, wz) & 4) == 0) ? MAGMA : OBSIDIAN;
+							} else if ((rimGlowEdge && y <= calderaLavaY + 1) || (raftCreaseGlow && y == plateTopY)) {
+								float glowT = rimGlowEdge ? (moltenChannel - 0.36F) / 0.14F : 0.65F;
+								plateState = (glowT > dither * 0.72F) ? MAGMA : OBSIDIAN;
+							} else {
+								plateState = pickFloatingPlateBlock(wx, y, wz, y - calderaLavaY, plateTopOffset, raftDome, dither, m);
+							}
+							chunk.setBlockState(pos, plateState, false);
+						}
 					}
 				}
 
-				// 2. 3D Bulbous volcanic spatter accretions / pillow-lava tumuli perched organically on solid crater bench/rim
+				// 2. High-frequency multi-scale cellular bulbous volcanic accretions fading smoothly outward from center!
 				int effectiveSurfaceY = surfaceY;
-				if (!inFloodedBowl && surfaceY >= calderaLavaY - 2 && normRimRaw < 1.18F) {
-					float maxBulbH = 0.0F;
-					float secondBulbH = 0.0F;
-					boolean isHornitoCrest = false;
-					for (int b = 0; b < m.bulbs.length; b++) {
-						AccretionBulb bulb = m.bulbs[b];
-						float bdx = wx - bulb.x;
-						float bdz = wz - bulb.z;
-						float dSq = bdx * bdx + bdz * bdz;
-						float maxR = bulb.radius * 1.40F;
-						if (dSq >= maxR * maxR) {
-							continue;
-						}
-						// Strong organic radial domain warp so accretions read as melted pillow-lava lobes, never circles
-						float radialWarp = 1.0F
-							+ coherentField(wx * 0.14F + b * 2.1F + m.phaseA, wz * 0.14F - b * 1.9F + m.phaseB) * 0.34F
-							+ coherentField(wx * 0.28F - b * 1.3F, wz * 0.28F + b * 2.7F) * 0.14F;
-						float effR = Math.max(2.0F, bulb.radius * radialWarp);
-						float distB = NoiseUtil.sqrt(dSq);
-						if (distB >= effR) {
-							continue;
-						}
-						float bu = distB / effR;
-						// Smoothly grounded pillow-lava tumulus profile (gentle blended foot, bulbous rounded crown)
-						float t = 1.0F - smoothstep(0.0F, 1.0F, bu);
-						float pillow = (float) Math.pow(t, 0.85D);
-						float bh = pillow * bulb.height;
-						if (bh > maxBulbH) {
-							secondBulbH = maxBulbH;
-							maxBulbH = bh;
-							isHornitoCrest = bulb.hornito && bu < 0.22F && normRimRaw < 0.88F;
-						} else if (bh > secondBulbH) {
-							secondBulbH = bh;
-						}
-					}
+				float accretionCreaseGlow = 0.0F;
+				float accretionDomeSignal = 0.0F;
+				float dBreach = absCircularDiff(rawTheta, spec.breachAngle);
+				float breachTongue = 0.28F * (float) Math.exp(-Math.pow(dBreach / 0.44F, 2.0D));
+				if (!inFloodedBowl && surfaceY >= calderaLavaY - 3 && normRimRaw < 1.82F) {
+					float warpLow = coherentField(wx * 0.032F + m.phaseA, wz * 0.032F + m.phaseC);
+					float warpedAccR = normRimRaw + warpLow * 0.22F - breachTongue * 0.42F;
+					// Strongest across the inner crater walls & rim crest (0.50..1.05), smoothly fading out across flanks
+					float rawEnv = 1.0F - smoothstep(0.84F, 1.56F, warpedAccR);
+					float radialEnvelope = rawEnv * (0.35F + 0.65F * rawEnv);
 
-					int extraH = Math.round(maxBulbH);
-					if (extraH >= 1 && surfaceY + extraH < maxBuildY - 1) {
-						// Glowing molten fissure tucked into creases where overlapping accretions fuse
-						boolean inBulbCrease = secondBulbH > 0.75F && Math.abs(maxBulbH - secondBulbH) < 1.35F;
-						int topBulbY = surfaceY + extraH;
-						for (int y = surfaceY + 1; y <= topBulbY; y++) {
-							pos.set(wx, y, wz);
-							boolean atTop = (y == topBulbY);
-							BlockState bulbState;
-							if (isHornitoCrest && atTop && (mixHash(wx, y, wz) & 1) == 0) {
-								bulbState = MAGMA;
-							} else if (inBulbCrease && atTop && (mixHash(wx, y, wz) & 3) != 0) {
-								bulbState = ((mixHash(wx, y, wz) & 4) == 0) ? MAGMA : OBSIDIAN;
-							} else {
-								bulbState = pickAccretionBlock(wx, y, wz, y - surfaceY, extraH, dither);
+					if (radialEnvelope > 0.04F) {
+						// Layer A: Bold coarse bulbous pillow-lava tumuli (spacing ~10.0 blocks, domain-warped)
+						evalPillowCell(wx, wz, 10.0F, m.seed ^ 0x1B93D4, cellOutA);
+						// Layer B: High-frequency secondary spatter blisters & bulbous lobes (spacing ~5.0 blocks)
+						evalPillowCell(wx, wz, 5.0F, m.seed ^ 0x6E27F1, cellOutB);
+
+						// Modulate amplitude with coherent patches so ridges cluster into dramatic craggy outcrops
+						float clusterMod = 0.70F + 0.48F * (0.5F + 0.5F * coherentField(wx * 0.065F + m.phaseB, wz * 0.065F - m.phaseD));
+						float coarseH = cellOutA[0] * 7.2F;
+						float fineH = cellOutB[0] * 3.8F;
+						float combinedAccH = (coarseH + fineH * (0.55F + 0.45F * cellOutA[0])) * radialEnvelope * clusterMod;
+						accretionDomeSignal = NoiseUtil.clamp(cellOutA[0] * 0.65F + cellOutB[0] * 0.35F, 0.0F, 1.0F);
+
+						// Glowing incandescent magma seams tucked into the creases where bulbous lobes meet near the caldera!
+						float creaseRaw = Math.max(cellOutA[1], cellOutB[1] * 0.72F);
+						float elevAboveLava = Math.max(0.0F, (float) (surfaceY - calderaLavaY));
+						float thermalReach = (1.0F - smoothstep(4.0F, 34.0F, elevAboveLava))
+							* (1.0F - smoothstep(0.75F, 1.18F, normRimRaw));
+						accretionCreaseGlow = creaseRaw * thermalReach;
+
+						int extraH = Math.round(combinedAccH);
+						if (extraH >= 1 && surfaceY + extraH < maxBuildY - 1) {
+							int topAccY = surfaceY + extraH;
+							for (int y = surfaceY + 1; y <= topAccY; y++) {
+								pos.set(wx, y, wz);
+								boolean atTop = (y == topAccY);
+								BlockState accState;
+								if (atTop && accretionCreaseGlow > 0.46F && extraH <= 3) {
+									accState = (accretionCreaseGlow > 0.62F || dither < 0.45F) ? MAGMA : OBSIDIAN;
+								} else {
+									accState = pickAccretionBlock(wx, y, wz, y - surfaceY, extraH, radialEnvelope, dither);
+								}
+								chunk.setBlockState(pos, accState, false);
 							}
-							chunk.setBlockState(pos, bulbState, false);
+							effectiveSurfaceY = topAccY;
 						}
-						effectiveSurfaceY = topBulbY;
 					}
 				}
 
@@ -518,9 +522,7 @@ public final class VolcanoCalderaBuilder {
 						float dist = NoiseUtil.sqrt(distSq);
 						float pipeTheta = (float) Math.atan2(dz, dx);
 
-						// Vertical columnar basalt pilasters + organic 3D fluted ribs along the magma-facing wall
 						float pilasterRib = (float) Math.cos(pipeTheta * 14.0F + m.phaseA + y * 0.015F) * 0.045F;
-						// Subtle horizontal pulsing cooling benches inside the deep basal chamber
 						float chamberBench = depthFrac > 0.65F
 							? (float) Math.sin(y * 0.28F + coherentField(wx * 0.09F, wz * 0.09F) * 1.8F) * 0.055F * smoothstep(0.65F, 0.85F, depthFrac)
 							: 0.0F;
@@ -536,51 +538,47 @@ public final class VolcanoCalderaBuilder {
 						pos.set(wx, y, wz);
 						if (dist < effCoreR) {
 							if (y <= conduitTopY || inFloodedBowl || (y <= calderaLavaY - 2 && normRimRaw < 0.82F)) {
-								if (y < calderaLavaY) {
-									chunk.setBlockState(pos, LAVA, false);
-									lavaPlaced++;
+								if (y < calderaLavaY && !chunk.getBlockState(pos).is(Blocks.LAVA)) {
+									// Preserve submerged floating plate keels right below calderaLavaY (up to 4 blocks deep)
+									if (!(inFloodedBowl && y >= calderaLavaY - 4)) {
+										chunk.setBlockState(pos, LAVA, false);
+										lavaPlaced++;
+									}
 								}
 							} else {
 								float veinVal = evalSubterraneanMagmaVein(wx, y, wz, pipeTheta, depthFrac, m);
 								chunk.setBlockState(pos, pickChamberWallBlock(wx, y, wz, depthFrac, veinVal, true), false);
 							}
 						} else if (dist < innerWallR) {
-							// Internal magma-facing sidewall: columnar basalt ribs, helical glowing magma veins,
-							// quenched obsidian chill margins, and deep hydrothermal gilded/crying-obsidian mineralization!
 							float veinVal = evalSubterraneanMagmaVein(wx, y, wz, pipeTheta, depthFrac, m);
 							boolean magmaFacing = (dist - effCoreR) < 1.8F;
 							chunk.setBlockState(pos, pickChamberWallBlock(wx, y, wz, depthFrac, veinVal, magmaFacing), false);
 						} else if (dist < outerWallR) {
-							// Outer metamorphic aureole smoothly dithered into surrounding host rock (still cave-sealing!)
 							float outerFrac = (dist - innerWallR) / Math.max(0.5F, outerWallR - innerWallR);
 							chunk.setBlockState(pos, pickOuterAureoleBlock(wx, y, wz, depthFrac, outerFrac, dither), false);
 						}
 					}
 				}
 
-				// 4. Inner caldera wall dendritic magma splines + wide ordered-dithered 5-zone volcanic transition
-				if (!inFloodedBowl && effectiveSurfaceY > minPipeY && normRimRaw < 1.85F) {
+				// 4. Inner caldera wall dendritic magma splines + cohesive dithered 5-zone volcanic transition
+				if (!inFloodedBowl && effectiveSurfaceY > minPipeY && normRimRaw < 1.88F) {
 					float warpLow = coherentField(wx * 0.028F + m.phaseA, wz * 0.028F + m.phaseC);
 					float warpMid = coherentField(wx * 0.068F + m.phaseB, wz * 0.068F + m.phaseD);
-					float patchNoise = coherentField(wx * 0.13F - m.phaseC, wz * 0.13F + m.phaseA);
+					float patchNoise = coherentField(wx * 0.11F - m.phaseC, wz * 0.11F + m.phaseA);
 
-					float dBreach = absCircularDiff(rawTheta, spec.breachAngle);
-					float breachTongue = 0.28F * (float) Math.exp(-Math.pow(dBreach / 0.44F, 2.0D));
 					float elevAboveLava = Math.max(0.0F, (float) (effectiveSurfaceY - calderaLavaY));
-					float elevFade = smoothstep(10.0F, 58.0F, elevAboveLava) * 0.16F;
+					float elevFade = smoothstep(12.0F, 62.0F, elevAboveLava) * 0.15F;
 
 					float warpedRim = normRimRaw + warpLow * 0.30F + warpMid * 0.15F - breachTongue + elevFade;
-
-					// Continuous volcanic intensity field in [0..1] across a wide organic transition (0.55..1.72)
 					float volcanicIntensity = NoiseUtil.clamp(
-						(1.0F - smoothstep(0.55F, 1.72F, warpedRim)) + patchNoise * 0.16F,
+						(1.0F - smoothstep(0.55F, 1.76F, warpedRim)) + patchNoise * 0.18F,
 						0.0F, 1.0F
 					);
 
-					// Dendritic incandescent magma fissures climbing up the steep inner caldera walls!
-					float wallSplineDecay = (1.0F - smoothstep(4.0F, 40.0F, elevAboveLava))
-						* (1.0F - smoothstep(0.68F, 1.12F, normRimRaw));
-					float wallMagmaVein = splineSignal * wallSplineDecay;
+					// Combine dendritic climbing wall splines with glowing inter-bulb accretion creases
+					float wallSplineDecay = (1.0F - smoothstep(6.0F, 44.0F, elevAboveLava))
+						* (1.0F - smoothstep(0.70F, 1.15F, normRimRaw));
+					float wallMagmaVein = Math.max(splineSignal * wallSplineDecay, accretionCreaseGlow * 0.85F);
 
 					if (volcanicIntensity > 0.06F || wallMagmaVein > 0.32F) {
 						int topDepth = volcanicIntensity > 0.55F ? 5 : (volcanicIntensity > 0.25F ? 3 : 2);
@@ -596,13 +594,13 @@ public final class VolcanoCalderaBuilder {
 									|| cur.is(Blocks.CRYING_OBSIDIAN) || cur.is(Blocks.GILDED_BLACKSTONE)) {
 								continue;
 							}
-							// Preserve bulbous accretion tops above original surfaceY except for glowing spline veins
-							if (sy > surfaceY && wallMagmaVein <= 0.46F) {
+							// Keep sculpted accretion crown materials intact except where glowing magma veins cut through
+							if (sy > surfaceY && wallMagmaVein <= 0.44F) {
 								continue;
 							}
 
 							BlockState chosen = pickDitheredCalderaSurfaceBlock(
-								wx, sy, wz, volcanicIntensity, wallMagmaVein, elevAboveLava, dy == 0, dither
+								wx, sy, wz, volcanicIntensity, wallMagmaVein, elevAboveLava, accretionDomeSignal, dy == 0, dither
 							);
 							if (chosen != null) {
 								chunk.setBlockState(pos, chosen, false);
@@ -617,9 +615,61 @@ public final class VolcanoCalderaBuilder {
 	}
 
 	/**
+	 * Evaluates a domain-warped 2D cellular Voronoi pillow-lava dome field in O(1) (3x3 cell search):
+	 * <ul>
+	 *   <li>{@code out[0]} = convex pillowy dome height in {@code [0, 1]} (0 in inter-lobe troughs, 1 at rounded crown)</li>
+	 *   <li>{@code out[1]} = crease/furrow intensity in {@code [0, 1]} (1 right along Voronoi seams where two bulbs fuse)</li>
+	 * </ul>
+	 */
+	private static void evalPillowCell(int wx, int wz, float cellSize, int seed, float[] out) {
+		float invSize = 1.0F / cellSize;
+		// Domain-warp coordinates before Voronoi lookup so every pillow lobe is organically distorted, never polygonal
+		float warpAmp = cellSize * 0.24F;
+		float px = (wx + coherentField(wx * 0.11F + (seed & 63), wz * 0.11F - ((seed >>> 6) & 63)) * warpAmp) * invSize;
+		float pz = (wz + coherentField(wx * 0.11F - ((seed >>> 12) & 63), wz * 0.11F + ((seed >>> 18) & 63)) * warpAmp) * invSize;
+
+		int cx0 = NoiseUtil.floor(px);
+		int cz0 = NoiseUtil.floor(pz);
+
+		float d1Sq = Float.MAX_VALUE;
+		float d2Sq = Float.MAX_VALUE;
+		for (int dz = -1; dz <= 1; dz++) {
+			int nz = cz0 + dz;
+			for (int dx = -1; dx <= 1; dx++) {
+				int nx = cx0 + dx;
+				int h = NoiseUtil.hash2D(seed, nx, nz);
+				float jx = nx + 0.15F + ((h & 0xFF) / 255.0F) * 0.70F;
+				float jz = nz + 0.15F + (((h >>> 8) & 0xFF) / 255.0F) * 0.70F;
+				float rx = px - jx;
+				float rz = pz - jz;
+				float distSq = rx * rx + rz * rz;
+				if (distSq < d1Sq) {
+					d2Sq = d1Sq;
+					d1Sq = distSq;
+				} else if (distSq < d2Sq) {
+					d2Sq = distSq;
+				}
+			}
+		}
+
+		float d1 = NoiseUtil.sqrt(d1Sq);
+		float d2 = NoiseUtil.sqrt(d2Sq);
+		float edgeGap = d2 - d1; // 0.0 right on the furrow between two neighboring pillow bulbs
+
+		// Convex bulbous pillow dome: drops cleanly into inter-lobe furrows and swells to a broad rounded crown
+		float radialCrown = 1.0F - smoothstep(0.0F, 0.78F, d1);
+		float furrowPinch = smoothstep(0.0F, 0.30F, edgeGap);
+		float dome = (float) Math.pow(radialCrown * furrowPinch, 0.65D);
+		float crease = 1.0F - smoothstep(0.0F, 0.22F, edgeGap);
+
+		out[0] = dome;
+		out[1] = crease;
+	}
+
+	/**
 	 * Evaluates a branching 2-tier dendritic magma spline field radiating outward from the caldera's
-	 * off-center focal upwelling vent, perturbed by domain-warped wiggle noise so fissures crackle
-	 * organically like lightning across the dark lava crust and up the inner crater walls.
+	 * open focal upwelling pool, perturbed by domain-warped wiggle noise so fissures crackle organically
+	 * across the floating crust plates and climb up the inner crater walls.
 	 */
 	private static float evalDendriticMagmaSpline(int wx, int wz, CalderaMetrics m, float localRimR) {
 		float dx = wx - m.focalX;
@@ -627,27 +677,25 @@ public final class VolcanoCalderaBuilder {
 		float r = NoiseUtil.sqrt(dx * dx + dz * dz);
 		float rNorm = r / Math.max(1.0F, localRimR);
 
-		// Multi-scale sinuous angular wiggle (creates lightning-like kinks and realistic crack wandering)
 		float wiggleLow = coherentField(wx * 0.055F + m.phaseA, wz * 0.055F + m.phaseB);
 		float wiggleHigh = coherentField(wx * 0.16F - m.phaseC, wz * 0.16F + m.phaseD);
-		float wiggleScale = smoothstep(0.05F, 0.25F, rNorm);
-		float theta = wrapAngle((float) Math.atan2(dz, dx) + (wiggleLow * 0.26F + wiggleHigh * 0.12F) * wiggleScale);
+		float wiggleScale = smoothstep(0.08F, 0.28F, rNorm);
+		float theta = wrapAngle((float) Math.atan2(dz, dx) + (wiggleLow * 0.28F + wiggleHigh * 0.13F) * wiggleScale);
 
-		// Primary dendritic splines (wide near focal vent, tapering organically outward)
-		float halfWidth1 = NoiseUtil.lerp(2.3F, 0.95F, smoothstep(0.05F, 0.95F, rNorm));
+		// Bold primary molten lava channels tapering organically outward
+		float halfWidth1 = NoiseUtil.lerp(2.9F, 1.05F, smoothstep(0.10F, 0.95F, rNorm));
 		float sig1 = evalRadialSplineDistance(theta, r, m.primarySplineAngles, halfWidth1);
 
-		// Secondary bifurcating splines branching outward from mid-lake across shoreline and up walls
-		float secEnv = smoothstep(0.18F, 0.36F, rNorm);
+		// Secondary bifurcating dendritic channels branching outward from mid-lake across shoreline and up walls
+		float secEnv = smoothstep(0.22F, 0.40F, rNorm);
 		float sig2 = 0.0F;
 		if (secEnv > 0.01F) {
-			float theta2 = wrapAngle(theta + wiggleHigh * 0.16F);
-			float halfWidth2 = NoiseUtil.lerp(1.45F, 0.72F, smoothstep(0.20F, 1.05F, rNorm));
-			sig2 = evalRadialSplineDistance(theta2, r, m.secondarySplineAngles, halfWidth2) * secEnv * 0.90F;
+			float theta2 = wrapAngle(theta + wiggleHigh * 0.17F);
+			float halfWidth2 = NoiseUtil.lerp(1.65F, 0.78F, smoothstep(0.22F, 1.05F, rNorm));
+			sig2 = evalRadialSplineDistance(theta2, r, m.secondarySplineAngles, halfWidth2) * secEnv * 0.92F;
 		}
 
-		// Subtle pulsing along spline length so outer wall tips break into natural glowing dashes/embers
-		float pulse = 0.85F + 0.25F * coherentField(wx * 0.11F + m.phaseD, wz * 0.11F - m.phaseA);
+		float pulse = 0.86F + 0.24F * coherentField(wx * 0.11F + m.phaseD, wz * 0.11F - m.phaseA);
 		return NoiseUtil.clamp(Math.max(sig1, sig2) * pulse, 0.0F, 1.0F);
 	}
 
@@ -679,48 +727,69 @@ public final class VolcanoCalderaBuilder {
 	}
 
 	/**
-	 * Cooled ropy pahoehoe lava lake crust palette (dark obsidian/blackstone/deepslate/basalt
-	 * arranged in coherent flowing bands using ordered dithering).
+	 * Cohesive 3D floating basalt/obsidian crust raft palette: quenched glassy obsidian & blackstone
+	 * along the hot waterline/keel, rising into dark silvery basalt & cobbled deepslate on domed plate tops.
 	 */
-	private static BlockState pickPahoehoeCrustBlock(int wx, int wz, float surfaceHeat, float dither, CalderaMetrics m) {
-		// Ropy flow ripple concentric around focal upwelling
-		float dx = wx - m.focalX;
-		float dz = wz - m.focalZ;
-		float r = NoiseUtil.sqrt(dx * dx + dz * dz);
-		float rope = 0.5F + 0.5F * (float) Math.sin(r * 0.45F + coherentField(wx * 0.10F + m.phaseA, wz * 0.10F) * 2.6F);
-		float tone = NoiseUtil.clamp(surfaceHeat * 1.4F + rope * 0.35F + coherentField(wx * 0.14F, wz * 0.14F) * 0.25F, 0.0F, 1.0F);
-
-		if (tone + (dither - 0.5F) * 0.22F > 0.68F) {
-			return OBSIDIAN;
-		}
-		if (tone + (dither - 0.5F) * 0.28F > 0.44F) {
-			return BLACKSTONE;
-		}
-		if (tone + (dither - 0.5F) * 0.30F > 0.24F) {
-			return ((mixHash(wx, 0, wz) & 3) == 0) ? COBBLED_DEEPSLATE : BASALT;
-		}
-		return SMOOTH_BASALT;
-	}
-
-	/**
-	 * Pillowy bulbous volcanic spatter accretion block palette: hot glassy obsidian/blackstone near base,
-	 * dark basalt/deepslate/smooth_basalt body, and weathered dark tuff/basalt crest.
-	 */
-	private static BlockState pickAccretionBlock(int wx, int y, int wz, int dyFromBase, int totalH, float dither) {
-		float hFrac = (float) dyFromBase / Math.max(1.0F, (float) totalH);
-		float t = hFrac + (dither - 0.5F) * 0.32F;
+	private static BlockState pickFloatingPlateBlock(
+		int wx,
+		int y,
+		int wz,
+		int heightAboveLava,
+		int maxTopOffset,
+		float raftDome,
+		float dither,
+		CalderaMetrics m
+	) {
+		float hFrac = maxTopOffset > 0 ? NoiseUtil.clamp((float) heightAboveLava / maxTopOffset, 0.0F, 1.0F) : 0.0F;
+		float patch = 0.5F + 0.5F * coherentField(wx * 0.16F + m.phaseA, wz * 0.16F - m.phaseB);
+		float tone = NoiseUtil.clamp(hFrac * 0.65F + raftDome * 0.25F + (patch - 0.5F) * 0.25F + (dither - 0.5F) * 0.18F, 0.0F, 1.0F);
 		int h = mixHash(wx, y, wz);
-		if (t < 0.28F) {
+
+		if (heightAboveLava <= 0) {
+			return (tone < 0.42F) ? OBSIDIAN : BLACKSTONE;
+		}
+		if (tone < 0.34F) {
 			return ((h & 3) == 0) ? OBSIDIAN : BLACKSTONE;
 		}
-		if (t < 0.62F) {
-			return ((h & 3) == 0) ? COBBLED_DEEPSLATE : (((h & 1) == 0) ? BASALT : BLACKSTONE);
+		if (tone < 0.68F) {
+			return ((h & 3) == 0) ? COBBLED_DEEPSLATE : BASALT;
 		}
-		return ((h & 3) == 0) ? DEEPSLATE : (((h & 1) == 0) ? SMOOTH_BASALT : BASALT);
+		return ((h & 3) == 0) ? DEEPSLATE : SMOOTH_BASALT;
 	}
 
 	/**
-	 * Ordered Bayer-dithered 5-zone volcanic caldera wall and rim fade:
+	 * Cohesive 3D bulbous pillow-lava accretion palette: darker blackstone/obsidian at the hot base
+	 * and inter-lobe flanks, contrasting with lighter basalt/smooth_basalt/tuff on elevated bulbous crowns
+	 * so every 3D lobe pops visually instead of reading flat.
+	 */
+	private static BlockState pickAccretionBlock(
+		int wx,
+		int y,
+		int wz,
+		int dyFromBase,
+		int totalH,
+		float radialEnvelope,
+		float dither
+	) {
+		float hFrac = (float) dyFromBase / Math.max(1.0F, (float) totalH);
+		float zoneShift = (1.0F - radialEnvelope) * 0.45F;
+		float t = hFrac * 0.72F + zoneShift + (dither - 0.5F) * 0.22F;
+		int h = mixHash(wx, y, wz);
+
+		if (t < 0.26F) {
+			return ((h & 5) == 0) ? OBSIDIAN : BLACKSTONE;
+		}
+		if (t < 0.56F) {
+			return ((h & 3) == 0) ? COBBLED_DEEPSLATE : BASALT;
+		}
+		if (t < 0.84F) {
+			return ((h & 3) == 0) ? DEEPSLATE : SMOOTH_BASALT;
+		}
+		return ((h & 2) == 0) ? TUFF : SMOOTH_BASALT;
+	}
+
+	/**
+	 * Ordered Bayer-dithered 5-zone volcanic caldera wall and rim fade with cohesive dome-aware shading:
 	 * glowing dendritic magma veins -> obsidian/blackstone -> basalt/deepslate -> smooth_basalt/tuff -> andesite/gravel -> native rock.
 	 */
 	private static BlockState pickDitheredCalderaSurfaceBlock(
@@ -730,6 +799,7 @@ public final class VolcanoCalderaBuilder {
 		float volcanicIntensity,
 		float wallMagmaVein,
 		float elevAboveLava,
+		float domeSignal,
 		boolean isTopBlock,
 		float dither
 	) {
@@ -737,81 +807,62 @@ public final class VolcanoCalderaBuilder {
 
 		// 1. Glowing dendritic magma fissures climbing the inner caldera walls
 		if (wallMagmaVein > 0.32F) {
-			if (wallMagmaVein > 0.62F && (isTopBlock || y <= y)) {
+			if (wallMagmaVein > 0.60F) {
 				return MAGMA;
 			}
-			if (wallMagmaVein > 0.45F) {
-				return ((wallMagmaVein - 0.45F) / 0.17F > dither * 0.75F) ? MAGMA : OBSIDIAN;
+			if (wallMagmaVein > 0.44F) {
+				return ((wallMagmaVein - 0.44F) / 0.16F > dither * 0.72F) ? MAGMA : OBSIDIAN;
 			}
-			// Outer scorched fracture margin
 			if (wallMagmaVein > 0.32F + dither * 0.12F) {
 				return ((h & 2) == 0) ? OBSIDIAN : BLACKSTONE;
 			}
 		}
 
-		// 2. Smoothly dithered 5-zone volcanic rock progression from inner crater pit out onto mountain flanks
-		//    Using ordered Bayer dither + gentle spatial jitter avoids hard contour rings AND noisy speckling.
-		float jitteredDither = NoiseUtil.clamp(dither * 0.72F + ((h & 31) / 31.0F) * 0.28F, 0.0F, 1.0F);
-		float band = volcanicIntensity + (jitteredDither - 0.5F) * 0.24F;
+		// 2. Cohesive 5-zone lithology progression with ordered Bayer dithering along zone boundaries
+		//    Shift slightly lighter on elevated bulbous crowns and darker in troughs for crisp 3D depth perception
+		float reliefContrast = (0.5F - domeSignal) * 0.14F;
+		float jitteredDither = NoiseUtil.clamp(dither * 0.78F + ((h & 31) / 31.0F) * 0.22F, 0.0F, 1.0F);
+		float band = volcanicIntensity + reliefContrast + (jitteredDither - 0.5F) * 0.22F;
 
 		if (band < 0.12F) {
-			return null; // Seamless fade back into native mountain stone/surface rules
+			return null;
 		}
 		if (band < 0.28F) {
-			// Zone 4: Outer volcanic ash & scree feather (andesite / gravel / tuff)
 			if (band < 0.19F) {
 				return ((h & 3) == 0 && isTopBlock) ? GRAVEL : ANDESITE;
 			}
 			return ((h & 1) == 0) ? TUFF : ANDESITE;
 		}
 		if (band < 0.50F) {
-			// Zone 3: Weathered pyroclastic rim (tuff / smooth basalt / deepslate)
 			if (band < 0.38F) {
 				return ((h & 3) == 0) ? SMOOTH_BASALT : TUFF;
 			}
-			return ((h & 3) == 0) ? DEEPSLATE : (((h & 1) == 0) ? SMOOTH_BASALT : TUFF);
+			return ((h & 3) == 0) ? DEEPSLATE : SMOOTH_BASALT;
 		}
 		if (band < 0.74F) {
-			// Zone 2: Dark volcanic basalt & deepslate bench
 			if (band < 0.61F) {
-				return ((h & 3) == 0) ? COBBLED_DEEPSLATE : (((h & 1) == 0) ? BASALT : SMOOTH_BASALT);
+				return ((h & 3) == 0) ? COBBLED_DEEPSLATE : BASALT;
 			}
-			return ((h & 3) == 0) ? BLACKSTONE : (((h & 1) == 0) ? BASALT : DEEPSLATE);
+			return ((h & 3) == 0) ? BLACKSTONE : BASALT;
 		}
-		// Zone 1: Charred inner caldera throat (blackstone / basalt / obsidian near lava)
 		if (elevAboveLava < 12.0F && (h & 7) == 0) {
 			return OBSIDIAN;
 		}
-		return ((h & 3) == 0) ? BASALT : BLACKSTONE;
+		return ((h & 4) == 0) ? BASALT : BLACKSTONE;
 	}
 
-	/**
-	 * Continuous 3D helical magma fracture field wrapping the internal sidewalls of the subterranean
-	 * conduit and basal magma chamber so molten magma forms organic glowing veins rather than random noise.
-	 */
 	private static float evalSubterraneanMagmaVein(int wx, int y, int wz, float pipeTheta, float depthFrac, CalderaMetrics m) {
-		// Two counter-winding helical vein harmonics + 3D crack warp
 		float warp = coherentField(wx * 0.085F + y * 0.045F + m.phaseA, wz * 0.085F - y * 0.040F + m.phaseB);
 		float h1 = Math.abs((float) Math.sin(pipeTheta * 4.0F + y * 0.055F + warp * 2.4F + m.phaseC));
 		float h2 = Math.abs((float) Math.sin(pipeTheta * 7.0F - y * 0.082F - warp * 2.1F + m.phaseD));
 		float crack1 = 1.0F - smoothstep(0.0F, 0.22F + depthFrac * 0.14F, h1);
 		float crack2 = (1.0F - smoothstep(0.0F, 0.18F + depthFrac * 0.10F, h2)) * 0.85F;
-		// Horizontal chamber cooling fissure bands near deep magma chamber
 		float horizBand = depthFrac > 0.62F
 			? (1.0F - smoothstep(0.0F, 0.24F, Math.abs((float) Math.sin(y * 0.22F + warp * 1.9F)))) * 0.78F * smoothstep(0.62F, 0.82F, depthFrac)
 			: 0.0F;
 		return NoiseUtil.clamp(Math.max(crack1, Math.max(crack2, horizBand)), 0.0F, 1.0F);
 	}
 
-	/**
-	 * Depth-stratified internal magma-facing sidewall decoration:
-	 * <ul>
-	 *   <li>Helical glowing {@code MAGMA_BLOCK} veins with quenched {@code OBSIDIAN} chill margins</li>
-	 *   <li>Upper throat: cooler columnar {@code BASALT}/{@code SMOOTH_BASALT}/{@code DEEPSLATE}</li>
-	 *   <li>Deep basal chamber: {@code BLACKSTONE}/{@code OBSIDIAN} vault with epithermal
-	 *       {@code GILDED_BLACKSTONE} and glowing {@code CRYING_OBSIDIAN} mineralization</li>
-	 * </ul>
-	 */
 	private static BlockState pickChamberWallBlock(
 		int x,
 		int y,
@@ -821,13 +872,11 @@ public final class VolcanoCalderaBuilder {
 		boolean magmaFacing
 	) {
 		int h = mixHash(x, y, z);
-		// Thermal gradient: lower magma threshold deeper down (cooler upper throat, intensely glowing deep chamber)
 		float magmaThresh = magmaFacing
 			? NoiseUtil.lerp(0.74F, 0.42F, depthFrac)
 			: NoiseUtil.lerp(0.86F, 0.62F, depthFrac);
 
 		if (veinVal >= magmaThresh) {
-			// Rare hydrothermal mineralization embedded along hot deep fracture borders
 			if (depthFrac > 0.62F && veinVal < magmaThresh + 0.09F) {
 				int mineralRoll = (h >>> 4) & 31;
 				if (mineralRoll == 0) return GILDED_BLACKSTONE;
@@ -835,7 +884,6 @@ public final class VolcanoCalderaBuilder {
 			}
 			return MAGMA;
 		}
-		// Quenched obsidian chill margin flanking every glowing magma fracture
 		if (veinVal >= magmaThresh - 0.18F) {
 			if (depthFrac > 0.50F && ((h >>> 8) & 23) == 0) {
 				return CRYING_OBSIDIAN;
@@ -843,9 +891,7 @@ public final class VolcanoCalderaBuilder {
 			return ((h & 3) == 0) ? BLACKSTONE : OBSIDIAN;
 		}
 
-		// Background sidewall host lithology stratified by depth
 		if (depthFrac > 0.68F) {
-			// Deep basal magma chamber: dense obsidian/blackstone vault with rare gilded mineralization
 			int roll = h & 31;
 			if (roll == 0) return GILDED_BLACKSTONE;
 			if (roll < 10) return OBSIDIAN;
@@ -853,14 +899,12 @@ public final class VolcanoCalderaBuilder {
 			return BASALT;
 		}
 		if (depthFrac > 0.30F) {
-			// Mid-conduit: columnar basalt pilasters & blackstone
 			int roll = h & 15;
 			if (roll < 3) return OBSIDIAN;
 			if (roll < 9) return BASALT;
 			if (roll < 14) return BLACKSTONE;
 			return SMOOTH_BASALT;
 		}
-		// Upper throat: cooled basalt, smooth basalt & deepslate
 		int roll = h & 15;
 		if (roll < 2) return OBSIDIAN;
 		if (roll < 8) return BASALT;
@@ -868,10 +912,6 @@ public final class VolcanoCalderaBuilder {
 		return DEEPSLATE;
 	}
 
-	/**
-	 * Outer metamorphic dike aureole wrapping the subterranean conduit, smoothly dithered from
-	 * quenched basalt/blackstone into tuff and cobbled deepslate while staying watertight against caves.
-	 */
 	private static BlockState pickOuterAureoleBlock(
 		int x,
 		int y,
@@ -894,9 +934,6 @@ public final class VolcanoCalderaBuilder {
 			: (((h & 1) == 0) ? TUFF : SMOOTH_BASALT);
 	}
 
-	/**
-	 * Fallback conduit filler for legacy {@code VolcanoPopulator} pipes when stratovolcanoes are disabled.
-	 */
 	private static int applyLegacyVolcanoPipes(ChunkAccess chunk, GeneratorContext genCtx) {
 		IChunkCellsHolder holder = chunk instanceof IChunkCellsHolder h ? h : null;
 		Cell[] cells = holder != null ? holder.freeterraforged$getOrCreateChunkCells(genCtx) : null;
@@ -1017,8 +1054,6 @@ public final class VolcanoCalderaBuilder {
 
 	private record CalderaKey(long cacheGenId, int cellX, int cellZ) {}
 
-	public record AccretionBulb(float x, float z, float radius, float radiusSq, float height, boolean hornito) {}
-
 	public record CalderaMetrics(
 		int floorY,
 		int minRimY,
@@ -1026,6 +1061,7 @@ public final class VolcanoCalderaBuilder {
 		int calderaLavaY,
 		float rimRadius,
 		float lakeRadius,
+		int seed,
 		float phaseA,
 		float phaseB,
 		float phaseC,
@@ -1033,8 +1069,7 @@ public final class VolcanoCalderaBuilder {
 		float focalX,
 		float focalZ,
 		float[] primarySplineAngles,
-		float[] secondarySplineAngles,
-		AccretionBulb[] bulbs
+		float[] secondarySplineAngles
 	) {}
 
 	private static final class DeterministicRng {
