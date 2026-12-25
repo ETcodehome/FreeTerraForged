@@ -14,7 +14,6 @@ import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.JsonOps;
 
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.widget.Slider;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ActivePresetSnapshot;
@@ -97,12 +96,12 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	private boolean restoringQuery;
 
 	private PresetPreviewScreen(ActivePresetSnapshot snapshot, Preset preset) {
-		super(Component.translatableWithFallback(KEY + "title", "FreeTerraForged Preview"));
+		super(Component.translatable(KEY + "title"));
 		this.snapshot = snapshot;
 		this.preset = preset.copy();
 		String name = this.preset.presentation().presetName;
 		this.presetName = presetDisplayName(name == null || name.isBlank()
-			? Component.translatableWithFallback(KEY + "unnamed", "Unnamed").getString()
+			? Component.translatable(KEY + "unnamed").getString()
 			: name);
 		this.navigationX = snapshot.playerX();
 		this.navigationZ = snapshot.playerZ();
@@ -129,10 +128,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			return new PresetPreviewScreen(snapshot, preset);
 		} catch (RuntimeException failure) {
 			FTFCommon.LOGGER.error("Could not decode the active preset preview", failure);
-			return new PreviewUnavailableScreen(Component.translatableWithFallback(
-				KEY + "invalid_snapshot",
-				"The active preset data is invalid. Check the game log for details."
-			));
+			return new PreviewUnavailableScreen(Component.translatable(KEY + "invalid_snapshot"));
 		}
 	}
 
@@ -154,10 +150,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			this.regeneratePreviews();
 		} catch (RuntimeException | LinkageError failure) {
 			FTFCommon.LOGGER.error("Could not initialize the active preset preview", failure);
-			this.status = Component.translatableWithFallback(
-				KEY + "unavailable",
-				"The preview could not be opened. Check the game log for details."
-			).withStyle(ChatFormatting.RED);
+			this.status = Component.translatable(KEY + "unavailable").withStyle(ChatFormatting.RED);
 			this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, ignored -> this.onClose())
 				.bounds(this.width / 2 - 75, this.height - 27, 150, 20).build());
 		}
@@ -271,7 +264,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	private void createControls() {
 		this.zoom2D = PresetWidgets.createIntSlider(
 			(int) Math.round(SESSION.zoom2D()), PresetEditorPage.minZoom, PresetEditorPage.maxZoom,
-			FTFTranslationKeys.GUI_SLIDER_ZOOM, (slider, value) -> {
+			"freeterraforged.gui.slider.zoom", (slider, value) -> {
 				SESSION.setZoom2D(((Slider) slider).getLerpedValue());
 				if (this.preview2D != null) this.preview2D.regenerate();
 				return value;
@@ -280,7 +273,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.zoom2D.setNormalizedValue((SESSION.zoom2D() - 1.0D) / 99.0D);
 		this.zoom3D = PresetWidgets.createIntSlider(
 			(int) Math.round(SESSION.zoom3D()), PresetEditorPage.minZoom, PresetEditorPage.maxZoom,
-			FTFTranslationKeys.GUI_SLIDER_ZOOM, (slider, value) -> {
+			"freeterraforged.gui.slider.zoom", (slider, value) -> {
 				SESSION.setZoom3D(((Slider) slider).getLerpedValue());
 				if (this.preview3D != null) this.preview3D.regenerate();
 				return value;
@@ -289,7 +282,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.zoom3D.setNormalizedValue((SESSION.zoom3D() - 1.0D) / 99.0D);
 		this.renderMode2D = PresetWidgets.createCycle(
 			ImmutableList.copyOf(RenderMode.values()), SESSION.renderMode2D(),
-			FTFTranslationKeys.GUI_BUTTON_RENDER_MODE,
+			"freeterraforged.gui.button.renderMode",
 			(button, value) -> {
 				SESSION.setRenderMode2D(value);
 				if (this.preview2D != null) this.preview2D.refreshRenderMode(value);
@@ -297,7 +290,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		);
 		this.renderMode3D = PresetWidgets.createCycle(
 			ImmutableList.copyOf(RenderMode.values()), SESSION.renderMode3D(),
-			FTFTranslationKeys.GUI_BUTTON_RENDER_MODE,
+			"freeterraforged.gui.button.renderMode",
 			(button, value) -> {
 				SESSION.setRenderMode3D(value);
 				if (this.preview3D != null) this.preview3D.refreshRenderMode(value);
@@ -403,9 +396,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	private void requestLocate(PreviewLocateRequestPayload.TargetType type, String target) {
 		if (this.minecraft.getConnection() == null) {
 			this.navigation.failed();
-			this.status = Component.translatableWithFallback(
-				KEY + "disconnected", "The server connection is no longer available."
-			)
+			this.status = Component.translatable(KEY + "disconnected")
 				.withStyle(ChatFormatting.RED);
 			return;
 		}
@@ -416,10 +407,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		)));
 		this.locatePending = true;
 		this.navigation.pending();
-		this.status = Component.translatableWithFallback(
-			KEY + "searching", "Searching for %s %s...",
-			type.name().toLowerCase(java.util.Locale.ROOT), target
-		).withStyle(ChatFormatting.YELLOW);
+		this.status = Component.translatable(KEY + "searching", Component.translatable(KEY + "target." + type.name().toLowerCase(java.util.Locale.ROOT)), target).withStyle(ChatFormatting.YELLOW);
 	}
 
 	private void acceptLocation(PreviewLocationPayload location) {
@@ -448,9 +436,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.setPreviewNavigation(x, z);
 		this.regeneratePreviews();
 		this.navigation.succeeded();
-		this.status = Component.translatableWithFallback(
-			KEY + "centered", "Preview moved to x%s z%s.", x, z
-		).withStyle(ChatFormatting.GREEN);
+		this.status = Component.translatable(KEY + "centered", x, z).withStyle(ChatFormatting.GREEN);
 	}
 
 	private void teleportToSelection() {
@@ -513,9 +499,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 
 	private final class ExpandButton extends Button {
 		ExpandButton(int x, int y, Runnable action) {
-			super(x, y, 20, 20, Component.translatableWithFallback(
-				KEY + (expandedPreview == 0 ? "expand" : "restore"),
-				expandedPreview == 0 ? "Expand preview" : "Restore previews"),
+			super(x, y, 20, 20, Component.translatable(KEY + (expandedPreview == 0 ? "expand" : "restore")),
 				button -> action.run(), DEFAULT_NARRATION);
 			this.setTooltip(net.minecraft.client.gui.components.Tooltip.create(this.getMessage()));
 		}
@@ -553,49 +537,15 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			? "terrain"
 			: "biome";
 		return switch (location.status()) {
-			case FOUND -> Component.translatableWithFallback(
-				KEY + "result." + kind + ".found",
-				"Found " + kind + " %s at x%s z%s.",
-				location.target(), location.x(), location.z()
-			);
-			case NOT_FOUND -> Component.translatableWithFallback(
-				KEY + "result." + kind + ".not_found",
-				"Could not find " + kind + " %s before reaching Minecraft's world limits.",
-				location.target()
-			);
-			case TIMED_OUT -> Component.translatableWithFallback(
-				KEY + "result." + kind + ".timed_out",
-				"Could not find " + kind + " %s within %s seconds.",
-				location.target(), LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS
-			);
-			case IMPOSSIBLE -> Component.translatableWithFallback(
-				KEY + "result.biome.impossible",
-				"This FreeTerraForged world does not generate %s.",
-				location.target()
-			);
-			case INVALID_TARGET -> Component.translatableWithFallback(
-				KEY + "result." + kind + ".invalid",
-				location.targetType() == PreviewLocateRequestPayload.TargetType.TERRAIN
-					? "Unknown terrain type: %s."
-					: "Invalid biome ID or tag: %s.",
-				location.target()
-			);
-			case UNAVAILABLE -> Component.translatableWithFallback(
-				KEY + "result.unavailable",
-				"The FreeTerraForged world used by this preview is no longer available."
-			);
-			case NO_PERMISSION -> Component.translatableWithFallback(
-				KEY + "result.no_permission",
-				"You do not have permission to use the FreeTerraForged preview."
-			);
-			case TARGET_REQUIRED -> Component.translatableWithFallback(
-				KEY + "result.target_required",
-				"Enter a terrain or biome to search for."
-			);
-			case FAILED -> Component.translatableWithFallback(
-				KEY + "result." + kind + ".failed",
-				"The " + kind + " search failed unexpectedly. Check the server log for details."
-			);
+			case FOUND -> Component.translatable(KEY + "result." + kind + ".found", location.target(), location.x(), location.z());
+			case NOT_FOUND -> Component.translatable(KEY + "result." + kind + ".not_found", location.target());
+			case TIMED_OUT -> Component.translatable(KEY + "result." + kind + ".timed_out", location.target(), LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS);
+			case IMPOSSIBLE -> Component.translatable(KEY + "result.biome.impossible", location.target());
+			case INVALID_TARGET -> Component.translatable(KEY + "result." + kind + ".invalid", location.target());
+			case UNAVAILABLE -> Component.translatable(KEY + "result.unavailable");
+			case NO_PERMISSION -> Component.translatable(KEY + "result.no_permission");
+			case TARGET_REQUIRED -> Component.translatable(KEY + "result.target_required");
+			case FAILED -> Component.translatable(KEY + "result." + kind + ".failed");
 		};
 	}
 
@@ -813,7 +763,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		private final Component reason;
 
 		private PreviewUnavailableScreen(Component reason) {
-			super(Component.translatableWithFallback(KEY + "title", "FreeTerraForged Preview"));
+			super(Component.translatable(KEY + "title"));
 			this.reason = reason;
 		}
 

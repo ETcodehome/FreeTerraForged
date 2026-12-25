@@ -206,8 +206,9 @@ public final class LocateBiomeCommand {
         RunningSearch search = new RunningSearch(future, value);
         ACTIVE_SEARCH.set(search);
         source.sendSuccess(() -> Component.translatableWithFallback(
-            KEY + "searching", "Searching for biome %s for up to %s seconds...",
-			value, settings.timeoutSeconds()
+            KEY + "searching",
+            "Searching for biome %s for up to %s seconds...",
+            value, settings.timeoutSeconds()
         ), false);
 
         AtomicBoolean completedSuccess = new AtomicBoolean(true);
@@ -381,15 +382,17 @@ public final class LocateBiomeCommand {
             }
             FTFCommon.LOGGER.error("FTF biome locate failed", failure);
             source.sendFailure(Component.translatableWithFallback(
-				KEY + "failed",
-				"Could not search for biome %s because of an unexpected error. Check the server log for details.",
-				value
+                KEY + "failed",
+                "Could not search for biome %s because of an unexpected error. Check the server log for details.",
+                value
             ));
             return false;
         }
         if (!result.targetPossible()) {
             source.sendFailure(Component.translatableWithFallback(
-				KEY + "impossible", "This FreeTerraForged world does not generate %s.", value
+                KEY + "impossible",
+                "This FreeTerraForged world does not generate %s.",
+                value
             ));
             return false;
         }
@@ -398,13 +401,14 @@ public final class LocateBiomeCommand {
         if (match == null || !verifyMinimumBiomeArea(query, result)) {
             source.sendFailure(result.timedOut()
                 ? Component.translatableWithFallback(
-					KEY + "timed_out", "Could not find biome %s within %s seconds.",
-					value, timeoutSeconds
+                    KEY + "timed_out",
+                    "Could not find biome %s within %s seconds.",
+                    value, timeoutSeconds
                 )
                 : Component.translatableWithFallback(
-					KEY + "not_found",
-					"Could not find biome %s before reaching Minecraft's world limits.",
-					value
+                    KEY + "not_found",
+                    "Could not find biome %s before reaching Minecraft's world limits.",
+                    value
                 ));
             return false;
         }

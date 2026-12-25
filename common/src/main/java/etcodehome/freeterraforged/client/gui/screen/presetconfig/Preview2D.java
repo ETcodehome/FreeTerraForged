@@ -303,10 +303,7 @@ public class Preview2D extends Button implements IPreviewHandler {
         }
         if (this.state.previewFailure != null) {
             this.pendingSearch = null;
-            search.result.accept(NavigationResult.failed(Component.translatableWithFallback(
-				"freeterraforged.gui.preset_preview.search_unavailable",
-				"The preview is unavailable, so it cannot be searched."
-			)));
+            search.result.accept(NavigationResult.failed(Component.translatable("freeterraforged.gui.preset_preview.search_unavailable")));
             return;
         }
         this.pendingSearch = null;
@@ -345,19 +342,13 @@ public class Preview2D extends Button implements IPreviewHandler {
                 if (cause != null) {
                     if (!PreviewCancellation.isCancellation(cause)) {
 						FTFCommon.LOGGER.error("Failed searching preset preview", cause);
-						result.accept(NavigationResult.failed(Component.translatableWithFallback(
-							"freeterraforged.gui.preset_preview.search_error",
-							"The search failed unexpectedly. Check the game log for details."
-						)));
+						result.accept(NavigationResult.failed(Component.translatable("freeterraforged.gui.preset_preview.search_error")));
                     }
                     return;
                 }
                 if (match == null || match.match() == null) {
                     result.accept(NavigationResult.failed(match == null
-						? Component.translatableWithFallback(
-							"freeterraforged.gui.preset_preview.search_failed",
-							"No matching location was found."
-						)
+						? Component.translatable("freeterraforged.gui.preset_preview.search_failed")
 						: match.failure()));
                     return;
                 }
@@ -401,26 +392,14 @@ public class Preview2D extends Button implements IPreviewHandler {
 			return locate;
 		}).thenApply(search -> {
 			if (!search.targetPossible()) {
-				return SearchResult.failed(Component.translatableWithFallback(
-					"freeterraforged.gui.preset_preview.biome_impossible",
-					"This preset does not generate %s.",
-					target
-				));
+				return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.biome_impossible", target));
 			}
 			if (search.match() == null) {
 				if (search.timedOut()) {
-					return SearchResult.failed(Component.translatableWithFallback(
-						"freeterraforged.gui.preset_preview.biome_search_timed_out",
-						"Could not find biome %s within %s seconds.",
-						target,
-						LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS
-					));
+					return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.biome_search_timed_out", target,
+						LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS));
 				}
-				return SearchResult.failed(Component.translatableWithFallback(
-					"freeterraforged.gui.preset_preview.biome_not_found",
-					"Could not find biome %s before reaching Minecraft's world limits.",
-					target
-				));
+				return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.biome_not_found", target));
 			}
 			return SearchResult.found(new SearchMatch(
 				search.match().position().getX(), search.match().position().getZ()
@@ -455,18 +434,10 @@ public class Preview2D extends Button implements IPreviewHandler {
 		return mapCancellable(locate, search -> {
 			if (search.match() == null) {
 				if (search.timedOut()) {
-					return SearchResult.failed(Component.translatableWithFallback(
-						"freeterraforged.gui.preset_preview.terrain_search_timed_out",
-						"Could not find terrain %s within %s seconds.",
-						target,
-						LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS
-					));
+					return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.terrain_search_timed_out", target,
+						LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS));
 				}
-				return SearchResult.failed(Component.translatableWithFallback(
-					"freeterraforged.gui.preset_preview.terrain_not_found",
-					"Could not find terrain %s before reaching Minecraft's world limits.",
-					target
-				));
+				return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.terrain_not_found", target));
 			}
 			return SearchResult.found(new SearchMatch(search.match().x(), search.match().z()));
 		});

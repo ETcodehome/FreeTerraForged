@@ -15,7 +15,6 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.levelgen.WorldOptions;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.screen.page.BisectedPage;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.SaveResult;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetListPage.PresetEntry;
@@ -213,7 +212,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 	private void createControls() {
 		// Zoom2D (High Precision)
 		double initZoom2D = Optional.ofNullable(this.zoom2D).map(Slider::getLerpedValue).orElse(staticZoom2D);
-		this.zoom2D = PresetWidgets.createIntSlider((int) Math.round(initZoom2D), minZoom, maxZoom, FTFTranslationKeys.GUI_SLIDER_ZOOM, (slider, value) -> {
+		this.zoom2D = PresetWidgets.createIntSlider((int) Math.round(initZoom2D), minZoom, maxZoom, "freeterraforged.gui.slider.zoom", (slider, value) -> {
 			staticZoom2D = ((Slider) slider).getLerpedValue();
 			if (this.preview2D != null) this.preview2D.regenerate();
 			return value;
@@ -222,26 +221,26 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 
 		// Zoom3D (High Precision)
 		double initZoom3D = Optional.ofNullable(this.zoom3D).map(Slider::getLerpedValue).orElse(staticZoom3D);
-		this.zoom3D = PresetWidgets.createIntSlider((int) Math.round(initZoom3D), minZoom, maxZoom, FTFTranslationKeys.GUI_SLIDER_ZOOM, (slider, value) -> {
+		this.zoom3D = PresetWidgets.createIntSlider((int) Math.round(initZoom3D), minZoom, maxZoom, "freeterraforged.gui.slider.zoom", (slider, value) -> {
 			staticZoom3D = ((Slider) slider).getLerpedValue();
 			if (this.preview3D != null) this.preview3D.regenerate();
 			return value;
 		});
 		this.zoom3D.setNormalizedValue((initZoom3D - 1.0D) / (100.0D - 1.0D));
 
-		this.renderMode2D = PresetWidgets.createCycle(ImmutableList.copyOf(RenderMode.values()), this.renderMode2D != null ? this.renderMode2D.getValue() : staticMode2D, FTFTranslationKeys.GUI_BUTTON_RENDER_MODE, (button, value) -> {
+		this.renderMode2D = PresetWidgets.createCycle(ImmutableList.copyOf(RenderMode.values()), this.renderMode2D != null ? this.renderMode2D.getValue() : staticMode2D, "freeterraforged.gui.button.renderMode", (button, value) -> {
 			staticMode2D = value;
 			if (this.preview2D != null) this.preview2D.refreshRenderMode(value);
 		}, RenderMode::displayName);
 
-		this.renderMode3D = PresetWidgets.createCycle(ImmutableList.copyOf(RenderMode.values()), this.renderMode3D != null ? this.renderMode3D.getValue() : staticMode3D, FTFTranslationKeys.GUI_BUTTON_RENDER_MODE, (button, value) -> {
+		this.renderMode3D = PresetWidgets.createCycle(ImmutableList.copyOf(RenderMode.values()), this.renderMode3D != null ? this.renderMode3D.getValue() : staticMode3D, "freeterraforged.gui.button.renderMode", (button, value) -> {
 			staticMode3D = value;
 			if (this.preview3D != null) this.preview3D.refreshRenderMode(value);
 		}, RenderMode::displayName);
 
 		// Seed Text Input
 		String currentSeed = this.getInitialSeedText();
-		this.seedEdit = new EditBox(Minecraft.getInstance().font, 0, 0, 0, 20, Component.translatable(FTFTranslationKeys.GUI_BUTTON_SEED)) {
+		this.seedEdit = new EditBox(Minecraft.getInstance().font, 0, 0, 0, 20, Component.translatable("freeterraforged.gui.button.seed")) {
 			@Override
 			public boolean mouseClicked(double mouseX, double mouseY, int button) {
 				boolean wasFocused = this.isFocused();
@@ -255,7 +254,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 			}
 		};
 		this.seedEdit.setTextColor(0xFFFFFF);
-		this.seedEdit.setHint(Component.translatable(FTFTranslationKeys.GUI_BUTTON_SEED));
+		this.seedEdit.setHint(Component.translatable("freeterraforged.gui.button.seed"));
 		this.seedEdit.setValue(currentSeed);
 		this.seedEdit.setResponder((text) -> {
 			this.screen.setSeed(text);
@@ -268,7 +267,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 					this.seedEdit.setValue(newSeed);
 					this.seedEdit.moveCursorToStart(false);
 				})
-				.tooltip(Tooltip.create(Component.translatable(FTFTranslationKeys.GUI_BUTTON_RANDOMIZE_SEED)))
+				.tooltip(Tooltip.create(Component.translatable("freeterraforged.gui.button.randomize.seed.tooltip")))
 				.bounds(0, 0, 20, 20)
 				.build();
 	}

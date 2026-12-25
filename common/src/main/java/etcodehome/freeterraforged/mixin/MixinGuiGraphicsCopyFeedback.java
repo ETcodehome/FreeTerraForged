@@ -20,9 +20,7 @@ public abstract class MixinGuiGraphicsCopyFeedback {
 		}
 		((GuiGraphics) (Object) this).renderTooltip(
 			font,
-			Component.translatableWithFallback(
-				"freeterraforged.gui.preset_view.copied", "Copied to clipboard"
-			),
+			Component.translatable("freeterraforged.gui.preset_view.copied"),
 			mouseX,
 			mouseY
 		);

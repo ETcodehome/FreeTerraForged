@@ -17,7 +17,6 @@ import com.mojang.datafixers.util.Pair;
 import org.jetbrains.annotations.Nullable;
 
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeTags;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeReplacementPlan;
@@ -54,28 +53,28 @@ final class BiomeParameterProfile {
 
 	enum Axis {
 		TEMPERATURE(
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_TEMP_SHORT,
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_TEMP_FULL
+			"freeterraforged.gui.validation.axis.temperature.short",
+			"freeterraforged.gui.validation.axis.temperature"
 		),
 		HUMIDITY(
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_HUMID_SHORT,
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_HUMID_FULL
+			"freeterraforged.gui.validation.axis.humidity.short",
+			"freeterraforged.gui.validation.axis.humidity"
 		),
 		CONTINENTALNESS(
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_CONT_SHORT,
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_CONT_FULL
+			"freeterraforged.gui.validation.axis.continentalness.short",
+			"freeterraforged.gui.validation.axis.continentalness"
 		),
 		EROSION(
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_EROS_SHORT,
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_EROS_FULL
+			"freeterraforged.gui.validation.axis.erosion.short",
+			"freeterraforged.gui.validation.axis.erosion"
 		),
 		DEPTH(
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_DEPTH_SHORT,
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_DEPTH_FULL
+			"freeterraforged.gui.validation.axis.depth.short",
+			"freeterraforged.gui.validation.axis.depth"
 		),
 		WEIRDNESS(
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_WEIRD_SHORT,
-			FTFTranslationKeys.GUI_VALIDATION_AXIS_WEIRD_FULL
+			"freeterraforged.gui.validation.axis.weirdness.short",
+			"freeterraforged.gui.validation.axis.weirdness"
 		);
 
 		private final String shortKey;
@@ -130,23 +129,23 @@ final class BiomeParameterProfile {
 
 		Component dimensionDisplayName() {
 			return switch (this.kind) {
-				case OVERWORLD -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_DIM_OVERWORLD);
-				case NETHER -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_DIM_NETHER);
-				case END -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_DIM_END);
-				case VOID -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_DIM_VOID);
+				case OVERWORLD -> Component.translatable("freeterraforged.gui.validation.dim.overworld");
+				case NETHER -> Component.translatable("freeterraforged.gui.validation.dim.nether");
+				case END -> Component.translatable("freeterraforged.gui.validation.dim.end");
+				case VOID -> Component.translatable("freeterraforged.gui.validation.dim.void");
 				case CUSTOM_DIMENSION -> this.dimensionId == null
-					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_NON_OVERWORLD)
+					? Component.translatable("freeterraforged.gui.validation.badge.non_overworld")
 					: Component.literal(this.dimensionId.toString());
-				case NON_OVERWORLD -> Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_NON_OVERWORLD);
+				case NON_OVERWORLD -> Component.translatable("freeterraforged.gui.validation.badge.non_overworld");
 			};
 		}
 
 		Component nonOverworldBadge() {
 			if (this.kind == DimensionKind.NON_OVERWORLD) {
-				return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BADGE_NON_OVERWORLD);
+				return Component.translatable("freeterraforged.gui.validation.badge.non_overworld");
 			}
 			return Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_BADGE_NON_OVERWORLD_DIM,
+				"freeterraforged.gui.validation.badge.non_overworld_dim",
 				this.dimensionDisplayName()
 			);
 		}
@@ -214,11 +213,11 @@ final class BiomeParameterProfile {
 	}
 
 	enum BiomeSubcategory {
-		OVERWORLD(0, "overworld", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OVERWORLD_BIOMES),
-		SUBSURFACE(1, "subsurface", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_SUBSURFACE_BIOMES),
-		RESCUED(2, "rescued", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_RESCUED_BIOMES),
-		OTHER_DIMENSION(3, "other_dimensions", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_OTHER_DIMENSION_BIOMES),
-		LEGACY(4, "legacy", FTFTranslationKeys.GUI_VALIDATION_SUBCATEGORY_LEGACY_BIOMES);
+		OVERWORLD(0, "overworld", "freeterraforged.gui.validation.subcategory.overworld_biomes"),
+		SUBSURFACE(1, "subsurface", "freeterraforged.gui.validation.subcategory.subsurface_biomes"),
+		RESCUED(2, "rescued", "freeterraforged.gui.validation.subcategory.rescued_biomes"),
+		OTHER_DIMENSION(3, "other_dimensions", "freeterraforged.gui.validation.subcategory.other_dimension_biomes"),
+		LEGACY(4, "legacy", "freeterraforged.gui.validation.subcategory.legacy_biomes");
 
 		private final int order;
 		private final String key;

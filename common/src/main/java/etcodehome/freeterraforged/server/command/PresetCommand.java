@@ -81,10 +81,10 @@ public final class PresetCommand {
 		String json = ActivePresetSnapshotService.encode(active.preset());
 		sendToClient(source, active, PresetSnapshotPurpose.COPY, json);
 
-		String name = active.preset().presentation().presetName;
-		if (name == null || name.isBlank()) {
-			name = Component.translatableWithFallback(KEY + "unnamed", "Unnamed preset").getString();
-		}
+		String presetName = active.preset().presentation().presetName;
+		Component name = presetName == null || presetName.isBlank()
+			? Component.translatableWithFallback(KEY + "unnamed", "Unnamed preset")
+			: Component.literal(presetName);
 		MutableComponent clickableName = copyComponent(name, json);
 		String dimension = active.level().dimension().location().toString();
 		source.sendSuccess(() -> Component.translatableWithFallback(
@@ -104,7 +104,7 @@ public final class PresetCommand {
 		pair.add(path.substring(path.lastIndexOf('.') + 1), value.deepCopy());
 		String copied = PRETTY_JSON.toJson(pair);
 		sendToClient(source, active, PresetSnapshotPurpose.COPY, copied);
-		MutableComponent output = copyComponent(path + " = " + valueJson, copied);
+		MutableComponent output = copyComponent(Component.literal(path + " = " + valueJson), copied);
 		source.sendSuccess(() -> output, false);
 		return Command.SINGLE_SUCCESS;
 	}
@@ -186,8 +186,8 @@ public final class PresetCommand {
 		return active;
 	}
 
-	private static MutableComponent copyComponent(String display, String copied) {
-		return Component.literal(display).withStyle(style -> style
+	private static MutableComponent copyComponent(Component display, String copied) {
+		return display.copy().withStyle(style -> style
 			.withColor(ChatFormatting.GREEN)
 			.withUnderlined(true)
 			.withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, copied))

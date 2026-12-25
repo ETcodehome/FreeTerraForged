@@ -2,6 +2,7 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.awt.Color;
 
+import net.minecraft.network.chat.Component;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.biome.Continentalness;
@@ -485,8 +486,9 @@ public enum RenderMode {
 		return false;
 	}
 
-	public String displayName() {
-		return this == BIOME_CELLS ? "BIOME_CELLS (FTF diagnostic)" : this.name();
+	public Component displayName() {
+		String key = "freeterraforged.gui.preview.mode." + this.name();
+		return Component.translatable(key);
 	}
 
 	private static int getWaterColor() {

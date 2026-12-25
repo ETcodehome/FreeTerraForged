@@ -146,11 +146,11 @@ public final class DefaultPresetArchive {
 
 	public static Preset getBuiltinPreset(String builtinId) {
 		Preset preset;
-		if (FTFTranslationKeys.GUI_RIVERS_PRESET_NAME.equals(builtinId)) {
+		if ("freeterraforged.gui.preset.rivers.name".equals(builtinId)) {
 			preset = Presets.modernDefaultWithRivers();
-		} else if (FTFTranslationKeys.GUI_SINGLE_CONTINENT_PRESET_NAME.equals(builtinId)) {
+		} else if ("freeterraforged.gui.preset.singleContinent.name".equals(builtinId)) {
 			preset = Presets.makeSingleContinent();
-		} else if (FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME.equals(builtinId)) {
+		} else if ("freeterraforged.gui.preset.tallMountains.name".equals(builtinId)) {
 			preset = Presets.makeTallMountains();
 		} else {
 			return Presets.makeFTFDefault();

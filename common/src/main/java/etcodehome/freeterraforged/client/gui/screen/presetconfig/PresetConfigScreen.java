@@ -29,7 +29,6 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 import org.jetbrains.annotations.Nullable;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.DefaultPresetArchive;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.Toasts;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetListPage.PresetEntry;
@@ -139,8 +138,8 @@ public class PresetConfigScreen extends LinkedPageScreen {
 			this.transientRecreatedPresetPath = created.path();
 			this.recreatedPresetSaved = false;
 			Toasts.notify(
-				FTFTranslationKeys.GUI_TOAST_PRESET_RECREATED_TITLE,
-				Component.translatable(FTFTranslationKeys.GUI_TOAST_PRESET_RECREATED, created.fileName()),
+				"freeterraforged.gui.toast.preset_recreated.title",
+				Component.translatable("freeterraforged.gui.toast.preset_recreated", created.fileName()),
 				SystemToastId.WORLD_BACKUP
 			);
 			return new WorldSettingsPage(this);

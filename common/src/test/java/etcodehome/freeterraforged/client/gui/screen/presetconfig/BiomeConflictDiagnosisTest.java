@@ -351,7 +351,7 @@ class BiomeConflictDiagnosisTest {
 			subTooltip.getFirst().getContents()
 		);
 		assertEquals(
-			etcodehome.freeterraforged.client.data.FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_CONFLICT_RULE_PARENT_PRESENT,
+			"freeterraforged.gui.validation.tooltip.conflict.rule_parent_present",
 			contents.getKey()
 		);
 		assertEquals("minecraft:beach", String.valueOf(contents.getArgs()[0]));
@@ -679,7 +679,7 @@ class BiomeConflictDiagnosisTest {
 		assertTrue(hoverLines.stream().anyMatch(c -> c.getString().contains("<= -0.35 vs parent [-0.10..1.00] (vanilla [-1.00..1.00])")));
 		assertTrue(hoverLines.stream().anyMatch(c ->
 			c.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc
-				&& tc.getKey().equals(etcodehome.freeterraforged.client.data.FTFTranslationKeys.GUI_VALIDATION_TOOLTIP_RESCUED_RESOLUTION)
+				&& tc.getKey().equals("freeterraforged.gui.validation.tooltip.rescued.resolution")
 				&& tc.getArgs().length == 1
 				&& "terralith:orchid_swamp".equals(tc.getArgs()[0])
 		), "Expected rescued resolution tooltip line with terralith:orchid_swamp, got " + hoverLines);

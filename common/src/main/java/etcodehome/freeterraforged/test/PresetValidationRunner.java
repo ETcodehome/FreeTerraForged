@@ -67,7 +67,6 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.client.command.FTFCommands;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.DefaultPresetArchive;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
@@ -1297,11 +1296,11 @@ public final class PresetValidationRunner {
 			currentTestName = "presetValidation.userSelectedDefault." + loader;
 			watchdog.setStep(currentTestName);
 			FTFCommon.LOGGER.info("[FTF-Test] Verifying User-Selected Default Preset (Tall Mountains)...");
-			DefaultPresetArchive.setBuiltinSource(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME);
+			DefaultPresetArchive.setBuiltinSource("freeterraforged.gui.preset.tallMountains.name");
 			if (!DefaultPresetArchive.hasSource()) {
 				throw new AssertionError("DefaultPresetArchive should have source after setBuiltinSource()");
 			}
-			if (!DefaultPresetArchive.isBuiltinSource(FTFTranslationKeys.GUI_TALL_MOUNTAINS_PRESET_NAME)) {
+			if (!DefaultPresetArchive.isBuiltinSource("freeterraforged.gui.preset.tallMountains.name")) {
 				throw new AssertionError("DefaultPresetArchive should identify Tall Mountains as builtin source");
 			}
 			Preset userDefault = DefaultPresetArchive.getActiveDefaultPreset();

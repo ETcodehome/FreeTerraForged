@@ -6,7 +6,6 @@ import etcodehome.freeterraforged.client.gui.widget.Slider;
 import etcodehome.freeterraforged.client.gui.widget.ValueButton;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.network.chat.Component;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.Page;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
@@ -51,7 +50,7 @@ class ClimateSettingsPage extends PresetEditorPage {
 
 	@Override
 	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_CLIMATE_SETTINGS_TITLE);
+		return Component.translatable("freeterraforged.gui.climateSettings.title");
 	}
 	
 	@Override
@@ -61,95 +60,95 @@ class ClimateSettingsPage extends PresetEditorPage {
 		Preset preset = this.preset.getPreset();
 		ClimateSettings climate = preset.climate();
 		ClimateSettings.RangeValue temperature = climate.temperature;
-		this.temperatureNoiseType = PresetWidgets.createCycle(ClimateSettings.RangeValue.NoiseType.values(), temperature.type, FTFTranslationKeys.GUI_BUTTON_CLIMATE_NOISE_TYPE, (button, value) -> {
+		this.temperatureNoiseType = PresetWidgets.createCycle(ClimateSettings.RangeValue.NoiseType.values(), temperature.type, "freeterraforged.gui.button.climateNoiseType", (button, value) -> {
 			temperature.type = value;
 			this.regenerate();
 		});
-		this.temperatureSeedOffset = PresetWidgets.createRandomButton(FTFTranslationKeys.GUI_BUTTON_CLIMATE_SEED_OFFSET, temperature.seedOffset, (value) -> {
+		this.temperatureSeedOffset = PresetWidgets.createRandomButton("freeterraforged.gui.button.climateSeedOffset", temperature.seedOffset, (value) -> {
 			temperature.seedOffset = value;
 			this.regenerate();
 		});
-		this.temperatureScale = PresetWidgets.createIntSlider(temperature.scale, 1, 20, FTFTranslationKeys.GUI_SLIDER_TEMPERATURE_SCALE, (slider, value) -> {
+		this.temperatureScale = PresetWidgets.createIntSlider(temperature.scale, 1, 20, "freeterraforged.gui.slider.temperatureScale", (slider, value) -> {
 			temperature.scale = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.temperatureFalloff = PresetWidgets.createIntSlider(temperature.falloff, 1, 10, FTFTranslationKeys.GUI_SLIDER_TEMPERATURE_FALLOFF, (slider, value) -> {
+		this.temperatureFalloff = PresetWidgets.createIntSlider(temperature.falloff, 1, 10, "freeterraforged.gui.slider.temperatureFalloff", (slider, value) -> {
 			temperature.falloff = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.temperatureMin = PresetWidgets.createFloatSlider(temperature.min, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_TEMPERATURE_MIN, (slider, value) -> {
+		this.temperatureMin = PresetWidgets.createFloatSlider(temperature.min, 0.0F, 1.0F, "freeterraforged.gui.slider.temperatureMin", (slider, value) -> {
 			temperature.min = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.temperatureMax = PresetWidgets.createFloatSlider(temperature.max, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_TEMPERATURE_MAX, (slider, value) -> {
+		this.temperatureMax = PresetWidgets.createFloatSlider(temperature.max, 0.0F, 1.0F, "freeterraforged.gui.slider.temperatureMax", (slider, value) -> {
 			temperature.max = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.temperatureOffsetBias = PresetWidgets.createFloatSlider(temperature.offsetBias, -1.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_TEMPERATURE_OFFSET_BIAS, (slider, value) -> {
+		this.temperatureOffsetBias = PresetWidgets.createFloatSlider(temperature.offsetBias, -1.0F, 1.0F, "freeterraforged.gui.slider.temperatureOffsetBias", (slider, value) -> {
 			temperature.offsetBias = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.temperatureDistributionBias = PresetWidgets.createFloatSlider(temperature.distributionBias, -3.0F, 3.0F, FTFTranslationKeys.GUI_SLIDER_TEMPERATURE_DISTRIBUTION_BIAS, (slider, value) -> {
+		this.temperatureDistributionBias = PresetWidgets.createFloatSlider(temperature.distributionBias, -3.0F, 3.0F, "freeterraforged.gui.slider.temperatureDistributionBias", (slider, value) -> {
 			temperature.distributionBias = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.altitudeCoolingStrength = PresetWidgets.createFloatSlider(climate.altitudeCoolingStrength, 0.0F, 3.0F, FTFTranslationKeys.GUI_SLIDER_ALTITUDE_COOLING_STRENGTH, (slider, value) -> {
+		this.altitudeCoolingStrength = PresetWidgets.createFloatSlider(climate.altitudeCoolingStrength, 0.0F, 3.0F, "freeterraforged.gui.slider.altitudeCoolingStrength", (slider, value) -> {
 			climate.altitudeCoolingStrength = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
 
 		ClimateSettings.RangeValue moisture = climate.moisture;
-		this.moistureNoiseType = PresetWidgets.createCycle(ClimateSettings.RangeValue.NoiseType.values(), moisture.type, FTFTranslationKeys.GUI_BUTTON_CLIMATE_NOISE_TYPE, (button, value) -> {
+		this.moistureNoiseType = PresetWidgets.createCycle(ClimateSettings.RangeValue.NoiseType.values(), moisture.type, "freeterraforged.gui.button.climateNoiseType", (button, value) -> {
 			moisture.type = value;
 			this.regenerate();
 		});
-		this.moistureSeedOffset = PresetWidgets.createRandomButton(FTFTranslationKeys.GUI_BUTTON_CLIMATE_SEED_OFFSET, moisture.seedOffset, (value) -> {
+		this.moistureSeedOffset = PresetWidgets.createRandomButton("freeterraforged.gui.button.climateSeedOffset", moisture.seedOffset, (value) -> {
 			moisture.seedOffset = value;
 			this.regenerate();
 		});
-		this.moistureScale = PresetWidgets.createIntSlider(moisture.scale, 1, 20, FTFTranslationKeys.GUI_SLIDER_MOISTURE_SCALE, (slider, value) -> {
+		this.moistureScale = PresetWidgets.createIntSlider(moisture.scale, 1, 20, "freeterraforged.gui.slider.moistureScale", (slider, value) -> {
 			moisture.scale = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.moistureFalloff = PresetWidgets.createIntSlider(moisture.falloff, 1, 10, FTFTranslationKeys.GUI_SLIDER_MOISTURE_FALLOFF, (slider, value) -> {
+		this.moistureFalloff = PresetWidgets.createIntSlider(moisture.falloff, 1, 10, "freeterraforged.gui.slider.moistureFalloff", (slider, value) -> {
 			moisture.falloff = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.moistureMin = PresetWidgets.createFloatSlider(moisture.min, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_MOISTURE_MIN, (slider, value) -> {
+		this.moistureMin = PresetWidgets.createFloatSlider(moisture.min, 0.0F, 1.0F, "freeterraforged.gui.slider.moistureMin", (slider, value) -> {
 			moisture.min = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.moistureMax = PresetWidgets.createFloatSlider(moisture.max, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_MOISTURE_MAX, (slider, value) -> {
+		this.moistureMax = PresetWidgets.createFloatSlider(moisture.max, 0.0F, 1.0F, "freeterraforged.gui.slider.moistureMax", (slider, value) -> {
 			moisture.max = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.moistureOffsetBias = PresetWidgets.createFloatSlider(moisture.offsetBias, -1.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_MOISTURE_OFFSET_BIAS, (slider, value) -> {
+		this.moistureOffsetBias = PresetWidgets.createFloatSlider(moisture.offsetBias, -1.0F, 1.0F, "freeterraforged.gui.slider.moistureOffsetBias", (slider, value) -> {
 			moisture.offsetBias = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.moistureDistributionBias = PresetWidgets.createFloatSlider(moisture.distributionBias, -3.0F, 3.0F, FTFTranslationKeys.GUI_SLIDER_MOISTURE_DISTRIBUTION_BIAS, (slider, value) -> {
+		this.moistureDistributionBias = PresetWidgets.createFloatSlider(moisture.distributionBias, -3.0F, 3.0F, "freeterraforged.gui.slider.moistureDistributionBias", (slider, value) -> {
 			moisture.distributionBias = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.rainShadowStrength = PresetWidgets.createFloatSlider(climate.rainShadowStrength, 0.0F, 3.0F, FTFTranslationKeys.GUI_SLIDER_RAIN_SHADOW_STRENGTH, (slider, value) -> {
+		this.rainShadowStrength = PresetWidgets.createFloatSlider(climate.rainShadowStrength, 0.0F, 3.0F, "freeterraforged.gui.slider.rainShadowStrength", (slider, value) -> {
 			climate.rainShadowStrength = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.coastalMoistureBoost = PresetWidgets.createFloatSlider(climate.coastalMoistureBoost, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_COASTAL_MOISTURE_BOOST, (slider, value) -> {
+		this.coastalMoistureBoost = PresetWidgets.createFloatSlider(climate.coastalMoistureBoost, 0.0F, 1.0F, "freeterraforged.gui.slider.coastalMoistureBoost", (slider, value) -> {
 			climate.coastalMoistureBoost = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
@@ -157,59 +156,59 @@ class ClimateSettingsPage extends PresetEditorPage {
 
 		ClimateSettings.BiomeShape biomeShape = climate.biomeShape;
 
-		this.biomeSize = PresetWidgets.createIntSlider(biomeShape.biomeSize, 50, 2000, FTFTranslationKeys.GUI_SLIDER_BIOME_SIZE, (slider, value) -> {
+		this.biomeSize = PresetWidgets.createIntSlider(biomeShape.biomeSize, 50, 2000, "freeterraforged.gui.slider.biomeSize", (slider, value) -> {
 			biomeShape.biomeSize = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.macroNoiseSize = PresetWidgets.createIntSlider(biomeShape.macroNoiseSize, 1, 20, FTFTranslationKeys.GUI_SLIDER_MACRO_NOISE_SIZE, (slider, value) -> {
+		this.macroNoiseSize = PresetWidgets.createIntSlider(biomeShape.macroNoiseSize, 1, 20, "freeterraforged.gui.slider.macroNoiseSize", (slider, value) -> {
 			biomeShape.macroNoiseSize = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.biomeWarpScale = PresetWidgets.createIntSlider(biomeShape.biomeWarpScale, 1, 500, FTFTranslationKeys.GUI_SLIDER_BIOME_WARP_SCALE, (slider, value) -> {
+		this.biomeWarpScale = PresetWidgets.createIntSlider(biomeShape.biomeWarpScale, 1, 500, "freeterraforged.gui.slider.biomeWarpScale", (slider, value) -> {
 			biomeShape.biomeWarpScale = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.biomeWarpStrength = PresetWidgets.createIntSlider(biomeShape.biomeWarpStrength, 1, 500, FTFTranslationKeys.GUI_SLIDER_BIOME_WARP_STRENGTH, (slider, value) -> {
+		this.biomeWarpStrength = PresetWidgets.createIntSlider(biomeShape.biomeWarpStrength, 1, 500, "freeterraforged.gui.slider.biomeWarpStrength", (slider, value) -> {
 			biomeShape.biomeWarpStrength = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
 		
 		ClimateSettings.BiomeNoise biomeEdgeShape = climate.biomeEdgeShape;
-		this.biomeEdgeType = PresetWidgets.createCycle(ClimateSettings.BiomeNoise.EdgeType.values(), biomeEdgeShape.type, FTFTranslationKeys.GUI_BUTTON_BIOME_EDGE_TYPE, (button, value) -> {
+		this.biomeEdgeType = PresetWidgets.createCycle(ClimateSettings.BiomeNoise.EdgeType.values(), biomeEdgeShape.type, "freeterraforged.gui.button.biomeEdgeType", (button, value) -> {
 			biomeEdgeShape.type = value;
 			this.regenerate();
 		});
-		this.biomeEdgeScale = PresetWidgets.createIntSlider(biomeEdgeShape.scale, 1, 500, FTFTranslationKeys.GUI_SLIDER_BIOME_EDGE_SCALE, (slider, value) -> {
+		this.biomeEdgeScale = PresetWidgets.createIntSlider(biomeEdgeShape.scale, 1, 500, "freeterraforged.gui.slider.biomeEdgeScale", (slider, value) -> {
 			biomeEdgeShape.scale = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.biomeEdgeOcaves = PresetWidgets.createIntSlider(biomeEdgeShape.octaves, 1, 5, FTFTranslationKeys.GUI_SLIDER_BIOME_EDGE_OCTAVES, (slider, value) -> {
+		this.biomeEdgeOcaves = PresetWidgets.createIntSlider(biomeEdgeShape.octaves, 1, 5, "freeterraforged.gui.slider.biomeEdgeOctaves", (slider, value) -> {
 			biomeEdgeShape.octaves = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.biomeEdgeGain = PresetWidgets.createFloatSlider(biomeEdgeShape.gain, 0.0F, 5.5F, FTFTranslationKeys.GUI_SLIDER_BIOME_EDGE_GAIN, (slider, value) -> {
+		this.biomeEdgeGain = PresetWidgets.createFloatSlider(biomeEdgeShape.gain, 0.0F, 5.5F, "freeterraforged.gui.slider.biomeEdgeGain", (slider, value) -> {
 			biomeEdgeShape.gain = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.biomeEdgeLacunarity = PresetWidgets.createFloatSlider(biomeEdgeShape.lacunarity, 0.0F, 10.5F, FTFTranslationKeys.GUI_SLIDER_BIOME_EDGE_LACUNARITY, (slider, value) -> {
+		this.biomeEdgeLacunarity = PresetWidgets.createFloatSlider(biomeEdgeShape.lacunarity, 0.0F, 10.5F, "freeterraforged.gui.slider.biomeEdgeLacunarity", (slider, value) -> {
 			biomeEdgeShape.lacunarity = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
-		this.biomeEdgeStrength = PresetWidgets.createIntSlider(biomeEdgeShape.strength, 1, 500, FTFTranslationKeys.GUI_SLIDER_BIOME_EDGE_STRENGTH, (slider, value) -> {
+		this.biomeEdgeStrength = PresetWidgets.createIntSlider(biomeEdgeShape.strength, 1, 500, "freeterraforged.gui.slider.biomeEdgeStrength", (slider, value) -> {
 			biomeEdgeShape.strength = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
 		
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_TEMPERATURE));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.temperature"));
 		this.left.addWidget(this.temperatureNoiseType);
 		this.left.addWidget(this.temperatureSeedOffset);
 		this.left.addWidget(this.temperatureScale);
@@ -220,7 +219,7 @@ class ClimateSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.temperatureOffsetBias);
 		this.left.addWidget(this.altitudeCoolingStrength);
 
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_MOISTURE));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.moisture"));
 		this.left.addWidget(this.moistureNoiseType);
 		this.left.addWidget(this.moistureSeedOffset);
 		this.left.addWidget(this.moistureScale);
@@ -232,13 +231,13 @@ class ClimateSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.rainShadowStrength);
 		this.left.addWidget(this.coastalMoistureBoost);
 		
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_BIOME_SHAPE));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.biomeShape"));
 		this.left.addWidget(this.biomeSize);
 		this.left.addWidget(this.macroNoiseSize);
 		this.left.addWidget(this.biomeWarpScale);
 		this.left.addWidget(this.biomeWarpStrength);
 
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_BIOME_EDGE_SHAPE));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.biomeEdgeShape"));
 		this.left.addWidget(this.biomeEdgeType);
 		this.left.addWidget(this.biomeEdgeScale);
 		this.left.addWidget(this.biomeEdgeOcaves);

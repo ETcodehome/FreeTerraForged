@@ -3,7 +3,6 @@ package etcodehome.freeterraforged.data.worldgen;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.tags.FTFBlockTagsProvider;
 import etcodehome.freeterraforged.data.worldgen.tags.FTFDensityFunctionTagsProvider;
@@ -34,7 +33,7 @@ public class Datapacks {
 			return new FTFBlockTagsProvider(preset, output, lookup.thenApply(RegistrySetBuilder.PatchedRegistries::patches));
 		});
 		packGenerator.addProvider((output) -> {
-			return PackMetadataGenerator.forFeaturePack(output, Component.translatable(FTFTranslationKeys.PRESET_METADATA_DESCRIPTION));
+			return PackMetadataGenerator.forFeaturePack(output, Component.translatable("freeterraforged.preset.metadata.description"));
 		});
 		return dataGenerator;
 	}

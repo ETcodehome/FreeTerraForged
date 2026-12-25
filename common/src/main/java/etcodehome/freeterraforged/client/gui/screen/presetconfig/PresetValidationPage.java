@@ -27,7 +27,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.Page;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.SaveResult;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetListPage.PresetEntry;
@@ -40,12 +39,12 @@ import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
  */
 public final class PresetValidationPage implements Page {
 	enum FilterMode {
-		ALL(FTFTranslationKeys.GUI_VALIDATION_FILTER_ALL),
-		OVERWORLD(FTFTranslationKeys.GUI_VALIDATION_FILTER_OVERWORLD),
-		SUBSURFACE(FTFTranslationKeys.GUI_VALIDATION_FILTER_SUBSURFACE),
-		FAILED(FTFTranslationKeys.GUI_VALIDATION_FILTER_FAILED),
-		MODDED(FTFTranslationKeys.GUI_VALIDATION_FILTER_MODDED),
-		NON_OVERWORLD(FTFTranslationKeys.GUI_VALIDATION_FILTER_NON_OVERWORLD);
+		ALL("freeterraforged.gui.validation.filter.all"),
+		OVERWORLD("freeterraforged.gui.validation.filter.overworld"),
+		SUBSURFACE("freeterraforged.gui.validation.filter.subsurface"),
+		FAILED("freeterraforged.gui.validation.filter.failed"),
+		MODDED("freeterraforged.gui.validation.filter.modded"),
+		NON_OVERWORLD("freeterraforged.gui.validation.filter.non_overworld");
 
 		private final String translationKey;
 
@@ -83,7 +82,7 @@ public final class PresetValidationPage implements Page {
 
 	@Override
 	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_VALIDATION_TITLE);
+		return Component.translatable("freeterraforged.gui.validation.title");
 	}
 
 	@Override
@@ -118,9 +117,9 @@ public final class PresetValidationPage implements Page {
 
 		this.searchBox = new EditBox(
 			font, margin, toolbarY, searchWidth, 20,
-			Component.translatable(FTFTranslationKeys.GUI_VALIDATION_SEARCH_HINT)
+			Component.translatable("freeterraforged.gui.validation.search.hint")
 		);
-		this.searchBox.setHint(Component.translatable(FTFTranslationKeys.GUI_VALIDATION_SEARCH_HINT));
+		this.searchBox.setHint(Component.translatable("freeterraforged.gui.validation.search.hint"));
 		this.searchBox.setMaxLength(128);
 		this.searchBox.setValue(this.searchText);
 		this.searchBox.setResponder(text -> {
@@ -140,7 +139,7 @@ public final class PresetValidationPage implements Page {
 				toolbarY,
 				filterWidth,
 				20,
-				Component.translatable(FTFTranslationKeys.GUI_VALIDATION_FILTER_LABEL),
+				Component.translatable("freeterraforged.gui.validation.filter"),
 				(ignored, value) -> {
 					this.selectedFilter = value;
 					if (this.table != null) {
@@ -155,8 +154,8 @@ public final class PresetValidationPage implements Page {
 		int actionX = filterX + filterWidth + gap;
 		this.actionButton = Button.builder(
 			Component.translatable(running
-				? FTFTranslationKeys.GUI_VALIDATION_BUTTON_STOP
-				: FTFTranslationKeys.GUI_VALIDATION_BUTTON_RERUN),
+				? "freeterraforged.gui.validation.button.stop"
+				: "freeterraforged.gui.validation.button.rerun"),
 			ignored -> this.onActionButtonPressed()
 		).bounds(actionX, toolbarY, actionWidth, 20).build();
 		this.updateActionButtonAppearance(running);
@@ -164,10 +163,10 @@ public final class PresetValidationPage implements Page {
 
 		int exportX = actionX + actionWidth + gap;
 		this.exportButton = Button.builder(
-			Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BUTTON_EXPORT),
+			Component.translatable("freeterraforged.gui.validation.button.export"),
 			ignored -> this.onExportButtonPressed()
 		)
-			.tooltip(Tooltip.create(Component.translatable(FTFTranslationKeys.GUI_VALIDATION_BUTTON_EXPORT_TOOLTIP)))
+			.tooltip(Tooltip.create(Component.translatable("freeterraforged.gui.validation.button.export.tooltip")))
 			.bounds(exportX, toolbarY, exportWidth, 20)
 			.build();
 		this.exportButton.active = !this.session.rows().isEmpty();
@@ -247,7 +246,7 @@ public final class PresetValidationPage implements Page {
 		if (this.session == null || this.session.rows().isEmpty()) {
 			return;
 		}
-		Toasts.tryOrToast(FTFTranslationKeys.GUI_VALIDATION_EXPORT_FAILED, () -> {
+		Toasts.tryOrToast("freeterraforged.gui.validation.export.failed", () -> {
 			String presetName = this.preset != null ? this.preset.getRawName() : "";
 			String seedText = this.screen.getSeed();
 			long numericSeed = this.screen.getSettings().options().seed();
@@ -265,7 +264,7 @@ public final class PresetValidationPage implements Page {
 			Path folderToOpen = exported.getParent() != null ? exported.getParent() : exportDir;
 			Util.getPlatform().openUri(folderToOpen.toAbsolutePath().normalize().toUri());
 			Toasts.notify(
-				FTFTranslationKeys.GUI_VALIDATION_EXPORT_SUCCESS,
+				"freeterraforged.gui.validation.export.success",
 				Component.literal(exported.getFileName().toString()),
 				SystemToastId.WORLD_BACKUP
 			);
@@ -277,12 +276,12 @@ public final class PresetValidationPage implements Page {
 			return;
 		}
 		this.actionButton.setMessage(Component.translatable(
-			running ? FTFTranslationKeys.GUI_VALIDATION_BUTTON_STOP : FTFTranslationKeys.GUI_VALIDATION_BUTTON_RERUN
+			running ? "freeterraforged.gui.validation.button.stop" : "freeterraforged.gui.validation.button.rerun"
 		));
 		this.actionButton.setTooltip(Tooltip.create(Component.translatable(
 			running
-				? FTFTranslationKeys.GUI_VALIDATION_BUTTON_STOP_TOOLTIP
-				: FTFTranslationKeys.GUI_VALIDATION_BUTTON_RERUN_TOOLTIP
+				? "freeterraforged.gui.validation.button.stop.tooltip"
+				: "freeterraforged.gui.validation.button.rerun.tooltip"
 		)));
 	}
 
@@ -304,7 +303,7 @@ public final class PresetValidationPage implements Page {
 			graphics.renderTooltip(
 				Minecraft.getInstance().font,
 				List.of(
-					Component.translatable(FTFTranslationKeys.GUI_VALIDATION_SWEEP_HALT_TOOLTIP)
+					Component.translatable("freeterraforged.gui.validation.sweep.halt.tooltip")
 						.withStyle(ChatFormatting.YELLOW)
 				),
 				Optional.empty(),
@@ -323,11 +322,11 @@ public final class PresetValidationPage implements Page {
 						font,
 						List.of(
 							Component.translatable(
-								FTFTranslationKeys.GUI_VALIDATION_CHECKMARK_PAN_TITLE,
+								"freeterraforged.gui.validation.checkmark.pan.title",
 								hovered.entry().displayName()
 							).withStyle(ChatFormatting.GREEN),
 							Component.translatable(
-								FTFTranslationKeys.GUI_VALIDATION_CHECKMARK_PAN_COORDS,
+								"freeterraforged.gui.validation.checkmark.pan.coords",
 								pos.getX(), pos.getY(), pos.getZ()
 							).withStyle(ChatFormatting.GRAY)
 						),
@@ -446,14 +445,14 @@ public final class PresetValidationPage implements Page {
 			// Right-aligned live sweep timer (while sweeping) + counts summary
 			String rightStr;
 			Component counts = Component.translatable(
-				FTFTranslationKeys.GUI_VALIDATION_SUMMARY_COUNTS,
+				"freeterraforged.gui.validation.summary.counts",
 				snap.passedCount(),
 				snap.failedCount(),
 				snap.nonOverworldCount()
 			);
 			if (snap.phase() == PresetValidationSession.Phase.QUICK_PASS) {
 				String timer = Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_SWEEP_TIMER,
+					"freeterraforged.gui.validation.sweep.timer",
 					formatDurationShort(currentSession.liveSweepElapsedMillis()),
 					formatDurationShort(PresetValidationSession.UNIFIED_SWEEP_TIMEOUT_MILLIS)
 				).getString();
@@ -558,51 +557,51 @@ public final class PresetValidationPage implements Page {
 		) {
 			return switch (snap.phase()) {
 				case PREPARING -> Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_STATUS_PREPARING,
+					"freeterraforged.gui.validation.status.preparing",
 					currentSession.prepStage().label()
 				);
 				case QUICK_PASS -> currentSession.isStopRequested()
-					? Component.translatable(FTFTranslationKeys.GUI_VALIDATION_SWEEP_PROGRESS_HALTING)
+					? Component.translatable("freeterraforged.gui.validation.sweep.progress.halting")
 					: Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_SWEEP_PROGRESS_RUNNING,
+						"freeterraforged.gui.validation.sweep.progress.running",
 						snap.passedCount(),
 						snap.overworldTotal(),
 						formatCompactRadius(currentSession.sweepRadiusBlocks()),
 						formatCompactCount(currentSession.sweepColumnsSampled())
 					);
 				case REVISIT_PASS -> Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_STATUS_REVISIT_PASS,
+					"freeterraforged.gui.validation.status.revisit_pass",
 					snap.revisitChecked(),
 					snap.revisitTotal(),
 					snap.currentBiomeId() != null ? snap.currentBiomeId() : ""
 				);
 				case COMPLETE -> snap.failedCount() == 0
 					? Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_STATUS_COMPLETE,
+						"freeterraforged.gui.validation.status.complete",
 						snap.passedCount(),
 						snap.overworldTotal()
 					)
 					: Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_STATUS_COMPLETE_FAILURES,
+						"freeterraforged.gui.validation.status.complete_failures",
 						snap.passedCount(),
 						snap.overworldTotal(),
 						snap.failedCount()
 					);
 				case CANCELLED -> currentSession.liveSweepElapsedMillis() > 0L
 					? Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_SWEEP_HALTED_SUMMARY,
+						"freeterraforged.gui.validation.sweep.halted.summary",
 						formatDurationShort(currentSession.liveSweepElapsedMillis()),
 						snap.passedCount(),
 						snap.overworldTotal(),
 						snap.failedCount()
 					)
 					: Component.translatable(
-						FTFTranslationKeys.GUI_VALIDATION_STATUS_CANCELLED,
+						"freeterraforged.gui.validation.status.cancelled",
 						snap.passedCount() + snap.failedCount(),
 						snap.overworldTotal()
 					);
 				case FAILED -> Component.translatable(
-					FTFTranslationKeys.GUI_VALIDATION_STATUS_FAILED,
+					"freeterraforged.gui.validation.status.failed",
 					snap.errorMessage() != null ? snap.errorMessage() : ""
 				);
 			};
