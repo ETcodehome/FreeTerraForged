@@ -96,8 +96,19 @@ public final class WorldgenPerfTracker {
 		public long doFillPrelimSurfaceNanos;
 		public long doFillPrelimSurfaceCalls;
 		public long doFillNormalSkyAirCells;
+		public long doFillNormalSkyAirNanos;
 		public long doFillNormalSurfaceCells;
+		public long doFillNormalSurfaceNanos;
+		public long doFillNormalSolidOreCells;
+		public long doFillNormalSolidOreNanos;
 		public long doFillNormalCaveCells;
+		public long doFillNormalCaveNanos;
+		public long doFillDirectEvalCells;
+		public long doFillDirectPromotedSolidCells;
+		public long doFillDirectDensityNanos;
+		public long doFillDirectAquiferNanos;
+		public long doFillDryAirCellsSkipped;
+		public long doFillDryCaveCellsBypassed;
 
 		// RawChunkCache & FilteredChunkCache
 		public long rawChunkCacheHits;
@@ -181,8 +192,19 @@ public final class WorldgenPerfTracker {
 			this.doFillPrelimSurfaceNanos = 0L;
 			this.doFillPrelimSurfaceCalls = 0L;
 			this.doFillNormalSkyAirCells = 0L;
+			this.doFillNormalSkyAirNanos = 0L;
 			this.doFillNormalSurfaceCells = 0L;
+			this.doFillNormalSurfaceNanos = 0L;
+			this.doFillNormalSolidOreCells = 0L;
+			this.doFillNormalSolidOreNanos = 0L;
 			this.doFillNormalCaveCells = 0L;
+			this.doFillNormalCaveNanos = 0L;
+			this.doFillDirectEvalCells = 0L;
+			this.doFillDirectPromotedSolidCells = 0L;
+			this.doFillDirectDensityNanos = 0L;
+			this.doFillDirectAquiferNanos = 0L;
+			this.doFillDryAirCellsSkipped = 0L;
+			this.doFillDryCaveCellsBypassed = 0L;
 			this.rawChunkCacheHits = 0L;
 			this.rawChunkCacheMisses = 0L;
 			this.filteredChunkCacheHits = 0L;
@@ -484,7 +506,13 @@ public final class WorldgenPerfTracker {
 		long doFillSolidCellsTotal = 0, doFillSolidCellsFastFilled = 0;
 		long doFillSliceNanos = 0, doFillSolidFillNanos = 0, doFillNormalCellNanos = 0;
 		long doFillSelectYzNanos = 0, doFillPrelimSurfaceNanos = 0, doFillPrelimSurfaceCalls = 0;
-		long doFillNormalSkyAirCells = 0, doFillNormalSurfaceCells = 0, doFillNormalCaveCells = 0;
+		long doFillNormalSkyAirCells = 0, doFillNormalSkyAirNanos = 0;
+		long doFillNormalSurfaceCells = 0, doFillNormalSurfaceNanos = 0;
+		long doFillNormalSolidOreCells = 0, doFillNormalSolidOreNanos = 0;
+		long doFillNormalCaveCells = 0, doFillNormalCaveNanos = 0;
+		long doFillDirectEvalCells = 0, doFillDirectPromotedSolidCells = 0;
+		long doFillDirectDensityNanos = 0, doFillDirectAquiferNanos = 0;
+		long doFillDryAirCellsSkipped = 0, doFillDryCaveCellsBypassed = 0;
 		long rawChunkCacheHits = 0, rawChunkCacheMisses = 0;
 		long filteredChunkCacheHits = 0, filteredChunkCacheMisses = 0;
 		long filteredChunkWaitCount = 0, filteredChunkWaitNanos = 0;
@@ -542,8 +570,19 @@ public final class WorldgenPerfTracker {
 			doFillPrelimSurfaceNanos += s.doFillPrelimSurfaceNanos;
 			doFillPrelimSurfaceCalls += s.doFillPrelimSurfaceCalls;
 			doFillNormalSkyAirCells += s.doFillNormalSkyAirCells;
+			doFillNormalSkyAirNanos += s.doFillNormalSkyAirNanos;
 			doFillNormalSurfaceCells += s.doFillNormalSurfaceCells;
+			doFillNormalSurfaceNanos += s.doFillNormalSurfaceNanos;
+			doFillNormalSolidOreCells += s.doFillNormalSolidOreCells;
+			doFillNormalSolidOreNanos += s.doFillNormalSolidOreNanos;
 			doFillNormalCaveCells += s.doFillNormalCaveCells;
+			doFillNormalCaveNanos += s.doFillNormalCaveNanos;
+			doFillDirectEvalCells += s.doFillDirectEvalCells;
+			doFillDirectPromotedSolidCells += s.doFillDirectPromotedSolidCells;
+			doFillDirectDensityNanos += s.doFillDirectDensityNanos;
+			doFillDirectAquiferNanos += s.doFillDirectAquiferNanos;
+			doFillDryAirCellsSkipped += s.doFillDryAirCellsSkipped;
+			doFillDryCaveCellsBypassed += s.doFillDryCaveCellsBypassed;
 			rawChunkCacheHits += s.rawChunkCacheHits;
 			rawChunkCacheMisses += s.rawChunkCacheMisses;
 			filteredChunkCacheHits += s.filteredChunkCacheHits;
@@ -699,8 +738,18 @@ public final class WorldgenPerfTracker {
 						doFillNormalCellNanos / 1_000_000.0, pct(doFillNormalCellNanos, totalStageNanos[i]),
 						doFillSelectYzNanos / 1_000_000.0, doFillPrelimSurfaceNanos / 1_000_000.0, doFillPrelimSurfaceCalls));
 					lines.add(String.format(Locale.ROOT,
-						"       * Normal Cell Split                  : skyAir=%,d | surface=%,d | cave/ore=%,d",
-						doFillNormalSkyAirCells, doFillNormalSurfaceCells, doFillNormalCaveCells));
+						"       * Normal Cell Split                  : skyAir=%,d (%.1f ms) | surface=%,d (%.1f ms) | solidOre=%,d (%.1f ms) | cave=%,d (%.1f ms)",
+						doFillNormalSkyAirCells, doFillNormalSkyAirNanos / 1_000_000.0,
+						doFillNormalSurfaceCells, doFillNormalSurfaceNanos / 1_000_000.0,
+						doFillNormalSolidOreCells, doFillNormalSolidOreNanos / 1_000_000.0,
+						doFillNormalCaveCells, doFillNormalCaveNanos / 1_000_000.0));
+					if (doFillDirectEvalCells > 0 || doFillDryAirCellsSkipped > 0) {
+						lines.add(String.format(Locale.ROOT,
+							"       * Direct Cell Eval (C2ME bypass)     : %,d cells (%,d promoted solid, %,d dry-air skipped, %,d dry-cave bypassed) | density=%.1f ms | block+aquifer=%.1f ms",
+							doFillDirectEvalCells, doFillDirectPromotedSolidCells,
+							doFillDryAirCellsSkipped, doFillDryCaveCellsBypassed,
+							doFillDirectDensityNanos / 1_000_000.0, doFillDirectAquiferNanos / 1_000_000.0));
+					}
 				}
 			}
 			if (stage == Stage.SURFACE && totalMs > 0) {

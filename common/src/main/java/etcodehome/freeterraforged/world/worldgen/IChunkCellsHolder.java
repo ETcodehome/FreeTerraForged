@@ -38,7 +38,24 @@ public interface IChunkCellsHolder {
         return false;
     }
 
+    /**
+     * Returns {@code true} if the {@code 4x8x4} cell {@code (cellX, cellY, cellZ)} covering
+     * {@code [cellBaseX..cellBaseX+3, cellBaseY..cellBaseY+7, cellBaseZ..cellBaseZ+3]} overlaps
+     * any vanilla {@code Beardifier} piece or junction influence box.
+     */
+    default boolean freeterraforged$cellHasBeardifier(
+        int cellX,
+        int cellY,
+        int cellZ,
+        int cellBaseX,
+        int cellBaseY,
+        int cellBaseZ
+    ) {
+        return false;
+    }
+
     default boolean freeterraforged$isCellGuaranteedSolidStone(
+        int cellX,
         int cellY,
         int cellZ,
         int cellBaseY,
@@ -46,6 +63,43 @@ public interface IChunkCellsHolder {
         float maxCellHeight
     ) {
         return false;
+    }
+
+    default boolean freeterraforged$isCellGuaranteedSolidIgnoringOre(
+        int cellX,
+        int cellY,
+        int cellZ,
+        int cellBaseY,
+        float minCellHeight,
+        float maxCellHeight
+    ) {
+        return false;
+    }
+
+    /**
+     * Returns {@code true} iff this {@code NoiseChunk} can directly evaluate {@code finalDensity}
+     * for a non-ore {@code 4x8x4} cell without calling {@code selectCellYZ} or {@code updateForY/X/Z}.
+     */
+    default boolean freeterraforged$canDirectEvalNonOreCell(int cellY, int cellZ, int cellBaseY) {
+        return false;
+    }
+
+    /**
+     * Evaluates {@code finalDensity} for all 128 blocks of a non-ore {@code 4x8x4} cell into
+     * {@code outDensities128} using only active interpolators.
+     */
+    default int freeterraforged$fillDirectNonOreCell(
+        int cellX,
+        int cellY,
+        int cellZ,
+        int cellBaseY,
+        double[] hOff16,
+        float minCellHeight,
+        float maxCellHeight,
+        double[] outDensities128,
+        double[] cornerScratch
+    ) {
+        return SolidCellFastFillSpec.DIRECT_FALLBACK;
     }
 
     /**
@@ -73,6 +127,21 @@ public interface IChunkCellsHolder {
      * guarantee no interpolator values will be read.
      */
     default void freeterraforged$setInCellPos(int localX, int localY, int localZ) {
+    }
+
+    /**
+     * Sets {@code cellStartBlockY/Z} and {@code inCellX/Y/Z} for direct Aquifer invocation
+     * when {@code selectCellYZ} was bypassed.
+     */
+    default void freeterraforged$setDirectBlockPos(int cellBaseY, int cellBaseZ, int localX, int localY, int localZ) {
+    }
+
+    /**
+     * Upper bound on the global lava fluid level used by this {@code NoiseChunk}'s {@code FluidPicker}
+     * ({@code Integer.MAX_VALUE} when unknown so dry-air checks fail closed).
+     */
+    default int freeterraforged$maxGlobalLavaLevel() {
+        return Integer.MAX_VALUE;
     }
 
     /**

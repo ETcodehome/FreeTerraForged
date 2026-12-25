@@ -23,6 +23,9 @@ import net.minecraft.world.level.levelgen.Beardifier;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.material.MaterialRuleList;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
+import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.asm.mixin.transformer.meta.MixinMerged;
@@ -98,6 +101,135 @@ public final class WorldgenFastPathHooks {
 
 	public static boolean unregisterFullDensityChunkCheck(FullDensityChunkCheck check) {
 		return FULL_DENSITY_CHECKS.remove(check);
+	}
+
+	/** Empty box array sentinel for chunks with zero Beardifier influence. */
+	public static final int[] EMPTY_BEARDIFIER_BOXES = new int[0];
+
+	/**
+	 * Extracts expanded {@code [minX, minY, minZ, maxX, maxY, maxZ]} influence boxes for every
+	 * vanilla {@link Beardifier.Rigid} piece and {@link JigsawJunction} in this chunk.
+	 *
+	 * <p>Returns {@link #EMPTY_BEARDIFIER_BOXES} when the chunk has zero Beardifier contribution,
+	 * a packed 6-int-per-box array when only vanilla pieces/junctions are present (safe for per-cell
+	 * overlap gating), or {@code null} when a modded Beardifier field, unknown subclass, or
+	 * registered {@link FullDensityChunkCheck} requires failing closed to full vanilla density.</p>
+	 */
+	@Nullable
+	public static int[] extractVanillaBeardifierBoxes(
+		int chunkX,
+		int chunkZ,
+		@Nullable DensityFunctions.BeardifierOrMarker beardifier
+	) {
+		if (!FULL_DENSITY_CHECKS.isEmpty()) {
+			for (FullDensityChunkCheck check : FULL_DENSITY_CHECKS) {
+				if (check.requiresFullDensity(chunkX, chunkZ, beardifier)) {
+					return null;
+				}
+			}
+		}
+		if (beardifier == null || beardifier == DensityFunctions.BeardifierMarker.INSTANCE) {
+			return EMPTY_BEARDIFIER_BOXES;
+		}
+		if (!(beardifier instanceof Beardifier b)) {
+			return null;
+		}
+		// Any non-empty extra modded field on Beardifier must fail closed for the entire chunk.
+		Field[] extraFields = EXTRA_BEARDIFIER_FIELDS.get(b.getClass());
+		for (Field field : extraFields) {
+			try {
+				Object value = field.get(b);
+				if (!isEmptyExtraFieldValue(value)) {
+					return null;
+				}
+			} catch (IllegalAccessException e) {
+				return null;
+			}
+		}
+		ObjectListIterator<Beardifier.Rigid> pieces;
+		ObjectListIterator<JigsawJunction> junctions;
+		if (((Object) b) instanceof BeardifierAccessor acc) {
+			pieces = acc.freeterraforged$getPieceIterator();
+			junctions = acc.freeterraforged$getJunctionIterator();
+		} else {
+			if (VANILLA_BEARDIFIER_FIELDS.length != 2) {
+				return null;
+			}
+			try {
+				@SuppressWarnings("unchecked")
+				ObjectListIterator<Beardifier.Rigid> p = (ObjectListIterator<Beardifier.Rigid>) VANILLA_BEARDIFIER_FIELDS[0].get(b);
+				@SuppressWarnings("unchecked")
+				ObjectListIterator<JigsawJunction> j = (ObjectListIterator<JigsawJunction>) VANILLA_BEARDIFIER_FIELDS[1].get(b);
+				pieces = p;
+				junctions = j;
+			} catch (IllegalAccessException | ClassCastException e) {
+				return null;
+			}
+		}
+		if (isEmptyIterator(pieces) && isEmptyIterator(junctions)) {
+			return EMPTY_BEARDIFIER_BOXES;
+		}
+		int[] out = new int[24];
+		int count = 0;
+		if (pieces != null) {
+			pieces.back(Integer.MAX_VALUE);
+			try {
+				while (pieces.hasNext()) {
+					Beardifier.Rigid rigid = pieces.next();
+					if (rigid == null || rigid.terrainAdjustment() == TerrainAdjustment.NONE) {
+						continue;
+					}
+					BoundingBox box = rigid.box();
+					int groundY = box.minY() + rigid.groundLevelDelta();
+					int minX = box.minX() - Beardifier.BEARD_KERNEL_RADIUS;
+					int maxX = box.maxX() + Beardifier.BEARD_KERNEL_RADIUS;
+					int minY = Math.min(box.minY(), groundY) - Beardifier.BEARD_KERNEL_RADIUS;
+					int maxY = Math.max(box.maxY(), groundY) + Beardifier.BEARD_KERNEL_RADIUS;
+					int minZ = box.minZ() - Beardifier.BEARD_KERNEL_RADIUS;
+					int maxZ = box.maxZ() + Beardifier.BEARD_KERNEL_RADIUS;
+					if (count + 6 > out.length) {
+						out = java.util.Arrays.copyOf(out, out.length << 1);
+					}
+					out[count++] = minX;
+					out[count++] = minY;
+					out[count++] = minZ;
+					out[count++] = maxX;
+					out[count++] = maxY;
+					out[count++] = maxZ;
+				}
+			} finally {
+				pieces.back(Integer.MAX_VALUE);
+			}
+		}
+		if (junctions != null) {
+			junctions.back(Integer.MAX_VALUE);
+			try {
+				while (junctions.hasNext()) {
+					JigsawJunction j = junctions.next();
+					if (j == null) {
+						continue;
+					}
+					int sx = j.getSourceX();
+					int sy = j.getSourceGroundY();
+					int sz = j.getSourceZ();
+					if (count + 6 > out.length) {
+						out = java.util.Arrays.copyOf(out, out.length << 1);
+					}
+					out[count++] = sx - Beardifier.BEARD_KERNEL_RADIUS;
+					out[count++] = sy - Beardifier.BEARD_KERNEL_RADIUS;
+					out[count++] = sz - Beardifier.BEARD_KERNEL_RADIUS;
+					out[count++] = sx + Beardifier.BEARD_KERNEL_RADIUS;
+					out[count++] = sy + Beardifier.BEARD_KERNEL_RADIUS;
+					out[count++] = sz + Beardifier.BEARD_KERNEL_RADIUS;
+				}
+			} finally {
+				junctions.back(Integer.MAX_VALUE);
+			}
+		}
+		if (count == 0) {
+			return EMPTY_BEARDIFIER_BOXES;
+		}
+		return count == out.length ? out : java.util.Arrays.copyOf(out, count);
 	}
 
 	/**
@@ -282,6 +414,12 @@ public final class WorldgenFastPathHooks {
 					if (mixinName != null && mixinName.startsWith("etcodehome.freeterraforged.")) {
 						continue;
 					}
+					if (mixinName != null
+						&& !"getInterpolatedState".equals(name)
+						&& !"method_38361".equals(name)
+						&& isPureMixinAccessorInterface(mixinName, cur.getClassLoader())) {
+						continue;
+					}
 					if (method.getReturnType() == BlockState.class) {
 						return true;
 					}
@@ -307,6 +445,15 @@ public final class WorldgenFastPathHooks {
 			}
 		}
 		return false;
+	}
+
+	static boolean isPureMixinAccessorInterface(String mixinName, @Nullable ClassLoader loader) {
+		try {
+			Class<?> mixinClass = Class.forName(mixinName, false, loader);
+			return mixinClass.isInterface();
+		} catch (Throwable ignored) {
+			return false;
+		}
 	}
 
 	private static boolean isBlockStateCallbackInfoReturnable(Type type) {
