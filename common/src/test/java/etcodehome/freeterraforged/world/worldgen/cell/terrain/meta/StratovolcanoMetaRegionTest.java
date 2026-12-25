@@ -61,6 +61,134 @@ public class StratovolcanoMetaRegionTest {
     }
 
     @Test
+    @DisplayName("Inland & oceanic stratovolcano outer perimeters blend smoothly without circular step cliffs")
+    void testStratovolcanoPerimeterHasNoCircularStepArtifact() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset[] presets = new Preset[] {
+                Presets.makeFTFDefault().copy(),
+                Presets.makeTallMountains().copy(),
+                makeTallMountainsMaxed()
+        };
+        String[] names = new String[] { "FTFDefault", "TallMountains", "TallMountainsMaxed" };
+
+        for (int p = 0; p < presets.length; p++) {
+            Preset preset = presets[p];
+            HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+            try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
+                Heightmap hm = ctx.heightmap;
+                MetaRegionLayer meta = hm.metaRegions();
+                assertNotNull(meta);
+
+                List<MetaRegionInstance> all = meta.collectInstancesInBounds(-40000, -40000, 40000, 40000);
+                int checked = 0;
+                double worstPerimeterExtraJump = 0.0;
+                String worstInfo = "";
+                Cell c0 = new Cell();
+                Cell c1 = new Cell();
+                Cell base0 = new Cell();
+                Cell base1 = new Cell();
+
+                for (MetaRegionInstance inst : all) {
+                    if (checked >= 15) break;
+                    checked++;
+                    StratovolcanoFeature.StratovolcanoSpec spec = (StratovolcanoFeature.StratovolcanoSpec) inst.payload;
+                    float maxR = inst.boundingRadius + 32.0F;
+                    for (int a = 0; a < 36; a++) {
+                        double theta = (a * 2.0 * Math.PI) / 36.0;
+                        float cos = (float) Math.cos(theta);
+                        float sin = (float) Math.sin(theta);
+
+                        float startR = spec.coneRadius * 0.55F;
+                        c0.reset();
+                        hm.applyTerrain(c0, inst.centerX + cos * startR, inst.centerZ + sin * startR);
+                        float prevH = c0.height * ctx.levels.terrainScaleFactor;
+                        float prevBaseH = probeBaseHeight(hm, base0, inst.centerX + cos * startR, inst.centerZ + sin * startR)
+                                * ctx.levels.terrainScaleFactor;
+
+                        for (float r = startR + 1.0F; r <= maxR; r += 1.0F) {
+                            float wx = inst.centerX + cos * r;
+                            float wz = inst.centerZ + sin * r;
+                            c1.reset();
+                            hm.applyTerrain(c1, wx, wz);
+                            float curH = c1.height * ctx.levels.terrainScaleFactor;
+                            float curBaseH = probeBaseHeight(hm, base1, wx, wz) * ctx.levels.terrainScaleFactor;
+
+                            float rFrac = r / spec.coneRadius;
+                            float outerFrac = r / inst.boundingRadius;
+                            float remFrac = -1.0F;
+                            if (spec.remnant != null) {
+                                float rdx = wx - spec.remnant.centerX;
+                                float rdz = wz - spec.remnant.centerZ;
+                                remFrac = NoiseUtil.sqrt(rdx * rdx + rdz * rdz) / spec.remnant.radius;
+                            }
+                            float minPcFrac = 99.0F;
+                            for (StratovolcanoFeature.ParasiticCone pc : spec.parasiticCones) {
+                                float pdx = wx - (inst.centerX + pc.offsetX);
+                                float pdz = wz - (inst.centerZ + pc.offsetZ);
+                                float pf = NoiseUtil.sqrt(pdx * pdx + pdz * pdz) / pc.radius;
+                                if (pf < minPcFrac) minPcFrac = pf;
+                            }
+
+                            // Inspect every component outer boundary zone (main outer apron, bounding radius,
+                            // remnant outer circle, and parasitic cone outer circles)
+                            boolean inBoundaryBand = rFrac >= 0.90F
+                                    || outerFrac >= 0.92F
+                                    || (remFrac >= 0.90F && remFrac <= 1.08F)
+                                    || (minPcFrac >= 0.90F && minPcFrac <= 1.08F);
+
+                            if (inBoundaryBand) {
+                                float jump = Math.abs(curH - prevH);
+                                float baseJump = Math.abs(curBaseH - prevBaseH);
+                                float extraJump = jump - baseJump;
+                                if (extraJump > worstPerimeterExtraJump) {
+                                    worstPerimeterExtraJump = extraJump;
+                                    worstInfo = String.format(java.util.Locale.ROOT,
+                                            "%s inst=(%.0f,%.0f) oceanic=%s r/R=%.3f r/outer=%.3f remU=%.3f pcU=%.3f prevY=%.1f curY=%.1f base=%.1f->%.1f extra=%.2f",
+                                            names[p], inst.centerX, inst.centerZ, inst.oceanic,
+                                            rFrac, outerFrac, remFrac, minPcFrac,
+                                            prevH, curH, prevBaseH, curBaseH, extraJump);
+                                }
+                            }
+                            prevH = curH;
+                            prevBaseH = curBaseH;
+                        }
+                    }
+                }
+                assertTrue(checked > 0, "Expected stratovolcano instances on " + names[p]);
+                assertTrue(worstPerimeterExtraJump < 3.5,
+                        "Circular perimeter step detected on " + names[p] + ": " + worstInfo);
+            }
+        }
+    }
+
+    private static float probeBaseHeight(Heightmap hm, Cell cell, float x, float z) {
+        cell.reset();
+        cell.terrain = TerrainType.FLATS;
+        hm.continent().apply(cell, x, z);
+        hm.region().apply(cell, x, z);
+        hm.terrain().apply(cell, x * hm.terrainFrequency(), z * hm.terrainFrequency());
+        if (hm.terrainCeiling() != null) {
+            cell.height = hm.terrainCeiling().apply(cell.height);
+        }
+        return cell.height;
+    }
+
+    private static Preset makeTallMountainsMaxed() {
+        Preset preset = Presets.makeTallMountains().copy();
+        preset.world().properties.worldHeight = 1024;
+        preset.world().properties.worldDepth = 1024;
+        preset.terrain().general.globalVerticalScale = 1.0F;
+        preset.terrain().general.mountainVariety = 1.0F;
+        preset.terrain().mountains.verticalScale = 10.0F;
+        preset.terrain().stratovolcano.footprintScale = 2.0F;
+        preset.terrain().stratovolcano.heightScale = 2.0F;
+        preset.terrain().stratovolcano.radialErosion = 1.5F;
+        preset.terrain().stratovolcano.parasiticCones = 1.5F;
+        preset.terrain().stratovolcano.remnantRangeChance = 1.0F;
+        return preset;
+    }
+
+    @Test
     @DisplayName("Stratovolcano settings codec, legacy fallback, and EffectivePresetSnapshot round-trip")
     void testSettingsCodecAndSnapshotRoundTrip() {
         Preset preset = Presets.makeFTFDefault().copy();

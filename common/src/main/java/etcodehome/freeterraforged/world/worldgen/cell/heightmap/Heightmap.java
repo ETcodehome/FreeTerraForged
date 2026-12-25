@@ -101,11 +101,11 @@ public record Heightmap(
         this.continent.apply(cell, x, z);
         this.region.apply(cell, x, z);
         this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
-        if (this.metaRegions != null) {
-            this.metaRegions.apply(cell, x, z);
-        }
         if (this.terrainCeiling != null) {
             cell.height = this.terrainCeiling.apply(cell.height);
+        }
+        if (this.metaRegions != null) {
+            this.metaRegions.apply(cell, x, z);
         }
         cell.terrainErosion = cell.erosion;
 	}
@@ -187,14 +187,14 @@ public record Heightmap(
 			this.terrain.applyBatch(cells, tx, tz, count);
 			scratch.reset(mark);
 		}
-		if (this.metaRegions != null) {
-			this.metaRegions.applyBatch(cells, xs, zs, count);
-		}
 		if (this.terrainCeiling != null) {
 			TerrainCeiling ceiling = this.terrainCeiling;
 			for (int i = 0; i < count; i++) {
 				cells[i].height = ceiling.apply(cells[i].height);
 			}
+		}
+		if (this.metaRegions != null) {
+			this.metaRegions.applyBatch(cells, xs, zs, count);
 		}
 		for (int i = 0; i < count; i++) {
 			cells[i].terrainErosion = cells[i].erosion;
@@ -254,11 +254,11 @@ public record Heightmap(
         }
         this.region.apply(cell, x, z);
         this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
-        if (this.metaRegions != null) {
-            this.metaRegions.apply(cell, x, z);
-        }
         if (this.terrainCeiling != null) {
             cell.height = this.terrainCeiling.apply(cell.height);
+        }
+        if (this.metaRegions != null) {
+            this.metaRegions.apply(cell, x, z);
         }
         return false;
 	}

@@ -36,6 +36,7 @@ public final class BiomeSurfaceRulePruner {
 		}
 	};
 
+	private static final SurfaceRules.ConditionSource VANILLA_STEEP_COND = SurfaceRules.steep();
 	// Cached reflection handles for package-private vanilla SurfaceRules records/classes
 	private static final @Nullable Class<?> BIOME_COND_CLASS = findClass("net.minecraft.world.level.levelgen.SurfaceRules$BiomeConditionSource");
 	private static final @Nullable Field BIOME_TEST_FIELD = findField(BIOME_COND_CLASS, "biomeNameTest");
@@ -132,6 +133,9 @@ public final class BiomeSurfaceRulePruner {
 			} catch (ReflectiveOperationException | RuntimeException ignored) {
 				return CondEval.dynamic(cond);
 			}
+		}
+		if (cond == VANILLA_STEEP_COND) {
+			return CondEval.dynamic(ChunkBoundarySafeSteepCondition.INSTANCE);
 		}
 		// Keep all non-vanilla / third-party modded conditions dynamic rather than guessing
 		// their fields or negation semantics via simple-name reflection.

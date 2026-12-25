@@ -447,8 +447,9 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
                     this.levels
             );
             float anchorH = localUpliftH + this.levels.unit * 6.0F;
-            // Only trim excess mountain peaks under the inner cone; leave surrounding plains/foothills untouched
-            float suppressMask = smoothstep(0.22F, 0.78F, combinedEnvelope) * 0.72F;
+            // Gently trim excess mountain peaks under the inner cone over a wide apron;
+            // leave surrounding plains/foothills untouched
+            float suppressMask = smoothstep(0.04F, 0.88F, combinedEnvelope) * 0.72F;
             float foundation;
             if (baseHeight >= this.levels.water) {
                 foundation = NoiseUtil.lerp(baseHeight, Math.min(baseHeight, anchorH), suppressMask);
@@ -464,13 +465,20 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         if (finalHeight <= baseHeight && volcanoBlend <= 0.001F) {
             return;
         }
-        // Soft headroom compression near build ceiling so even high heightScale settings never clip flat
+        // Soft headroom compression near build ceiling applied strictly to the volcano's own
+        // positive elevation gain above foundation, so pre-existing tall terrain overlapping
+        // the volcano's outer perimeter is never discontinuously sheared off.
         float maxNormalizedHeight = (this.levels.worldHeight - 10) / (float) this.levels.terrainScaleFactor;
         float compressStart = maxNormalizedHeight - Math.min(0.25F, this.levels.upliftSpan() * 0.16F);
         if (finalHeight > compressStart && maxNormalizedHeight > compressStart) {
-            float excess = finalHeight - compressStart;
-            float room = maxNormalizedHeight - compressStart;
-            finalHeight = compressStart + (room * excess) / (room + excess);
+            float compressFloor = Math.max(foundationHeight(baseHeight, finalHeight, combinedRelief), compressStart);
+            float addedAbove = finalHeight - compressFloor;
+            if (addedAbove > 0.0F) {
+                float room = Math.max(0.0F, maxNormalizedHeight - compressFloor);
+                finalHeight = room > 0.0F
+                        ? compressFloor + (room * addedAbove) / (room + addedAbove)
+                        : compressFloor;
+            }
         }
         cell.height = finalHeight;
 
@@ -699,13 +707,23 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         return t * t * (3.0F - 2.0F * t);
     }
 
-    /** Polynomial smooth maximum — joins main cone with parasitic cones/remnant range cleanly into saddles. */
+    /**
+     * Non-negative polynomial smooth maximum — joins main cone with parasitic cones/remnant range
+     * cleanly into saddles while vanishing identically to {@code Math.max(a, b)} whenever either
+     * operand approaches zero, preventing circular step cliffs at component boundaries.
+     */
     private static float smoothMax(float a, float b, float k) {
-        if (k <= 1.0e-6F) {
+        float m = Math.min(a, b);
+        if (k <= 1.0e-6F || m <= 1.0e-6F) {
             return Math.max(a, b);
         }
-        float h = Math.max(k - Math.abs(a - b), 0.0F) / k;
-        return Math.max(a, b) + h * h * k * 0.25F;
+        float effK = Math.min(k, m * 2.0F);
+        float h = Math.max(effK - Math.abs(a - b), 0.0F) / effK;
+        return Math.max(a, b) + h * h * effK * 0.25F;
+    }
+
+    private static float foundationHeight(float baseHeight, float finalHeight, float combinedRelief) {
+        return Math.max(baseHeight, finalHeight - combinedRelief);
     }
 
     /** Immutable precomputed geometry for one spawned stratovolcano complex. */
