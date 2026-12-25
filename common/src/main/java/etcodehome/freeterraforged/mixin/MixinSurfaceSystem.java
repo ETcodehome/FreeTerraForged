@@ -192,9 +192,11 @@ abstract class MixinSurfaceSystem {
 			if (genCtx != null) {
 				if (!WorldgenPerfTracker.ACTIVE) {
 					this.freeterraforged$placeRiverWater(chunk, biomeManager, genCtx, noiseChunk);
+					etcodehome.freeterraforged.world.worldgen.surface.VolcanoCalderaBuilder.apply(chunk, genCtx);
 				} else {
 					long t0 = System.nanoTime();
 					this.freeterraforged$placeRiverWater(chunk, biomeManager, genCtx, noiseChunk);
+					etcodehome.freeterraforged.world.worldgen.surface.VolcanoCalderaBuilder.apply(chunk, genCtx);
 					WorldgenPerfTracker.stats().surfaceRiverWaterNanos += (System.nanoTime() - t0);
 				}
 				if (chunk instanceof ProtoChunk proto

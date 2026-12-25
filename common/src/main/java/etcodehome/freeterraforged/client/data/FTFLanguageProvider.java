@@ -314,6 +314,16 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_LABEL_TORRIDONIAN, "Torridonian");
 			this.add(FTFTranslationKeys.GUI_LABEL_MOUNTAINS, "Mountains");
 			this.add(FTFTranslationKeys.GUI_LABEL_VOLCANO, "Volcano");
+			this.add(FTFTranslationKeys.GUI_LABEL_STRATOVOLCANO, "Stratovolcano (Meta-Region)");
+			this.add(FTFTranslationKeys.GUI_BUTTON_STRATOVOLCANO_ENABLED, "Mega Stratovolcanoes");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_CHANCE, "Continental Chance");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_OCEANIC_CHANCE, "Oceanic Island Chance");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_FOOTPRINT_SCALE, "Footprint Scale");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_HEIGHT_SCALE, "Height Scale");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_RADIAL_EROSION, "Radial Erosion");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_PARASITIC_CONES, "Parasitic Cones");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_REMNANT_RANGE_CHANCE, "Remnant Range Chance");
+			this.add(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_ACTIVE_CRATER_CHANCE, "Active Crater Chance");
 			this.add(FTFTranslationKeys.GUI_LABEL_RIVER_CHANNELS, "River Channels");
 			this.add(FTFTranslationKeys.GUI_LABEL_LAKES, "Lakes");
 			this.add(FTFTranslationKeys.GUI_LABEL_DELTAS, "Deltas");
@@ -468,6 +478,15 @@ public final class FTFLanguageProvider {
 			);
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_MOUNTAIN_BIOME_USAGE), "The probability that mountainous terrain will be set to a mountain biome type.\nThis may help improve compatibility with mods that rely exclusively on mountain biomes.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_VOLCANO_BIOME_USAGE), "The probability that volcano terrain will be set to a volcano biome type.\nThis may help improve compatibility with mods that rely exclusively on volcano biomes.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_STRATOVOLCANO_ENABLED), "Replaces small single-region volcanoes with massive multi-region stratovolcanoes spanning 5-10% of a continent's footprint.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_CHANCE), "Probability that a continental or coastal meta-region hosts a massive stratovolcano.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_OCEANIC_CHANCE), "Probability that an open-ocean meta-region rises as a standalone oceanic stratovolcano island.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_FOOTPRINT_SCALE), "Scales the horizontal footprint diameter of each stratovolcano and its surrounding ring plain.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_HEIGHT_SCALE), "Scales the vertical summit prominence of stratovolcanoes.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_RADIAL_EROSION), "Controls depth and sharpness of radiating barranco valleys and interfluve ridges.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_PARASITIC_CONES), "Controls prominence of secondary flank cones and volcanic domes (such as Fanthams Peak).");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_REMNANT_RANGE_CHANCE), "Probability that a stratovolcano spawns an adjacent eroded remnant volcanic range separated by a high saddle wetland.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_ACTIVE_CRATER_CHANCE), "Fraction of stratovolcanoes that feature an active volcanic throat instead of a dormant snow-capped summit rim.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATA_REGION_SIZE), "Controls the size of strata regions");
 
 			this.add(FTFTranslationKeys.GUI_VALIDATION_TITLE, "Preset Validation");

@@ -1,5 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
 
+import java.util.List;
+
 import org.jetbrains.annotations.Nullable;
 
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
@@ -25,6 +27,9 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.ClimateParameterSa
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.IslandBlender;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Populators;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionFeature;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionLayer;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.StratovolcanoFeature;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.ArchipelagoPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.TerrainPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VariedMountainPopulator;
@@ -52,8 +57,22 @@ public record Heightmap(
     Levels levels,
     ControlPoints controlPoints,
     float terrainFrequency,
-    @Nullable TerrainCeiling terrainCeiling
+    @Nullable TerrainCeiling terrainCeiling,
+    @Nullable MetaRegionLayer metaRegions
 ) implements AutoCloseable {
+
+	public Heightmap(
+	    CellPopulator terrain,
+	    CellPopulator region,
+	    Continent continent,
+	    Climate climate,
+	    Levels levels,
+	    ControlPoints controlPoints,
+	    float terrainFrequency,
+	    @Nullable TerrainCeiling terrainCeiling
+	) {
+		this(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, terrainCeiling, null);
+	}
 	
 	public void apply(Cell cell, float x, float z, boolean applyClimate) {
 		if (!WorldgenPerfTracker.ACTIVE) {
@@ -84,6 +103,9 @@ public record Heightmap(
         this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
         if (this.terrainCeiling != null) {
             cell.height = this.terrainCeiling.apply(cell.height);
+        }
+        if (this.metaRegions != null) {
+            this.metaRegions.apply(cell, x, z);
         }
         cell.terrainErosion = cell.erosion;
 	}
@@ -171,6 +193,9 @@ public record Heightmap(
 				cells[i].height = ceiling.apply(cells[i].height);
 			}
 		}
+		if (this.metaRegions != null) {
+			this.metaRegions.applyBatch(cells, xs, zs, count);
+		}
 		for (int i = 0; i < count; i++) {
 			cells[i].terrainErosion = cells[i].erosion;
 		}
@@ -186,6 +211,7 @@ public record Heightmap(
 			Cell cell = cells[i];
 			if (applyClimate) {
 				this.applyRiparianErosion(cell);
+				this.applyGeothermalWarming(cell);
 			}
 			CellSampler.classifySubmergedInland(cell, lvls, cps);
 			float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : waterLvl;
@@ -219,7 +245,8 @@ public record Heightmap(
 	public boolean sampleHydrologyTerrain(Cell cell, float x, float z, float shallowOceanCP) {
         cell.terrain = TerrainType.FLATS;
         this.continent.apply(cell, x, z);
-        if (cell.controlPoint <= shallowOceanCP) {
+        if (cell.controlPoint <= shallowOceanCP
+                && (this.metaRegions == null || !this.metaRegions.hasInfluence(x, z))) {
             float cpFrac = shallowOceanCP > 1.0e-4F
                     ? Math.clamp(cell.controlPoint / shallowOceanCP, 0.0F, 1.0F)
                     : 0.0F;
@@ -230,6 +257,9 @@ public record Heightmap(
         this.terrain.apply(cell, x * this.terrainFrequency, z * this.terrainFrequency);
         if (this.terrainCeiling != null) {
             cell.height = this.terrainCeiling.apply(cell.height);
+        }
+        if (this.metaRegions != null) {
+            this.metaRegions.apply(cell, x, z);
         }
         return false;
 	}
@@ -244,6 +274,7 @@ public record Heightmap(
         this.climate.apply(cell, x, z, applyClimate);
         if (applyClimate) {
             this.applyRiparianErosion(cell);
+            this.applyGeothermalWarming(cell);
         }
         CellSampler.classifySubmergedInland(cell, this.levels, this.controlPoints);
         float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
@@ -308,6 +339,19 @@ public record Heightmap(
         float headroom = RIPARIAN_EROSION_CEILING - cell.erosion;
         float boost = (rawBoost * headroom) / (rawBoost + headroom);
         cell.erosion = NoiseUtil.clamp(cell.erosion + boost, -1.0F, RIPARIAN_EROSION_CEILING);
+    }
+
+    private void applyGeothermalWarming(Cell cell) {
+        float heat = NoiseUtil.clamp(cell.geothermalHeat, 0.0F, 1.0F);
+        if (heat <= 0.0F || cell.height <= this.levels.water) {
+            return;
+        }
+        // Smoothly warm local climate around active volcanic calderas so the summit and immediate
+        // rim lean toward warmer rocky/volcanic biomes rather than frozen snow peaks.
+        float warmTarget = Math.max(cell.temperature, NoiseUtil.lerp(0.28F, 0.88F, heat));
+        cell.temperature = NoiseUtil.clamp(NoiseUtil.lerp(cell.temperature, warmTarget, heat * 0.92F), -1.0F, 1.0F);
+        float dryTarget = Math.min(cell.moisture, -0.25F);
+        cell.moisture = NoiseUtil.clamp(NoiseUtil.lerp(cell.moisture, dryTarget, heat * heat * 0.45F), -1.0F, 1.0F);
     }
 
 	public void applyBiomeRegion(Cell cell, float x, float z) {
@@ -447,10 +491,39 @@ public record Heightmap(
             );
         }
 
+        MetaRegionLayer metaRegions = null;
+        TerrainSettings.Stratovolcano stratoSettings = terrainSettings.stratovolcano;
+        if (stratoSettings != null && stratoSettings.enabled
+                && (stratoSettings.chance > 0.0F || stratoSettings.oceanicChance > 0.0F)) {
+            Seed metaSeed = ctx.seed.offset(91357);
+            double maxSpawnRadiusBlocks = WorldSettings.Continent.resolveSpawnRadiusBlocks(
+                world.continent.continentSpawnRadius,
+                world.continent.continentScale
+            );
+            StratovolcanoFeature stratovolcano = new StratovolcanoFeature(
+                metaSeed.next(),
+                stratoSettings,
+                world.continent,
+                controlPoints,
+                levels
+            );
+            float requestedSpacing = Math.max(
+                stratovolcano.baseConeRadius() * 3.15F,
+                world.continent.continentScale * 2.10F
+            );
+            metaRegions = new MetaRegionLayer(
+                metaSeed.next(),
+                requestedSpacing,
+                continent,
+                maxSpawnRadiusBlocks,
+                List.<MetaRegionFeature>of(stratovolcano)
+            );
+        }
+
         TerrainCeiling terrainCeiling = TerrainCeiling.isEnabled(preset)
             ? TerrainCeiling.make(world.properties)
             : null;
-        Heightmap heightmap = new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, terrainCeiling);
+        Heightmap heightmap = new Heightmap(terrain, region, continent, climate, levels, controlPoints, terrainFrequency, terrainCeiling, metaRegions);
         continent.bindHeightmap(heightmap, preset.rivers(), ctx.seed.root());
         return heightmap;
 	}

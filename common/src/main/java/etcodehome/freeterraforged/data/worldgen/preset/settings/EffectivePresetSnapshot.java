@@ -181,6 +181,21 @@ public final class EffectivePresetSnapshot {
 		result.add("torridonian", terrainFamily(settings.torridonian, Terrain.HORIZONTAL_SCALE_V2_KEY));
 		result.add("mountains", terrainFamily(settings.mountains, Terrain.HORIZONTAL_SCALE_KEY));
 		result.add("volcano", terrainFamily(settings.volcano, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("stratovolcano", stratovolcano(settings.stratovolcano));
+		return result;
+	}
+
+	private static JsonObject stratovolcano(TerrainSettings.Stratovolcano settings) {
+		JsonObject result = new JsonObject();
+		result.addProperty("enabled", settings.enabled);
+		result.addProperty("chance", settings.chance);
+		result.addProperty("oceanicChance", settings.oceanicChance);
+		result.addProperty("footprintScale", settings.footprintScale);
+		result.addProperty("heightScale", settings.heightScale);
+		result.addProperty("radialErosion", settings.radialErosion);
+		result.addProperty("parasiticCones", settings.parasiticCones);
+		result.addProperty("remnantRangeChance", settings.remnantRangeChance);
+		result.addProperty("activeCraterChance", settings.activeCraterChance);
 		return result;
 	}
 

@@ -67,6 +67,16 @@ public class TerrainSettingsPage extends PresetEditorPage {
 	private Slider volcanoVerticalScale;
 	private Slider volcanoHorizontalScale;
 
+	private CycleButton<Boolean> stratovolcanoEnabled;
+	private Slider stratovolcanoChance;
+	private Slider stratovolcanoOceanicChance;
+	private Slider stratovolcanoFootprintScale;
+	private Slider stratovolcanoHeightScale;
+	private Slider stratovolcanoRadialErosion;
+	private Slider stratovolcanoParasiticCones;
+	private Slider stratovolcanoRemnantRangeChance;
+	private Slider stratovolcanoActiveCraterChance;
+
 	public TerrainSettingsPage(PresetConfigScreen screen) {
 		super(screen);
 	}
@@ -314,6 +324,52 @@ public class TerrainSettingsPage extends PresetEditorPage {
 			return value;
 		});
 
+		TerrainSettings.Stratovolcano stratovolcano = terrain.stratovolcano;
+		this.stratovolcanoEnabled = PresetWidgets.createToggle(stratovolcano.enabled, FTFTranslationKeys.GUI_BUTTON_STRATOVOLCANO_ENABLED, (button, value) -> {
+			stratovolcano.enabled = value;
+			this.regenerate();
+		});
+		this.stratovolcanoChance = PresetWidgets.createFloatSlider(stratovolcano.chance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_CHANCE, (slider, value) -> {
+			stratovolcano.chance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.stratovolcanoOceanicChance = PresetWidgets.createFloatSlider(stratovolcano.oceanicChance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_OCEANIC_CHANCE, (slider, value) -> {
+			stratovolcano.oceanicChance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.stratovolcanoFootprintScale = PresetWidgets.createFloatSlider(stratovolcano.footprintScale, 0.5F, 2.0F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_FOOTPRINT_SCALE, (slider, value) -> {
+			stratovolcano.footprintScale = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.stratovolcanoHeightScale = PresetWidgets.createFloatSlider(stratovolcano.heightScale, 0.4F, 1.8F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_HEIGHT_SCALE, (slider, value) -> {
+			stratovolcano.heightScale = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.stratovolcanoRadialErosion = PresetWidgets.createFloatSlider(stratovolcano.radialErosion, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_RADIAL_EROSION, (slider, value) -> {
+			stratovolcano.radialErosion = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.stratovolcanoParasiticCones = PresetWidgets.createFloatSlider(stratovolcano.parasiticCones, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_PARASITIC_CONES, (slider, value) -> {
+			stratovolcano.parasiticCones = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.stratovolcanoRemnantRangeChance = PresetWidgets.createFloatSlider(stratovolcano.remnantRangeChance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_REMNANT_RANGE_CHANCE, (slider, value) -> {
+			stratovolcano.remnantRangeChance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.stratovolcanoActiveCraterChance = PresetWidgets.createFloatSlider(stratovolcano.activeCraterChance, 0.0F, 1.0F, FTFTranslationKeys.GUI_SLIDER_STRATOVOLCANO_ACTIVE_CRATER_CHANCE, (slider, value) -> {
+			stratovolcano.activeCraterChance = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+
 		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_GENERAL));
 		this.left.addWidget(this.terrainSeedOffset);
 		this.left.addWidget(this.terrainRegionSize);
@@ -376,6 +432,17 @@ public class TerrainSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.volcanoBaseScale);
 		this.left.addWidget(this.volcanoVerticalScale);
 		this.left.addWidget(this.volcanoHorizontalScale);
+
+		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_STRATOVOLCANO));
+		this.left.addWidget(this.stratovolcanoEnabled);
+		this.left.addWidget(this.stratovolcanoChance);
+		this.left.addWidget(this.stratovolcanoOceanicChance);
+		this.left.addWidget(this.stratovolcanoFootprintScale);
+		this.left.addWidget(this.stratovolcanoHeightScale);
+		this.left.addWidget(this.stratovolcanoRadialErosion);
+		this.left.addWidget(this.stratovolcanoParasiticCones);
+		this.left.addWidget(this.stratovolcanoRemnantRangeChance);
+		this.left.addWidget(this.stratovolcanoActiveCraterChance);
 	}
 
 	@Override

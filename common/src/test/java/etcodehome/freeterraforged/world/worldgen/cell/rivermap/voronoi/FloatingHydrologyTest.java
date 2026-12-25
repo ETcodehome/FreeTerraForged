@@ -781,7 +781,9 @@ public class FloatingHydrologyTest {
     @DisplayName("Seed 1337 alpine cascade at (19924, -3123) is recessed inside its lateral banks without floating")
     void testAlpineCascadeAt19924IsNotFloating() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        // Historical coordinate regression test authored prior to meta-region stratovolcanoes
+        Preset preset = Presets.makeFTFDefault().copy();
+        preset.terrain().stratovolcano.enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 1337L)) {

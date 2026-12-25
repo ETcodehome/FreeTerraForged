@@ -579,7 +579,8 @@ public final class VoronoiRiverCarver {
         // Use a floodplain-uniform bluff fade width bounded by (maxInfluenceRadius - maxBenchR) so
         // t = bestSd / bluffFadeW is strictly continuous across segment bisectors (zero step jumps!).
         float maxBluffFade = Math.max(24.0F, fp.maxInfluenceRadius - maxBenchR);
-        float bluffFadeW = Math.min(maxBluffFade, Math.max(fp.peakHalfWidth * 0.45F, heightDiffBlocks * bluffSlope));
+        float idealBluffFade = Math.max(fp.peakHalfWidth * 0.45F, heightDiffBlocks * bluffSlope);
+        float bluffFadeW = Math.min(maxBluffFade, idealBluffFade);
         float wetlandOuterFade = Math.min(maxBluffFade, Math.max(bluffFadeW, fp.peakHalfWidth * 0.85F));
 
         if (bestSd >= wetlandOuterFade) {
@@ -620,12 +621,18 @@ public final class VoronoiRiverCarver {
                     }
                 }
             } else {
-                // Smooth sweeping alluvial valley bluffs rising naturally into surrounding hillsides
-                float t = bestSd / Math.max(1.0F, bluffFadeW);
+                // Smooth sweeping alluvial valley bluffs rising naturally into surrounding hillsides.
+                // When bluffFadeW is clamped against a tall mountain/volcano flank (idealBluffFade > bluffFadeW),
+                // relax smoothstep's 1.5x midpoint steepening toward linear and damp gully teeth so no sheer wall forms.
+                float availBluff = Math.max(1.0F, bluffFadeW);
+                float t = bestSd / availBluff;
                 float st = t * t * (3.0F - 2.0F * t);
-                float gully = 1.0F + macro * 0.18F * (1.0F - Math.abs(2.0F * t - 1.0F));
+                float compress = NoiseUtil.clamp((idealBluffFade / availBluff) - 1.0F, 0.0F, 1.0F);
+                float profile = lerp(st, t, compress * 0.85F);
+                float gullyAmp = 0.18F * (1.0F - compress);
+                float gully = 1.0F + macro * gullyAmp * (1.0F - Math.abs(2.0F * t - 1.0F));
                 float rimY = benchBaseY + 1.35F * unit;
-                float bluffY = lerp(rimY, cell.height, NoiseUtil.clamp(st * gully, 0.0F, 1.0F));
+                float bluffY = lerp(rimY, cell.height, NoiseUtil.clamp(profile * gully, 0.0F, 1.0F));
                 if (bluffY < cell.height) {
                     cell.height = bluffY;
                     cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.ValleyFadeout);
@@ -1007,7 +1014,7 @@ public final class VoronoiRiverCarver {
             }
         }
 
-        if (dist >= zone4Radius) {
+        if (dist >= localMaxInf) {
             return;
         }
 
@@ -1018,7 +1025,14 @@ public final class VoronoiRiverCarver {
         float carvedHeight;
         RiverZone zoneTag;
 
-        if (dist < zone1Radius) {
+        if (dist >= zone4Radius) {
+            // Outside carving radius, but inside localMaxInf: record as non-carving protector so
+            // commitReaches cross-reach bank protection vanishes smoothly before localMaxInf - 2
+            // instead of dropping discontinuously at zone4Radius.
+            carvedHeight = preReachHeight;
+            maskVal = 1.0F;
+            zoneTag = RiverZone.None;
+        } else if (dist < zone1Radius) {
             // Zone 1: U/parabolic riverbed profile
             float rNorm = dist / zone1Radius;
             float profile = 1.0F - rNorm * rNorm;
@@ -1047,7 +1061,10 @@ public final class VoronoiRiverCarver {
             float t = (dist - zone3Radius) / availFade;
             float st = t * t * (3.0F - 2.0F * t);
             float compress = NoiseUtil.clamp((slopeRun / availFade) - 1.0F, 0.0F, 1.0F);
-            float profile = lerp(st, t, compress * 0.85F);
+            // When compressed against a towering mountain/volcano flank, blend toward a softly flared
+            // concave shoulder (1.45*t - 0.45*t^2) so the upper rim meets steep slopes cleanly without steps.
+            float flared = t * (1.45F - 0.45F * t);
+            float profile = lerp(st, flared, compress);
             float gullyAmp = 0.22F * (1.0F - compress);
             float gully = 1.0F + det * gullyAmp * (1.0F - Math.abs(2.0F * t - 1.0F));
             float baseFloor = valleyFloorY + levels.unit * 1.25F;
@@ -1098,6 +1115,12 @@ public final class VoronoiRiverCarver {
             float carvedHeight = scratch.carvedHeight[a];
             RiverZone zoneTag = scratch.zoneTag[a];
 
+            // Non-carving protector entries (dist in [zone4Radius, localMaxInf)) exist solely to supply
+            // smooth cross-reach bank protection for lower reaches; skip carving/mask updates for them.
+            if (zoneTag == RiverZone.None) {
+                continue;
+            }
+
             cell.riverMask = Math.min(cell.riverMask, scratch.maskVal[a]);
 
             // Cross-reach C1 bank & channel protection: when a lower-elevation reach's outer
@@ -1122,8 +1145,11 @@ public final class VoronoiRiverCarver {
                     }
 
                     float distH = scratch.dist[h];
+                    float dropBlocks = (wyH - wyA) / levels.unit;
                     float hOuter = Math.min(scratch.localMaxInf[h] - 2.0F, scratch.z2[h] + 112.0F);
-                    float hInner = Math.min(scratch.z2[h] + 12.0F, hOuter * 0.68F);
+                    float minInner = Math.min(scratch.z2[h] + 1.5F, hOuter * 0.40F);
+                    float desiredRamp = Math.max(12.0F, dropBlocks * 1.35F);
+                    float hInner = Math.max(minInner, Math.min(scratch.z2[h] + 12.0F, Math.min(hOuter * 0.68F, hOuter - desiredRamp)));
                     if (distH >= hOuter || hOuter <= hInner + 1.0F) {
                         continue;
                     }
@@ -1136,10 +1162,13 @@ public final class VoronoiRiverCarver {
                     float u = dFromA / denom;
                     float voronoiW = u * u * (3.0F - 2.0F * u);
 
-                    float ht = 1.0F - NoiseUtil.clamp((distH - hInner) / Math.max(1.0F, hOuter - hInner), 0.0F, 1.0F);
-                    float hEnv = ht * ht * (3.0F - 2.0F * ht);
+                    float rampSpan = Math.max(1.0F, hOuter - hInner);
+                    float ht = 1.0F - NoiseUtil.clamp((distH - hInner) / rampSpan, 0.0F, 1.0F);
+                    float hSmooth = ht * ht * (3.0F - 2.0F * ht);
+                    float liftBlocks = (safeFloor - carvedHeight) / levels.unit;
+                    float hCompress = NoiseUtil.clamp((liftBlocks / (rampSpan * 2.2F)) - 0.5F, 0.0F, 1.0F);
+                    float hEnv = lerp(hSmooth, ht, hCompress * 0.85F);
 
-                    float dropBlocks = (wyH - wyA) / levels.unit;
                     float dSpanRaw = NoiseUtil.clamp(Math.max(4.5F, dropBlocks * 1.45F), 4.5F, 56.0F);
                     float dSpan = Math.min(dSpanRaw, Math.max(4.5F, denom * 0.85F));
                     float dt = NoiseUtil.clamp(dFromA / dSpan, 0.0F, 1.0F);

@@ -45,7 +45,7 @@ final class PresetViewModel {
 		Map.entry("caves", List.of("noiseCaves", "carvers")),
 		Map.entry("climate", List.of("temperature", "moisture", "biomeShape", "biomeEdgeShape", "climateEffects")),
 		Map.entry("terrain", List.of(
-			"general", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "mountains", "volcano"
+			"general", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "mountains", "volcano", "stratovolcano"
 		)),
 		Map.entry("rivers", List.of("general", "channels", "lakes", "deltas", "floodplains")),
 		Map.entry("flow", List.of("riverFlowDynamics")),
@@ -90,6 +90,7 @@ final class PresetViewModel {
 		Map.entry("torridonian", FTFTranslationKeys.GUI_LABEL_TORRIDONIAN),
 		Map.entry("mountains", FTFTranslationKeys.GUI_LABEL_MOUNTAINS),
 		Map.entry("volcano", FTFTranslationKeys.GUI_LABEL_VOLCANO),
+		Map.entry("stratovolcano", FTFTranslationKeys.GUI_LABEL_STRATOVOLCANO),
 		Map.entry("channels", FTFTranslationKeys.GUI_LABEL_RIVER_CHANNELS),
 		Map.entry("lakes", FTFTranslationKeys.GUI_LABEL_LAKES),
 		Map.entry("deltas", FTFTranslationKeys.GUI_LABEL_DELTAS),
@@ -230,7 +231,13 @@ final class PresetViewModel {
 			}
 		}
 		if (category.equals("terrain") && !section.equals("general")) {
-			if (key.equals(TerrainSettings.Terrain.HORIZONTAL_SCALE_V2_KEY)) {
+			if (section.equals("stratovolcano")) {
+				if (key.equals("enabled")) {
+					candidates.add(FTFTranslationKeys.GUI_BUTTON_STRATOVOLCANO_ENABLED);
+				} else {
+					candidates.add(GUI + "slider.stratovolcano." + key);
+				}
+			} else if (key.equals(TerrainSettings.Terrain.HORIZONTAL_SCALE_V2_KEY)) {
 				candidates.add(FTFTranslationKeys.GUI_SLIDER_TERRAIN_HORIZONTAL_SCALE);
 			} else {
 				candidates.add(GUI + "slider.terrain." + key);

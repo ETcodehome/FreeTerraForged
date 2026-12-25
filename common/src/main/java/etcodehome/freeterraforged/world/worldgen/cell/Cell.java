@@ -84,6 +84,9 @@ public class Cell {
     // carving and consumed by ClimateModule to bias erosion (toward E6) and humidity (toward H3/H4)
     // purely through terrain/climate parameters without hardcoding biome IDs.
     public float alluvialWetland = 0.0F;
+    // Smooth [0..1] geothermal heat aura around active volcanic calderas, warming local climate
+    // temperature smoothly toward warm rocky/volcanic biomes and melting snow near the crater rim.
+    public float geothermalHeat = 0.0F;
     public float temperature;
     public float moisture;
 
@@ -133,6 +136,7 @@ public class Cell {
         this.terrainErosion = other.terrainErosion;
         this.terrainProminence = other.terrainProminence;
         this.alluvialWetland = other.alluvialWetland;
+        this.geothermalHeat = other.geothermalHeat;
         this.temperature = other.temperature;
         this.moisture = other.moisture;
         this.continentSizeModifier = other.continentSizeModifier;

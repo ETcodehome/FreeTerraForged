@@ -14,7 +14,8 @@ public class TerrainSettings {
 		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("badlands").forGetter((o) -> o.badlands),
 		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("torridonian").forGetter((o) -> o.torridonian),
 		Terrain.CODEC.fieldOf("mountains").forGetter((o) -> o.mountains),
-		Terrain.CODEC.fieldOf("volcano").forGetter((o) -> o.volcano)
+		Terrain.CODEC.fieldOf("volcano").forGetter((o) -> o.volcano),
+		Stratovolcano.CODEC.optionalFieldOf("stratovolcano", Stratovolcano.makeDefault()).forGetter((o) -> o.stratovolcano)
 	).apply(instance, TerrainSettings::new));
 	
     public General general;
@@ -27,8 +28,13 @@ public class TerrainSettings {
     public Terrain torridonian;
     public Terrain mountains;
     public Terrain volcano;
+    public Stratovolcano stratovolcano;
     
     public TerrainSettings(General general, Terrain steppe, Terrain plains, Terrain hills, Terrain dales, Terrain plateau, Terrain badlands, Terrain torridonian, Terrain mountains, Terrain volcano) {
+    	this(general, steppe, plains, hills, dales, plateau, badlands, torridonian, mountains, volcano, Stratovolcano.makeDefault());
+    }
+
+    public TerrainSettings(General general, Terrain steppe, Terrain plains, Terrain hills, Terrain dales, Terrain plateau, Terrain badlands, Terrain torridonian, Terrain mountains, Terrain volcano, Stratovolcano stratovolcano) {
     	this.general = general;
     	this.steppe = steppe;
     	this.plains = plains;
@@ -39,10 +45,11 @@ public class TerrainSettings {
     	this.torridonian = torridonian;
     	this.mountains = mountains;
     	this.volcano = volcano;
+    	this.stratovolcano = stratovolcano != null ? stratovolcano : Stratovolcano.makeDefault();
     }
     
     public TerrainSettings copy() {
-    	return new TerrainSettings(this.general.copy(), this.steppe.copy(), this.plains.copy(), this.hills.copy(), this.dales.copy(), this.plateau.copy(), this.badlands.copy(), this.torridonian.copy(), this.mountains.copy(), this.volcano.copy());
+    	return new TerrainSettings(this.general.copy(), this.steppe.copy(), this.plains.copy(), this.hills.copy(), this.dales.copy(), this.plateau.copy(), this.badlands.copy(), this.torridonian.copy(), this.mountains.copy(), this.volcano.copy(), this.stratovolcano.copy());
     }
     
     public static class General {
@@ -118,6 +125,70 @@ public class TerrainSettings {
         public Terrain copy() {
         	return new Terrain(this.weight, this.baseScale, this.verticalScale, this.horizontalScale);
         }
+    }
+
+    public static class Stratovolcano {
+    	public static final Codec<Stratovolcano> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+    		Codec.BOOL.optionalFieldOf("enabled", true).forGetter((o) -> o.enabled),
+    		Codec.FLOAT.optionalFieldOf("chance", 0.24F).forGetter((o) -> o.chance),
+    		Codec.FLOAT.optionalFieldOf("oceanicChance", 0.06F).forGetter((o) -> o.oceanicChance),
+    		Codec.FLOAT.optionalFieldOf("footprintScale", 1.0F).forGetter((o) -> o.footprintScale),
+    		Codec.FLOAT.optionalFieldOf("heightScale", 1.0F).forGetter((o) -> o.heightScale),
+    		Codec.FLOAT.optionalFieldOf("radialErosion", 0.75F).forGetter((o) -> o.radialErosion),
+    		Codec.FLOAT.optionalFieldOf("parasiticCones", 0.70F).forGetter((o) -> o.parasiticCones),
+    		Codec.FLOAT.optionalFieldOf("remnantRangeChance", 0.65F).forGetter((o) -> o.remnantRangeChance),
+    		Codec.FLOAT.optionalFieldOf("activeCraterChance", 0.25F).forGetter((o) -> o.activeCraterChance)
+    	).apply(instance, Stratovolcano::new));
+
+    	public boolean enabled;
+    	public float chance;
+    	public float oceanicChance;
+    	public float footprintScale;
+    	public float heightScale;
+    	public float radialErosion;
+    	public float parasiticCones;
+    	public float remnantRangeChance;
+    	public float activeCraterChance;
+
+    	public Stratovolcano(
+    		boolean enabled,
+    		float chance,
+    		float oceanicChance,
+    		float footprintScale,
+    		float heightScale,
+    		float radialErosion,
+    		float parasiticCones,
+    		float remnantRangeChance,
+    		float activeCraterChance
+    	) {
+    		this.enabled = enabled;
+    		this.chance = Math.max(0.0F, Math.min(1.0F, chance));
+    		this.oceanicChance = Math.max(0.0F, Math.min(1.0F, oceanicChance));
+    		this.footprintScale = Math.max(0.25F, Math.min(2.5F, footprintScale));
+    		this.heightScale = Math.max(0.25F, Math.min(2.0F, heightScale));
+    		this.radialErosion = Math.max(0.0F, Math.min(1.0F, radialErosion));
+    		this.parasiticCones = Math.max(0.0F, Math.min(1.0F, parasiticCones));
+    		this.remnantRangeChance = Math.max(0.0F, Math.min(1.0F, remnantRangeChance));
+    		this.activeCraterChance = Math.max(0.0F, Math.min(1.0F, activeCraterChance));
+    	}
+
+    	public Stratovolcano copy() {
+    		return new Stratovolcano(
+    			this.enabled,
+    			this.chance,
+    			this.oceanicChance,
+    			this.footprintScale,
+    			this.heightScale,
+    			this.radialErosion,
+    			this.parasiticCones,
+    			this.remnantRangeChance,
+    			this.activeCraterChance
+    		);
+    	}
+
+    	public static Stratovolcano makeDefault() {
+    		return new Stratovolcano(true, 0.24F, 0.06F, 1.0F, 1.0F, 0.75F, 0.70F, 0.65F, 0.25F);
+    	}
     }
 
 	public static TerrainSettings makeDefault(){
