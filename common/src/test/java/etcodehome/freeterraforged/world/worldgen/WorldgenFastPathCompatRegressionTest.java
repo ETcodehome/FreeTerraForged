@@ -28,8 +28,14 @@ import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Beardifier;
+import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.OreVeinifier;
 import net.minecraft.world.level.levelgen.material.MaterialRuleList;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
+import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
+import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -244,5 +250,240 @@ class WorldgenFastPathCompatRegressionTest {
 		} finally {
 			WorldgenFastPathHooks.setFastTerrainEnabled(true);
 		}
+	}
+
+	/** Simulates a pure Mixin @Invoker interface (like C2ME's IChunkNoiseSampler.invokeSampleBlockState). */
+	interface DummyInvokerInterface {
+		BlockState invokeSampleBlockState();
+	}
+
+	@Test
+	@DisplayName("Pure Mixin @Invoker interface discrimination allows C2ME IChunkNoiseSampler while rejecting concrete mixins")
+	void pureMixinInvokerInterfaceAllowsDirectFastPath() {
+		ClassLoader cl = WorldgenFastPathCompatRegressionTest.class.getClassLoader();
+		assertTrue(
+			WorldgenFastPathHooks.isPureMixinAccessorInterface(DummyInvokerInterface.class.getName(), cl),
+			"Pure Mixin @Invoker interface must be recognized so read-only invoker bridges do not disable direct fast path"
+		);
+		assertFalse(
+			WorldgenFastPathHooks.isPureMixinAccessorInterface(ExternallyHookedNoiseChunk.class.getName(), cl),
+			"Concrete mixin classes must never be treated as pure accessor/invoker interfaces"
+		);
+		assertFalse(
+			WorldgenFastPathHooks.isPureMixinAccessorInterface("com.nonexistent.FakeMixin", cl),
+			"Unresolvable mixin class names must fail closed"
+		);
+	}
+
+	@Test
+	@DisplayName("extractVanillaBeardifierBoxes covers every non-zero Beardifier block across all TerrainAdjustments and fails closed on modded Beardifiers")
+	void extractVanillaBeardifierBoxesMatchesExactInfluenceBounds() {
+		ObjectArrayList<Beardifier.Rigid> pieces = new ObjectArrayList<>();
+		pieces.add(new Beardifier.Rigid(new BoundingBox(0, 64, 0, 8, 74, 8), TerrainAdjustment.BEARD_THIN, 2));
+		pieces.add(new Beardifier.Rigid(new BoundingBox(20, 20, 20, 28, 30, 28), TerrainAdjustment.BEARD_BOX, -4));
+		pieces.add(new Beardifier.Rigid(new BoundingBox(-16, -20, 4, -8, -10, 12), TerrainAdjustment.BURY, 0));
+		pieces.add(new Beardifier.Rigid(new BoundingBox(4, -40, -16, 12, -32, -8), TerrainAdjustment.ENCAPSULATE, 0));
+		pieces.add(new Beardifier.Rigid(new BoundingBox(40, 100, 40, 48, 108, 48), TerrainAdjustment.NONE, 0));
+
+		ObjectArrayList<JigsawJunction> junctions = new ObjectArrayList<>();
+		junctions.add(new JigsawJunction(10, 80, 10, 0, StructureTemplatePool.Projection.RIGID));
+
+		Beardifier beardifier = new Beardifier(pieces.iterator(), junctions.iterator());
+		int[] boxes = WorldgenFastPathHooks.extractVanillaBeardifierBoxes(0, 0, beardifier);
+		assertNotNull(boxes);
+		assertEquals(5 * 6, boxes.length, "Expected 4 active pieces + 1 junction (NONE skipped)");
+
+		// Verify every sampled block strictly outside all extracted boxes has exact Beardifier.compute == 0.0
+		for (int x = -32; x <= 48; x += 2) {
+			for (int y = -56; y <= 112; y += 2) {
+				for (int z = -32; z <= 48; z += 2) {
+					boolean insideAny = false;
+					for (int i = 0; i < boxes.length; i += 6) {
+						if (x >= boxes[i] && x <= boxes[i + 3]
+							&& y >= boxes[i + 1] && y <= boxes[i + 4]
+							&& z >= boxes[i + 2] && z <= boxes[i + 5]) {
+							insideAny = true;
+							break;
+						}
+					}
+					if (!insideAny) {
+						double contrib = beardifier.compute(new DensityFunction.SinglePointContext(x, y, z));
+						assertEquals(
+							0.0D, contrib, 0.0D,
+							"Beardifier returned non-zero " + contrib + " outside extracted boxes at (" + x + "," + y + "," + z + ")"
+						);
+					}
+				}
+			}
+		}
+
+		// Modded Beardifier with extra non-empty field must still fail closed (null)
+		ModdedDataBeardifier withRoad = new ModdedDataBeardifier(List.of("road_segment_1"));
+		assertNull(WorldgenFastPathHooks.extractVanillaBeardifierBoxes(0, 0, withRoad));
+
+		// Empty modded Beardifier returns EMPTY_BEARDIFIER_BOXES
+		ModdedDataBeardifier withoutRoad = new ModdedDataBeardifier(List.of());
+		assertSame(WorldgenFastPathHooks.EMPTY_BEARDIFIER_BOXES, WorldgenFastPathHooks.extractVanillaBeardifierBoxes(0, 0, withoutRoad));
+	}
+
+	private static INoiseInterpolatorRange constantRange(double value) {
+		return new INoiseInterpolatorRange() {
+			@Override
+			public boolean freeterraforged$allCornersAbove(int cellY, int cellZ, double threshold) {
+				return value > threshold;
+			}
+
+			@Override
+			public boolean freeterraforged$allCornersBelow(int cellY, int cellZ, double threshold) {
+				return value < threshold;
+			}
+
+			@Override
+			public boolean freeterraforged$allCornersBetween(int cellY, int cellZ, double minExclusive, double maxExclusive) {
+				return value > minExclusive && value < maxExclusive;
+			}
+
+			@Override
+			public double freeterraforged$minCorner(int cellY, int cellZ) {
+				return value;
+			}
+
+			@Override
+			public void freeterraforged$loadCellCorners(int cellY, int cellZ, double[] dst) {
+				java.util.Arrays.fill(dst, 0, 8, value);
+			}
+		};
+	}
+
+	@Test
+	@DisplayName("SolidCellFastFillSpec.canSkipOreVeinInCell respects Copper/Iron Y-ranges, sign, edge roundoff, and veinRidged proof")
+	void oreVeinSkipProofMatchesVanillaOreVeinifier() {
+		int worldDepth = 256;
+		int worldHeight = 512;
+		DensityFunction heightDf = new etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler(
+			() -> null,
+			etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler.Field.HEIGHT,
+			net.minecraft.world.level.levelgen.DensityFunctions.zero()
+		);
+		DensityFunction offset = net.minecraft.world.level.levelgen.DensityFunctions.add(
+			net.minecraft.world.level.levelgen.DensityFunctions.constant(-1.0D),
+			net.minecraft.world.level.levelgen.DensityFunctions.mul(heightDf, net.minecraft.world.level.levelgen.DensityFunctions.constant(2.0D))
+		);
+		DensityFunction yGrad = net.minecraft.world.level.levelgen.DensityFunctions.yClampedGradient(
+			-worldDepth, worldHeight, 1.0F + (worldDepth / 128.0F), 1.0F - (worldHeight / 128.0F)
+		);
+		DensityFunction terrainDensity = net.minecraft.world.level.levelgen.DensityFunctions.add(yGrad, offset);
+		DensityFunction factor = net.minecraft.world.level.levelgen.DensityFunctions.flatCache(
+			net.minecraft.world.level.levelgen.DensityFunctions.constant(1.25D)
+		);
+		DensityFunction initialDensity = net.minecraft.world.level.levelgen.NoiseRouterData.noiseGradientDensity(factor, terrainDensity);
+		DensityFunction slopedCheese = net.minecraft.world.level.levelgen.DensityFunctions.cacheOnce(initialDensity);
+		DensityFunction yCoord = net.minecraft.world.level.levelgen.DensityFunctions.yClampedGradient(-4064, 4062, -4064.0D, 4062.0D);
+		DensityFunction entrancesMarker = net.minecraft.world.level.levelgen.DensityFunctions.interpolated(
+			net.minecraft.world.level.levelgen.DensityFunctions.constant(0.51D)
+		);
+		DensityFunction entrances = net.minecraft.world.level.levelgen.DensityFunctions.min(
+			slopedCheese,
+			net.minecraft.world.level.levelgen.DensityFunctions.mul(net.minecraft.world.level.levelgen.DensityFunctions.constant(5.0D), entrancesMarker)
+		);
+		DensityFunction undergroundMarker = net.minecraft.world.level.levelgen.DensityFunctions.interpolated(
+			net.minecraft.world.level.levelgen.DensityFunctions.constant(0.52D)
+		);
+		DensityFunction slopedCheeseRange = net.minecraft.world.level.levelgen.DensityFunctions.mul(
+			net.minecraft.world.level.levelgen.DensityFunctions.rangeChoice(slopedCheese, -1000000.0D, 0.15F, entrances, undergroundMarker),
+			net.minecraft.world.level.levelgen.DensityFunctions.constant(0.64D)
+		).squeeze();
+		DensityFunction nSel = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(
+			yCoord, net.minecraft.world.level.levelgen.DensityFunctions.constant(-0.2D), -worldDepth + 4, worldHeight, -1
+		);
+		DensityFunction nThick = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(
+			yCoord, net.minecraft.world.level.levelgen.DensityFunctions.constant(-0.08D), -worldDepth + 4, worldHeight, 0
+		);
+		DensityFunction nRidgeA = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(
+			yCoord, net.minecraft.world.level.levelgen.DensityFunctions.constant(0.21D), -worldDepth + 4, worldHeight, 0
+		);
+		DensityFunction nRidgeB = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(
+			yCoord, net.minecraft.world.level.levelgen.DensityFunctions.constant(-0.22D), -worldDepth + 4, worldHeight, 0
+		);
+		DensityFunction noodle = net.minecraft.world.level.levelgen.DensityFunctions.rangeChoice(
+			nSel, -1000000.0D, 0.0D,
+			net.minecraft.world.level.levelgen.DensityFunctions.constant(64.0D),
+			net.minecraft.world.level.levelgen.DensityFunctions.add(
+				nThick,
+				net.minecraft.world.level.levelgen.DensityFunctions.mul(
+					net.minecraft.world.level.levelgen.DensityFunctions.constant(1.5D),
+					net.minecraft.world.level.levelgen.DensityFunctions.max(nRidgeA.abs(), nRidgeB.abs())
+				)
+			)
+		);
+		DensityFunction finalDensity = net.minecraft.world.level.levelgen.DensityFunctions.min(slopedCheeseRange, noodle);
+		DensityFunction oreVeininess = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(
+			yCoord, net.minecraft.world.level.levelgen.DensityFunctions.constant(0.11D), -60, 50, 0
+		);
+		DensityFunction oreVeinA = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(
+			yCoord, net.minecraft.world.level.levelgen.DensityFunctions.constant(0.12D), -60, 50, 0
+		).abs();
+		DensityFunction oreVeinB = net.minecraft.world.level.levelgen.NoiseRouterData.yLimitedInterpolatable(
+			yCoord, net.minecraft.world.level.levelgen.DensityFunctions.constant(0.13D), -60, 50, 0
+		).abs();
+		DensityFunction oreVein = net.minecraft.world.level.levelgen.DensityFunctions.add(
+			net.minecraft.world.level.levelgen.DensityFunctions.constant(-0.08F),
+			net.minecraft.world.level.levelgen.DensityFunctions.max(oreVeinA, oreVeinB)
+		);
+		DensityFunction zero = net.minecraft.world.level.levelgen.DensityFunctions.zero();
+		net.minecraft.world.level.levelgen.NoiseRouter router = new net.minecraft.world.level.levelgen.NoiseRouter(
+			zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, finalDensity, oreVeininess, oreVein, zero
+		);
+		SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(router);
+		assertNotNull(spec, "FTF default NoiseRouter must analyze cleanly");
+		assertNotNull(spec.factorInnerUncompiled, "FTF FlatCache factor must be extracted");
+		assertTrue(spec.oreVeinAIdx >= 0 && spec.oreVeinBIdx >= 0, "oreVeinA and oreVeinB must be indexed");
+
+		// Negative veinToggle (-0.9) in Copper Y-range [16..23] cannot spawn Iron -> skippable even with veinA=veinB=0!
+		assertTrue(spec.canSkipOreVeinInCell(0, 0, 16, 8, constantRange(-0.9D), constantRange(0.0D), constantRange(0.0D)));
+		// Positive veinToggle (+0.9) in Iron Y-range [-40..-33] cannot spawn Copper -> skippable!
+		assertTrue(spec.canSkipOreVeinInCell(0, 0, -40, 8, constantRange(0.9D), constantRange(0.0D), constantRange(0.0D)));
+		// Positive veinToggle (+0.9) in Copper Y-range [16..23] with veinA=0, veinB=0 -> NOT skippable!
+		assertFalse(spec.canSkipOreVeinInCell(0, 0, 16, 8, constantRange(0.9D), constantRange(0.0D), constantRange(0.0D)));
+		// Same cell, but |veinA| = 0.15 > 0.08 -> veinRidged > 0 everywhere -> skippable!
+		assertTrue(spec.canSkipOreVeinInCell(0, 0, 16, 8, constantRange(0.9D), constantRange(0.15D), constantRange(0.0D)));
+		assertTrue(spec.canSkipOreVeinInCell(0, 0, 16, 8, constantRange(0.9D), constantRange(-0.15D), constantRange(0.0D)));
+		// Negative veinToggle (-0.9) in Iron Y-range [-40..-33] with veinB = -0.15 -> skippable!
+		assertTrue(spec.canSkipOreVeinInCell(0, 0, -40, 8, constantRange(-0.9D), constantRange(0.0D), constantRange(-0.15D)));
+		// Edge roundoff: at Y=0..7 (dist from copper minY=0 is 0..7 -> roundoff <= -0.13 -> threshold >= 0.53), +0.45 is skippable!
+		assertTrue(spec.canSkipOreVeinInCell(0, 0, 0, 8, constantRange(0.45D), constantRange(0.0D), constantRange(0.0D)));
+		// Verify direct density evaluation matches exact formula across sky, surface, cave, and noodle cells
+		double[] hOff16 = new double[16];
+		java.util.Arrays.fill(hOff16, -1.0D + 2.0D * 0.5D); // height=0.5 -> terrain Y~128
+		double[] out = new double[128];
+		double[] scratch = new double[8];
+		// Deep solid stone cell (Y=0..7, und=+0.8, ent=+0.8, noodSel=-0.5) -> DIRECT_ALL_SOLID
+		int solidRes = spec.fillDirectCellDensities(
+			0, 0, 0, hOff16, 1.0D, 0.5F, 0.5F,
+			constantRange(0.8D), constantRange(0.8D), constantRange(-0.5D),
+			constantRange(-0.08D), constantRange(0.5D), constantRange(0.5D),
+			out, scratch
+		);
+		assertEquals(SolidCellFastFillSpec.DIRECT_ALL_SOLID, solidRes);
+		// Deep open cave cell (Y=0..7, und=-0.5) -> DIRECT_ALL_NEGATIVE, exact squeezed value
+		int caveRes = spec.fillDirectCellDensities(
+			0, 0, 0, hOff16, 1.0D, 0.5F, 0.5F,
+			constantRange(0.8D), constantRange(-0.5D), constantRange(-0.5D),
+			constantRange(-0.08D), constantRange(0.5D), constantRange(0.5D),
+			out, scratch
+		);
+		assertEquals(SolidCellFastFillSpec.DIRECT_ALL_NEGATIVE, caveRes);
+		double expectedCave = (-0.5D * 0.64D) * 0.5D - Math.pow(-0.5D * 0.64D, 3) / 24.0D;
+		assertEquals(expectedCave, out[0], 1.0E-12D);
+		assertEquals(expectedCave, out[127], 1.0E-12D);
+		// Active noodle cave cutting into solid stone (noodSel=+0.5 >= 0, nThick=-0.08, nRA=0.01, nRB=0.02 -> -0.08 + 1.5*0.02 = -0.05)
+		int noodleRes = spec.fillDirectCellDensities(
+			0, 0, 0, hOff16, 1.0D, 0.5F, 0.5F,
+			constantRange(0.8D), constantRange(0.8D), constantRange(0.5D),
+			constantRange(-0.08D), constantRange(0.01D), constantRange(0.02D),
+			out, scratch
+		);
+		assertEquals(SolidCellFastFillSpec.DIRECT_ALL_NEGATIVE, noodleRes);
+		assertEquals(-0.08D + 1.5D * 0.02D, out[0], 1.0E-12D);
 	}
 }

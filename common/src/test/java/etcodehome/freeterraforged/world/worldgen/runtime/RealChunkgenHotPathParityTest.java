@@ -901,8 +901,16 @@ class RealChunkgenHotPathParityTest {
 							double fd = Math.min(sq, nood);
 							assertTrue(fd > 0.0D, "Accepted solid cell had non-positive finalDensity=" + fd + " at trial=" + trial + " y=" + y);
 						}
-						if (y >= -60 && y <= 50) {
-							assertTrue(Math.abs(oreV) < 0.4D, "Accepted solid cell violated ore veininess bound: " + oreV);
+						// Exact vanilla OreVeinifier condition: Copper [0..50] requires oreV > 0, Iron [-60..-8] requires oreV <= 0
+						int veinMinY = oreV > 0.0D ? 0 : -60;
+						int veinMaxY = oreV > 0.0D ? 50 : -8;
+						int distToEdge = Math.min(veinMaxY - y, y - veinMinY);
+						if (distToEdge >= 0) {
+							double edgeRoundoff = net.minecraft.util.Mth.clampedMap(distToEdge, 0.0D, 20.0D, -0.2D, 0.0D);
+							assertTrue(
+								Math.abs(oreV) + edgeRoundoff < 0.4D,
+								"Accepted solid cell violated exact OreVeinifier condition: oreV=" + oreV + " y=" + y
+							);
 						}
 					}
 				}
@@ -910,6 +918,95 @@ class RealChunkgenHotPathParityTest {
 		}
 		assertTrue(accepted > 50, "Expected many solid cells accepted, got " + accepted);
 		assertTrue(acceptedWithPositiveNoodleSelector > 10, "Expected noodle-ridge proof to accept cells with selector >= 0, got " + acceptedWithPositiveNoodleSelector);
+
+		// Randomized bit-parity test for fillDirectCellDensities across 500 mixed cells (sky, surface, caves, noodles)
+		double[] directOut = new double[128];
+		double[] directScratch = new double[8];
+		double[] hOff16 = new double[16];
+		for (int trial = 0; trial < 500; trial++) {
+			int cellBaseY = -256 + rng.nextInt(70) * 8;
+			float minH = Float.POSITIVE_INFINITY;
+			float maxH = Float.NEGATIVE_INFINITY;
+			float baseH = 0.05F + rng.nextFloat() * 1.4F;
+			for (int i = 0; i < 16; i++) {
+				float h = baseH + (rng.nextFloat() - 0.5F) * 0.15F;
+				minH = Math.min(minH, h);
+				maxH = Math.max(maxH, h);
+				hOff16[i] = -1.0D + 2.0D * (double) h;
+			}
+			double[] entC = randomCorners(rng, -0.5, 1.5);
+			double[] undC = randomCorners(rng, -0.5, 1.5);
+			double[] nSelC = randomCorners(rng, -0.6, 0.6);
+			double[] nThickC = randomCorners(rng, -0.1, -0.05);
+			double[] nRidgeAC = randomCorners(rng, -0.4, 0.4);
+			double[] nRidgeBC = randomCorners(rng, -0.4, 0.4);
+			int res = spec.fillDirectCellDensities(
+				0, 0, cellBaseY, hOff16, 1.25D, minH, maxH,
+				cornersRange(entC), cornersRange(undC), cornersRange(nSelC),
+				cornersRange(nThickC), cornersRange(nRidgeAC), cornersRange(nRidgeBC),
+				directOut, directScratch
+			);
+			assertNotEquals(etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec.DIRECT_FALLBACK, res);
+			boolean anyPos = false;
+			boolean anyNonPos = false;
+			int idx = 0;
+			for (int ly = 7; ly >= 0; ly--) {
+				int y = cellBaseY + ly;
+				double dy = ly / 8.0D;
+				for (int lx = 0; lx < 4; lx++) {
+					double dx = lx / 4.0D;
+					for (int lz = 0; lz < 4; lz++) {
+						double dz = lz / 4.0D;
+						double entV = lerp3(dx, dy, dz, entC);
+						double undV = lerp3(dx, dy, dz, undC);
+						double nSelV = lerp3(dx, dy, dz, nSelC);
+						double nThickV = lerp3(dx, dy, dz, nThickC);
+						double nRAV = lerp3(dx, dy, dz, nRidgeAC);
+						double nRBV = lerp3(dx, dy, dz, nRidgeBC);
+						double td = spec.yGradient(y) + hOff16[(lz << 2) | lx];
+						double prod = td * 1.25D;
+						double sc = 4.0D * (prod > 0.0D ? prod : prod * 0.25D);
+						double branch = (sc >= -1000000.0D && sc < cheeseOff)
+							? Math.min(sc, 5.0D * entV)
+							: undV;
+						double c = net.minecraft.util.Mth.clamp(branch * 0.64D, -1.0D, 1.0D);
+						double sq = c / 2.0D - (c * c * c) / 24.0D;
+						double nood = (nSelV >= -1000000.0D && nSelV < noodleThreshold)
+							? 64.0D
+							: (nThickV + 1.5D * Math.max(Math.abs(nRAV), Math.abs(nRBV)));
+						double expectedFd = Math.min(sq, nood);
+						if (expectedFd > 0.0D) {
+							anyPos = true;
+						} else {
+							anyNonPos = true;
+						}
+						if (res != etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec.DIRECT_ALL_SOLID) {
+							double actualFd = directOut[idx];
+							assertEquals(
+								expectedFd > 0.0D,
+								actualFd > 0.0D,
+								"fillDirectCellDensities sign mismatch at trial=" + trial + " idx=" + idx
+									+ " expected=" + expectedFd + " actual=" + actualFd
+							);
+							if (expectedFd <= 0.0D) {
+								assertEquals(
+									expectedFd,
+									actualFd,
+									1.0E-12D,
+									"fillDirectCellDensities aquifer density mismatch at trial=" + trial + " idx=" + idx
+								);
+							}
+						}
+						idx++;
+					}
+				}
+			}
+			if (res == etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec.DIRECT_ALL_SOLID) {
+				assertFalse(anyNonPos, "DIRECT_ALL_SOLID returned despite non-positive block at trial=" + trial);
+			} else if (res == etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec.DIRECT_ALL_NEGATIVE) {
+				assertFalse(anyPos, "DIRECT_ALL_NEGATIVE returned despite positive block at trial=" + trial);
+			}
+		}
 
 		// NaN safety: any NaN corner must return false
 		double[] nanCorners = { 1, 1, 1, 1, Double.NaN, 1, 1, 1 };
@@ -996,8 +1093,8 @@ class RealChunkgenHotPathParityTest {
 	}
 
 	private static double lerp3(double dx, double dy, double dz, double[] c) {
-		// c order: [000, 010, 001, 011, 100, 110, 101, 111]
-		return net.minecraft.util.Mth.lerp3(dx, dy, dz, c[0], c[4], c[1], c[5], c[2], c[6], c[3], c[7]);
+		// c order matches MixinNoiseInterpolator.loadCellCorners: [000, 010, 100, 110, 001, 011, 101, 111]
+		return net.minecraft.util.Mth.lerp3(dx, dy, dz, c[0], c[2], c[1], c[3], c[4], c[6], c[5], c[7]);
 	}
 
 	private static etcodehome.freeterraforged.world.worldgen.INoiseInterpolatorRange cornersRange(double[] c) {
@@ -1033,6 +1130,11 @@ class RealChunkgenHotPathParityTest {
 					m = Math.min(m, c[i]);
 				}
 				return m;
+			}
+
+			@Override
+			public void freeterraforged$loadCellCorners(int cellY, int cellZ, double[] dst) {
+				System.arraycopy(c, 0, dst, 0, 8);
 			}
 		};
 	}

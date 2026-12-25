@@ -42,8 +42,10 @@ import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.IFlowFieldHolder;
+import etcodehome.freeterraforged.world.worldgen.IAquiferCellFastCheck;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.IPalettedContainerBulk;
+import etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec;
 import etcodehome.freeterraforged.world.worldgen.ChunkFlowField;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
@@ -175,6 +177,12 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 		int minBlockX = chunkPos.getMinBlockX();
 		int minBlockZ = chunkPos.getMinBlockZ();
 		Aquifer aquifer = noiseChunk.aquifer();
+		IAquiferCellFastCheck aquiferFast = (aquifer instanceof IAquiferCellFastCheck a) ? a : null;
+		int maxGlobalLavaLevel = ((IChunkCellsHolder) (Object) noiseChunk).freeterraforged$maxGlobalLavaLevel();
+		int seaLevel = ((NoiseBasedChunkGenerator) (Object) this).getSeaLevel();
+		SolidCellFastFillSpec solidSpec = ((Object) randomState instanceof FTFRandomState ftfRs)
+			? ftfRs.solidCellFastFillSpec()
+			: null;
 		WorldgenPerfTracker.ThreadStats perfStats = perfActive ? WorldgenPerfTracker.stats() : null;
 		long sliceT0 = perfStats != null ? System.nanoTime() : 0L;
 		noiseChunk.initializeForFirstCellX();
@@ -204,9 +212,15 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 		}
 		float[] cellMinH = null;
 		float[] cellMaxH = null;
+		double[] directDensities = null;
+		double[] directCornerScratch = null;
+		double[] curHOff16 = null;
 		if (useSolidFastFill) {
 			cellMinH = new float[16];
 			cellMaxH = new float[16];
+			directDensities = new double[128];
+			directCornerScratch = new double[8];
+			curHOff16 = new double[16];
 			for (int cz = 0; cz < 4; cz++) {
 				int baseZ = cz << 2;
 				for (int cx = 0; cx < 4; cx++) {
@@ -244,14 +258,27 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 				int oceanFoundMask = 0;
 				float curMinH = useSolidFastFill ? cellMinH[(cellZ << 2) | cellX] : 0.0F;
 				float curMaxH = useSolidFastFill ? cellMaxH[(cellZ << 2) | cellX] : 0.0F;
+				if (useSolidFastFill) {
+					int baseZ = cellZ << 2;
+					int baseX = cellX << 2;
+					for (int dz = 0; dz < 4; dz++) {
+						int row = (baseZ + dz) << 4;
+						int outRow = dz << 2;
+						for (int dx = 0; dx < 4; dx++) {
+							curHOff16[outRow | dx] = -1.0D + 2.0D * (double) chunkCells[row + baseX + dx].height;
+						}
+					}
+				}
 
 				for (int cellY = cellCountY - 1; cellY >= 0; cellY--) {
 					int cellBaseY = (minCellY + cellY) * cellHeight;
-					if (useSolidFastFill && (cellBaseY & 15) <= 8) {
+					boolean cellBeardified = useSolidFastFill
+						&& ncAccess.freeterraforged$cellHasBeardifier(cellX, cellY, cellZ, cellBaseX, cellBaseY, cellBaseZ);
+					if (useSolidFastFill && !cellBeardified && (cellBaseY & 15) <= 8) {
 						if (perfStats != null) {
 							perfStats.doFillSolidCellsTotal++;
 						}
-						if (ncAccess.freeterraforged$isCellGuaranteedSolidStone(cellY, cellZ, cellBaseY, curMinH, curMaxH)) {
+						if (ncAccess.freeterraforged$isCellGuaranteedSolidStone(cellX, cellY, cellZ, cellBaseY, curMinH, curMaxH)) {
 							long sfT0 = perfStats != null ? System.nanoTime() : 0L;
 							if (perfStats != null) {
 								perfStats.doFillSolidCellsFastFilled++;
@@ -314,6 +341,280 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 					}
 
 					long ncT0 = perfStats != null ? System.nanoTime() : 0L;
+					int normalKind = 0; // 0=unknown/cave, 1=skyAir, 2=surface, 3=solidOre
+					boolean isSkyAirCell = false;
+					if (useSolidFastFill && solidSpec != null) {
+						double maxTd = solidSpec.yGradient(cellBaseY) + (-1.0D + 2.0D * (double) curMaxH);
+						if (maxTd < -1.0E-5D && cellBaseY >= seaLevel) {
+							isSkyAirCell = true;
+							normalKind = 1;
+							if (perfStats != null) {
+								perfStats.doFillNormalSkyAirCells++;
+							}
+						} else if (perfStats != null) {
+							double minTd = solidSpec.yGradient(cellBaseY + cellHeight - 1) + (-1.0D + 2.0D * (double) curMinH);
+							if (minTd > 1.0E-5D) {
+								if (ncAccess.freeterraforged$isCellGuaranteedSolidIgnoringOre(cellX, cellY, cellZ, cellBaseY, curMinH, curMaxH)) {
+									normalKind = 3;
+									perfStats.doFillNormalSolidOreCells++;
+								} else {
+									normalKind = 0;
+									perfStats.doFillNormalCaveCells++;
+								}
+							} else {
+								normalKind = 2;
+								perfStats.doFillNormalSurfaceCells++;
+							}
+						}
+					}
+
+					if (isSkyAirCell && !cellBeardified && aquiferFast != null
+						&& ncAccess.freeterraforged$canDirectEvalNonOreCell(cellY, cellZ, cellBaseY)
+						&& aquiferFast.freeterraforged$isCellGuaranteedDryAir(cellBaseX, cellBaseY, cellBaseZ, maxGlobalLavaLevel)) {
+						if (perfStats != null) {
+							perfStats.doFillDryAirCellsSkipped++;
+							long ncElapsed = System.nanoTime() - ncT0;
+							perfStats.doFillNormalCellNanos += ncElapsed;
+							perfStats.doFillNormalSkyAirNanos += ncElapsed;
+						}
+						continue;
+					}
+
+					if (useSolidFastFill && !cellBeardified && ncAccess.freeterraforged$canDirectEvalNonOreCell(cellY, cellZ, cellBaseY)) {
+						int directStatus = ncAccess.freeterraforged$fillDirectNonOreCell(
+							cellX, cellY, cellZ, cellBaseY, curHOff16, curMinH, curMaxH, directDensities, directCornerScratch
+						);
+						if (directStatus != SolidCellFastFillSpec.DIRECT_FALLBACK) {
+							long dt1 = perfStats != null ? System.nanoTime() : 0L;
+							if (perfStats != null) {
+								perfStats.doFillDirectEvalCells++;
+								perfStats.doFillDirectDensityNanos += (dt1 - ncT0);
+							}
+							if (directStatus == SolidCellFastFillSpec.DIRECT_ALL_SOLID && (cellBaseY & 15) <= 8) {
+								if (perfStats != null) {
+									perfStats.doFillDirectPromotedSolidCells++;
+								}
+								int targetSecIdx = chunk.getSectionIndex(cellBaseY);
+								if (sectionIdx != targetSecIdx) {
+									sectionIdx = targetSecIdx;
+									section = chunk.getSection(targetSecIdx);
+									sectionStates = section.getStates();
+								}
+								int lx0 = cellBaseX & 15;
+								int lz0 = cellBaseZ & 15;
+								int ly0 = cellBaseY & 15;
+								int addedNonEmpty = ((IPalettedContainerBulk) sectionStates).freeterraforged$fillCell4x8x4Stone(
+									lx0, ly0, lz0, defaultBlock, air
+								);
+								if (addedNonEmpty < 0) {
+									addedNonEmpty = 0;
+									for (int ly = ly0; ly < ly0 + 8; ly++) {
+										for (int lz = lz0; lz < lz0 + 4; lz++) {
+											for (int lx = lx0; lx < lx0 + 4; lx++) {
+												BlockState old = sectionStates.getAndSetUnchecked(lx, ly, lz, defaultBlock);
+												if (old == air) {
+													addedNonEmpty++;
+												} else if (old != defaultBlock) {
+													sectionStates.getAndSetUnchecked(lx, ly, lz, old);
+													section.setBlockState(lx, ly, lz, defaultBlock, false);
+												}
+											}
+										}
+									}
+								}
+								if (addedNonEmpty != 0) {
+									LevelChunkSectionAccessor acc = (LevelChunkSectionAccessor) section;
+									acc.freeterraforged$setNonEmptyBlockCount((short) (acc.freeterraforged$getNonEmptyBlockCount() + addedNonEmpty));
+								}
+								if ((oceanFoundMask & surfaceFoundMask) != 0xFFFF) {
+									int topBlockY = cellBaseY + 7;
+									for (int localZ = 0; localZ < 4; localZ++) {
+										int lz = lz0 + localZ;
+										for (int localX = 0; localX < 4; localX++) {
+											int bit = 1 << ((localZ << 2) | localX);
+											int lx = lx0 + localX;
+											if ((oceanFoundMask & bit) == 0) {
+												oceanFloor.update(lx, topBlockY, lz, defaultBlock);
+												oceanFoundMask |= bit;
+											}
+											if ((surfaceFoundMask & bit) == 0) {
+												worldSurface.update(lx, topBlockY, lz, defaultBlock);
+												surfaceFoundMask |= bit;
+											}
+										}
+									}
+								}
+								if (perfStats != null) {
+									long now = System.nanoTime();
+									perfStats.doFillDirectAquiferNanos += (now - dt1);
+									long ncElapsed = now - ncT0;
+									perfStats.doFillNormalCellNanos += ncElapsed;
+									if (normalKind == 1) perfStats.doFillNormalSkyAirNanos += ncElapsed;
+									else if (normalKind == 2) perfStats.doFillNormalSurfaceNanos += ncElapsed;
+									else if (normalKind == 3) perfStats.doFillNormalSolidOreNanos += ncElapsed;
+									else perfStats.doFillNormalCaveNanos += ncElapsed;
+								}
+								continue;
+							}
+
+							boolean dryAirCell = aquiferFast != null
+								&& aquiferFast.freeterraforged$isCellGuaranteedDryAir(cellBaseX, cellBaseY, cellBaseZ, maxGlobalLavaLevel);
+							if (dryAirCell && directStatus == SolidCellFastFillSpec.DIRECT_ALL_NEGATIVE) {
+								if (perfStats != null) {
+									perfStats.doFillDryAirCellsSkipped++;
+									long now = System.nanoTime();
+									perfStats.doFillDirectAquiferNanos += (now - dt1);
+									long ncElapsed = now - ncT0;
+									perfStats.doFillNormalCellNanos += ncElapsed;
+									if (normalKind == 1) perfStats.doFillNormalSkyAirNanos += ncElapsed;
+									else if (normalKind == 2) perfStats.doFillNormalSurfaceNanos += ncElapsed;
+									else if (normalKind == 3) perfStats.doFillNormalSolidOreNanos += ncElapsed;
+									else perfStats.doFillNormalCaveNanos += ncElapsed;
+								}
+								continue;
+							}
+
+							int addedNonEmpty = 0;
+							int cellArrayIdx = 0;
+							if (dryAirCell) {
+								if (perfStats != null) {
+									perfStats.doFillDryCaveCellsBypassed++;
+								}
+								for (int localY = 7; localY >= 0; localY--) {
+									int blockY = cellBaseY + localY;
+									int ly = blockY & 15;
+									int targetSecIdx = chunk.getSectionIndex(blockY);
+									if (sectionIdx != targetSecIdx) {
+										if (addedNonEmpty != 0) {
+											LevelChunkSectionAccessor acc = (LevelChunkSectionAccessor) section;
+											acc.freeterraforged$setNonEmptyBlockCount((short) (acc.freeterraforged$getNonEmptyBlockCount() + addedNonEmpty));
+											addedNonEmpty = 0;
+										}
+										sectionIdx = targetSecIdx;
+										section = chunk.getSection(targetSecIdx);
+										sectionStates = section.getStates();
+									}
+
+									for (int localX = 0; localX < 4; localX++) {
+										int lx = (cellBaseX + localX) & 15;
+										for (int localZ = 0; localZ < 4; localZ++) {
+											if (directDensities[cellArrayIdx++] <= 0.0D) {
+												continue;
+											}
+											int lz = (cellBaseZ + localZ) & 15;
+											BlockState old = sectionStates.getAndSetUnchecked(lx, ly, lz, defaultBlock);
+											if (old == air) {
+												addedNonEmpty++;
+											} else if (old != defaultBlock) {
+												sectionStates.getAndSetUnchecked(lx, ly, lz, old);
+												section.setBlockState(lx, ly, lz, defaultBlock, false);
+											}
+											int bit = 1 << ((localZ << 2) | localX);
+											if ((oceanFoundMask & bit) == 0) {
+												oceanFloor.update(lx, blockY, lz, defaultBlock);
+												oceanFoundMask |= bit;
+											}
+											if ((surfaceFoundMask & bit) == 0) {
+												worldSurface.update(lx, blockY, lz, defaultBlock);
+												surfaceFoundMask |= bit;
+											}
+										}
+									}
+								}
+							} else {
+								for (int localY = 7; localY >= 0; localY--) {
+									int blockY = cellBaseY + localY;
+									int ly = blockY & 15;
+									int targetSecIdx = chunk.getSectionIndex(blockY);
+									if (sectionIdx != targetSecIdx) {
+										if (addedNonEmpty != 0) {
+											LevelChunkSectionAccessor acc = (LevelChunkSectionAccessor) section;
+											acc.freeterraforged$setNonEmptyBlockCount((short) (acc.freeterraforged$getNonEmptyBlockCount() + addedNonEmpty));
+											addedNonEmpty = 0;
+										}
+										sectionIdx = targetSecIdx;
+										section = chunk.getSection(targetSecIdx);
+										sectionStates = section.getStates();
+									}
+
+									for (int localX = 0; localX < 4; localX++) {
+										int blockX = cellBaseX + localX;
+										int lx = blockX & 15;
+
+										for (int localZ = 0; localZ < 4; localZ++) {
+											double density = directDensities[cellArrayIdx++];
+											int blockZ = cellBaseZ + localZ;
+											int lz = blockZ & 15;
+
+											BlockState state;
+											if (density > 0.0D) {
+												state = defaultBlock;
+											} else {
+												ncAccess.freeterraforged$setDirectBlockPos(cellBaseY, cellBaseZ, localX, localY, localZ);
+												state = aquifer.computeSubstance(noiseChunk, density);
+												if (state == null) {
+													state = defaultBlock;
+												}
+												if (state == air) {
+													continue;
+												}
+											}
+
+											if (state == defaultBlock) {
+												BlockState old = sectionStates.getAndSetUnchecked(lx, ly, lz, defaultBlock);
+												if (old == air) {
+													addedNonEmpty++;
+												} else if (old != defaultBlock) {
+													sectionStates.getAndSetUnchecked(lx, ly, lz, old);
+													section.setBlockState(lx, ly, lz, defaultBlock, false);
+												}
+												int bit = 1 << ((localZ << 2) | localX);
+												if ((oceanFoundMask & bit) == 0) {
+													oceanFloor.update(lx, blockY, lz, defaultBlock);
+													oceanFoundMask |= bit;
+												}
+												if ((surfaceFoundMask & bit) == 0) {
+													worldSurface.update(lx, blockY, lz, defaultBlock);
+													surfaceFoundMask |= bit;
+												}
+											} else {
+												section.setBlockState(lx, ly, lz, state, false);
+												int bit = 1 << ((localZ << 2) | localX);
+												if ((oceanFoundMask & bit) == 0 && state.blocksMotion()) {
+													oceanFloor.update(lx, blockY, lz, state);
+													oceanFoundMask |= bit;
+												}
+												if ((surfaceFoundMask & bit) == 0 && !state.isAir()) {
+													worldSurface.update(lx, blockY, lz, state);
+													surfaceFoundMask |= bit;
+												}
+												if (aquifer.shouldScheduleFluidUpdate() && !state.getFluidState().isEmpty()) {
+													postProcessPos.set(blockX, blockY, blockZ);
+													chunk.markPosForPostprocessing(postProcessPos);
+												}
+											}
+										}
+									}
+								}
+							}
+							if (addedNonEmpty != 0) {
+								LevelChunkSectionAccessor acc = (LevelChunkSectionAccessor) section;
+								acc.freeterraforged$setNonEmptyBlockCount((short) (acc.freeterraforged$getNonEmptyBlockCount() + addedNonEmpty));
+							}
+							if (perfStats != null) {
+								long now = System.nanoTime();
+								perfStats.doFillDirectAquiferNanos += (now - dt1);
+								long ncElapsed = now - ncT0;
+								perfStats.doFillNormalCellNanos += ncElapsed;
+								if (normalKind == 1) perfStats.doFillNormalSkyAirNanos += ncElapsed;
+								else if (normalKind == 2) perfStats.doFillNormalSurfaceNanos += ncElapsed;
+								else if (normalKind == 3) perfStats.doFillNormalSolidOreNanos += ncElapsed;
+								else perfStats.doFillNormalCaveNanos += ncElapsed;
+							}
+							continue;
+						}
+					}
+
 					noiseChunk.selectCellYZ(cellY, cellZ);
 					if (perfStats != null) {
 						perfStats.doFillSelectYzNanos += (System.nanoTime() - ncT0);
@@ -402,21 +703,14 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 							acc.freeterraforged$setNonEmptyBlockCount((short) (acc.freeterraforged$getNonEmptyBlockCount() + addedNonEmpty));
 						}
 						if (perfStats != null) {
-							perfStats.doFillNormalCellNanos += (System.nanoTime() - ncT0);
+							long ncElapsed = System.nanoTime() - ncT0;
+							perfStats.doFillNormalCellNanos += ncElapsed;
+							if (normalKind == 1) perfStats.doFillNormalSkyAirNanos += ncElapsed;
+							else if (normalKind == 2) perfStats.doFillNormalSurfaceNanos += ncElapsed;
+							else if (normalKind == 3) perfStats.doFillNormalSolidOreNanos += ncElapsed;
+							else perfStats.doFillNormalCaveNanos += ncElapsed;
 						}
 						continue;
-					}
-					if (perfStats != null && useSolidFastFill) {
-						var solidSpec = ((FTFRandomState) (Object) randomState).solidCellFastFillSpec();
-						double minTd = solidSpec.yGradient(cellBaseY + cellHeight - 1) + (-1.0D + 2.0D * (double) curMinH);
-						double maxTd = solidSpec.yGradient(cellBaseY) + (-1.0D + 2.0D * (double) curMaxH);
-						if (maxTd < -1.0E-5D && cellBaseY > ((NoiseBasedChunkGenerator) (Object) this).getSeaLevel()) {
-							perfStats.doFillNormalSkyAirCells++;
-						} else if (minTd > 1.0E-5D) {
-							perfStats.doFillNormalCaveCells++;
-						} else {
-							perfStats.doFillNormalSurfaceCells++;
-						}
 					}
 
 					for (int localY = cellHeight - 1; localY >= 0; localY--) {
@@ -506,7 +800,17 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 						acc.freeterraforged$setNonEmptyBlockCount((short) (acc.freeterraforged$getNonEmptyBlockCount() + addedNonEmpty));
 					}
 					if (perfStats != null) {
-						perfStats.doFillNormalCellNanos += (System.nanoTime() - ncT0);
+						long ncElapsed = System.nanoTime() - ncT0;
+						perfStats.doFillNormalCellNanos += ncElapsed;
+						if (normalKind == 1) {
+							perfStats.doFillNormalSkyAirNanos += ncElapsed;
+						} else if (normalKind == 2) {
+							perfStats.doFillNormalSurfaceNanos += ncElapsed;
+						} else if (normalKind == 3) {
+							perfStats.doFillNormalSolidOreNanos += ncElapsed;
+						} else {
+							perfStats.doFillNormalCaveNanos += ncElapsed;
+						}
 					}
 				}
 			}
