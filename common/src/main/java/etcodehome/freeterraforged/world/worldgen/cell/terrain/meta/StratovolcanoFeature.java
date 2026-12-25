@@ -328,7 +328,7 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
                 if (uRaw < spec.craterRimU) {
                     float bowlT = smoothstep(spec.craterRimU, spec.craterRimU * 0.10F, uRaw);
                     mainRelief -= spec.craterDepth * bowlT;
-                    if (spec.activeCrater && uRaw < spec.craterRimU * 0.46F) {
+                    if (spec.activeCrater && uRaw < spec.craterRimU * 0.56F) {
                         inActivePipe = true;
                     }
                 }

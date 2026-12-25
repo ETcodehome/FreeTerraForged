@@ -88,6 +88,28 @@ public class DecorateSnowFeature extends Feature<Config> {
 					}
 					int scaledY = levels.scale(cell.height);
 			        int surfaceY = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+			        if (cell.terrain == TerrainType.VOLCANO_PIPE) {
+			            // Keep active caldera lava lakes and hot throat walls clear of snow layers
+			            pos.set(worldX, surfaceY + 1, worldZ);
+			            if (chunk.getBlockState(pos).is(Blocks.SNOW)) {
+			                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), false);
+			            }
+			            pos.setY(surfaceY);
+			            if (chunk.getBlockState(pos).is(Blocks.SNOW)) {
+			                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), false);
+			            }
+			            continue;
+			        }
+			        pos.set(worldX, surfaceY, worldZ);
+			        BlockState topAtSurface = chunk.getBlockState(pos);
+			        if (topAtSurface.is(Blocks.MAGMA_BLOCK) || topAtSurface.is(Blocks.OBSIDIAN)
+			                || topAtSurface.is(Blocks.CRYING_OBSIDIAN) || !topAtSurface.getFluidState().isEmpty()) {
+			            pos.setY(surfaceY + 1);
+			            if (chunk.getBlockState(pos).is(Blocks.SNOW)) {
+			                chunk.setBlockState(pos, Blocks.AIR.defaultBlockState(), false);
+			            }
+			            continue;
+			        }
 			        if(Math.abs(scaledY - surfaceY) <= 2 && surfaceY >= generator.getSeaLevel()) {
 				        pos.set(worldX, surfaceY, worldZ);
 				        
