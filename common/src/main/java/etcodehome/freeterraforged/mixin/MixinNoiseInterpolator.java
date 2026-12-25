@@ -85,4 +85,21 @@ abstract class MixinNoiseInterpolator implements INoiseInterpolatorRange {
 		double n = Math.min(Math.min(s1z0[cellY], s1z0[cellY + 1]), Math.min(s1z1[cellY], s1z1[cellY + 1]));
 		return Math.min(m, n);
 	}
+
+	@Override
+	public void freeterraforged$loadCellCorners(int cellY, int cellZ, double[] dst) {
+		double[] s0z0 = this.slice0[cellZ];
+		double[] s0z1 = this.slice0[cellZ + 1];
+		double[] s1z0 = this.slice1[cellZ];
+		double[] s1z1 = this.slice1[cellZ + 1];
+		int y1 = cellY + 1;
+		dst[0] = s0z0[cellY]; // n000
+		dst[1] = s0z0[y1];    // n010
+		dst[2] = s1z0[cellY]; // n100
+		dst[3] = s1z0[y1];    // n110
+		dst[4] = s0z1[cellY]; // n001
+		dst[5] = s0z1[y1];    // n011
+		dst[6] = s1z1[cellY]; // n101
+		dst[7] = s1z1[y1];    // n111
+	}
 }

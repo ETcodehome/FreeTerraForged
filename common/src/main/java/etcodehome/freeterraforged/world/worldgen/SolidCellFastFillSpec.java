@@ -12,6 +12,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.world.level.levelgen.OreVeinifier;
 
 /**
  * Structural proof specification extracted once per {@code RandomState} (prior to any external
@@ -24,6 +25,12 @@ import net.minecraft.world.level.levelgen.NoiseRouter;
 public final class SolidCellFastFillSpec {
 	private static final double EPS = 1.0E-5D;
 	private static final double ORE_VEIN_THRESHOLD = 0.3999D;
+	private static final double ORE_VEIN_EXACT_THRESHOLD = 0.4000000059604645D;
+
+	public static final int DIRECT_FALLBACK = Integer.MIN_VALUE;
+	public static final int DIRECT_ALL_NEGATIVE = -1;
+	public static final int DIRECT_MIXED = 0;
+	public static final int DIRECT_ALL_SOLID = 1;
 
 	public final int yGradFromY;
 	public final int yGradToY;
@@ -35,8 +42,10 @@ public final class SolidCellFastFillSpec {
 	public final double noodleThreshold;
 	public final double noodleMinY;
 	public final double noodleMaxYExcl;
+	public final boolean noodleInsideMarker;
 	public final double oreMinY;
 	public final double oreMaxYExcl;
+	public final double oreRidgedThreshold;
 	public final boolean initialDensityMonotonicAboveSlide;
 	public final int initialDensityMonotonicMinY;
 
@@ -48,6 +57,8 @@ public final class SolidCellFastFillSpec {
 	public final int noodleRidgeAIdx;
 	public final int noodleRidgeBIdx;
 	public final int oreVeininessIdx;
+	public final int oreVeinAIdx;
+	public final int oreVeinBIdx;
 
 	public final double entrancesMinVal;
 	public final double entrancesMaxVal;
@@ -63,7 +74,13 @@ public final class SolidCellFastFillSpec {
 	public final double noodleRidgeBMaxVal;
 	public final double oreVeininessMinVal;
 	public final double oreVeininessMaxVal;
+	public final double oreVeinAMinVal;
+	public final double oreVeinAMaxVal;
+	public final double oreVeinBMinVal;
+	public final double oreVeinBMaxVal;
 
+	@Nullable
+	public final DensityFunction factorInnerUncompiled;
 	@Nullable
 	private final DensityFunction entrancesUncompiled;
 	private final DensityFunction undergroundUncompiled;
@@ -75,8 +92,12 @@ public final class SolidCellFastFillSpec {
 	@Nullable
 	private final DensityFunction noodleRidgeBUncompiled;
 	private final DensityFunction oreVeininessUncompiled;
+	@Nullable
+	private final DensityFunction oreVeinAUncompiled;
+	@Nullable
+	private final DensityFunction oreVeinBUncompiled;
 
-	/** Lazily verified [ent, und, noodSel, oreVein, noodThick, noodRidgeA, noodRidgeB] when C2ME compiles interpolators. */
+	/** Lazily verified [ent, und, noodSel, oreVein, noodThick, noodRidgeA, noodRidgeB, oreVeinA, oreVeinB] when C2ME compiles interpolators. */
 	@Nullable
 	private volatile int[] verifiedCompiledIndices;
 	private volatile boolean compiledVerificationFailed;
@@ -92,8 +113,10 @@ public final class SolidCellFastFillSpec {
 		double noodleThreshold,
 		double noodleMinY,
 		double noodleMaxYExcl,
+		boolean noodleInsideMarker,
 		double oreMinY,
 		double oreMaxYExcl,
+		double oreRidgedThreshold,
 		boolean initialDensityMonotonicAboveSlide,
 		int initialDensityMonotonicMinY,
 		int totalInterpolators,
@@ -104,6 +127,8 @@ public final class SolidCellFastFillSpec {
 		int noodleRidgeAIdx,
 		int noodleRidgeBIdx,
 		int oreVeininessIdx,
+		int oreVeinAIdx,
+		int oreVeinBIdx,
 		double entrancesMinVal,
 		double entrancesMaxVal,
 		double undergroundMinVal,
@@ -118,13 +143,20 @@ public final class SolidCellFastFillSpec {
 		double noodleRidgeBMaxVal,
 		double oreVeininessMinVal,
 		double oreVeininessMaxVal,
+		double oreVeinAMinVal,
+		double oreVeinAMaxVal,
+		double oreVeinBMinVal,
+		double oreVeinBMaxVal,
+		@Nullable DensityFunction factorInnerUncompiled,
 		@Nullable DensityFunction entrancesUncompiled,
 		DensityFunction undergroundUncompiled,
 		DensityFunction noodleSelectorUncompiled,
 		@Nullable DensityFunction noodleThicknessUncompiled,
 		@Nullable DensityFunction noodleRidgeAUncompiled,
 		@Nullable DensityFunction noodleRidgeBUncompiled,
-		DensityFunction oreVeininessUncompiled
+		DensityFunction oreVeininessUncompiled,
+		@Nullable DensityFunction oreVeinAUncompiled,
+		@Nullable DensityFunction oreVeinBUncompiled
 	) {
 		this.yGradFromY = yGradFromY;
 		this.yGradToY = yGradToY;
@@ -136,8 +168,10 @@ public final class SolidCellFastFillSpec {
 		this.noodleThreshold = noodleThreshold;
 		this.noodleMinY = noodleMinY;
 		this.noodleMaxYExcl = noodleMaxYExcl;
+		this.noodleInsideMarker = noodleInsideMarker;
 		this.oreMinY = oreMinY;
 		this.oreMaxYExcl = oreMaxYExcl;
+		this.oreRidgedThreshold = oreRidgedThreshold;
 		this.initialDensityMonotonicAboveSlide = initialDensityMonotonicAboveSlide;
 		this.initialDensityMonotonicMinY = initialDensityMonotonicMinY;
 		this.totalInterpolators = totalInterpolators;
@@ -148,6 +182,8 @@ public final class SolidCellFastFillSpec {
 		this.noodleRidgeAIdx = noodleRidgeAIdx;
 		this.noodleRidgeBIdx = noodleRidgeBIdx;
 		this.oreVeininessIdx = oreVeininessIdx;
+		this.oreVeinAIdx = oreVeinAIdx;
+		this.oreVeinBIdx = oreVeinBIdx;
 		this.entrancesMinVal = entrancesMinVal;
 		this.entrancesMaxVal = entrancesMaxVal;
 		this.undergroundMinVal = undergroundMinVal;
@@ -162,6 +198,11 @@ public final class SolidCellFastFillSpec {
 		this.noodleRidgeBMaxVal = noodleRidgeBMaxVal;
 		this.oreVeininessMinVal = oreVeininessMinVal;
 		this.oreVeininessMaxVal = oreVeininessMaxVal;
+		this.oreVeinAMinVal = oreVeinAMinVal;
+		this.oreVeinAMaxVal = oreVeinAMaxVal;
+		this.oreVeinBMinVal = oreVeinBMinVal;
+		this.oreVeinBMaxVal = oreVeinBMaxVal;
+		this.factorInnerUncompiled = factorInnerUncompiled;
 		this.entrancesUncompiled = entrancesUncompiled;
 		this.undergroundUncompiled = undergroundUncompiled;
 		this.noodleSelectorUncompiled = noodleSelectorUncompiled;
@@ -169,6 +210,8 @@ public final class SolidCellFastFillSpec {
 		this.noodleRidgeAUncompiled = noodleRidgeAUncompiled;
 		this.noodleRidgeBUncompiled = noodleRidgeBUncompiled;
 		this.oreVeininessUncompiled = oreVeininessUncompiled;
+		this.oreVeinAUncompiled = oreVeinAUncompiled;
+		this.oreVeinBUncompiled = oreVeinBUncompiled;
 	}
 
 	/**
@@ -245,6 +288,7 @@ public final class SolidCellFastFillSpec {
 		if (!(factorMin > 0.0D) || !(factorMax >= factorMin) || !Double.isFinite(factorMax)) {
 			return fail("factor bounds invalid: [" + factorMin + ", " + factorMax + "]");
 		}
+		DensityFunction factorInnerUncompiled = extractPureFlatCacheFactor(factorDf);
 
 		// 4. whenInRange = slopedCheese OR min(slopedCheese, mul(5.0, Marker(Interpolated, entrances)))
 		DensityFunction inRange = unwrapHolderAndCacheOnce(cheeseRange.whenInRange());
@@ -309,6 +353,8 @@ public final class SolidCellFastFillSpec {
 		if (oreVein == null) {
 			return fail("oreVein not matched: " + router.veinToggle().getClass().getName());
 		}
+		// Optional veinRidged = add(-0.08, max(abs(oreVeinA), abs(oreVeinB)))
+		OreRidgedMatch oreRidged = matchOreRidged(router.veinRidged());
 
 		// 8. Walk NoiseRouter in exact NoiseChunk.mapAll order (mirroring NoiseChunk.wrapped HashMap dedup)
 		List<DensityFunctions.Marker> orderedInterpolators = new ArrayList<>();
@@ -337,6 +383,8 @@ public final class SolidCellFastFillSpec {
 		int noodleRidgeAIdx = noodleBody != null ? indexOfMarker(orderedInterpolators, noodleBody.ridgeA) : -1;
 		int noodleRidgeBIdx = noodleBody != null ? indexOfMarker(orderedInterpolators, noodleBody.ridgeB) : -1;
 		int oreVeininessIdx = indexOfMarker(orderedInterpolators, oreVein.marker);
+		int oreVeinAIdx = oreRidged != null ? indexOfMarker(orderedInterpolators, oreRidged.veinA) : -1;
+		int oreVeinBIdx = oreRidged != null ? indexOfMarker(orderedInterpolators, oreRidged.veinB) : -1;
 
 		if ((entrancesMarker != null && entrancesIdx < 0)
 			|| undergroundIdx < 0
@@ -352,11 +400,19 @@ public final class SolidCellFastFillSpec {
 			noodleRidgeAIdx = -1;
 			noodleRidgeBIdx = -1;
 		}
+		if (oreVeinAIdx < 0 || oreVeinBIdx < 0) {
+			oreRidged = null;
+			oreVeinAIdx = -1;
+			oreVeinBIdx = -1;
+		}
+		boolean noodleInsideMarker = noodleSel.insideMarker
+			&& (noodleBody != null && noodleBody.insideMarker);
 		etcodehome.freeterraforged.FTFCommon.LOGGER.info(
-			"[FTF-SolidCell] Analyzed router OK: total={}, ent={}, und={}, nood={}/{}/{}/{}, ore={}, factor=[{}, {}], cheeseOff={}, noodleThr={}",
+			"[FTF-SolidCell] Analyzed router OK: total={}, ent={}, und={}, nood={}/{}/{}/{}, ore={}/{}/{}, exactFactor={}, cheeseOff={}, noodleThr={}",
 			orderedInterpolators.size(), entrancesIdx, undergroundIdx,
 			noodleSelectorIdx, noodleThicknessIdx, noodleRidgeAIdx, noodleRidgeBIdx,
-			oreVeininessIdx, factorMin, factorMax, cheeseCaveDepthOffset, noodleThreshold
+			oreVeininessIdx, oreVeinAIdx, oreVeinBIdx, factorInnerUncompiled != null,
+			cheeseCaveDepthOffset, noodleThreshold
 		);
 
 		boolean initMonotonic = isMonotonicInitialDensity(router.initialDensityWithoutJaggedness(), tdMatch.fromY);
@@ -373,8 +429,10 @@ public final class SolidCellFastFillSpec {
 			noodleThreshold,
 			noodleSel.minY,
 			noodleSel.maxYExcl,
+			noodleInsideMarker,
 			oreVein.minY,
 			oreVein.maxYExcl,
+			oreRidged != null ? oreRidged.threshold : 0.0801D,
 			initMonotonic,
 			initMonotonicMinY,
 			orderedInterpolators.size(),
@@ -385,6 +443,8 @@ public final class SolidCellFastFillSpec {
 			noodleRidgeAIdx,
 			noodleRidgeBIdx,
 			oreVeininessIdx,
+			oreVeinAIdx,
+			oreVeinBIdx,
 			entrancesMarker != null ? entrancesMarker.minValue() : 0.0D,
 			entrancesMarker != null ? entrancesMarker.maxValue() : 0.0D,
 			undergroundMarker.minValue(),
@@ -399,19 +459,26 @@ public final class SolidCellFastFillSpec {
 			noodleBody != null ? noodleBody.ridgeB.maxValue() : 0.0D,
 			oreVein.marker.minValue(),
 			oreVein.marker.maxValue(),
+			oreRidged != null ? oreRidged.veinA.minValue() : 0.0D,
+			oreRidged != null ? oreRidged.veinA.maxValue() : 0.0D,
+			oreRidged != null ? oreRidged.veinB.minValue() : 0.0D,
+			oreRidged != null ? oreRidged.veinB.maxValue() : 0.0D,
+			factorInnerUncompiled,
 			entrancesMarker != null ? entrancesMarker.wrapped() : null,
 			undergroundMarker.wrapped(),
 			noodleSel.marker.wrapped(),
 			noodleBody != null ? noodleBody.thickness.wrapped() : null,
 			noodleBody != null ? noodleBody.ridgeA.wrapped() : null,
 			noodleBody != null ? noodleBody.ridgeB.wrapped() : null,
-			oreVein.marker.wrapped()
+			oreVein.marker.wrapped(),
+			oreRidged != null ? oreRidged.veinA.wrapped() : null,
+			oreRidged != null ? oreRidged.veinB.wrapped() : null
 		);
 	}
 
 	/**
-	 * Resolves and verifies the 7 interpolator indices {@code [ent, und, noodSel, oreVein,
-	 * noodThick, noodRidgeA, noodRidgeB]} against the active {@code NoiseChunk.interpolators}.
+	 * Resolves and verifies the 9 interpolator indices {@code [ent, und, noodSel, oreVein,
+	 * noodThick, noodRidgeA, noodRidgeB, oreVeinA, oreVeinB]} against the active {@code NoiseChunk.interpolators}.
 	 * Supports both vanilla (exact static min/max bounds) and C2ME {@code opts-dfc} (where compiled
 	 * nodes report {@code Double.MIN_VALUE..Double.MAX_VALUE}, verified once per world load via
 	 * 3-point numerical identity against the uncompiled router markers).
@@ -428,16 +495,21 @@ public final class SolidCellFastFillSpec {
 		DensityFunction nThick = this.noodleThicknessIdx >= 0 ? interpolators.get(this.noodleThicknessIdx) : null;
 		DensityFunction nRidgeA = this.noodleRidgeAIdx >= 0 ? interpolators.get(this.noodleRidgeAIdx) : null;
 		DensityFunction nRidgeB = this.noodleRidgeBIdx >= 0 ? interpolators.get(this.noodleRidgeBIdx) : null;
+		DensityFunction oVeinA = this.oreVeinAIdx >= 0 ? interpolators.get(this.oreVeinAIdx) : null;
+		DensityFunction oVeinB = this.oreVeinBIdx >= 0 ? interpolators.get(this.oreVeinBIdx) : null;
 		if (matchesInterpolatorBounds(this.undergroundIdx, this.undergroundMinVal, this.undergroundMaxVal, und)
 			&& matchesInterpolatorBounds(this.noodleSelectorIdx, this.noodleSelectorMinVal, this.noodleSelectorMaxVal, nood)
 			&& matchesInterpolatorBounds(this.oreVeininessIdx, this.oreVeininessMinVal, this.oreVeininessMaxVal, ore)
 			&& (ent == null || matchesInterpolatorBounds(this.entrancesIdx, this.entrancesMinVal, this.entrancesMaxVal, ent))
 			&& (nThick == null || matchesInterpolatorBounds(this.noodleThicknessIdx, this.noodleThicknessMinVal, this.noodleThicknessMaxVal, nThick))
 			&& (nRidgeA == null || matchesInterpolatorBounds(this.noodleRidgeAIdx, this.noodleRidgeAMinVal, this.noodleRidgeAMaxVal, nRidgeA))
-			&& (nRidgeB == null || matchesInterpolatorBounds(this.noodleRidgeBIdx, this.noodleRidgeBMinVal, this.noodleRidgeBMaxVal, nRidgeB))) {
+			&& (nRidgeB == null || matchesInterpolatorBounds(this.noodleRidgeBIdx, this.noodleRidgeBMinVal, this.noodleRidgeBMaxVal, nRidgeB))
+			&& (oVeinA == null || matchesInterpolatorBounds(this.oreVeinAIdx, this.oreVeinAMinVal, this.oreVeinAMaxVal, oVeinA))
+			&& (oVeinB == null || matchesInterpolatorBounds(this.oreVeinBIdx, this.oreVeinBMinVal, this.oreVeinBMaxVal, oVeinB))) {
 			return new int[] {
 				this.entrancesIdx, this.undergroundIdx, this.noodleSelectorIdx, this.oreVeininessIdx,
-				this.noodleThicknessIdx, this.noodleRidgeAIdx, this.noodleRidgeBIdx
+				this.noodleThicknessIdx, this.noodleRidgeAIdx, this.noodleRidgeBIdx,
+				this.oreVeinAIdx, this.oreVeinBIdx
 			};
 		}
 		// Check if an external density-function compiler (e.g. C2ME opts-dfc) replaced static bounds
@@ -476,6 +548,8 @@ public final class SolidCellFastFillSpec {
 			int resolvedNThick = this.noodleThicknessUncompiled != null ? findUniqueMatch(this.noodleThicknessUncompiled, p0, p1, p2, a0, a1, a2) : -1;
 			int resolvedNRidgeA = this.noodleRidgeAUncompiled != null ? findUniqueMatch(this.noodleRidgeAUncompiled, p0, p1, p2, a0, a1, a2) : -1;
 			int resolvedNRidgeB = this.noodleRidgeBUncompiled != null ? findUniqueMatch(this.noodleRidgeBUncompiled, p0, p1, p2, a0, a1, a2) : -1;
+			int resolvedOreA = this.oreVeinAUncompiled != null ? findUniqueMatch(this.oreVeinAUncompiled, p0, p1, p2, a0, a1, a2) : -1;
+			int resolvedOreB = this.oreVeinBUncompiled != null ? findUniqueMatch(this.oreVeinBUncompiled, p0, p1, p2, a0, a1, a2) : -1;
 			if ((this.entrancesUncompiled != null && resolvedEnt < 0)
 				|| resolvedUnd < 0 || resolvedNood < 0 || resolvedOre < 0) {
 				this.compiledVerificationFailed = true;
@@ -490,14 +564,20 @@ public final class SolidCellFastFillSpec {
 				resolvedNRidgeA = -1;
 				resolvedNRidgeB = -1;
 			}
+			if (resolvedOreA < 0 || resolvedOreB < 0) {
+				resolvedOreA = -1;
+				resolvedOreB = -1;
+			}
 			int[] result = new int[] {
 				resolvedEnt, resolvedUnd, resolvedNood, resolvedOre,
-				resolvedNThick, resolvedNRidgeA, resolvedNRidgeB
+				resolvedNThick, resolvedNRidgeA, resolvedNRidgeB,
+				resolvedOreA, resolvedOreB
 			};
 			this.verifiedCompiledIndices = result;
 			etcodehome.freeterraforged.FTFCommon.LOGGER.info(
-				"[FTF-SolidCell] Verified compiled interpolators via 3-point identity: ent={}, und={}, nood={}/{}/{}/{}, ore={}",
-				resolvedEnt, resolvedUnd, resolvedNood, resolvedNThick, resolvedNRidgeA, resolvedNRidgeB, resolvedOre
+				"[FTF-SolidCell] Verified compiled interpolators via 3-point identity: ent={}, und={}, nood={}/{}/{}/{}, ore={}/{}/{}",
+				resolvedEnt, resolvedUnd, resolvedNood, resolvedNThick, resolvedNRidgeA, resolvedNRidgeB,
+				resolvedOre, resolvedOreA, resolvedOreB
 			);
 			return result;
 		}
@@ -541,10 +621,108 @@ public final class SolidCellFastFillSpec {
 		return Mth.clampedMap((double) y, (double) this.yGradFromY, (double) this.yGradToY, this.yGradFromValue, this.yGradToValue);
 	}
 
+	public boolean canSkipOreVeinInCell(
+		int cellY,
+		int cellZ,
+		int cellBaseY,
+		int cellHeight,
+		@Nullable INoiseInterpolatorRange oreVeininess,
+		@Nullable INoiseInterpolatorRange oreVeinA,
+		@Nullable INoiseInterpolatorRange oreVeinB
+	) {
+		int cellTopY = cellBaseY + cellHeight - 1;
+		if (cellTopY < this.oreMinY || cellBaseY >= this.oreMaxYExcl) {
+			return true;
+		}
+		if (oreVeininess == null) {
+			return false;
+		}
+		// Check exact Copper (positive veinToggle) and Iron (negative veinToggle) Y-ranges and edge roundoffs
+		boolean copperPossible = false;
+		int copperMinY = OreVeinifier.VeinType.COPPER.minY;
+		int copperMaxY = OreVeinifier.VeinType.COPPER.maxY;
+		if (cellTopY >= copperMinY && cellBaseY <= copperMaxY) {
+			double copperThr = oreThresholdForRange(cellBaseY, cellTopY, copperMinY, copperMaxY);
+			if (!oreVeininess.freeterraforged$allCornersBelow(cellY, cellZ, copperThr)) {
+				copperPossible = true;
+			}
+		}
+		boolean ironPossible = false;
+		int ironMinY = OreVeinifier.VeinType.IRON.minY;
+		int ironMaxY = OreVeinifier.VeinType.IRON.maxY;
+		if (cellTopY >= ironMinY && cellBaseY <= ironMaxY) {
+			double ironThr = oreThresholdForRange(cellBaseY, cellTopY, ironMinY, ironMaxY);
+			if (!oreVeininess.freeterraforged$allCornersAbove(cellY, cellZ, -ironThr)) {
+				ironPossible = true;
+			}
+		}
+		if (!copperPossible && !ironPossible) {
+			return true;
+		}
+		// Even when veinToggle triggers, OreVeinifier returns null whenever veinRidged = -0.08 + max(|A|, |B|) >= 0
+		double rThr = this.oreRidgedThreshold;
+		if (oreVeinA != null
+			&& (oreVeinA.freeterraforged$allCornersAbove(cellY, cellZ, rThr)
+				|| oreVeinA.freeterraforged$allCornersBelow(cellY, cellZ, -rThr))) {
+			return true;
+		}
+		return oreVeinB != null
+			&& (oreVeinB.freeterraforged$allCornersAbove(cellY, cellZ, rThr)
+				|| oreVeinB.freeterraforged$allCornersBelow(cellY, cellZ, -rThr));
+	}
+
+	private static double oreThresholdForRange(int cellBaseY, int cellTopY, int veinMinY, int veinMaxY) {
+		int clampedLow = Math.max(cellBaseY, veinMinY);
+		int clampedHigh = Math.min(cellTopY, veinMaxY);
+		int mid = (veinMinY + veinMaxY) >> 1;
+		int maxMinDist;
+		if (clampedLow <= mid && clampedHigh >= mid) {
+			maxMinDist = Math.min(veinMaxY - mid, mid - veinMinY);
+		} else {
+			int dLow = Math.min(veinMaxY - clampedLow, clampedLow - veinMinY);
+			int dHigh = Math.min(veinMaxY - clampedHigh, clampedHigh - veinMinY);
+			maxMinDist = Math.max(dLow, dHigh);
+		}
+		double maxRoundoff = Mth.clampedMap((double) maxMinDist, 0.0D, 20.0D, -0.2D, 0.0D);
+		return ORE_VEIN_EXACT_THRESHOLD - maxRoundoff - 1.0E-4D;
+	}
+
+	public boolean isNoodleGuaranteedPositive(
+		int cellY,
+		int cellZ,
+		int cellBaseY,
+		int cellHeight,
+		INoiseInterpolatorRange noodleSelector,
+		@Nullable INoiseInterpolatorRange noodleThickness,
+		@Nullable INoiseInterpolatorRange noodleRidgeA,
+		@Nullable INoiseInterpolatorRange noodleRidgeB
+	) {
+		int cellTopY = cellBaseY + cellHeight - 1;
+		if (cellTopY < this.noodleMinY || cellBaseY >= this.noodleMaxYExcl) {
+			return true;
+		}
+		if (noodleSelector.freeterraforged$allCornersBelow(cellY, cellZ, this.noodleThreshold - EPS)) {
+			return true;
+		}
+		if (noodleThickness == null || noodleRidgeA == null || noodleRidgeB == null) {
+			return false;
+		}
+		double minThick = noodleThickness.freeterraforged$minCorner(cellY, cellZ);
+		if (Double.isNaN(minThick)) {
+			return false;
+		}
+		if (minThick > EPS) {
+			return true;
+		}
+		double reqAbsRidge = (-minThick + EPS) / 1.5D;
+		return noodleRidgeA.freeterraforged$allCornersAbove(cellY, cellZ, reqAbsRidge)
+			|| noodleRidgeA.freeterraforged$allCornersBelow(cellY, cellZ, -reqAbsRidge)
+			|| noodleRidgeB.freeterraforged$allCornersAbove(cellY, cellZ, reqAbsRidge)
+			|| noodleRidgeB.freeterraforged$allCornersBelow(cellY, cellZ, -reqAbsRidge);
+	}
+
 	/**
-	 * Returns {@code true} only when mathematically guaranteed that EVERY block in the cell
-	 * {@code (cellY, cellZ)} covering {@code [cellBaseY, cellBaseY + cellHeight - 1]} evaluates to
-	 * solid default stone ({@code finalDensity > 0}, {@code Aquifer == null}, {@code OreVeinifier == null}).
+	 * Backward-compatible overload using static router factor bounds and conservative ore veininess proof.
 	 */
 	public boolean isCellGuaranteedSolidStone(
 		int cellY,
@@ -562,6 +740,37 @@ public final class SolidCellFastFillSpec {
 		@Nullable INoiseInterpolatorRange noodleRidgeB,
 		@Nullable INoiseInterpolatorRange oreVeininess
 	) {
+		return this.isCellGuaranteedSolidStone(
+			cellY, cellZ, cellBaseY, cellHeight, minCellHeight, maxCellHeight, -1.0D, oreVeinsEnabled,
+			entrances, underground, noodleSelector, noodleThickness, noodleRidgeA, noodleRidgeB,
+			oreVeininess, null, null
+		);
+	}
+
+	/**
+	 * Returns {@code true} only when mathematically guaranteed that EVERY block in the cell
+	 * {@code (cellY, cellZ)} covering {@code [cellBaseY, cellBaseY + cellHeight - 1]} evaluates to
+	 * solid default stone ({@code finalDensity > 0}, {@code Aquifer == null}, {@code OreVeinifier == null}).
+	 */
+	public boolean isCellGuaranteedSolidStone(
+		int cellY,
+		int cellZ,
+		int cellBaseY,
+		int cellHeight,
+		float minCellHeight,
+		float maxCellHeight,
+		double exactCellFactor,
+		boolean oreVeinsEnabled,
+		@Nullable INoiseInterpolatorRange entrances,
+		INoiseInterpolatorRange underground,
+		INoiseInterpolatorRange noodleSelector,
+		@Nullable INoiseInterpolatorRange noodleThickness,
+		@Nullable INoiseInterpolatorRange noodleRidgeA,
+		@Nullable INoiseInterpolatorRange noodleRidgeB,
+		@Nullable INoiseInterpolatorRange oreVeininess,
+		@Nullable INoiseInterpolatorRange oreVeinA,
+		@Nullable INoiseInterpolatorRange oreVeinB
+	) {
 		int cellTopY = cellBaseY + cellHeight - 1;
 		// Monotonicity: yGrad decreases with y, so minimum over cell is at cellTopY
 		double minTerrainDensity = this.yGradient(cellTopY) + (-1.0D + 2.0D * (double) minCellHeight);
@@ -570,9 +779,11 @@ public final class SolidCellFastFillSpec {
 		}
 
 		// Compute exact [minSlopedCheese, maxSlopedCheese] over the 4x8x4 cell
-		double minSlopedCheese = 4.0D * minTerrainDensity * this.factorMinValue;
+		double fMin = exactCellFactor > 0.0D ? exactCellFactor : this.factorMinValue;
+		double fMax = exactCellFactor > 0.0D ? exactCellFactor : this.factorMaxValue;
+		double minSlopedCheese = 4.0D * minTerrainDensity * fMin;
 		double maxTerrainDensity = this.yGradient(cellBaseY) + (-1.0D + 2.0D * (double) maxCellHeight);
-		double maxSlopedCheese = 4.0D * maxTerrainDensity * this.factorMaxValue;
+		double maxSlopedCheese = 4.0D * maxTerrainDensity * fMax;
 
 		// Underground branch is reachable iff maxSlopedCheese >= cheeseCaveDepthOffset
 		if (maxSlopedCheese >= this.cheeseCaveDepthOffset - EPS) {
@@ -588,39 +799,283 @@ public final class SolidCellFastFillSpec {
 			}
 		}
 
-		// Noodle caves: guaranteed > 0 if outside Y range, OR selector < threshold, OR
-		// thickness + 1.5 * max(|ridgeA|, |ridgeB|) > 0 everywhere in cell!
-		if (cellTopY >= this.noodleMinY && cellBaseY < this.noodleMaxYExcl) {
-			if (!noodleSelector.freeterraforged$allCornersBelow(cellY, cellZ, this.noodleThreshold - EPS)) {
-				if (noodleThickness == null || noodleRidgeA == null || noodleRidgeB == null) {
-					return false;
+		if (!this.isNoodleGuaranteedPositive(
+			cellY, cellZ, cellBaseY, cellHeight, noodleSelector, noodleThickness, noodleRidgeA, noodleRidgeB
+		)) {
+			return false;
+		}
+
+		if (oreVeinsEnabled && !this.canSkipOreVeinInCell(
+			cellY, cellZ, cellBaseY, cellHeight, oreVeininess, oreVeinA, oreVeinB
+		)) {
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Directly evaluates {@code finalDensity} for all 128 blocks of a {@code 4x8x4} non-ore cell
+	 * using only the minimal subset of active {@code NoiseInterpolator}s in register-local variables,
+	 * bypassing {@code NoiseChunk.selectCellYZ}, {@code updateForY/X/Z}, and compiled density dispatch.
+	 *
+	 * <p>Outputs into {@code outDensities128} in {@code localY = 7..0, localX = 0..3, localZ = 0..3}
+	 * order and returns {@link #DIRECT_ALL_SOLID}, {@link #DIRECT_ALL_NEGATIVE}, {@link #DIRECT_MIXED},
+	 * or {@link #DIRECT_FALLBACK} if a required interpolator is unavailable. When a cell's noodle
+	 * branch is provably strictly positive everywhere ({@code noodle > 0}), positive solid blocks
+	 * preserve {@code d > 0} while every non-positive block ({@code d <= 0}, the only values
+	 * passed to {@code Aquifer.computeSubstance}) is bit-identical to exact {@code finalDensity}.</p>
+	 */
+	public int fillDirectCellDensities(
+		int cellY,
+		int cellZ,
+		int cellBaseY,
+		double[] hOff16,
+		double cellFactor,
+		float minCellHeight,
+		float maxCellHeight,
+		@Nullable INoiseInterpolatorRange entrances,
+		INoiseInterpolatorRange underground,
+		INoiseInterpolatorRange noodleSelector,
+		@Nullable INoiseInterpolatorRange noodleThickness,
+		@Nullable INoiseInterpolatorRange noodleRidgeA,
+		@Nullable INoiseInterpolatorRange noodleRidgeB,
+		double[] outDensities128,
+		double[] cornerScratch
+	) {
+		double minTd = this.yGradient(cellBaseY + 7) + (-1.0D + 2.0D * (double) minCellHeight);
+		double maxTd = this.yGradient(cellBaseY) + (-1.0D + 2.0D * (double) maxCellHeight);
+		double minP = minTd * cellFactor;
+		double maxP = maxTd * cellFactor;
+		double minSc = 4.0D * (minP > 0.0D ? minP : minP * 0.25D);
+		double maxSc = 4.0D * (maxP > 0.0D ? maxP : maxP * 0.25D);
+
+		boolean needUnd = maxSc >= this.cheeseCaveDepthOffset - EPS;
+		boolean needEnt = entrances != null && minSc < this.cheeseCaveDepthOffset + EPS;
+		if (needEnt) {
+			double entMin = entrances.freeterraforged$minCorner(cellY, cellZ);
+			if (!Double.isNaN(entMin) && 5.0D * entMin > maxSc + EPS) {
+				needEnt = false;
+			}
+		}
+		boolean needNoodle = !this.isNoodleGuaranteedPositive(
+			cellY, cellZ, cellBaseY, 8, noodleSelector, noodleThickness, noodleRidgeA, noodleRidgeB
+		);
+		if (needNoodle && (!this.noodleInsideMarker || noodleThickness == null || noodleRidgeA == null || noodleRidgeB == null)) {
+			return DIRECT_FALLBACK;
+		}
+
+		// Load ONLY active interpolator corners into flat scratch (8 doubles each)
+		// [0..7]=und, [8..15]=ent, [16..23]=nSel, [24..31]=nThick, [32..39]=nRidgeA, [40..47]=nRidgeB
+		double u000 = 0.0D, u010 = 0.0D, u100 = 0.0D, u110 = 0.0D, u001 = 0.0D, u011 = 0.0D, u101 = 0.0D, u111 = 0.0D;
+		if (needUnd) {
+			underground.freeterraforged$loadCellCorners(cellY, cellZ, cornerScratch);
+			u000 = cornerScratch[0]; u010 = cornerScratch[1]; u100 = cornerScratch[2]; u110 = cornerScratch[3];
+			u001 = cornerScratch[4]; u011 = cornerScratch[5]; u101 = cornerScratch[6]; u111 = cornerScratch[7];
+		}
+		double e000 = 0.0D, e010 = 0.0D, e100 = 0.0D, e110 = 0.0D, e001 = 0.0D, e011 = 0.0D, e101 = 0.0D, e111 = 0.0D;
+		if (needEnt) {
+			entrances.freeterraforged$loadCellCorners(cellY, cellZ, cornerScratch);
+			e000 = cornerScratch[0]; e010 = cornerScratch[1]; e100 = cornerScratch[2]; e110 = cornerScratch[3];
+			e001 = cornerScratch[4]; e011 = cornerScratch[5]; e101 = cornerScratch[6]; e111 = cornerScratch[7];
+		}
+
+		double cheeseOff = this.cheeseCaveDepthOffset;
+		boolean anyPositive = false;
+		boolean anyNonPositive = false;
+
+		if (!needNoodle) {
+			// Fast path (~97% of normal cells): 0, 1, or 2 active interpolators, zero noodle work
+			int idx = 0;
+			if (!needEnt && needUnd && minSc >= cheeseOff + EPS) {
+				// Pure deep underground cave cell: ONLY underground interpolator!
+				for (int localY = 7; localY >= 0; localY--) {
+					double dy = localY * 0.125D;
+					double uXZ00 = Mth.lerp(dy, u000, u010);
+					double uXZ10 = Mth.lerp(dy, u100, u110);
+					double uXZ01 = Mth.lerp(dy, u001, u011);
+					double uXZ11 = Mth.lerp(dy, u101, u111);
+					for (int localX = 0; localX < 4; localX++) {
+						double dx = localX * 0.25D;
+						double uZ0 = Mth.lerp(dx, uXZ00, uXZ10);
+						double uZ1 = Mth.lerp(dx, uXZ01, uXZ11);
+						for (int localZ = 0; localZ < 4; localZ++) {
+							double s = Mth.lerp(localZ * 0.25D, uZ0, uZ1) * 0.64D;
+							double c = Mth.clamp(s, -1.0D, 1.0D);
+							double d = c * 0.5D - c * c * c / 24.0D;
+							outDensities128[idx++] = d;
+							if (d > 0.0D) {
+								anyPositive = true;
+							} else {
+								anyNonPositive = true;
+							}
+						}
+					}
 				}
-				double minThick = noodleThickness.freeterraforged$minCorner(cellY, cellZ);
-				if (Double.isNaN(minThick)) {
-					return false;
+			} else if (!needEnt && !needUnd) {
+				// Pure terrain/sky cell: ZERO interpolators!
+				for (int localY = 7; localY >= 0; localY--) {
+					double yGrad = this.yGradient(cellBaseY + localY);
+					for (int localX = 0; localX < 4; localX++) {
+						for (int localZ = 0; localZ < 4; localZ++) {
+							double td = yGrad + hOff16[(localZ << 2) | localX];
+							double p = td * cellFactor;
+							double sc = 4.0D * (p > 0.0D ? p : p * 0.25D);
+							double s = sc * 0.64D;
+							double c = Mth.clamp(s, -1.0D, 1.0D);
+							double d = c * 0.5D - c * c * c / 24.0D;
+							outDensities128[idx++] = d;
+							if (d > 0.0D) {
+								anyPositive = true;
+							} else {
+								anyNonPositive = true;
+							}
+						}
+					}
 				}
-				if (minThick <= EPS) {
-					double reqAbsRidge = (-minThick + EPS) / 1.5D;
-					boolean ridgeSafe = noodleRidgeA.freeterraforged$allCornersAbove(cellY, cellZ, reqAbsRidge)
-						|| noodleRidgeA.freeterraforged$allCornersBelow(cellY, cellZ, -reqAbsRidge)
-						|| noodleRidgeB.freeterraforged$allCornersAbove(cellY, cellZ, reqAbsRidge)
-						|| noodleRidgeB.freeterraforged$allCornersBelow(cellY, cellZ, -reqAbsRidge);
-					if (!ridgeSafe) {
-						return false;
+			} else {
+				// General non-noodle cell (surface + entrances and/or cave boundary)
+				for (int localY = 7; localY >= 0; localY--) {
+					double dy = localY * 0.125D;
+					double yGrad = this.yGradient(cellBaseY + localY);
+					double uXZ00 = 0.0D, uXZ10 = 0.0D, uXZ01 = 0.0D, uXZ11 = 0.0D;
+					if (needUnd) {
+						uXZ00 = Mth.lerp(dy, u000, u010);
+						uXZ10 = Mth.lerp(dy, u100, u110);
+						uXZ01 = Mth.lerp(dy, u001, u011);
+						uXZ11 = Mth.lerp(dy, u101, u111);
+					}
+					double eXZ00 = 0.0D, eXZ10 = 0.0D, eXZ01 = 0.0D, eXZ11 = 0.0D;
+					if (needEnt) {
+						eXZ00 = Mth.lerp(dy, e000, e010);
+						eXZ10 = Mth.lerp(dy, e100, e110);
+						eXZ01 = Mth.lerp(dy, e001, e011);
+						eXZ11 = Mth.lerp(dy, e101, e111);
+					}
+					for (int localX = 0; localX < 4; localX++) {
+						double dx = localX * 0.25D;
+						double uZ0 = 0.0D, uZ1 = 0.0D;
+						if (needUnd) {
+							uZ0 = Mth.lerp(dx, uXZ00, uXZ10);
+							uZ1 = Mth.lerp(dx, uXZ01, uXZ11);
+						}
+						double eZ0 = 0.0D, eZ1 = 0.0D;
+						if (needEnt) {
+							eZ0 = Mth.lerp(dx, eXZ00, eXZ10);
+							eZ1 = Mth.lerp(dx, eXZ01, eXZ11);
+						}
+						for (int localZ = 0; localZ < 4; localZ++) {
+							double dz = localZ * 0.25D;
+							double td = yGrad + hOff16[(localZ << 2) | localX];
+							double p = td * cellFactor;
+							double sc = 4.0D * (p > 0.0D ? p : p * 0.25D);
+							double scBranch;
+							if (sc >= -1000000.0D && sc < cheeseOff) {
+								if (needEnt) {
+									double ent5 = 5.0D * Mth.lerp(dz, eZ0, eZ1);
+									scBranch = Math.min(sc, ent5);
+								} else {
+									scBranch = sc;
+								}
+							} else {
+								scBranch = Mth.lerp(dz, uZ0, uZ1);
+							}
+							double s = scBranch * 0.64D;
+							double c = Mth.clamp(s, -1.0D, 1.0D);
+							double d = c * 0.5D - c * c * c / 24.0D;
+							outDensities128[idx++] = d;
+							if (d > 0.0D) {
+								anyPositive = true;
+							} else {
+								anyNonPositive = true;
+							}
+						}
+					}
+				}
+			}
+			return anyNonPositive ? (anyPositive ? DIRECT_MIXED : DIRECT_ALL_NEGATIVE) : DIRECT_ALL_SOLID;
+		}
+
+		// Noodle-active cell (~3% of cells): load 4 noodle interpolators into scratch[0..31]
+		double[] nTmp = cornerScratch;
+		noodleSelector.freeterraforged$loadCellCorners(cellY, cellZ, nTmp);
+		double ns000 = nTmp[0], ns010 = nTmp[1], ns100 = nTmp[2], ns110 = nTmp[3];
+		double ns001 = nTmp[4], ns011 = nTmp[5], ns101 = nTmp[6], ns111 = nTmp[7];
+		noodleThickness.freeterraforged$loadCellCorners(cellY, cellZ, nTmp);
+		double nt000 = nTmp[0], nt010 = nTmp[1], nt100 = nTmp[2], nt110 = nTmp[3];
+		double nt001 = nTmp[4], nt011 = nTmp[5], nt101 = nTmp[6], nt111 = nTmp[7];
+		noodleRidgeA.freeterraforged$loadCellCorners(cellY, cellZ, nTmp);
+		double na000 = nTmp[0], na010 = nTmp[1], na100 = nTmp[2], na110 = nTmp[3];
+		double na001 = nTmp[4], na011 = nTmp[5], na101 = nTmp[6], na111 = nTmp[7];
+		noodleRidgeB.freeterraforged$loadCellCorners(cellY, cellZ, nTmp);
+		double nb000 = nTmp[0], nb010 = nTmp[1], nb100 = nTmp[2], nb110 = nTmp[3];
+		double nb001 = nTmp[4], nb011 = nTmp[5], nb101 = nTmp[6], nb111 = nTmp[7];
+
+		double nThr = this.noodleThreshold;
+		int idx = 0;
+		for (int localY = 7; localY >= 0; localY--) {
+			double dy = localY * 0.125D;
+			double yGrad = this.yGradient(cellBaseY + localY);
+			double uXZ00 = needUnd ? Mth.lerp(dy, u000, u010) : 0.0D;
+			double uXZ10 = needUnd ? Mth.lerp(dy, u100, u110) : 0.0D;
+			double uXZ01 = needUnd ? Mth.lerp(dy, u001, u011) : 0.0D;
+			double uXZ11 = needUnd ? Mth.lerp(dy, u101, u111) : 0.0D;
+			double eXZ00 = needEnt ? Mth.lerp(dy, e000, e010) : 0.0D;
+			double eXZ10 = needEnt ? Mth.lerp(dy, e100, e110) : 0.0D;
+			double eXZ01 = needEnt ? Mth.lerp(dy, e001, e011) : 0.0D;
+			double eXZ11 = needEnt ? Mth.lerp(dy, e101, e111) : 0.0D;
+			double nsXZ00 = Mth.lerp(dy, ns000, ns010), nsXZ10 = Mth.lerp(dy, ns100, ns110);
+			double nsXZ01 = Mth.lerp(dy, ns001, ns011), nsXZ11 = Mth.lerp(dy, ns101, ns111);
+			double ntXZ00 = Mth.lerp(dy, nt000, nt010), ntXZ10 = Mth.lerp(dy, nt100, nt110);
+			double ntXZ01 = Mth.lerp(dy, nt001, nt011), ntXZ11 = Mth.lerp(dy, nt101, nt111);
+			double naXZ00 = Mth.lerp(dy, na000, na010), naXZ10 = Mth.lerp(dy, na100, na110);
+			double naXZ01 = Mth.lerp(dy, na001, na011), naXZ11 = Mth.lerp(dy, na101, na111);
+			double nbXZ00 = Mth.lerp(dy, nb000, nb010), nbXZ10 = Mth.lerp(dy, nb100, nb110);
+			double nbXZ01 = Mth.lerp(dy, nb001, nb011), nbXZ11 = Mth.lerp(dy, nb101, nb111);
+			for (int localX = 0; localX < 4; localX++) {
+				double dx = localX * 0.25D;
+				double uZ0 = needUnd ? Mth.lerp(dx, uXZ00, uXZ10) : 0.0D;
+				double uZ1 = needUnd ? Mth.lerp(dx, uXZ01, uXZ11) : 0.0D;
+				double eZ0 = needEnt ? Mth.lerp(dx, eXZ00, eXZ10) : 0.0D;
+				double eZ1 = needEnt ? Mth.lerp(dx, eXZ01, eXZ11) : 0.0D;
+				double nsZ0 = Mth.lerp(dx, nsXZ00, nsXZ10), nsZ1 = Mth.lerp(dx, nsXZ01, nsXZ11);
+				double ntZ0 = Mth.lerp(dx, ntXZ00, ntXZ10), ntZ1 = Mth.lerp(dx, ntXZ01, ntXZ11);
+				double naZ0 = Mth.lerp(dx, naXZ00, naXZ10), naZ1 = Mth.lerp(dx, naXZ01, naXZ11);
+				double nbZ0 = Mth.lerp(dx, nbXZ00, nbXZ10), nbZ1 = Mth.lerp(dx, nbXZ01, nbXZ11);
+				for (int localZ = 0; localZ < 4; localZ++) {
+					double dz = localZ * 0.25D;
+					double td = yGrad + hOff16[(localZ << 2) | localX];
+					double p = td * cellFactor;
+					double sc = 4.0D * (p > 0.0D ? p : p * 0.25D);
+					double scBranch;
+					if (sc >= -1000000.0D && sc < cheeseOff) {
+						scBranch = needEnt ? Math.min(sc, 5.0D * Mth.lerp(dz, eZ0, eZ1)) : sc;
+					} else {
+						scBranch = Mth.lerp(dz, uZ0, uZ1);
+					}
+					double s = scBranch * 0.64D;
+					double c = Mth.clamp(s, -1.0D, 1.0D);
+					double d = c * 0.5D - c * c * c / 24.0D;
+					double nSel = Mth.lerp(dz, nsZ0, nsZ1);
+					if (!(nSel >= -1000000.0D && nSel < nThr)) {
+						double nThick = Mth.lerp(dz, ntZ0, ntZ1);
+						double nRA = Math.abs(Mth.lerp(dz, naZ0, naZ1));
+						double nRB = Math.abs(Mth.lerp(dz, nbZ0, nbZ1));
+						double nv = nThick + 1.5D * Math.max(nRA, nRB);
+						if (nv < d) {
+							d = nv;
+						}
+					}
+					outDensities128[idx++] = d;
+					if (d > 0.0D) {
+						anyPositive = true;
+					} else {
+						anyNonPositive = true;
 					}
 				}
 			}
 		}
-
-		// Ore veins check: outside Y bounds -> guaranteed null; inside Y bounds -> |veinToggle| < 0.4 -> guaranteed null
-		if (oreVeinsEnabled && cellTopY >= this.oreMinY && cellBaseY < this.oreMaxYExcl) {
-			if (oreVeininess == null
-				|| !oreVeininess.freeterraforged$allCornersBetween(cellY, cellZ, -ORE_VEIN_THRESHOLD, ORE_VEIN_THRESHOLD)) {
-				return false;
-			}
-		}
-
-		return true;
+		return anyNonPositive ? (anyPositive ? DIRECT_MIXED : DIRECT_ALL_NEGATIVE) : DIRECT_ALL_SOLID;
 	}
 
 	@Nullable
@@ -727,14 +1182,99 @@ public final class SolidCellFastFillSpec {
 		return heightDf instanceof CellSampler cs && cs.field() == CellSampler.Field.HEIGHT;
 	}
 
-	private record YLimitedInterpolatorMatch(double minY, double maxYExcl, DensityFunctions.Marker marker) {
+	private record YLimitedInterpolatorMatch(double minY, double maxYExcl, DensityFunctions.Marker marker, boolean insideMarker) {
 	}
 
 	private record NoodleBodyMatch(
 		DensityFunctions.Marker thickness,
 		DensityFunctions.Marker ridgeA,
-		DensityFunctions.Marker ridgeB
+		DensityFunctions.Marker ridgeB,
+		boolean insideMarker
 	) {
+	}
+
+	private record OreRidgedMatch(
+		DensityFunctions.Marker veinA,
+		DensityFunctions.Marker veinB,
+		double threshold
+	) {
+	}
+
+	@Nullable
+	private static DensityFunction extractPureFlatCacheFactor(DensityFunction factorDf) {
+		if (!(factorDf instanceof DensityFunctions.Marker m) || m.type() != DensityFunctions.Marker.Type.FlatCache) {
+			return null;
+		}
+		DensityFunction inner = m.wrapped();
+		if (inner == null) {
+			return null;
+		}
+		boolean[] valid = { true };
+		inner.mapAll(new DensityFunction.Visitor() {
+			@Override
+			public DensityFunction apply(DensityFunction node) {
+				if (!valid[0]) {
+					return node;
+				}
+				if (node instanceof DensityFunctions.Marker mk) {
+					if (mk.type() == DensityFunctions.Marker.Type.Interpolated
+						|| mk.type() == DensityFunctions.Marker.Type.CacheAllInCell) {
+						valid[0] = false;
+					}
+				} else if (node instanceof DensityFunctions.YClampedGradient
+					|| node instanceof DensityFunctions.WeirdScaledSampler
+					|| node instanceof DensityFunctions.BeardifierOrMarker) {
+					valid[0] = false;
+				}
+				return node;
+			}
+
+			@Override
+			public DensityFunction.NoiseHolder visitNoise(DensityFunction.NoiseHolder noiseHolder) {
+				valid[0] = false;
+				return noiseHolder;
+			}
+		});
+		return valid[0] ? inner : null;
+	}
+
+	@Nullable
+	private static OreRidgedMatch matchOreRidged(DensityFunction fn) {
+		DensityFunction cur = unwrapHolderAndCacheOnce(fn);
+		if (!(cur instanceof DensityFunctions.TwoArgumentSimpleFunction add)
+			|| add.type() != DensityFunctions.TwoArgumentSimpleFunction.Type.ADD) {
+			return null;
+		}
+		DensityFunction a1 = unwrapHolderAndCacheOnce(add.argument1());
+		DensityFunction a2 = unwrapHolderAndCacheOnce(add.argument2());
+		double offset;
+		DensityFunction maxDf;
+		if (a1 instanceof DensityFunctions.Constant c && c.value() < 0.0D && c.value() > -0.5D) {
+			offset = c.value();
+			maxDf = a2;
+		} else if (a2 instanceof DensityFunctions.Constant c && c.value() < 0.0D && c.value() > -0.5D) {
+			offset = c.value();
+			maxDf = a1;
+		} else {
+			return null;
+		}
+		maxDf = unwrapHolderAndCacheOnce(maxDf);
+		if (!(maxDf instanceof DensityFunctions.TwoArgumentSimpleFunction maxFn)
+			|| maxFn.type() != DensityFunctions.TwoArgumentSimpleFunction.Type.MAX) {
+			return null;
+		}
+		DensityFunction r1 = unwrapHolderAndCacheOnce(maxFn.argument1());
+		DensityFunction r2 = unwrapHolderAndCacheOnce(maxFn.argument2());
+		if (!(r1 instanceof DensityFunctions.Mapped absA) || absA.type() != DensityFunctions.Mapped.Type.ABS
+			|| !(r2 instanceof DensityFunctions.Mapped absB) || absB.type() != DensityFunctions.Mapped.Type.ABS) {
+			return null;
+		}
+		YLimitedInterpolatorMatch veinAMatch = matchYLimitedInterpolatable(absA.input(), 0.0D);
+		YLimitedInterpolatorMatch veinBMatch = matchYLimitedInterpolatable(absB.input(), 0.0D);
+		if (veinAMatch == null || veinBMatch == null) {
+			return null;
+		}
+		return new OreRidgedMatch(veinAMatch.marker, veinBMatch.marker, -offset + 1.0E-4D);
 	}
 
 	@Nullable
@@ -777,7 +1317,12 @@ public final class SolidCellFastFillSpec {
 		if (ridgeAMatch == null || ridgeBMatch == null) {
 			return null;
 		}
-		return new NoodleBodyMatch(thickMatch.marker, ridgeAMatch.marker, ridgeBMatch.marker);
+		return new NoodleBodyMatch(
+			thickMatch.marker,
+			ridgeAMatch.marker,
+			ridgeBMatch.marker,
+			thickMatch.insideMarker && ridgeAMatch.insideMarker && ridgeBMatch.insideMarker
+		);
 	}
 
 	@Nullable
@@ -799,7 +1344,7 @@ public final class SolidCellFastFillSpec {
 			if (!(outRange instanceof DensityFunctions.Constant c) || Math.abs(c.value() - expectedFallback) > 1.0E-6D) {
 				return null;
 			}
-			return new YLimitedInterpolatorMatch(rc.minInclusive(), rc.maxExclusive(), m);
+			return new YLimitedInterpolatorMatch(rc.minInclusive(), rc.maxExclusive(), m, true);
 		}
 		// Fallback if RangeChoice is on the outside of Marker(Interpolated, ...)
 		if (cur instanceof DensityFunctions.RangeChoice rc) {
@@ -817,7 +1362,7 @@ public final class SolidCellFastFillSpec {
 			if (!(outRange instanceof DensityFunctions.Constant c) || Math.abs(c.value() - expectedFallback) > 1.0E-6D) {
 				return null;
 			}
-			return new YLimitedInterpolatorMatch(rc.minInclusive(), rc.maxExclusive(), m);
+			return new YLimitedInterpolatorMatch(rc.minInclusive(), rc.maxExclusive(), m, false);
 		}
 		return null;
 	}
