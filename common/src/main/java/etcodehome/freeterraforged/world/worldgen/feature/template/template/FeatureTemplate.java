@@ -111,103 +111,113 @@ public class FeatureTemplate {
         TemplateRegion region = TEMPLATE_REGION.get().init(origin);
         buffer.setRecording(config.updatePostPaste());
 
-        BlockPos.MutableBlockPos pos1 = new BlockPos.MutableBlockPos();
-        BlockPos.MutableBlockPos pos2 = new BlockPos.MutableBlockPos();
+        try {
+            BlockPos.MutableBlockPos pos1 = new BlockPos.MutableBlockPos();
+            BlockPos.MutableBlockPos pos2 = new BlockPos.MutableBlockPos();
 
-        BlockSetter setter = setter(world, ctx);
-        
-        BlockInfo[] blocks = this.template.get(mirror, rotation);
-        for (int i = 0; i < blocks.length; i++) {
-            BlockInfo block = blocks[i];
-            addPos(pos1, origin, block.pos());
+            BlockSetter setter = setter(world, ctx);
+            
+            BlockInfo[] blocks = this.template.get(mirror, rotation);
+            for (int i = 0; i < blocks.length; i++) {
+                BlockInfo block = blocks[i];
+                addPos(pos1, origin, block.pos());
 
-            // make sure we don't leak outside the region
-            if (!region.containsBlock(world, pos1)) {
-                continue;
+                // make sure we don't leak outside the region
+                if (!region.containsBlock(world, pos1)) {
+                    continue;
+                }
+
+                // ignore air in the template
+                if (!config.pasteAir() && block.state().getBlock() == Blocks.AIR) {
+                    continue;
+                }
+
+                // don't replace existing solids
+                if (!config.replaceSolid() && !placement.canReplaceAt(world, pos1)) {
+                    continue;
+                }
+
+                // generate a base going downwards if necessary
+                if (block.pos().getY() <= 0 && block.state().isCollisionShapeFullBlock(reader.setState(block.state()), BlockPos.ZERO)) {
+                	this.placeBase(world, setter, pos1, pos2, block.state(), config.baseDepth());
+                }
+
+                setter.setBlock(pos1, block.state(), 2);
+                buffer.record(i);
+
+                placed = true;
             }
 
-            // ignore air in the template
-            if (!config.pasteAir() && block.state().getBlock() == Blocks.AIR) {
-                continue;
+            if (config.updatePostPaste()) {
+                // once all blocks placed, iterate them and update neighbours if required
+                buffer.reset();
+                updatePostPlacement(world, setter, buffer, blocks, origin, pos1, pos2);
             }
-
-            // don't replace existing solids
-            if (!config.replaceSolid() && !placement.canReplaceAt(world, pos1)) {
-                continue;
-            }
-
-            // generate a base going downwards if necessary
-            if (block.pos().getY() <= 0 && block.state().isCollisionShapeFullBlock(reader.setState(block.state()), BlockPos.ZERO)) {
-            	this.placeBase(world, setter, pos1, pos2, block.state(), config.baseDepth());
-            }
-
-            setter.setBlock(pos1, block.state(), 2);
-            buffer.record(i);
-
-            placed = true;
+            return placed;
+        } finally {
+            buffer.clear();
         }
-
-        if (config.updatePostPaste()) {
-            // once all blocks placed, iterate them and update neighbours if required
-            buffer.reset();
-            updatePostPlacement(world, setter, buffer, blocks, origin, pos1, pos2);
-        }
-        return placed;
     }
 
     private <T extends TemplateContext> boolean pasteChecked(LevelAccessor world, T ctx, BlockPos origin, Mirror mirror, Rotation rotation, TemplatePlacement<T> placement, PasteConfig config) {
         Dimensions dimensions = this.dimensions.get(mirror, rotation);
         TemplateRegion region = TEMPLATE_REGION.get().init(origin);
-        TemplateBuffer buffer = TEMPLATE_BUFFER.get().init(world, origin, dimensions.min(), dimensions.max());
+        TemplateBuffer buffer = TEMPLATE_BUFFER.get();
 
-        BlockPos.MutableBlockPos pos1 = new BlockPos.MutableBlockPos();
-        BlockPos.MutableBlockPos pos2 = new BlockPos.MutableBlockPos();
-        BlockInfo[] blocks = template.get(mirror, rotation);
+        try {
+            buffer.init(world, origin, dimensions.min(), dimensions.max());
 
-        BlockSetter setter = setter(world, ctx);
-        
-        // record valid BlockInfos into the buffer
-        for (int i = 0; i < blocks.length; i++) {
-            BlockInfo block = blocks[i];
-            addPos(pos1, origin, block.pos());
+            BlockPos.MutableBlockPos pos1 = new BlockPos.MutableBlockPos();
+            BlockPos.MutableBlockPos pos2 = new BlockPos.MutableBlockPos();
+            BlockInfo[] blocks = template.get(mirror, rotation);
 
-            // make sure we don't leak outside the region
-            if (!region.containsBlock(world, pos1)) {
-                continue;
+            BlockSetter setter = setter(world, ctx);
+            
+            // record valid BlockInfos into the buffer
+            for (int i = 0; i < blocks.length; i++) {
+                BlockInfo block = blocks[i];
+                addPos(pos1, origin, block.pos());
+
+                // make sure we don't leak outside the region
+                if (!region.containsBlock(world, pos1)) {
+                    continue;
+                }
+
+                buffer.record(i, block, pos1, placement, config);
             }
 
-            buffer.record(i, block, pos1, placement, config);
-        }
+            boolean placed = false;
+            BlockReader reader = new BlockReader();
+            while (buffer.next()) {
+                int i = buffer.nextIndex();
+                BlockInfo block = blocks[i];
+                addPos(pos1, origin, block.pos());
 
-        boolean placed = false;
-        BlockReader reader = new BlockReader();
-        while (buffer.next()) {
-            int i = buffer.nextIndex();
-            BlockInfo block = blocks[i];
-            addPos(pos1, origin, block.pos());
-
-            if (pos1.getY() <= origin.getY() && block.state().isCollisionShapeFullBlock(reader.setState(block.state()), BlockPos.ZERO)) {
-            	this.placeBase(world, setter, pos1, pos2, block.state(), config.baseDepth());
-                setter.setBlock(pos1, block.state(), 2);
-                placed = true;
-            } else if (buffer.test(pos1)) {
-                // test uses the placement mask to prevent blocks overriding existing
-                // solid blocks
-                placed = true;
-                setter.setBlock(pos1, block.state(), 2);
-            } else {
-                // if failed to place mark the pos as invalid
-                buffer.exclude(i);
+                if (pos1.getY() <= origin.getY() && block.state().isCollisionShapeFullBlock(reader.setState(block.state()), BlockPos.ZERO)) {
+                	this.placeBase(world, setter, pos1, pos2, block.state(), config.baseDepth());
+                    setter.setBlock(pos1, block.state(), 2);
+                    placed = true;
+                } else if (buffer.test(pos1)) {
+                    // test uses the placement mask to prevent blocks overriding existing
+                    // solid blocks
+                    placed = true;
+                    setter.setBlock(pos1, block.state(), 2);
+                } else {
+                    // if failed to place mark the pos as invalid
+                    buffer.exclude(i);
+                }
             }
-        }
 
-        if (config.updatePostPaste()) {
-            // once all blocks placed, iterate them and update neighbours if required
-            buffer.reset();
-            updatePostPlacement(world, setter, buffer, blocks, origin, pos1, pos2);
-        }
+            if (config.updatePostPaste()) {
+                // once all blocks placed, iterate them and update neighbours if required
+                buffer.reset();
+                updatePostPlacement(world, setter, buffer, blocks, origin, pos1, pos2);
+            }
 
-        return placed;
+            return placed;
+        } finally {
+            buffer.clear();
+        }
     }
 
     public Dimensions getDimensions(Mirror mirror, Rotation rotation) {

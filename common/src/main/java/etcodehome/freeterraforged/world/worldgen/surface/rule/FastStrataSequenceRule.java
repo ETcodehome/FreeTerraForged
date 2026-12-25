@@ -187,7 +187,9 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		}
 		this.lastBiome = biome;
 		this.lastCompiledBase = compiled;
-		this.isBadlands = biome.is(BiomeTags.IS_BADLANDS);
+		if (!this.isBadlands && biome.is(BiomeTags.IS_BADLANDS)) {
+			this.isBadlands = true;
+		}
 		return compiled;
 	}
 

@@ -38,7 +38,6 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 	private int cachedSectionIdx = -1;
 	private LevelChunkSection cachedSection;
 	private PalettedContainer<BlockState> cachedStates;
-	private boolean cachedSectionOnlyAir;
 
 	private int lastGetX = Integer.MIN_VALUE;
 	private int lastGetY = Integer.MIN_VALUE;
@@ -94,6 +93,21 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 				&& !(state.getBlock() instanceof LeavesBlock);
 	}
 
+	public int columnX() {
+		return this.columnPos.getX();
+	}
+
+	public int columnZ() {
+		return this.columnPos.getZ();
+	}
+
+	public void resetColumnCache() {
+		this.cachedSectionIdx = -1;
+		this.cachedSection = null;
+		this.cachedStates = null;
+		this.lastGetY = Integer.MIN_VALUE;
+	}
+
 	@Override
 	public BlockState getBlock(int y) {
 		if (y < this.minBuildHeight || y >= this.maxBuildHeight) {
@@ -104,7 +118,7 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 			if (!this.loadSection(secIdx)) {
 				return AIR;
 			}
-		} else if (this.cachedSectionOnlyAir) {
+		} else if (this.cachedSection == null || this.cachedSection.hasOnlyAir()) {
 			return AIR;
 		}
 		int x = this.columnPos.getX();
@@ -118,7 +132,7 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 	}
 
 	/**
-	 * Direct local-coordinate block read for {@code fastBuildSurface}, bypassing {@code columnPos}
+	 * Direct local-coordinate block read for fast surface column scans, bypassing {@code columnPos}
 	 * reads and tracking {@code lastGet*} for immediate {@link #setBlock} reuse.
 	 */
 	public BlockState getBlockFast(int lx, int y, int lz) {
@@ -130,7 +144,7 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 			if (!this.loadSection(secIdx)) {
 				return AIR;
 			}
-		} else if (this.cachedSectionOnlyAir) {
+		} else if (this.cachedSection == null || this.cachedSection.hasOnlyAir()) {
 			return AIR;
 		}
 		BlockState state = this.cachedStates.get(lx, y & 15, lz);
@@ -258,7 +272,7 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 			if (secIdx != this.cachedSectionIdx) {
 				this.loadSection(secIdx);
 			}
-			if (this.cachedSection != null && !this.cachedSectionOnlyAir) {
+			if (this.cachedSection != null && !this.cachedSection.hasOnlyAir()) {
 				int x = this.columnPos.getX();
 				int z = this.columnPos.getZ();
 				int lx = x & 15;
@@ -289,16 +303,13 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 			this.cachedSectionIdx = -1;
 			this.cachedSection = null;
 			this.cachedStates = null;
-			this.cachedSectionOnlyAir = true;
 			return false;
 		}
 		LevelChunkSection section = this.sections[secIdx];
 		this.cachedSectionIdx = secIdx;
 		this.cachedSection = section;
 		this.cachedStates = section.getStates();
-		boolean onlyAir = section.hasOnlyAir();
-		this.cachedSectionOnlyAir = onlyAir;
-		return !onlyAir;
+		return !section.hasOnlyAir();
 	}
 
 	@Override

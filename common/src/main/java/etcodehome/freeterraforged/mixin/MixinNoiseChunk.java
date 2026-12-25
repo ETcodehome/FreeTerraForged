@@ -38,6 +38,7 @@ import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.INoiseInterpolatorRange;
 import etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec;
+import etcodehome.freeterraforged.world.worldgen.WorldgenFastPathHooks;
 import net.minecraft.world.level.levelgen.Beardifier;
 import net.minecraft.server.level.ColumnPos;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
@@ -78,6 +79,9 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 	@Final
 	public DensityFunction initialDensityNoJaggedness;
 	@Shadow
+	@Final
+	private NoiseChunk.BlockStateFiller blockStateRule;
+	@Shadow
 	int inCellX;
 	@Shadow
 	int inCellY;
@@ -102,6 +106,8 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 	private SolidCellFastFillSpec freeterraforged$solidSpec;
 	@Unique
 	private boolean freeterraforged$oreVeinsEnabled;
+	@Unique
+	private boolean freeterraforged$allowDirectAquiferFastPath;
 	@Unique
 	@Nullable
 	private INoiseInterpolatorRange freeterraforged$entrancesInterp;
@@ -252,10 +258,13 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		Blender blender,
 		CallbackInfo callback
 	) {
+		if (!WorldgenFastPathHooks.isFastTerrainEnabled()) {
+			return;
+		}
 		if (cellCountXZ <= 1 || blender != Blender.empty()) {
 			return;
 		}
-		if (!freeterraforged$isEmptyBeardifier(beardifierOrMarker)) {
+		if (!WorldgenFastPathHooks.isEmptyBeardifier(this.chunkX, this.chunkZ, beardifierOrMarker)) {
 			return;
 		}
 		if (!((Object) randomState instanceof FTFRandomState ftfRs)) {
@@ -278,6 +287,9 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		NoiseChunk.NoiseInterpolator noodleRidgeB = indices[6] >= 0 ? this.interpolators.get(indices[6]) : null;
 		this.freeterraforged$solidSpec = spec;
 		this.freeterraforged$oreVeinsEnabled = generatorSettings.oreVeinsEnabled();
+		this.freeterraforged$allowDirectAquiferFastPath = WorldgenFastPathHooks.canBypassGetInterpolatedState(
+			this.getClass(), this.blockStateRule, this.freeterraforged$oreVeinsEnabled
+		);
 		this.freeterraforged$entrancesInterp = entrances != null ? (INoiseInterpolatorRange) (Object) entrances : null;
 		this.freeterraforged$undergroundInterp = (INoiseInterpolatorRange) (Object) underground;
 		this.freeterraforged$noodleSelectorInterp = (INoiseInterpolatorRange) (Object) noodleSel;
@@ -293,16 +305,7 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 
 	@Unique
 	private static boolean freeterraforged$isEmptyBeardifier(DensityFunctions.BeardifierOrMarker beardifier) {
-		if (beardifier == null || beardifier == DensityFunctions.BeardifierMarker.INSTANCE) {
-			return true;
-		}
-		if (beardifier instanceof Beardifier b) {
-			BeardifierAccessor acc = (BeardifierAccessor) b;
-			var pieces = acc.freeterraforged$getPieceIterator();
-			var junctions = acc.freeterraforged$getJunctionIterator();
-			return !pieces.hasNext() && !pieces.hasPrevious() && !junctions.hasNext() && !junctions.hasPrevious();
-		}
-		return false;
+		return WorldgenFastPathHooks.isEmptyBeardifier(0, 0, beardifier);
 	}
 
 	@ModifyArg(
@@ -522,6 +525,9 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 
 	@Override
 	public boolean freeterraforged$canSkipOreVeinInCell(int cellY, int cellZ, int cellBaseY) {
+		if (!this.freeterraforged$allowDirectAquiferFastPath) {
+			return false;
+		}
 		if (!this.freeterraforged$oreVeinsEnabled) {
 			return true;
 		}
