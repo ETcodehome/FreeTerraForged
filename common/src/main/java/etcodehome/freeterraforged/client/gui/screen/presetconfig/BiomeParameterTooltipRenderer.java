@@ -1131,7 +1131,9 @@ final class BiomeParameterTooltipRenderer {
 				"freeterraforged.gui.validation.tooltip.conflict.defective"
 			).withStyle(ChatFormatting.RED);
 			case PARENT_CRITERION_CONFLICT -> {
-				String mech = conflict.primaryRule() != null ? conflict.primaryRule().mechanismDisplayName() : "decorator";
+				String mech = conflict.primaryRule() != null
+					? conflict.primaryRule().mechanismDisplayName()
+					: Component.translatableWithFallback("freeterraforged.gui.validation.mechanism.decorator", "decorator").getString();
 				String parents = formatBiomeIdList(conflict.presentParents(), 2);
 				yield Component.translatable(
 					"freeterraforged.gui.validation.tooltip.conflict.parent_criterion",
@@ -1140,7 +1142,9 @@ final class BiomeParameterTooltipRenderer {
 				).withStyle(ChatFormatting.RED);
 			}
 			case DECORATOR_CRITERIA_UNMATCHED -> {
-				String mech = conflict.primaryRule() != null ? conflict.primaryRule().mechanismDisplayName() : "decorator";
+				String mech = conflict.primaryRule() != null
+					? conflict.primaryRule().mechanismDisplayName()
+					: Component.translatableWithFallback("freeterraforged.gui.validation.mechanism.decorator", "decorator").getString();
 				String radius = String.format(Locale.ROOT, "%,d", conflict.sweepRadiusBlocks());
 				if (!conflict.presentParents().isEmpty()) {
 					yield Component.translatable(
@@ -1202,8 +1206,15 @@ final class BiomeParameterTooltipRenderer {
 			String vanilla = "[" + BiomeParameterProfile.formatCoord(detail.vanillaParentMin()) + ".."
 				+ BiomeParameterProfile.formatCoord(detail.vanillaParentMax()) + "]";
 			out.add(
-				Component.literal(bullet + axisShort + ": " + req + " vs parent " + active + " (vanilla " + vanilla + ")")
-					.withStyle(ChatFormatting.YELLOW)
+				Component.translatableWithFallback(
+					"freeterraforged.gui.validation.tooltip.rescued.axis_conflict",
+					"%s%s: %s vs parent %s (vanilla %s)",
+					bullet,
+					axisShort,
+					req,
+					active,
+					vanilla
+				).withStyle(ChatFormatting.YELLOW)
 			);
 		}
 		String owners = formatBiomeIdList(List.copyOf(rescue.displacedOwnerBiomes()), 3);
@@ -1243,12 +1254,19 @@ final class BiomeParameterTooltipRenderer {
 				detail.append(" (").append(BiomeConflictDiagnosis.formatProportionPercent(rule.proportion())).append(')');
 			}
 			if (!rule.targetBiomes().isEmpty()) {
-				detail.append(" of ").append(formatBiomeIdList(rule.targetBiomes(), 2));
+				out.add(
+					Component.translatable(
+						"freeterraforged.gui.validation.tooltip.placement_rule_of",
+						detail.toString(),
+						formatBiomeIdList(rule.targetBiomes(), 2)
+					).withStyle(ChatFormatting.AQUA)
+				);
+			} else {
+				out.add(
+					Component.translatable("freeterraforged.gui.validation.tooltip.placement_rule", detail.toString())
+						.withStyle(ChatFormatting.AQUA)
+				);
 			}
-			out.add(
-				Component.translatable("freeterraforged.gui.validation.tooltip.placement_rule", detail.toString())
-					.withStyle(ChatFormatting.AQUA)
-			);
 			if (rule.criterionSummary() != null && !rule.criterionSummary().isBlank()) {
 				out.add(
 					Component.translatable(

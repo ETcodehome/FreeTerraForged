@@ -6,6 +6,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 
 public final class PreviewDetails {
@@ -77,7 +78,27 @@ public final class PreviewDetails {
     }
 
     static String terrainName(String id) {
-        return Component.translatableWithFallback("freeterraforged.terrain." + id, id).getString();
+        if (id == null || id.isEmpty()) {
+            return "";
+        }
+        String normalized = id.toLowerCase(Locale.ROOT);
+        String key = "freeterraforged.terrain." + normalized;
+        if (Language.getInstance().has(key)) {
+            return Component.translatable(key).getString();
+        }
+        if (normalized.indexOf('-') > 0) {
+            String[] parts = normalized.split("-");
+            StringBuilder combined = new StringBuilder();
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) {
+                    combined.append('-');
+                }
+                String part = parts[i];
+                combined.append(Component.translatableWithFallback("freeterraforged.terrain." + part, part).getString());
+            }
+            return combined.toString();
+        }
+        return Component.translatableWithFallback(key, id).getString();
     }
 
     private static Detail value(String label, float value) {

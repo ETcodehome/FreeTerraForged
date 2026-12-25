@@ -43,16 +43,18 @@ public final class PresetCommand {
 	private static final Gson PRETTY_JSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String KEY = FTFCommon.MOD_ID + ".commands.preset.";
 	private static final SimpleCommandExceptionType ERROR_NOT_FTF = new SimpleCommandExceptionType(
-		Component.translatable(KEY + "not_ftf")
+		Component.translatableWithFallback(KEY + "not_ftf", "No loaded FreeTerraForged dimension has an active preset")
 	);
 	private static final SimpleCommandExceptionType ERROR_PLAYER_ONLY = new SimpleCommandExceptionType(
-		Component.translatable(KEY + "player_only")
+		Component.translatableWithFallback(KEY + "player_only", "This command can only be used by a player")
 	);
 	private static final DynamicCommandExceptionType ERROR_UNKNOWN_SETTING = new DynamicCommandExceptionType(
-		path -> Component.translatable(KEY + "unknown_setting", path)
+		path -> Component.translatableWithFallback(KEY + "unknown_setting", "Unknown preset setting: %s", path)
 	);
 	private static final DynamicCommandExceptionType ERROR_AMBIGUOUS_SETTING = new DynamicCommandExceptionType(
-		path -> Component.translatable(KEY + "ambiguous_setting", path)
+		path -> Component.translatableWithFallback(
+			KEY + "ambiguous_setting", "Preset setting '%s' is ambiguous; use its complete JSON path", path
+		)
 	);
 
 	private PresetCommand() {
@@ -81,11 +83,13 @@ public final class PresetCommand {
 
 		String presetName = active.preset().presentation().presetName;
 		Component name = presetName == null || presetName.isBlank()
-			? Component.translatable(KEY + "unnamed")
+			? Component.translatableWithFallback(KEY + "unnamed", "Unnamed preset")
 			: Component.literal(presetName);
 		MutableComponent clickableName = copyComponent(name, json);
 		String dimension = active.level().dimension().location().toString();
-		source.sendSuccess(() -> Component.translatable(KEY + "active", clickableName, dimension), false);
+		source.sendSuccess(() -> Component.translatableWithFallback(
+			KEY + "active", "Active preset: %s (%s)", clickableName, dimension
+		), false);
 		return Command.SINGLE_SUCCESS;
 	}
 
@@ -189,7 +193,7 @@ public final class PresetCommand {
 			.withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, copied))
 			.withHoverEvent(new HoverEvent(
 				HoverEvent.Action.SHOW_TEXT,
-				Component.translatable(KEY + "copy")
+				Component.translatableWithFallback(KEY + "copy", "Click to copy")
 			))
 			.withInsertion(copied));
 	}

@@ -64,18 +64,30 @@ public final class PreviewLocateHandler {
 
 	public static void teleport(PreviewTeleportRequestPayload request, ServerPlayer player) {
 		if (!player.createCommandSourceStack().hasPermission(2)) {
-			teleportFailure(player, "freeterraforged.gui.preset_preview.teleport.no_permission");
+			teleportFailure(
+				player,
+				"freeterraforged.gui.preset_preview.teleport.no_permission",
+				"You do not have permission to teleport from the FreeTerraForged preview."
+			);
 			return;
 		}
 		if (!player.isAlive() || player.isSleeping()) {
-			teleportFailure(player, "freeterraforged.gui.preset_preview.teleport.cannot_teleport");
+			teleportFailure(
+				player,
+				"freeterraforged.gui.preset_preview.teleport.cannot_teleport",
+				"You cannot teleport right now."
+			);
 			return;
 		}
 		LocateTerrainCommand.TargetLevel target = LocateTerrainCommand.findTargetLevel(
 			player.createCommandSourceStack()
 		);
 		if (target == null || !target.level().dimension().location().toString().equals(request.dimension())) {
-			teleportFailure(player, "freeterraforged.gui.preset_preview.teleport.unavailable");
+			teleportFailure(
+				player,
+				"freeterraforged.gui.preset_preview.teleport.unavailable",
+				"The FreeTerraForged world used by this preview is no longer available."
+			);
 			return;
 		}
 
@@ -83,7 +95,11 @@ public final class PreviewLocateHandler {
 		BlockPos horizontal = new BlockPos(request.x(), level.getMinBuildHeight(), request.z());
 		if (!Level.isInSpawnableBounds(horizontal)
 			|| !level.getWorldBorder().isWithinBounds(request.x() + 0.5D, request.z() + 0.5D)) {
-			teleportFailure(player, "freeterraforged.gui.preset_preview.teleport.out_of_bounds");
+			teleportFailure(
+				player,
+				"freeterraforged.gui.preset_preview.teleport.out_of_bounds",
+				"That preview location is outside the playable world."
+			);
 			return;
 		}
 
@@ -91,7 +107,11 @@ public final class PreviewLocateHandler {
 			? request.y()
 			: surfaceTeleportY(level, request.x(), request.z());
 		if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight()) {
-			teleportFailure(player, "freeterraforged.gui.preset_preview.teleport.out_of_bounds");
+			teleportFailure(
+				player,
+				"freeterraforged.gui.preset_preview.teleport.out_of_bounds",
+				"That preview location is outside the playable world."
+			);
 			return;
 		}
 		boolean teleported = player.teleportTo(
@@ -107,7 +127,11 @@ public final class PreviewLocateHandler {
 			player.setDeltaMovement(player.getDeltaMovement().multiply(1.0D, 0.0D, 1.0D));
 			player.setOnGround(true);
 		} else {
-			teleportFailure(player, "freeterraforged.gui.preset_preview.teleport.failed");
+			teleportFailure(
+				player,
+				"freeterraforged.gui.preset_preview.teleport.failed",
+				"The teleport could not be completed."
+			);
 		}
 	}
 
@@ -231,9 +255,9 @@ public final class PreviewLocateHandler {
 		)));
 	}
 
-	private static void teleportFailure(ServerPlayer player, String key) {
+	private static void teleportFailure(ServerPlayer player, String key, String fallback) {
 		player.sendSystemMessage(
-			Component.translatable(key).withStyle(ChatFormatting.RED)
+			Component.translatableWithFallback(key, fallback).withStyle(ChatFormatting.RED)
 		);
 	}
 

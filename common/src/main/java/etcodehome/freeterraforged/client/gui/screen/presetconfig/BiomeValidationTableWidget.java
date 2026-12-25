@@ -1167,7 +1167,9 @@ final class BiomeValidationTableWidget extends AbstractScrollWidget {
 				0xDD4C161D, 0xFFF97316, 0xFF9A3412, 0xFFFED7AA
 			);
 			case DECORATOR_CRITERIA_UNMATCHED -> {
-				String mech = conflict.primaryRule() != null ? conflict.primaryRule().shortMechanismName() : "Rule";
+				String mech = conflict.primaryRule() != null
+					? conflict.primaryRule().shortMechanismName()
+					: Component.translatableWithFallback("freeterraforged.gui.validation.mechanism.rule", "Rule").getString();
 				yield new RowBadge(
 					Component.translatable("freeterraforged.gui.validation.badge.rule_unmatched", mech).getString(),
 					0xDD1E2646, 0xFF818CF8, 0xFF3730A3, 0xFFE0E7FF

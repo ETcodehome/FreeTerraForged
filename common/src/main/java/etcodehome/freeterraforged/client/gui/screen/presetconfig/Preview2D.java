@@ -423,7 +423,7 @@ public class Preview2D extends Button implements IPreviewHandler {
 	) {
 		Terrain terrain = TerrainSearchTargets.get(target);
 		if (terrain == null) {
-			return CompletableFuture.failedFuture(new IllegalArgumentException(Component.translatable("freeterraforged.gui.preset_preview.result.terrain.invalid", target).getString()));
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown terrain type: " + target + "."));
 		}
 		cancellation.check();
 		CompletableFuture<TerrainLocateSearch.Result> locate = TerrainLocateSearch.findFirst(

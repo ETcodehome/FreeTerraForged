@@ -17,7 +17,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class DebugCommand {
 	private static final String KEY = FTFCommon.MOD_ID + ".commands.debug.";
 	private static final SimpleCommandExceptionType ERROR_PLAYER_ONLY = new SimpleCommandExceptionType(
-		Component.translatable(KEY + "player_only")
+		Component.translatableWithFallback(KEY + "player_only", "This command can only be used by a player")
 	);
 
 	private DebugCommand() {
