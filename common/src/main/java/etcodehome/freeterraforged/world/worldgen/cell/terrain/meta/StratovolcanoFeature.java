@@ -309,26 +309,32 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
                     coneProfile * (1.0F - totalCutFrac + cragBoost) - ringPlainChannelCut + fineDetail * coneProfile);
             mainRelief = carvedProfile * spec.peakHeight;
 
-            // Summit jagged rocky rim, asymmetric breach, and crater bowl
-            if (uRaw < spec.craterRimU * 2.2F) {
+            // Summit irregular organic caldera rim, asymmetric breach saddle, and recessed crater pit
+            if (uRaw < spec.craterRimU * 2.8F) {
                 float rawTheta = (float) Math.atan2(dz, dx);
-                float rimBand = (float) Math.exp(-Math.pow((uRaw - spec.craterRimU) / (spec.craterRimU * 0.42F), 2.0D));
-                float jagged = 0.55F * (float) Math.sin(5.0F * rawTheta + spec.rimPhase1)
+                float localRimR = evalCalderaRimRadius(spec, rawTheta);
+                // Add coherent rocky crag noise to the rim contour so it is never a smooth oval or circle
+                float rimCrag = (this.fineTextureNoise.compute(worldX * 0.55F, worldZ * 0.55F, 17) - 0.5F) * 0.18F;
+                float calderaU = (NoiseUtil.sqrt(rRawSq) / Math.max(1.0F, localRimR)) + rimCrag;
+
+                float rimBand = (float) Math.exp(-Math.pow((calderaU - 1.0F) / 0.42F, 2.0D));
+                float jagged = 0.52F * (float) Math.sin(5.0F * rawTheta + spec.rimPhase1)
                         + 0.30F * (float) Math.sin(9.0F * rawTheta + spec.rimPhase2)
-                        + 0.15F * (float) Math.sin(13.0F * rawTheta + spec.rimPhase3);
-                mainRelief += jagged * spec.peakHeight * 0.032F * rimBand;
+                        + 0.18F * (float) Math.sin(13.0F * rawTheta + spec.rimPhase3);
+                mainRelief += jagged * spec.peakHeight * 0.036F * rimBand;
 
-                // Asymmetric breach notch on one sector of the rim
+                // Asymmetric breach notch on the upper rim crest (capped so it always forms an elevated saddle
+                // above the recessed inner crater floor, never draining or undercutting the caldera lava lake)
                 float dBreach = absCircularDiff(rawTheta, spec.breachAngle);
-                float breachMask = (float) Math.exp(-Math.pow(dBreach / 0.32F, 2.0D))
-                        * smoothstep(0.0F, spec.craterRimU * 0.6F, uRaw)
-                        * (1.0F - smoothstep(spec.craterRimU * 0.9F, spec.craterRimU * 2.1F, uRaw));
-                mainRelief -= breachMask * spec.craterDepth * 0.55F;
+                float breachMask = (float) Math.exp(-Math.pow(dBreach / 0.34F, 2.0D))
+                        * smoothstep(0.68F, 1.02F, calderaU)
+                        * (1.0F - smoothstep(1.10F, 2.25F, calderaU));
+                mainRelief -= breachMask * spec.craterDepth * 0.42F;
 
-                if (uRaw < spec.craterRimU) {
-                    float bowlT = smoothstep(spec.craterRimU, spec.craterRimU * 0.10F, uRaw);
+                if (calderaU < 1.02F) {
+                    float bowlT = smoothstep(1.02F, 0.14F, calderaU);
                     mainRelief -= spec.craterDepth * bowlT;
-                    if (spec.activeCrater && uRaw < spec.craterRimU * 0.56F) {
+                    if (spec.activeCrater && calderaU < 0.60F) {
                         inActivePipe = true;
                     }
                 }
@@ -687,6 +693,23 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             w[i] = rng.nextRange(min, max);
         }
         return w;
+    }
+
+    /**
+     * Computes the organic, non-circular summit caldera rim radius (in blocks) at azimuth {@code theta}.
+     * Shared between {@link StratovolcanoFeature} terrain carving and {@code VolcanoCalderaBuilder}
+     * so the lava lake, crater pit, and volcanic rim fade follow the same irregular lobate geometry.
+     */
+    public static float evalCalderaRimRadius(StratovolcanoSpec spec, float theta) {
+        float baseR = spec.coneRadius * spec.craterRimU;
+        float e2 = 0.16F * (float) Math.cos(2.0F * (theta - spec.rimPhase1));
+        float e3 = 0.12F * (float) Math.sin(3.0F * theta + spec.rimPhase2);
+        float e4 = 0.07F * (float) Math.cos(4.0F * theta + spec.rimPhase3);
+        float e5 = 0.05F * (float) Math.sin(5.0F * theta + spec.breachAngle);
+        float dBreach = absCircularDiff(theta, spec.breachAngle);
+        float breachBulge = 0.14F * (float) Math.exp(-Math.pow(dBreach / 0.58F, 2.0D));
+        float mod = NoiseUtil.clamp(1.0F + e2 + e3 + e4 + e5 + breachBulge, 0.70F, 1.40F);
+        return baseR * mod;
     }
 
     private static float wrapAngle(float angle) {

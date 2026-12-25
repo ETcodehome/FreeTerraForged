@@ -22,19 +22,20 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.Stratovolcano
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 /**
- * Generates lava-filled summit calderas, scorched volcanic inner crater walls, and organic
- * twisting subterranean magma conduits with basal magma chambers on active volcanoes.
+ * Generates organic, non-circular lava-filled summit calderas, naturally feathered volcanic rim
+ * outcrops, and twisting subterranean magma conduits with basal magma chambers on active volcanoes.
  *
- * <p>Adapted and expanded from FreeTerraForged PR #141 for both massive {@link StratovolcanoFeature}
- * meta-regions and legacy {@code VolcanoPopulator} pipes:
+ * <p>Key structural invariants:
  * <ul>
- *   <li>O(1) chunk rejection via {@link MetaRegionLayer} spatial bounds (zero overhead on 99.9%+ of chunks).</li>
- *   <li>Caldera lava surface dynamically anchored inside the summit crater bowl strictly below the lowest
- *       rim/breach elevation so molten lava never spills down flanks or floats.</li>
- *   <li>Sealed concentric basalt / smooth-basalt / blackstone / obsidian / magma casing wrapping the liquid
- *       conduit down to bedrock so intersecting underground caves reveal volcanic necks without leaking lava.</li>
- *   <li>Depth-graded magma density (cooled basalt/obsidian crust near surface, magma-rich throat & deep chamber),
- *       cooled shoreline crust plates, and &gt;10,000 source blocks of molten lava (Create infinite-source safe).</li>
+ *   <li>O(1) chunk rejection via {@link MetaRegionLayer} spatial bounds (zero cost outside calderas).</li>
+ *   <li>Lava lake height is anchored strictly below the 360-degree minimum containment rim crest
+ *       (including across the breach saddle) and floods only the depressed solid-rock summit bowl,
+ *       guaranteeing zero floating lava lips and zero hollow overhangs beneath the breach.</li>
+ *   <li>The subterranean conduit tapers inward strictly below the crater floor inside solid rock,
+ *       wrapped in a sealed basalt/obsidian/magma casing down to bedrock so intersecting caves
+ *       expose volcanic necks without leaking lava.</li>
+ *   <li>Volcanic rim scorching follows the irregular lobate caldera contour plus coherent multi-octave
+ *       outcrop noise rather than a circular ring or salt-and-pepper dither.</li>
  * </ul>
  */
 public final class VolcanoCalderaBuilder {
@@ -49,7 +50,8 @@ public final class VolcanoCalderaBuilder {
 	private static final BlockState TUFF = Blocks.TUFF.defaultBlockState();
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
-	private static final int RIM_PROBE_SAMPLES = 36;
+	private static final int RIM_PROBE_SAMPLES = 48;
+	private static final float[] RIM_PROBE_FRACS = { 0.80F, 0.94F, 1.08F, 1.24F };
 	private static final float TWO_PI = (float) (Math.PI * 2.0D);
 
 	// Small bounded cache of resolved summit rim/floor metrics keyed by (cacheGenId, cellX, cellZ)
@@ -60,7 +62,6 @@ public final class VolcanoCalderaBuilder {
 
 	/**
 	 * Carves and populates any active volcanic caldera and subterranean magma conduit intersecting {@code chunk}.
-	 * Safe to call right before {@code SurfaceSystem.buildSurface} on fresh {@code ProtoChunk}s.
 	 *
 	 * @return number of liquid lava source blocks placed in this chunk (0 when outside any active caldera)
 	 */
@@ -77,23 +78,22 @@ public final class VolcanoCalderaBuilder {
 		int lavaPlaced = 0;
 		MetaRegionLayer meta = genCtx.heightmap.metaRegions();
 		if (meta != null && !meta.isEmpty()) {
-			// Broad pad (220 blocks) comfortably covers crater rim + basal chamber + helical twist
 			List<MetaRegionInstance> nearby = meta.collectInstancesInBounds(
-				minBlockX - 220, minBlockZ - 220, maxBlockX + 220, maxBlockZ + 220
+				minBlockX - 280, minBlockZ - 280, maxBlockX + 280, maxBlockZ + 280
 			);
 			for (int i = 0; i < nearby.size(); i++) {
 				MetaRegionInstance inst = nearby.get(i);
 				if (!(inst.payload instanceof StratovolcanoFeature.StratovolcanoSpec spec) || !spec.activeCrater) {
 					continue;
 				}
-				float rimRadius = spec.coneRadius * spec.craterRimU;
-				float maxReach = rimRadius * 1.45F + 32.0F;
+				float maxRimRadius = spec.coneRadius * spec.craterRimU * 1.42F;
+				float maxReach = maxRimRadius * 1.65F + 32.0F;
 				if (!intersectsSquare(inst.centerX, inst.centerZ, maxReach, minBlockX, minBlockZ, maxBlockX, maxBlockZ)) {
 					continue;
 				}
 				CalderaMetrics metrics = getOrComputeMetrics(genCtx, inst, spec);
 				if (metrics != null) {
-					lavaPlaced += applyStratovolcanoCaldera(chunk, genCtx, inst, spec, metrics);
+					lavaPlaced += applyStratovolcanoCaldera(chunk, inst, spec, metrics);
 				}
 			}
 		} else if (genCtx.preset == null
@@ -105,7 +105,8 @@ public final class VolcanoCalderaBuilder {
 	}
 
 	/**
-	 * Computes and caches exact summit crater floor, minimum rim lip, and contained caldera lava surface Y.
+	 * Probes the full irregular 360-degree caldera rim crest and crater pit floor to guarantee
+	 * 100% solid-rock containment across every azimuth including the breach saddle.
 	 */
 	public static CalderaMetrics getOrComputeMetrics(
 		GeneratorContext genCtx,
@@ -127,57 +128,80 @@ public final class VolcanoCalderaBuilder {
 		genCtx.heightmap.applyTerrain(probe, inst.centerX, inst.centerZ);
 		int floorY = levels.scale(probe.height);
 
-		float rimR = spec.coneRadius * spec.craterRimU;
-		int minRimY = Integer.MAX_VALUE;
-		int sumRimY = 0;
+		float baseRimR = spec.coneRadius * spec.craterRimU;
+		// Check deepest floor across the inner pit as well
+		for (int i = 0; i < 8; i++) {
+			float theta = (i * TWO_PI) / 8.0F;
+			float r = StratovolcanoFeature.evalCalderaRimRadius(spec, theta) * 0.22F;
+			probe.reset();
+			genCtx.heightmap.applyTerrain(probe, inst.centerX + (float) Math.cos(theta) * r, inst.centerZ + (float) Math.sin(theta) * r);
+			int y = levels.scale(probe.height);
+			if (y < floorY) {
+				floorY = y;
+			}
+		}
+
+		// Along every radial escape ray (0..360 deg), find the maximum rim crest height blocking outflow.
+		// The minimum crest across all 360 deg is the exact physical spill height of the crater bowl.
+		int minRimCrestY = Integer.MAX_VALUE;
+		int sumRimCrestY = 0;
 		for (int i = 0; i < RIM_PROBE_SAMPLES; i++) {
 			float theta = (i * TWO_PI) / RIM_PROBE_SAMPLES;
-			float rx = inst.centerX + (float) Math.cos(theta) * rimR;
-			float rz = inst.centerZ + (float) Math.sin(theta) * rimR;
-			probe.reset();
-			genCtx.heightmap.applyTerrain(probe, rx, rz);
-			int y = levels.scale(probe.height);
-			if (y < minRimY) {
-				minRimY = y;
+			float cos = (float) Math.cos(theta);
+			float sin = (float) Math.sin(theta);
+			float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, theta);
+			int rayCrestY = Integer.MIN_VALUE;
+			for (float frac : RIM_PROBE_FRACS) {
+				probe.reset();
+				genCtx.heightmap.applyTerrain(probe, inst.centerX + cos * localRimR * frac, inst.centerZ + sin * localRimR * frac);
+				int y = levels.scale(probe.height);
+				if (y > rayCrestY) {
+					rayCrestY = y;
+				}
 			}
-			sumRimY += y;
+			if (rayCrestY < minRimCrestY) {
+				minRimCrestY = rayCrestY;
+			}
+			sumRimCrestY += rayCrestY;
 		}
-		int avgRimY = sumRimY / RIM_PROBE_SAMPLES;
-		if (minRimY < levels.waterLevel + 4) {
+		int avgRimY = sumRimCrestY / RIM_PROBE_SAMPLES;
+		if (minRimCrestY < levels.waterLevel + 6 || minRimCrestY <= floorY + 6) {
 			return null;
 		}
 
-		// Anchor molten lava lake cleanly inside the crater bowl, strictly below the lowest rim/breach lip
-		int bowlDepth = Math.max(0, minRimY - floorY);
-		int lavaFillDepth = Math.clamp(Math.round(bowlDepth * 0.62F), 6, 34);
-		int calderaLavaY = Math.min(floorY + lavaFillDepth, minRimY - 4);
-		// Ensure lava stays above sea level if rim permits
-		if (calderaLavaY < levels.waterLevel + 2 && minRimY >= levels.waterLevel + 6) {
-			calderaLavaY = Math.min(minRimY - 4, levels.waterLevel + 2);
+		// Place lava surface strictly below the lowest rim/breach containment crest (at least 5 blocks below)
+		int bowlDepth = minRimCrestY - floorY;
+		int lavaFillDepth = Math.clamp(Math.round(bowlDepth * 0.56F), 5, 32);
+		int calderaLavaY = Math.min(floorY + lavaFillDepth, minRimCrestY - 5);
+		if (calderaLavaY <= floorY + 2) {
+			calderaLavaY = Math.min(minRimCrestY - 4, floorY + 3);
 		}
-		// Measure approximate inner bowl radius at calderaLavaY so lake edge hugs the actual crater bowl
-		float lakeRadius = rimR * 0.56F;
+		if (calderaLavaY >= minRimCrestY - 3) {
+			return null;
+		}
+
+		// Measure average inner bowl radius at calderaLavaY (used to match top of underground throat cleanly)
 		float sumLakeR = 0.0F;
 		int lakeSamples = 0;
-		for (int i = 0; i < 12; i++) {
-			float theta = (i * TWO_PI) / 12.0F;
+		for (int i = 0; i < 16; i++) {
+			float theta = (i * TWO_PI) / 16.0F;
 			float cos = (float) Math.cos(theta);
 			float sin = (float) Math.sin(theta);
-			for (float frac = 0.20F; frac <= 0.85F; frac += 0.05F) {
+			float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, theta);
+			for (float frac = 0.16F; frac <= 0.96F; frac += 0.04F) {
 				probe.reset();
-				genCtx.heightmap.applyTerrain(probe, inst.centerX + cos * rimR * frac, inst.centerZ + sin * rimR * frac);
+				genCtx.heightmap.applyTerrain(probe, inst.centerX + cos * localRimR * frac, inst.centerZ + sin * localRimR * frac);
 				if (levels.scale(probe.height) >= calderaLavaY) {
-					sumLakeR += rimR * frac;
+					sumLakeR += localRimR * frac;
 					lakeSamples++;
 					break;
 				}
 			}
 		}
-		if (lakeSamples >= 6) {
-			lakeRadius = NoiseUtil.clamp(sumLakeR / lakeSamples, rimR * 0.34F, rimR * 0.64F);
-		}
+		float lakeRadius = lakeSamples >= 6
+			? NoiseUtil.clamp(sumLakeR / lakeSamples, baseRimR * 0.30F, baseRimR * 0.68F)
+			: baseRimR * 0.48F;
 
-		// Deterministic per-volcano twist & chamber phase seeds
 		int hash = NoiseUtil.hash2D(0x51A70C0, inst.cellX, inst.cellZ);
 		float phaseA = ((hash & 0xFF) / 255.0F) * TWO_PI;
 		float phaseB = (((hash >>> 8) & 0xFF) / 255.0F) * TWO_PI;
@@ -186,10 +210,10 @@ public final class VolcanoCalderaBuilder {
 
 		CalderaMetrics computed = new CalderaMetrics(
 			floorY,
-			minRimY,
+			minRimCrestY,
 			avgRimY,
 			calderaLavaY,
-			rimR,
+			baseRimR,
 			lakeRadius,
 			phaseA,
 			phaseB,
@@ -202,7 +226,6 @@ public final class VolcanoCalderaBuilder {
 
 	private static int applyStratovolcanoCaldera(
 		ChunkAccess chunk,
-		GeneratorContext genCtx,
 		MetaRegionInstance inst,
 		StratovolcanoFeature.StratovolcanoSpec spec,
 		CalderaMetrics m
@@ -217,14 +240,15 @@ public final class VolcanoCalderaBuilder {
 			return 0;
 		}
 
-		float totalDepth = Math.max(1.0F, (float) (calderaLavaY - minPipeY));
+		// Subterranean conduit begins tapering strictly BELOW the solid crater floor so no hollow overhang can ever form
+		int conduitTopY = Math.max(minPipeY + 8, Math.min(m.floorY, calderaLavaY - 2));
+		float conduitDepth = Math.max(1.0F, (float) (conduitTopY - minPipeY));
 		float neckRadius = NoiseUtil.clamp(m.rimRadius * 0.24F, 11.0F, 24.0F);
 		float chamberRadius = NoiseUtil.clamp(m.rimRadius * 0.50F, 24.0F, 46.0F);
 		float maxTwistAmp = Math.min(m.rimRadius * 0.24F, 20.0F);
-		float scorchedRimRadius = m.rimRadius * 1.18F;
+		float maxRimRadius = m.rimRadius * 1.42F;
 
-		// Precompute per-Y pipe centerline and radius once per chunk instead of per block!
-		int maxScanY = Math.min(maxBuildY, Math.max(m.avgRimY + 32, calderaLavaY + 24));
+		int maxScanY = Math.min(maxBuildY, Math.max(m.avgRimY + 32, calderaLavaY + 16));
 		int yCount = maxScanY - minPipeY + 1;
 		float[] pipeCenterX = new float[yCount];
 		float[] pipeCenterZ = new float[yCount];
@@ -233,11 +257,11 @@ public final class VolcanoCalderaBuilder {
 
 		for (int yi = 0; yi < yCount; yi++) {
 			int y = minPipeY + yi;
-			float dy = Math.max(0.0F, (float) (calderaLavaY - y));
-			float depthFrac = NoiseUtil.clamp(dy / totalDepth, 0.0F, 1.0F);
+			float dy = Math.max(0.0F, (float) (conduitTopY - y));
+			float depthFrac = NoiseUtil.clamp(dy / conduitDepth, 0.0F, 1.0F);
 			depthFracAtY[yi] = depthFrac;
 
-			// Organic multi-harmonic helical twist (zero at caldera surface so lake aligns with crater bowl)
+			// Organic multi-harmonic helical twist starting strictly below the solid crater floor
 			float twistRamp = smoothstep(0.04F, 0.24F, depthFrac) * (1.0F - 0.35F * smoothstep(0.84F, 1.0F, depthFrac));
 			float twistAmp = maxTwistAmp * twistRamp;
 			pipeCenterX[yi] = inst.centerX
@@ -247,16 +271,15 @@ public final class VolcanoCalderaBuilder {
 				+ ((float) Math.cos(dy * 0.018F + m.phaseC) * 0.65F
 					+ (float) Math.sin(dy * 0.0115F + m.phaseD) * 0.35F) * twistAmp;
 
-			// Flared summit caldera bowl -> undulating volcanic throat -> bulbous basal magma chamber -> rounded floor
-			float bowlFlare = 1.0F - smoothstep(0.0F, 0.16F, depthFrac);
+			// Flared throat matching the crater pit -> undulating volcanic neck -> bulbous basal magma chamber -> rounded floor
+			float throatFlare = 1.0F - smoothstep(0.0F, 0.18F, depthFrac);
 			float chamberSwell = smoothstep(0.68F, 0.87F, depthFrac) * (1.0F - 0.72F * smoothstep(0.92F, 1.0F, depthFrac));
 			float neckUndulate = 1.0F
 				+ 0.13F * (float) Math.sin(dy * 0.042F + m.phaseA)
 				+ 0.07F * (float) Math.cos(dy * 0.089F + m.phaseC);
 			float r = neckRadius * neckUndulate;
-			r = NoiseUtil.lerp(r, m.lakeRadius, bowlFlare * bowlFlare);
+			r = NoiseUtil.lerp(r, m.lakeRadius * 0.78F, throatFlare * throatFlare);
 			r = NoiseUtil.lerp(r, chamberRadius, chamberSwell);
-			// Domed basal floor taper right above bedrock so chamber closes cleanly
 			float floorClose = smoothstep(0.96F, 1.0F, depthFrac);
 			r *= (1.0F - 0.55F * floorClose);
 			coreRadiusAtY[yi] = Math.max(4.0F, r);
@@ -273,60 +296,38 @@ public final class VolcanoCalderaBuilder {
 				float rawDx = wx - inst.centerX;
 				float rawDist = NoiseUtil.sqrt(rawDx * rawDx + rawDz * rawDz);
 
-				if (rawDist > scorchedRimRadius + maxTwistAmp + 16.0F) {
+				if (rawDist > maxRimRadius * 1.65F + maxTwistAmp + 16.0F) {
 					continue;
 				}
 
+				float rawTheta = (float) Math.atan2(rawDz, rawDx);
+				float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, rawTheta);
+				float normRimRaw = rawDist / Math.max(1.0F, localRimR);
 				int surfaceY = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
-				int colTopY = Math.min(maxScanY, Math.max(surfaceY, calderaLavaY));
 
-				// 1. Subterranean conduit, basal magma chamber, and summit lava lake (minPipeY .. colTopY)
-				for (int y = colTopY; y >= minPipeY; y--) {
-					int yi = y - minPipeY;
-					float dx = wx - pipeCenterX[yi];
-					float dz = wz - pipeCenterZ[yi];
-					float distSq = dx * dx + dz * dz;
-					float coreR = coreRadiusAtY[yi];
-					float outerR = coreR + 8.5F;
-					if (distSq > outerR * outerR) {
-						continue;
-					}
-
-					float dist = NoiseUtil.sqrt(distSq);
-					// Organic 3D fluted wall perturbation so shores and underground tubes are never sterile circles
-					float shapeNoise =
-						(float) (Math.sin(wx * 0.13D + y * 0.06D + m.phaseA) * Math.cos(wz * 0.13D - y * 0.05D + m.phaseB)) * 0.11F
-						+ (float) (Math.sin((wx - wz) * 0.065D + y * 0.035D + m.phaseC)) * 0.07F;
-					float effCoreR = coreR * (1.0F + shapeNoise);
-					float innerWallR = effCoreR + 2.8F + (1.0F - depthFracAtY[yi]) * 1.0F;
-					float outerWallR = innerWallR + 3.6F;
-
-					pos.set(wx, y, wz);
-
-					if (y > calderaLavaY) {
-						// Above lava surface: keep inner caldera sky-open (only inside the bowl well within the rim)
-						if (dist < effCoreR * 0.94F && rawDist < m.lakeRadius * 1.04F) {
-							if (!chunk.getBlockState(pos).isAir()) {
-								chunk.setBlockState(pos, AIR, false);
-							}
-						} else if (dist < outerWallR && !chunk.getBlockState(pos).isAir()) {
-							// Exposed volcanic inner crater throat lining (low magma near surface, basalt/blackstone/obsidian)
-							BlockState wallState = pickInnerWallBlock(wx, y, wz, dist < innerWallR, depthFracAtY[yi], true);
-							chunk.setBlockState(pos, wallState, false);
+				// 1. Summit caldera lava lake: flood ONLY the naturally depressed solid-rock crater bowl
+				//    strictly inside the irregular rim crest (zero floating lips, zero hollow overhangs!)
+				boolean inFloodedBowl = normRimRaw < 0.94F && surfaceY < calderaLavaY;
+				if (inFloodedBowl) {
+					// Line the submerged crater bowl floor (top 3 blocks of rock below surfaceY) with volcanic basalt/obsidian/magma
+					int floorLineBottom = Math.max(minPipeY, surfaceY - 3);
+					for (int y = surfaceY; y >= floorLineBottom; y--) {
+						pos.set(wx, y, wz);
+						if (!chunk.getBlockState(pos).isAir()) {
+							BlockState liner = pickInnerWallBlock(wx, y, wz, true, 0.08F, true);
+							chunk.setBlockState(pos, liner, false);
 						}
-						continue;
 					}
 
-					// At or below calderaLavaY:
-					if (dist < effCoreR) {
-						// Floating cooled volcanic crust shelves along shoreline + organic Kilauea-style crust plates on lake surface
+					// Fill solid lava from surfaceY + 1 up to calderaLavaY (100% ground-supported!)
+					for (int y = surfaceY + 1; y <= calderaLavaY; y++) {
+						pos.set(wx, y, wz);
 						if (y == calderaLavaY) {
-							float crustPattern = (float) (Math.sin(wx * 0.23D + m.phaseB) * Math.cos(wz * 0.23D + m.phaseD)
-								+ 0.45D * Math.sin((wx + wz) * 0.12D + m.phaseA)
-								+ 0.30D * Math.cos((wx - wz) * 0.17D + m.phaseC));
-							float radFrac = dist / Math.max(1.0F, effCoreR);
-							boolean shoreShelf = radFrac > 0.78F && (crustPattern + (radFrac - 0.78F) * 4.2F > 0.85F);
-							boolean interiorPlate = radFrac > 0.25F && radFrac <= 0.78F && crustPattern > 1.28F;
+							// Cooled organic volcanic crust shelves along the shallow shoreline & sparse crust plates
+							int localDepth = calderaLavaY - surfaceY;
+							float crustNoise = coherentField(wx * 0.19F + m.phaseB, wz * 0.19F + m.phaseD);
+							boolean shoreShelf = localDepth <= 3 && (crustNoise + (4 - localDepth) * 0.22F > 0.58F);
+							boolean interiorPlate = localDepth > 3 && normRimRaw > 0.22F && crustNoise > 0.78F;
 							if (shoreShelf || interiorPlate) {
 								int h = mixHash(wx, y, wz);
 								BlockState crust = ((h & 7) == 0) ? OBSIDIAN : (((h & 3) == 0) ? MAGMA : (((h & 1) == 0) ? BASALT : BLACKSTONE));
@@ -334,36 +335,82 @@ public final class VolcanoCalderaBuilder {
 								continue;
 							}
 						}
+						chunk.setBlockState(pos, LAVA, false);
+						lavaPlaced++;
+					}
+				}
 
-						// Only place molten lava if enclosed safely within the crater rim/conduit
-						if (y <= calderaLavaY && (y < m.minRimY - 3 || rawDist < m.rimRadius * 0.72F)) {
-							chunk.setBlockState(pos, LAVA, false);
-							lavaPlaced++;
+				// 2. Subterranean twisting magma conduit & deep basal chamber (strictly at y <= min(surfaceY, calderaLavaY)
+				//    so it NEVER extrudes floating rock or hollow walls into the open air!)
+				int undergroundTopY = Math.min(surfaceY, calderaLavaY);
+				if (undergroundTopY >= minPipeY) {
+					// Irregular lobe scale matching the summit bowl near the top, smoothly relaxing into the subterranean throat
+					float lobeAspect = localRimR / Math.max(1.0F, m.rimRadius);
+					for (int y = undergroundTopY; y >= minPipeY; y--) {
+						int yi = y - minPipeY;
+						float dx = wx - pipeCenterX[yi];
+						float dz = wz - pipeCenterZ[yi];
+						float distSq = dx * dx + dz * dz;
+						float baseCoreR = coreRadiusAtY[yi];
+						// Blend irregular caldera shape at top of conduit smoothly into organic fluted conduit below
+						float topShapeWeight = 1.0F - smoothstep(0.0F, 0.25F, depthFracAtY[yi]);
+						float coreR = baseCoreR * NoiseUtil.lerp(1.0F, lobeAspect, topShapeWeight);
+						float maxCheckR = coreR + 9.0F;
+						if (distSq > maxCheckR * maxCheckR) {
+							continue;
 						}
-					} else if (dist < innerWallR) {
-						// Sealed inner magma / obsidian / basalt casing (replaces both stone AND cave air below lavaY!)
-						BlockState state = pickInnerWallBlock(wx, y, wz, true, depthFracAtY[yi], y >= calderaLavaY - 10);
-						chunk.setBlockState(pos, state, false);
-					} else if (dist < outerWallR) {
-						// Sealed outer cooled volcanic dike crust; above terrain dips near shoreline, taper smoothly
-						float outerT = (dist - innerWallR) / Math.max(0.5F, outerWallR - innerWallR);
-						int maxOuterY = surfaceY < calderaLavaY
-							? Math.min(calderaLavaY, surfaceY + Math.round((1.0F - outerT) * 4.0F))
-							: calderaLavaY;
-						if (y <= maxOuterY) {
+
+						float dist = NoiseUtil.sqrt(distSq);
+						float shapeNoise =
+							(float) (Math.sin(wx * 0.12D + y * 0.055D + m.phaseA) * Math.cos(wz * 0.12D - y * 0.048D + m.phaseB)) * 0.12F
+							+ (float) (Math.sin((wx - wz) * 0.06D + y * 0.032D + m.phaseC)) * 0.08F;
+						float effCoreR = coreR * (1.0F + shapeNoise);
+						float innerWallR = effCoreR + 3.0F + (1.0F - depthFracAtY[yi]) * 0.8F;
+						float outerWallR = innerWallR + 3.6F;
+
+						pos.set(wx, y, wz);
+						if (dist < effCoreR) {
+							// Inside solid terrain: only open up to molten lava below calderaLavaY (and never breach out of outer flank)
+							if (y <= conduitTopY || inFloodedBowl || (y <= calderaLavaY - 2 && normRimRaw < 0.82F)) {
+								chunk.setBlockState(pos, LAVA, false);
+								lavaPlaced++;
+							} else {
+								BlockState wall = pickInnerWallBlock(wx, y, wz, true, depthFracAtY[yi], true);
+								chunk.setBlockState(pos, wall, false);
+							}
+						} else if (dist < innerWallR) {
+							// Sealed inner magma/obsidian/basalt casing (also seals intersecting underground caves!)
+							BlockState state = pickInnerWallBlock(wx, y, wz, true, depthFracAtY[yi], y >= calderaLavaY - 12);
+							chunk.setBlockState(pos, state, false);
+						} else if (dist < outerWallR) {
+							// Sealed outer cooled volcanic dike crust
 							BlockState state = pickOuterCrustBlock(wx, y, wz, depthFracAtY[yi]);
 							chunk.setBlockState(pos, state, false);
 						}
 					}
 				}
 
-				// 2. Scorched volcanic inner crater bowl, breach outlet & upper rim fade (smooth transition into mountain rock)
-				if (rawDist <= scorchedRimRadius && surfaceY > minPipeY) {
-					float angleWarp = (float) (Math.sin(wx * 0.08D + m.phaseA) * Math.cos(wz * 0.08D + m.phaseC)) * 0.10F;
-					float normRim = (rawDist / m.rimRadius) + angleWarp;
-					if (normRim < 1.12F) {
-						float scorchChance = 1.0F - smoothstep(0.65F, 1.12F, normRim);
-						int topDepth = normRim < 0.85F ? 5 : 3;
+				// 3. Organic, non-circular scorched volcanic inner crater walls & rocky outcrop fade into mountain snow/stone
+				if (!inFloodedBowl && surfaceY > minPipeY && normRimRaw < 1.55F) {
+					// Multi-octave coherent domain warp + patchy outcrop noise (destroys circular rings & salt-and-pepper noise!)
+					float warpLow = coherentField(wx * 0.032F + m.phaseA, wz * 0.032F + m.phaseC);
+					float warpMid = coherentField(wx * 0.075F + m.phaseB, wz * 0.075F + m.phaseD);
+					float patchNoise = coherentField(wx * 0.14F - m.phaseC, wz * 0.14F + m.phaseA);
+
+					// Extend volcanic rock slightly further along the breach trough & low inner walls, retreat on high cold flanks
+					float dBreach = absCircularDiff(rawTheta, spec.breachAngle);
+					float breachTongue = 0.24F * (float) Math.exp(-Math.pow(dBreach / 0.42F, 2.0D));
+					float elevAboveLava = Math.max(0.0F, (float) (surfaceY - calderaLavaY));
+					float elevFade = smoothstep(8.0F, 52.0F, elevAboveLava) * 0.18F;
+
+					float warpedRim = normRimRaw + warpLow * 0.28F + warpMid * 0.14F - breachTongue + elevFade;
+					float scorchField = (1.0F - smoothstep(0.62F, 1.32F, warpedRim)) + patchNoise * 0.24F;
+
+					// Glowing shoreline magma collar strictly on solid rock directly bordering the lava lake
+					boolean nearLavaShore = surfaceY <= calderaLavaY + 4 && normRimRaw < 0.96F;
+
+					if (scorchField > 0.34F || nearLavaShore) {
+						int topDepth = (scorchField > 0.68F || nearLavaShore) ? 5 : 3;
 						for (int dy = 0; dy < topDepth; dy++) {
 							int sy = surfaceY - dy;
 							if (sy < minPipeY) {
@@ -378,10 +425,16 @@ public final class VolcanoCalderaBuilder {
 								continue;
 							}
 							int h = mixHash(wx, sy, wz);
-							float roll = (h & 0xFF) / 255.0F;
-							if (roll < scorchChance) {
-								BlockState scorched = pickRimScorchBlock(h, normRim);
-								chunk.setBlockState(pos, scorched, false);
+							if (nearLavaShore && sy <= calderaLavaY + 2 && (h & 7) == 0) {
+								chunk.setBlockState(pos, (h & 8) == 0 ? MAGMA : OBSIDIAN, false);
+							} else if (scorchField > 0.56F) {
+								chunk.setBlockState(pos, pickRimScorchBlock(h, warpedRim, false), false);
+							} else if (scorchField > 0.34F) {
+								// Coherent outer volcanic tuff / smooth-basalt outcrop transition (no single-block dither!)
+								float edgeThreshold = 0.34F + ((h & 15) / 15.0F) * 0.10F;
+								if (scorchField > edgeThreshold) {
+									chunk.setBlockState(pos, pickRimScorchBlock(h, warpedRim, true), false);
+								}
 							}
 						}
 					}
@@ -459,12 +512,10 @@ public final class VolcanoCalderaBuilder {
 		if (!isInner) {
 			return pickOuterCrustBlock(x, y, z, depthFrac);
 		}
-		// Reduce magma towards the surface (PR #141 checklist); intensify heat deeper in the throat & chamber
-		int magmaCutoff = nearSurface ? 10 : Math.round(14.0F + depthFrac * 26.0F); // ~16% near surface -> ~62% deep
+		int magmaCutoff = nearSurface ? 10 : Math.round(14.0F + depthFrac * 26.0F);
 		if (roll < magmaCutoff) {
 			return MAGMA;
 		}
-		// Embedded obsidian & rare crying obsidian dikes along the cooling conduit lining
 		int obsidianCutoff = magmaCutoff + (nearSurface ? 8 : 11);
 		if (roll < obsidianCutoff) {
 			return ((h >>> 8) & 15) == 0 && !nearSurface ? CRYING_OBSIDIAN : OBSIDIAN;
@@ -487,9 +538,14 @@ public final class VolcanoCalderaBuilder {
 		return (roll < 28) ? BLACKSTONE : TUFF;
 	}
 
-	private static BlockState pickRimScorchBlock(int hash, float normRim) {
+	private static BlockState pickRimScorchBlock(int hash, float warpedRim, boolean outerFeather) {
 		int roll = (hash >>> 8) & 15;
-		if (normRim < 0.76F) {
+		if (outerFeather) {
+			if (roll < 7) return TUFF;
+			if (roll < 12) return SMOOTH_BASALT;
+			return BASALT;
+		}
+		if (warpedRim < 0.78F) {
 			if (roll < 2) return OBSIDIAN;
 			if (roll < 7) return BASALT;
 			if (roll < 12) return BLACKSTONE;
@@ -498,6 +554,35 @@ public final class VolcanoCalderaBuilder {
 		if (roll < 5) return SMOOTH_BASALT;
 		if (roll < 10) return BASALT;
 		return TUFF;
+	}
+
+	/** Smooth coherent 2D value noise in [-1, 1] for organic rocky patches and lobate rim warp. */
+	private static float coherentField(float x, float z) {
+		int x0 = NoiseUtil.floor(x);
+		int z0 = NoiseUtil.floor(z);
+		float fx = x - x0;
+		float fz = z - z0;
+		float ux = fx * fx * (3.0F - 2.0F * fx);
+		float uz = fz * fz * (3.0F - 2.0F * fz);
+
+		float v00 = hash2DFloat(x0, z0);
+		float v10 = hash2DFloat(x0 + 1, z0);
+		float v01 = hash2DFloat(x0, z0 + 1);
+		float v11 = hash2DFloat(x0 + 1, z0 + 1);
+
+		float vx0 = v00 + (v10 - v00) * ux;
+		float vx1 = v01 + (v11 - v01) * ux;
+		return vx0 + (vx1 - vx0) * uz;
+	}
+
+	private static float hash2DFloat(int x, int z) {
+		int h = NoiseUtil.hash2D(0x2C1B3C6D, x, z);
+		return ((h & 0xFFFF) / 32767.5F) - 1.0F;
+	}
+
+	private static float absCircularDiff(float a, float b) {
+		float d = Math.abs(a - b);
+		return d > (float) Math.PI ? TWO_PI - d : d;
 	}
 
 	private static boolean intersectsSquare(float cx, float cz, float r, int minX, int minZ, int maxX, int maxZ) {

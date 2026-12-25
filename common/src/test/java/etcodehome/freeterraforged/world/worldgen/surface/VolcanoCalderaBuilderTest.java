@@ -138,6 +138,10 @@ public class VolcanoCalderaBuilderTest {
 			long obsidianCount = 0, cryingObsidianCount = 0, basaltCount = 0, blackstoneCount = 0;
 			boolean bedrockIntact = true;
 			boolean caveSealed = true;
+			int hollowOverhangBlocks = 0;
+
+			// Track radial extent of lava shoreline across 16 angular bins to verify non-circular organic shape
+			double[] maxLavaRBySector = new double[16];
 
 			// Capture top-down surface and E-W cross-section slice through centerZ for visual verification
 			Block[][] topBlocks = new Block[gridBlocks][gridBlocks];
@@ -210,6 +214,17 @@ public class VolcanoCalderaBuilderTest {
 								if (b == Blocks.LAVA) {
 									lavaCenterXSumByY[yi] += wx;
 									lavaCountByY[yi]++;
+									if (y == metrics.calderaLavaY()) {
+										double dxL = wx - inst.centerX;
+										double dzL = wz - inst.centerZ;
+										double distL = Math.hypot(dxL, dzL);
+										double ang = Math.atan2(dzL, dxL);
+										if (ang < 0.0) ang += Math.PI * 2.0;
+										int sector = Math.min(15, (int) ((ang / (Math.PI * 2.0)) * 16.0));
+										if (distL > maxLavaRBySector[sector]) {
+											maxLavaRBySector[sector] = distL;
+										}
+									}
 									// Inside the cave band (y in [40..55]), lava must never touch cave air directly!
 									if (y >= 40 && y <= 55 && lx > 0 && lx < 15 && lz > 0 && lz < 15) {
 										if (chunk.getBlockState(pos.set(wx + 1, y, wz)).isAir()
@@ -219,7 +234,16 @@ public class VolcanoCalderaBuilderTest {
 											caveSealed = false;
 										}
 									}
-								} else if (b == Blocks.MAGMA_BLOCK || b == Blocks.BASALT || b == Blocks.SMOOTH_BASALT
+								}
+								// Above the synthetic cave band (y > 60), NO lava or volcanic block may hover over air!
+								if (y > 60 && (b == Blocks.LAVA || b == Blocks.MAGMA_BLOCK || b == Blocks.BASALT
+										|| b == Blocks.SMOOTH_BASALT || b == Blocks.BLACKSTONE
+										|| b == Blocks.OBSIDIAN || b == Blocks.CRYING_OBSIDIAN)) {
+									if (chunk.getBlockState(pos.set(wx, y - 1, wz)).isAir()) {
+										hollowOverhangBlocks++;
+									}
+								}
+								if (b == Blocks.MAGMA_BLOCK || b == Blocks.BASALT || b == Blocks.SMOOTH_BASALT
 										|| b == Blocks.BLACKSTONE || b == Blocks.OBSIDIAN || b == Blocks.CRYING_OBSIDIAN) {
 									if (b == Blocks.OBSIDIAN) obsidianCount++;
 									if (b == Blocks.CRYING_OBSIDIAN) cryingObsidianCount++;
@@ -261,12 +285,22 @@ public class VolcanoCalderaBuilderTest {
 			double surfaceMagmaFrac = surfaceWallTotal > 0 ? (double) surfaceMagma / surfaceWallTotal : 0.0;
 			double deepMagmaFrac = deepWallTotal > 0 ? (double) deepMagma / deepWallTotal : 0.0;
 
+			double minSectorR = Double.POSITIVE_INFINITY;
+			double maxSectorR = 0.0;
+			for (double sr : maxLavaRBySector) {
+				if (sr > 0.0) {
+					if (sr < minSectorR) minSectorR = sr;
+					if (sr > maxSectorR) maxSectorR = sr;
+				}
+			}
+			double irregularityRatio = (minSectorR > 0.0 && Double.isFinite(minSectorR)) ? (maxSectorR / minSectorR) : 1.0;
+
 			System.out.printf(Locale.ROOT,
 				"[VolcanoCaldera] ModernDefault seed=%d center=(%d,%d) floorY=%d lavaY=%d minRimY=%d avgRimY=%d | "
-					+ "totalLava=%d neckMinArea=%d chamberMaxArea=%d maxTwistX=%.1f | "
+					+ "totalLava=%d neckMinArea=%d chamberMaxArea=%d maxTwistX=%.1f hollow=%d lakeIrreg=%.2f (%.1f..%.1f) | "
 					+ "magmaFrac surface=%.1f%% deep=%.1f%% obsidian=%d crying=%d basalt=%d blackstone=%d%n",
 				seed, centerX, centerZ, metrics.floorY(), metrics.calderaLavaY(), metrics.minRimY(), metrics.avgRimY(),
-				totalLava, neckMinArea, chamberMaxArea, maxCenterShift,
+				totalLava, neckMinArea, chamberMaxArea, maxCenterShift, hollowOverhangBlocks, irregularityRatio, minSectorR, maxSectorR,
 				surfaceMagmaFrac * 100.0, deepMagmaFrac * 100.0,
 				obsidianCount, cryingObsidianCount, basaltCount, blackstoneCount
 			);
@@ -277,6 +311,10 @@ public class VolcanoCalderaBuilderTest {
 			renderTopDown(topBlocks, topHeights, gridBlocks, outDir.resolve("caldera_top_down.png"));
 			renderCrossSection(crossSection, heightSpan, gridBlocks, outDir.resolve("caldera_vertical_cross_section.png"));
 
+			assertEquals(0, hollowOverhangBlocks,
+				"Caldera and breach rim must be 100% solid-supported with zero hollow/floating lava or basalt overhangs");
+			assertTrue(irregularityRatio >= 1.25,
+				"Caldera lava lake must have an organic non-circular shape (maxR/minR=" + irregularityRatio + ")");
 			assertTrue(totalLava > 10_000,
 				"Active caldera + conduit must exceed 10,000 lava source blocks (Create infinite source threshold), got " + totalLava);
 			assertTrue(bedrockIntact, "Volcano pipe must preserve bedrock floor");
