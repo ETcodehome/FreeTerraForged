@@ -61,4 +61,31 @@ public class ContinentLerper3 implements CellPopulator {
             cell.erosion = NoiseUtil.lerp(lowerErosion, cell.erosion, alpha);
         }
     }
+
+    @Override
+    public void applyBatch(Cell[] cells, float[] xs, float[] zs, int count) {
+        if (count <= 0) {
+            return;
+        }
+        boolean allLower = true;
+        boolean allUpper = true;
+        float lo = this.blendLower;
+        float hi = this.blendUpper;
+        for (int i = 0; i < count; i++) {
+            float cp = cells[i].controlPoint;
+            if (cp >= lo) allLower = false;
+            if (cp <= hi) allUpper = false;
+        }
+        if (allLower) {
+            this.lower.applyBatch(cells, xs, zs, count);
+            return;
+        }
+        if (allUpper) {
+            this.upper.applyBatch(cells, xs, zs, count);
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            this.apply(cells[i], xs[i], zs[i]);
+        }
+    }
 }

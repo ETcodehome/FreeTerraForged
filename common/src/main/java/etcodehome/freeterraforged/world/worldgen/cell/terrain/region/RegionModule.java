@@ -6,6 +6,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RegionConfig;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.noise.domain.Domain;
 import etcodehome.freeterraforged.world.worldgen.noise.domain.Domains;
+import etcodehome.freeterraforged.world.worldgen.noise.module.NoiseBatchScratch;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 
 public class RegionModule implements CellPopulator {
@@ -20,6 +21,7 @@ public class RegionModule implements CellPopulator {
     private static final float JITTER = 0.7F;
 
     private static final ThreadLocal<BlendScratch> BLEND_SCRATCH = ThreadLocal.withInitial(BlendScratch::new);
+    private static final ThreadLocal<RowBlendScratch> ROW_BLEND_SCRATCH = ThreadLocal.withInitial(RowBlendScratch::new);
 
     private final int seed;
     private final float frequency;
@@ -35,19 +37,57 @@ public class RegionModule implements CellPopulator {
         return BLEND_SCRATCH.get();
     }
 
+    public static RowBlendScratch currentRowBlend() {
+        return ROW_BLEND_SCRATCH.get();
+    }
+
     @Override
     public void apply(Cell cell, float x, float z) {
         float ox = this.warp.getOffsetX(x, z, 0);
         float oz = this.warp.getOffsetZ(x, z, 0);
-        float px = (x + ox) * this.frequency;
-        float py = (z + oz) * this.frequency;
+        this.applyWarped(cell, (x + ox) * this.frequency, (z + oz) * this.frequency, BLEND_SCRATCH.get());
+    }
+
+    @Override
+    public void applyBatch(Cell[] cells, float[] xs, float[] zs, int count) {
+        NoiseBatchScratch scratch = NoiseBatchScratch.get();
+        int mark = scratch.mark();
+        float[] wx = scratch.alloc(count);
+        float[] wz = scratch.alloc(count);
+        this.warp.getWarpedBatch(xs, zs, wx, wz, count, 0);
+
+        RowBlendScratch row = ROW_BLEND_SCRATCH.get();
+        row.ensureCapacity(count);
+        row.rowSize = count;
+        row.cells = cells;
+        BlendScratch single = BLEND_SCRATCH.get();
+        float freq = this.frequency;
+
+        for (int i = 0; i < count; i++) {
+            Cell c = cells[i];
+            c.batchIndex = i;
+            this.applyWarped(c, wx[i] * freq, wz[i] * freq, single);
+            row.primaryIds[i] = single.primaryId;
+            int cnt = single.count;
+            row.counts[i] = cnt;
+            int base = i * 9;
+            for (int j = 0; j < cnt; j++) {
+                row.ids[base + j] = single.ids[j];
+                row.weights[base + j] = single.weights[j];
+            }
+        }
+        scratch.reset(mark);
+    }
+
+    private void applyWarped(Cell cell, float px, float py, BlendScratch scratch) {
         int xi = NoiseUtil.floor(px);
         int yi = NoiseUtil.floor(py);
 
-        BlendScratch scratch = BLEND_SCRATCH.get();
         float[] distances = scratch.distances;
         int[] cellXs = scratch.cellXs;
         int[] cellYs = scratch.cellYs;
+        float[] lutX = NoiseUtil.CELL_2D_X;
+        float[] lutY = NoiseUtil.CELL_2D_Y;
 
         int bestIdx = 0;
         float bestVecX = 0.0F;
@@ -60,9 +100,9 @@ public class RegionModule implements CellPopulator {
             int cy = yi + dy;
             for (int dx = -1; dx <= 1; ++dx) {
                 int cx = xi + dx;
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
-                float vecX = cx + vec.x() * JITTER;
-                float vecY = cy + vec.y() * JITTER;
+                int h = NoiseUtil.hash2D(this.seed, cx, cy) & 0xFF;
+                float vecX = cx + lutX[h] * JITTER;
+                float vecY = cy + lutY[h] * JITTER;
                 float ddx = vecX - px;
                 float ddy = vecY - py;
                 float distance = ddx * ddx + ddy * ddy;
@@ -147,5 +187,24 @@ public class RegionModule implements CellPopulator {
         final float[] distances = new float[9];
         final int[] cellXs = new int[9];
         final int[] cellYs = new int[9];
+    }
+
+    public static final class RowBlendScratch {
+        public int rowSize;
+        public Cell[] cells;
+        public int[] counts = new int[0];
+        public float[] primaryIds = new float[0];
+        public float[] ids = new float[0];
+        public float[] weights = new float[0];
+
+        void ensureCapacity(int size) {
+            if (this.counts.length < size) {
+                int cap = Math.max(size, 128);
+                this.counts = new int[cap];
+                this.primaryIds = new float[cap];
+                this.ids = new float[cap * 9];
+                this.weights = new float[cap * 9];
+            }
+        }
     }
 }

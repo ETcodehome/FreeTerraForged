@@ -29,6 +29,7 @@ import net.minecraft.world.level.levelgen.SurfaceRules;
 import net.minecraft.world.level.levelgen.SurfaceRules.Context;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.surface.FTFSurfaceSystem;
+import etcodehome.freeterraforged.world.worldgen.surface.FastSurfaceBlockColumn;
 
 public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Strata> strata, int iterations) implements SurfaceRules.RuleSource {
 	public static final MapCodec<StrataRule> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
@@ -109,19 +110,33 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 		}
 	}
 
-	private class Source implements SurfaceRules.SurfaceRule {
+	public interface SpanApplier {
+		void applySpan(
+			int x,
+			int z,
+			int topY,
+			int bottomY,
+			@Nullable BlockState fallbackState,
+			int localX,
+			int localZ,
+			FastSurfaceBlockColumn column
+		);
+	}
+
+	private class Source implements SurfaceRules.SurfaceRule, SpanApplier {
 		private final Context surfaceContext;
 		private final Noise selector;
 		private final List<List<Layer>> strata;
-		private List<Layer> layers;
-		private float[] depthBuffer;
+		private final BlockState[][] strataMaterials;
+		private BlockState[] currentMaterials;
+		private int layerCount;
+		private int[] depthBuffer;
 		private long lastUpdateXZ;
 
 		// Chunk-quart ratio cache: 16 quarts in a chunk (4x4)
 		private int currentChunkOriginX = Integer.MIN_VALUE;
 		private int currentChunkOriginZ = Integer.MIN_VALUE;
-		@SuppressWarnings("unchecked")
-		private final List<Layer>[] quartLayers = new List[16];
+		private final BlockState[][] quartMaterials = new BlockState[16][];
 		private final float[][] quartRatios = new float[16][];
 		private int currentLayerIndex = 0;
 
@@ -129,6 +144,16 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 			this.surfaceContext = surfaceContext;
 			this.selector = selector;
 			this.strata = strata;
+			this.strataMaterials = new BlockState[strata.size()][];
+			for (int s = 0; s < strata.size(); s++) {
+				List<Layer> list = strata.get(s);
+				BlockState[] mats = new BlockState[list.size()];
+				for (int i = 0; i < list.size(); i++) {
+					BlockState m = list.get(i).material();
+					mats[i] = m.is(Blocks.STONE) ? null : m;
+				}
+				this.strataMaterials[s] = mats;
+			}
 			this.lastUpdateXZ = Long.MIN_VALUE;
 		}
 
@@ -140,25 +165,86 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 				this.lastUpdateXZ = this.surfaceContext.lastUpdateXZ;
 			}
 
-			int layerCount = this.layers.size();
-			if (layerCount == 0) {
+			int count = this.layerCount;
+			if (count == 0) {
 				return null;
 			}
 
+			int idx = this.currentLayerIndex;
+			int[] depths = this.depthBuffer;
 			// Surface building scans down monotonically. If y was called out of order, reset.
-			if (this.currentLayerIndex > 0 && y > this.depthBuffer[this.currentLayerIndex - 1]) {
-				this.currentLayerIndex = 0;
+			if (idx > 0 && y > depths[idx - 1]) {
+				idx = 0;
 			}
 
-			while (this.currentLayerIndex < layerCount - 1 && y <= this.depthBuffer[this.currentLayerIndex]) {
-				this.currentLayerIndex++;
+			int last = count - 1;
+			while (idx < last && y <= depths[idx]) {
+				idx++;
+			}
+			this.currentLayerIndex = idx;
+
+			return this.currentMaterials[idx];
+		}
+
+		@Override
+		public void applySpan(
+			int x,
+			int z,
+			int topY,
+			int bottomY,
+			@Nullable BlockState fallbackState,
+			int localX,
+			int localZ,
+			FastSurfaceBlockColumn column
+		) {
+			if (topY < bottomY) {
+				return;
+			}
+			if (this.lastUpdateXZ != this.surfaceContext.lastUpdateXZ) {
+				this.initBuffer(x, z);
+				this.lastUpdateXZ = this.surfaceContext.lastUpdateXZ;
 			}
 
-			BlockState material = this.layers.get(this.currentLayerIndex).material();
-			if (material.is(Blocks.STONE)) {
-				return null;
+			int count = this.layerCount;
+			if (count == 0) {
+				if (fallbackState != null) {
+					column.fillDefaultBlockSpan(localX, localZ, topY, bottomY, fallbackState);
+				}
+				return;
 			}
-			return material;
+
+			int idx = this.currentLayerIndex;
+			int[] depths = this.depthBuffer;
+			BlockState[] materials = this.currentMaterials;
+			if (idx > 0 && topY > depths[idx - 1]) {
+				idx = 0;
+			}
+			int last = count - 1;
+			while (idx < last && topY <= depths[idx]) {
+				idx++;
+			}
+
+			int curTop = topY;
+			while (curTop >= bottomY) {
+				int layerBottom = (idx == last) ? bottomY : Math.max(bottomY, depths[idx] + 1);
+				BlockState mat = materials[idx];
+				if (mat == null) {
+					mat = fallbackState;
+				}
+				if (mat != null) {
+					column.fillDefaultBlockSpan(localX, localZ, curTop, layerBottom, mat);
+				}
+				curTop = layerBottom - 1;
+				if (idx < last && curTop >= bottomY) {
+					idx++;
+					while (idx < last && curTop <= depths[idx]) {
+						idx++;
+					}
+				} else {
+					break;
+				}
+			}
+			this.currentLayerIndex = idx;
 		}
 
 		private void initBuffer(int x, int z) {
@@ -168,7 +254,7 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 				this.currentChunkOriginX = chunkOriginX;
 				this.currentChunkOriginZ = chunkOriginZ;
 				Arrays.fill(this.quartRatios, null);
-				Arrays.fill(this.quartLayers, null);
+				Arrays.fill(this.quartMaterials, null);
 			}
 
 			int localX = this.surfaceContext.blockX & 0xF;
@@ -178,12 +264,14 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 			int qIndex = (qz << 2) | qx;
 
 			float[] ratios = this.quartRatios[qIndex];
-			List<Layer> selectedLayers = this.quartLayers[qIndex];
+			BlockState[] materials = this.quartMaterials[qIndex];
 			if (ratios == null) {
 				int sampleX = chunkOriginX + (qx << 2) + 2;
 				int sampleZ = chunkOriginZ + (qz << 2) + 2;
-				selectedLayers = this.selectLayers(sampleX, sampleZ);
-				this.quartLayers[qIndex] = selectedLayers;
+				int strataIndex = this.selectStrataIndex(sampleX, sampleZ);
+				List<Layer> selectedLayers = this.strata.get(strataIndex);
+				materials = this.strataMaterials[strataIndex];
+				this.quartMaterials[qIndex] = materials;
 				int count = selectedLayers.size();
 				ratios = new float[count];
 				float sum = 0.0F;
@@ -203,25 +291,27 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 				this.quartRatios[qIndex] = ratios;
 			}
 
-			this.layers = selectedLayers;
-			int layerCount = selectedLayers.size();
-			if (this.depthBuffer == null || this.depthBuffer.length < layerCount) {
-				this.depthBuffer = new float[layerCount];
+			this.currentMaterials = materials;
+			int count = materials.length;
+			this.layerCount = count;
+			if (this.depthBuffer == null || this.depthBuffer.length < count) {
+				this.depthBuffer = new int[count];
 			}
 
 			int height = this.surfaceContext.chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, localX, localZ);
 			int y = height;
-			for (int i = 0; i < layerCount; i++) {
-				this.depthBuffer[i] = y -= Math.round(ratios[i] * height);
+			int[] depths = this.depthBuffer;
+			for (int i = 0; i < count; i++) {
+				y -= Math.round(ratios[i] * height);
+				depths[i] = y;
 			}
 			this.currentLayerIndex = 0;
 		}
 
-		private List<Layer> selectLayers(int x, int z) {
+		private int selectStrataIndex(int x, int z) {
 			float selector = this.selector.compute(x, z, 0);
 			int index = (int) (selector * this.strata.size());
-			index = Math.min(this.strata.size() - 1, Math.max(0, index));
-			return this.strata.get(index);
+			return Math.min(this.strata.size() - 1, Math.max(0, index));
 		}
 	}
 }

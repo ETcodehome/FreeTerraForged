@@ -51,6 +51,56 @@ record PerlinRidge(float frequency, int octaves, float lacunarity, float gain, I
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		computeRidgeBatch(xs, zs, out, count, seed, this.frequency, this.octaves, this.lacunarity, this.gain, this.interpolation, this.spectralWeights, this.min, this.max, false);
+	}
+
+	static void computeRidgeBatch(float[] xs, float[] zs, float[] out, int count, int seed, float freq, int octs, float lac, float gain, Interpolation interp, float[] weights, float minV, float maxV, boolean invert) {
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] curX = scratch.alloc(count);
+		float[] curZ = scratch.alloc(count);
+		float[] sig = scratch.alloc(count);
+		float[] wArr = scratch.alloc(count);
+		for (int k = 0; k < count; k++) {
+			curX[k] = xs[k] * freq;
+			curZ[k] = zs[k] * freq;
+			wArr[k] = 1.0F;
+			out[k] = 0.0F;
+		}
+		float amp = 2.0F;
+		for (int octave = 0; octave < octs; ++octave) {
+			Perlin.sampleRow(curX, curZ, sig, count, 1.0F, seed + octave, 1.0F, interp, true);
+			float sw = weights[octave];
+			boolean hasNext = octave + 1 < octs;
+			for (int k = 0; k < count; k++) {
+				float signal = 1.0F - Math.abs(sig[k]);
+				signal *= signal;
+				signal *= wArr[k];
+				float nw = signal * amp;
+				wArr[k] = nw < 0.0F ? 0.0F : (nw > 1.0F ? 1.0F : nw);
+				out[k] += signal * sw;
+				if (hasNext) {
+					curX[k] *= lac;
+					curZ[k] *= lac;
+				}
+			}
+			amp *= gain;
+		}
+		float range = Math.abs(maxV - minV);
+		if (invert) {
+			for (int k = 0; k < count; k++) {
+				out[k] = 1.0F - NoiseUtil.map(out[k], minV, maxV, range);
+			}
+		} else {
+			for (int k = 0; k < count; k++) {
+				out[k] = NoiseUtil.map(out[k], minV, maxV, range);
+			}
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}

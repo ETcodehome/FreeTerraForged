@@ -17,6 +17,17 @@ record Warp(Noise input, Domain domain) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] wx = scratch.alloc(count);
+		float[] wz = scratch.alloc(count);
+		this.domain.getWarpedBatch(xs, zs, wx, wz, count, seed);
+		this.input.computeBatch(wx, wz, out, count, seed);
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}

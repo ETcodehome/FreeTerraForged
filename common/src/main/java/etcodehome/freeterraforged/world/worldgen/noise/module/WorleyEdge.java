@@ -25,6 +25,56 @@ record WorleyEdge(float frequency, float distance, EdgeFunction edgeFunction, Di
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		float freq = this.frequency;
+		float distScale = this.distance;
+		EdgeFunction edgeFn = this.edgeFunction;
+		DistanceFunction distFn = this.distanceFunction;
+		boolean euclidean = distFn == DistanceFunction.EUCLIDEAN;
+		float eMin = edgeFn.min();
+		float eMax = edgeFn.max();
+		float eRange = edgeFn.range();
+		float[] cellX = NoiseUtil.CELL_2D_X;
+		float[] cellY = NoiseUtil.CELL_2D_Y;
+
+		for (int k = 0; k < count; k++) {
+			float x = xs[k] * freq;
+			float y = zs[k] * freq;
+			int xi = x >= 0.0F ? (int) x : (int) x - 1;
+			int yi = y >= 0.0F ? (int) y : (int) y - 1;
+			float nearest1 = Float.MAX_VALUE;
+			float nearest2 = Float.MAX_VALUE;
+
+			for (int dy = -1; dy <= 1; ++dy) {
+				int cy = yi + dy;
+				int hy = seed ^ (31337 * cy);
+				for (int dx = -1; dx <= 1; ++dx) {
+					int cx = xi + dx;
+					int h = hy ^ (1619 * cx);
+					h = h * h * h * 60493;
+					int idx = (h ^ (h >> 13)) & 0xFF;
+					float deltaX = cx + cellX[idx] * distScale - x;
+					float deltaY = cy + cellY[idx] * distScale - y;
+					float d = euclidean ? (deltaX * deltaX + deltaY * deltaY) : distFn.apply(deltaX, deltaY);
+					if (d < nearest1) {
+						nearest2 = nearest1;
+						nearest1 = d;
+					} else if (d < nearest2) {
+						nearest2 = d;
+					}
+				}
+			}
+
+			nearest1 = Math.max(1.0E-6F, nearest1);
+			float result = edgeFn.apply(nearest1, nearest2);
+			if (Float.isNaN(result) || Float.isInfinite(result)) {
+				result = eMin;
+			}
+			out[k] = NoiseUtil.map(result, eMin, eMax, eRange);
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}
@@ -49,14 +99,16 @@ record WorleyEdge(float frequency, float distance, EdgeFunction edgeFunction, Di
         int yi = NoiseUtil.floor(y);
         float nearest1 = Float.MAX_VALUE;
         float nearest2 = Float.MAX_VALUE;
+        float[] cellX = NoiseUtil.CELL_2D_X;
+        float[] cellY = NoiseUtil.CELL_2D_Y;
 
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
                 int cx = xi + dx;
                 int cy = yi + dy;
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(seed, cx, cy);
-                float deltaX = cx + vec.x() * distance - x;
-                float deltaY = cy + vec.y() * distance - y;
+                int idx = NoiseUtil.hash2D(seed, cx, cy) & 0xFF;
+                float deltaX = cx + cellX[idx] * distance - x;
+                float deltaY = cy + cellY[idx] * distance - y;
                 float dist = distanceFunc.apply(deltaX, deltaY);
                 if (dist < nearest1) {
                     nearest2 = nearest1;

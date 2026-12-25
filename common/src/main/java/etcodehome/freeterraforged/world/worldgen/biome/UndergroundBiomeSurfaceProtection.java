@@ -88,12 +88,7 @@ public final class UndergroundBiomeSurfaceProtection {
 					return 0.0F;
 				}
 				int minimumSurfaceY = context.biomeSurfaceEnvelope.minimumSurfaceY(context, quartX, quartZ);
-				float envelopeClearance = minimumSurfaceY - blockY
-					- BiomeSurfaceEnvelope.MAX_VERTICAL_OFFSET;
-				if (envelopeClearance <= EXTRA_SAFETY_MARGIN_BLOCKS + REQUIRED_CLEARANCE_BLOCKS) {
-					return 0.0F;
-				}
-				return coverageFactor(envelopeClearance - EXTRA_SAFETY_MARGIN_BLOCKS);
+				return coverageFactorForKnownEnvelope(minimumSurfaceY, blockY);
 			}
 		}
 
@@ -102,6 +97,19 @@ public final class UndergroundBiomeSurfaceProtection {
 			return 0.0F;
 		}
 		return coverageFactor(localClearance - EXTRA_SAFETY_MARGIN_BLOCKS);
+	}
+
+	public static int coverageZeroThresholdY(int clampedLocalSurfaceY, int minimumSurfaceY) {
+		return Math.min(clampedLocalSurfaceY, minimumSurfaceY)
+				- (BiomeSurfaceEnvelope.MAX_VERTICAL_OFFSET + (int) EXTRA_SAFETY_MARGIN_BLOCKS + REQUIRED_CLEARANCE_BLOCKS);
+	}
+
+	public static float coverageFactorForKnownEnvelope(int minimumSurfaceY, int blockY) {
+		float envelopeClearance = minimumSurfaceY - blockY - BiomeSurfaceEnvelope.MAX_VERTICAL_OFFSET;
+		if (envelopeClearance <= EXTRA_SAFETY_MARGIN_BLOCKS + REQUIRED_CLEARANCE_BLOCKS) {
+			return 0.0F;
+		}
+		return coverageFactor(envelopeClearance - EXTRA_SAFETY_MARGIN_BLOCKS);
 	}
 
 	static float coverageFactor(float minimumSurfaceClearanceBlocks) {

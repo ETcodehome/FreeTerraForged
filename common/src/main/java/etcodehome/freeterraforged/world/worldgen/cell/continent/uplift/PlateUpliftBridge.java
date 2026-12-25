@@ -181,9 +181,11 @@ public class PlateUpliftBridge {
         v.cellX = cellX;
         v.cellY = cellY;
 
-        NoiseUtil.Vec2f vec0 = NoiseUtil.cell(this.seed, cellX, cellY);
-        v.seedX = cellX + vec0.x() * this.jitter;
-        v.seedY = cellY + vec0.y() * this.jitter;
+        float[] cellXs = NoiseUtil.CELL_2D_X;
+        float[] cellYs = NoiseUtil.CELL_2D_Y;
+        int h0 = NoiseUtil.hash2D(this.seed, cellX, cellY) & 0xFF;
+        v.seedX = cellX + cellXs[h0] * this.jitter;
+        v.seedY = cellY + cellYs[h0] * this.jitter;
 
         int candCount = 0;
         for (int dy = -3; dy <= 3; dy++) {
@@ -193,11 +195,11 @@ public class PlateUpliftBridge {
                     continue;
                 }
                 int cx = cellX + dx;
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
+                int h = NoiseUtil.hash2D(this.seed, cx, cy) & 0xFF;
                 s.candCx[candCount] = cx;
                 s.candCy[candCount] = cy;
-                s.candX[candCount] = cx + vec.x() * this.jitter;
-                s.candY[candCount] = cy + vec.y() * this.jitter;
+                s.candX[candCount] = cx + cellXs[h] * this.jitter;
+                s.candY[candCount] = cy + cellYs[h] * this.jitter;
                 candCount++;
             }
         }
@@ -360,11 +362,16 @@ public class PlateUpliftBridge {
         float nearestSq = Float.MAX_VALUE;
 
         // Find the closest Voronoi cell seed to determine cell ownership
+        float[] cellXs = NoiseUtil.CELL_2D_X;
+        float[] cellYs = NoiseUtil.CELL_2D_Y;
         for (int cy = yi - 1; cy <= yi + 1; ++cy) {
+            int hy = this.seed ^ (31337 * cy);
             for (int cx = xi - 1; cx <= xi + 1; ++cx) {
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
-                float px = cx + vec.x() * this.jitter;
-                float py = cy + vec.y() * this.jitter;
+                int h = hy ^ (1619 * cx);
+                h = h * h * h * 60493;
+                int idx = (h ^ (h >> 13)) & 0xFF;
+                float px = cx + cellXs[idx] * this.jitter;
+                float py = cy + cellYs[idx] * this.jitter;
                 float dX = px - x;
                 float dY = py - y;
                 float dist2 = dX * dX + dY * dY;

@@ -467,6 +467,11 @@ public class Noises {
 		}
 
 		@Override
+		public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+			this.holder.value().computeBatch(xs, zs, out, count, seed);
+		}
+
+		@Override
 		public float minValue() {
 			return this.holder.isBound() ? this.holder.value().minValue() : Float.NEGATIVE_INFINITY;
 		}

@@ -41,6 +41,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
 import net.minecraft.core.HolderGetter;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
+import etcodehome.freeterraforged.world.worldgen.noise.module.NoiseBatchScratch;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 
 public record Heightmap(
@@ -85,6 +86,127 @@ public record Heightmap(
             cell.height = this.terrainCeiling.apply(cell.height);
         }
         cell.terrainErosion = cell.erosion;
+	}
+
+	/**
+	 * Row-batched equivalent of {@link #apply(Cell, float, float, boolean)} (with optional river
+	 * carving). Evaluates continent, region, terrain, and climate noise trees across contiguous
+	 * coordinate arrays for vectorization and cache locality while preserving bit-identical output.
+	 */
+	public void applyBatch(Cell[] cells, float[] xs, float[] zs, int count, boolean includeRivers, boolean applyClimate) {
+		if (count <= 0) {
+			return;
+		}
+		if (!WorldgenPerfTracker.ACTIVE) {
+			this.applyTerrainBatch(cells, xs, zs, count);
+			if (includeRivers) {
+				int lastContX = Integer.MIN_VALUE;
+				int lastContZ = Integer.MIN_VALUE;
+				Rivermap lastRivermap = null;
+				for (int i = 0; i < count; i++) {
+					Cell cell = cells[i];
+					if (lastRivermap == null || cell.continentX != lastContX || cell.continentZ != lastContZ) {
+						lastContX = cell.continentX;
+						lastContZ = cell.continentZ;
+						lastRivermap = this.continent.getRivermap(cell);
+					}
+					this.applyRivers(cell, xs[i], zs[i], lastRivermap);
+				}
+			}
+			this.applyClimateBatch(cells, xs, zs, count, applyClimate);
+			return;
+		}
+		WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
+		long t0 = System.nanoTime();
+		this.applyTerrainBatch(cells, xs, zs, count);
+		long t1 = System.nanoTime();
+		if (includeRivers) {
+			int lastContX = Integer.MIN_VALUE;
+			int lastContZ = Integer.MIN_VALUE;
+			Rivermap lastRivermap = null;
+			for (int i = 0; i < count; i++) {
+				Cell cell = cells[i];
+				if (lastRivermap == null || cell.continentX != lastContX || cell.continentZ != lastContZ) {
+					lastContX = cell.continentX;
+					lastContZ = cell.continentZ;
+					lastRivermap = this.continent.getRivermap(cell);
+				}
+				this.applyRivers(cell, xs[i], zs[i], lastRivermap);
+			}
+		}
+		long t2 = System.nanoTime();
+		this.applyClimateBatch(cells, xs, zs, count, applyClimate);
+		long t3 = System.nanoTime();
+		ts.heightmapApplyCount += count;
+		ts.heightmapApplyNanos += (t3 - t0);
+		ts.cellTerrainNanos += (t1 - t0);
+		ts.cellRiverNanos += (t2 - t1);
+		ts.cellClimateNanos += (t3 - t2);
+	}
+
+	public void applyTerrainBatch(Cell[] cells, float[] xs, float[] zs, int count) {
+		for (int i = 0; i < count; i++) {
+			cells[i].terrain = TerrainType.FLATS;
+		}
+		this.continent.applyBatch(cells, xs, zs, count);
+		this.region.applyBatch(cells, xs, zs, count);
+		float freq = this.terrainFrequency;
+		if (freq == 1.0F) {
+			this.terrain.applyBatch(cells, xs, zs, count);
+		} else {
+			NoiseBatchScratch scratch = NoiseBatchScratch.get();
+			int mark = scratch.mark();
+			float[] tx = scratch.alloc(count);
+			float[] tz = scratch.alloc(count);
+			for (int i = 0; i < count; i++) {
+				tx[i] = xs[i] * freq;
+				tz[i] = zs[i] * freq;
+			}
+			this.terrain.applyBatch(cells, tx, tz, count);
+			scratch.reset(mark);
+		}
+		if (this.terrainCeiling != null) {
+			TerrainCeiling ceiling = this.terrainCeiling;
+			for (int i = 0; i < count; i++) {
+				cells[i].height = ceiling.apply(cells[i].height);
+			}
+		}
+		for (int i = 0; i < count; i++) {
+			cells[i].terrainErosion = cells[i].erosion;
+		}
+	}
+
+	public void applyClimateBatch(Cell[] cells, float[] xs, float[] zs, int count, boolean applyClimate) {
+		this.climate.applyBatch(cells, xs, zs, count, applyClimate);
+		Levels lvls = this.levels;
+		ControlPoints cps = this.controlPoints;
+		float waterLvl = lvls.water;
+		float groundLvl = lvls.ground;
+		for (int i = 0; i < count; i++) {
+			Cell cell = cells[i];
+			if (applyClimate) {
+				this.applyRiparianErosion(cell);
+			}
+			CellSampler.classifySubmergedInland(cell, lvls, cps);
+			float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : waterLvl;
+			boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
+			boolean isWater = cell.erosionMask || cell.height <= groundLvl
+					|| (isHydrology && cell.height <= waterLevel);
+			if (isWater) {
+				cell.sediment = -0.5F;
+				if (isHydrology) {
+					cell.weirdness = 0.0F;
+					if (cell.erosion < -0.37F) {
+						cell.erosion = -0.37F;
+					}
+				} else {
+					cell.weirdness = ReferenceWeirdness.forOcean(cell.macroBiomeId);
+				}
+			} else {
+				cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
+			}
+			cell.continentalness = CellSampler.computeContinentalness(cell, lvls, cps);
+		}
 	}
 
 	/**
@@ -302,17 +424,7 @@ public record Heightmap(
 
         CellPopulator oceans = new ContinentLerper3(deepOcean, shallowOcean, coast, controlPoints.deepOcean, controlPoints.shallowOcean, controlPoints.coast);
 
-        CellPopulator terrain = new ContinentLerper2(oceans, (cell, x, z) -> {
-            land.apply(cell, x, z);
-            cell.terrainProminence = Math.max(0.0F, cell.height - levels.water);
-            cell.upliftVerticalScale = world.continent.upliftVerticalScale;
-            cell.height += ContinentalHydrology.getComplexWaterHeight(
-                    cell.waterTable,
-                    cell.upliftVerticalScale,
-                    cell.continentSizeModifier,
-                    levels
-            );
-        }, controlPoints.shallowOcean, controlPoints.inland);
+        CellPopulator terrain = new ContinentLerper2(oceans, new LandUpliftPopulator(land, levels, world.continent.upliftVerticalScale), controlPoints.shallowOcean, controlPoints.inland);
         
         // Wrap with archipelago layer if enabled
         if (ctx.preset.island().spawnIslands) {
@@ -346,5 +458,39 @@ public record Heightmap(
 	@Override
 	public void close() {
 		this.continent.close();
+	}
+
+	private record LandUpliftPopulator(CellPopulator land, Levels levels, float upliftVerticalScale) implements CellPopulator {
+		@Override
+		public void apply(Cell cell, float x, float z) {
+			this.land.apply(cell, x, z);
+			cell.terrainProminence = Math.max(0.0F, cell.height - this.levels.water);
+			cell.upliftVerticalScale = this.upliftVerticalScale;
+			cell.height += ContinentalHydrology.getComplexWaterHeight(
+					cell.waterTable,
+					cell.upliftVerticalScale,
+					cell.continentSizeModifier,
+					this.levels
+			);
+		}
+
+		@Override
+		public void applyBatch(Cell[] cells, float[] xs, float[] zs, int count) {
+			this.land.applyBatch(cells, xs, zs, count);
+			float water = this.levels.water;
+			float uplift = this.upliftVerticalScale;
+			Levels lvls = this.levels;
+			for (int i = 0; i < count; i++) {
+				Cell cell = cells[i];
+				cell.terrainProminence = Math.max(0.0F, cell.height - water);
+				cell.upliftVerticalScale = uplift;
+				cell.height += ContinentalHydrology.getComplexWaterHeight(
+						cell.waterTable,
+						uplift,
+						cell.continentSizeModifier,
+						lvls
+				);
+			}
+		}
 	}
 }

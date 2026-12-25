@@ -44,6 +44,103 @@ record Blend(Noise alpha, Noise lower, Noise upper, float mid, float range, Inte
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		float alphaMin = this.alpha.minValue();
+		float alphaMax = this.alpha.maxValue();
+		float midVal = alphaMin + (alphaMax - alphaMin) * this.mid;
+		float blendLower = Math.max(alphaMin, midVal - this.range / 2.0F);
+		float blendUpper = Math.min(alphaMax, midVal + this.range / 2.0F);
+		float blendRange = blendUpper - blendLower;
+
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] alphaArr = scratch.alloc(count);
+		this.alpha.computeBatch(xs, zs, alphaArr, count, seed);
+
+		int lowerCount = 0;
+		int upperCount = 0;
+		for (int i = 0; i < count; i++) {
+			float a = alphaArr[i];
+			if (a <= blendUpper) lowerCount++;
+			if (a >= blendLower) upperCount++;
+		}
+
+		if (upperCount == 0) {
+			this.lower.computeBatch(xs, zs, out, count, seed);
+			scratch.reset(mark);
+			return;
+		}
+		if (lowerCount == 0) {
+			this.upper.computeBatch(xs, zs, out, count, seed);
+			scratch.reset(mark);
+			return;
+		}
+
+		float[] lowerVals = scratch.alloc(count);
+		float[] upperVals = scratch.alloc(count);
+		if (lowerCount == count) {
+			this.lower.computeBatch(xs, zs, lowerVals, count, seed);
+		} else {
+			int intMark = scratch.markInt();
+			float[] subX = scratch.alloc(lowerCount);
+			float[] subZ = scratch.alloc(lowerCount);
+			float[] subOut = scratch.alloc(lowerCount);
+			int[] subIdx = scratch.allocInt(lowerCount);
+			int n = 0;
+			for (int i = 0; i < count; i++) {
+				if (alphaArr[i] <= blendUpper) {
+					subX[n] = xs[i];
+					subZ[n] = zs[i];
+					subIdx[n] = i;
+					n++;
+				}
+			}
+			this.lower.computeBatch(subX, subZ, subOut, n, seed);
+			for (int k = 0; k < n; k++) {
+				lowerVals[subIdx[k]] = subOut[k];
+			}
+			scratch.resetInt(intMark);
+		}
+
+		if (upperCount == count) {
+			this.upper.computeBatch(xs, zs, upperVals, count, seed);
+		} else {
+			int intMark = scratch.markInt();
+			float[] subX = scratch.alloc(upperCount);
+			float[] subZ = scratch.alloc(upperCount);
+			float[] subOut = scratch.alloc(upperCount);
+			int[] subIdx = scratch.allocInt(upperCount);
+			int n = 0;
+			for (int i = 0; i < count; i++) {
+				if (alphaArr[i] >= blendLower) {
+					subX[n] = xs[i];
+					subZ[n] = zs[i];
+					subIdx[n] = i;
+					n++;
+				}
+			}
+			this.upper.computeBatch(subX, subZ, subOut, n, seed);
+			for (int k = 0; k < n; k++) {
+				upperVals[subIdx[k]] = subOut[k];
+			}
+			scratch.resetInt(intMark);
+		}
+
+		Interpolation interp = this.interpolation;
+		for (int i = 0; i < count; i++) {
+			float a = alphaArr[i];
+			if (a < blendLower) {
+				out[i] = lowerVals[i];
+			} else if (a > blendUpper) {
+				out[i] = upperVals[i];
+			} else {
+				out[i] = NoiseUtil.lerp(lowerVals[i], upperVals[i], interp.apply((a - blendLower) / blendRange));
+			}
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public Noise mapAll(Visitor visitor) {
 		return visitor.apply(new Blend(this.alpha.mapAll(visitor), this.lower.mapAll(visitor), this.upper.mapAll(visitor), this.mid, this.range, this.interpolation));
 	}

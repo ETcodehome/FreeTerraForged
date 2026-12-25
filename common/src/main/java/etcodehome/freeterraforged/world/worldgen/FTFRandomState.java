@@ -29,6 +29,23 @@ public interface FTFRandomState extends AutoCloseable {
 
 	boolean hasFTFDensityFunctions();
 
+	default boolean has2DClimateAndFtfDepth() {
+		return false;
+	}
+
+	default int climateDepthWorldDepth() {
+		return 0;
+	}
+
+	default int climateDepthWorldHeight() {
+		return 0;
+	}
+
+	@Nullable
+	default SolidCellFastFillSpec solidCellFastFillSpec() {
+		return null;
+	}
+
 	@Nullable
 	Preset preset();
 

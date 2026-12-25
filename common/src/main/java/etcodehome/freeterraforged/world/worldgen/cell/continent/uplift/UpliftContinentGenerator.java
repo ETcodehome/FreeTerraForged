@@ -6,6 +6,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.noise.domain.Domain;
 import etcodehome.freeterraforged.world.worldgen.noise.domain.Domains;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Line;
+import etcodehome.freeterraforged.world.worldgen.noise.module.NoiseBatchScratch;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
@@ -35,6 +36,7 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
     private final java.util.concurrent.ConcurrentHashMap<Long, HydrologyCluster> clusterCache =
             new java.util.concurrent.ConcurrentHashMap<>(64);
     private static final int MAX_CLUSTER_CACHE_ENTRIES = 2048;
+    private final ThreadLocal<ContinentCellCache> cellCache = ThreadLocal.withInitial(ContinentCellCache::new);
 
     // Constant 8-neighbor lookup tables for flat 1D traversal and bitmask indexing
     private static final int[] NBR_DX = { -1, 0, 1, -1, 1, -1, 0, 1 };
@@ -103,25 +105,45 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
     public void apply(Cell cell, float rawX, float rawY) {
         float wx = this.warp.getX(rawX, rawY, 0);
         float wy = this.warp.getZ(rawX, rawY, 0);
+        this.applyWarped(cell, rawX, rawY, wx, wy, this.cellCache.get(), null);
+    }
+
+    @Override
+    public void applyBatch(Cell[] cells, float[] rawXs, float[] rawYs, int count) {
+        NoiseBatchScratch scratch = NoiseBatchScratch.get();
+        int mark = scratch.mark();
+        float[] wx = scratch.alloc(count);
+        float[] wy = scratch.alloc(count);
+        this.warp.getWarpedBatch(rawXs, rawYs, wx, wy, count, 0);
+        ContinentCellCache cache = this.cellCache.get();
+        ContinentCellEntry lastEntry = null;
+        for (int i = 0; i < count; i++) {
+            lastEntry = this.applyWarped(cells[i], rawXs[i], rawYs[i], wx[i], wy[i], cache, lastEntry);
+        }
+        scratch.reset(mark);
+    }
+
+    private ContinentCellEntry applyWarped(Cell cell, float rawX, float rawY, float wx, float wy, ContinentCellCache cache, ContinentCellEntry lastEntry) {
         float x = wx * this.frequency;
         float y = wy * this.frequency;
         int xi = NoiseUtil.floor(x);
         int yi = NoiseUtil.floor(y);
         int cellX = xi;
         int cellY = yi;
-        float cellPointX = x;
-        float cellPointY = y;
         float nearest = Float.MAX_VALUE;
+        float[] cellXs = NoiseUtil.CELL_2D_X;
+        float[] cellYs = NoiseUtil.CELL_2D_Y;
 
         for (int cy = yi - 1; cy <= yi + 1; ++cy) {
+            int hy = this.seed ^ (31337 * cy);
             for (int cx = xi - 1; cx <= xi + 1; ++cx) {
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
-                float px = cx + vec.x() * this.jitter;
-                float py = cy + vec.y() * this.jitter;
+                int h = hy ^ (1619 * cx);
+                h = h * h * h * 60493;
+                int idx = (h ^ (h >> 13)) & 0xFF;
+                float px = cx + cellXs[idx] * this.jitter;
+                float py = cy + cellYs[idx] * this.jitter;
                 float dist2 = Line.distSq(x, y, px, py);
                 if (dist2 < nearest) {
-                    cellPointX = px;
-                    cellPointY = py;
                     cellX = cx;
                     cellY = cy;
                     nearest = dist2;
@@ -129,26 +151,28 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
             }
         }
 
-        // We always resolve a stable continent centre even for continents that get skipped.
-        // RiverCache / getRivermap() / getNearestCenter() all rely on cell.continentX/continentZ so if we return early
-        // without setting them they keep whatever value this pooled Cell last held (often a leftover
-        // (0,0) from a previous tile), causing an unrelated continents rivers to be carved here instead.
-        PlateUpliftBridge.CellVoronoi voronoi = this.plateUpliftBridge.getVoronoi(cellX, cellY);
-        cell.continentX = Math.round(voronoi.centroidX / this.frequency);
-        cell.continentZ = Math.round(voronoi.centroidY / this.frequency);
+        ContinentCellEntry entry = (lastEntry != null && lastEntry.cellX == cellX && lastEntry.cellY == cellY && lastEntry.bridgeChance == this.bridgeChance)
+                ? lastEntry
+                : this.getOrComputeCellEntry(cache, cellX, cellY);
 
-        // early exit guard to avoid processing skipped continents
-        if (this.shouldSkip(cellX, cellY)) {
-            return;
+        cell.continentX = entry.centroidWorldX;
+        cell.continentZ = entry.centroidWorldZ;
+
+        if (entry.skipped) {
+            return entry;
         }
 
-        // squared distance to the nearest CLOSED border (borders bridged to a neighbouring continent are ignored)
-        nearest = this.getBoundaryDistanceSq(x, y, cellX, cellY, cellPointX, cellPointY);
+        // squared distance to the nearest CLOSED border (cached per continent cell)
+        nearest = computeBoundaryDistanceSq(x, y, entry);
 
         // process regular continent masks
         cell.continentDistance = NoiseUtil.sqrt(nearest);
-        cell.controlPoint = this.getDistanceValue(x, y, cellX, cellY, nearest);
-        cell.continentId = AbstractContinent.getCellValue(this.seed, cellX, cellY);
+        float distVal = nearest * entry.sizeModifier;
+        distVal = NoiseUtil.sqrt(distVal);
+        distVal = NoiseUtil.map(distVal, 0.05F, 0.25F, 0.2F);
+        distVal = this.getCoastalDistanceValue(x, y, distVal);
+        cell.controlPoint = NoiseUtil.clamp(distVal, 0.0F, 1.0F);
+        cell.continentId = entry.continentId;
 
         // this updates continent centers to the voronoi centroid.
         // we remap by the water level so the continent uplift is usefully placed above the water line
@@ -158,7 +182,7 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         upliftGradient = shiftAndRemap(upliftGradient, 0.15F);
 
         // rescale the uplift to handle continental variance
-        cell.continentSizeModifier = getContinentSizeModifier(cellX, cellY);
+        cell.continentSizeModifier = entry.sizeModifier;
         if (cell.continentSizeModifier != 1.0F) {
             upliftGradient = shiftAndRemap(upliftGradient, (1.0F - cell.continentSizeModifier));
         }
@@ -170,6 +194,155 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
             upliftGradient = customPeak;
         }
         cell.waterTable = upliftGradient;
+        return entry;
+    }
+
+    private ContinentCellEntry getOrComputeCellEntry(ContinentCellCache cache, int cellX, int cellY) {
+        int slot = ((cellX & 7) << 3) | (cellY & 7);
+        ContinentCellEntry entry = cache.entries[slot];
+        float curBridge = this.bridgeChance;
+        if (entry.valid && entry.cellX == cellX && entry.cellY == cellY && entry.bridgeChance == curBridge) {
+            return entry;
+        }
+
+        PlateUpliftBridge.CellVoronoi v = this.plateUpliftBridge.getVoronoi(cellX, cellY);
+        entry.cellX = cellX;
+        entry.cellY = cellY;
+        entry.bridgeChance = curBridge;
+        entry.centroidWorldX = Math.round(v.centroidX / this.frequency);
+        entry.centroidWorldZ = Math.round(v.centroidY / this.frequency);
+        entry.skipped = this.shouldSkip(cellX, cellY);
+        entry.continentId = AbstractContinent.getCellValue(this.seed, cellX, cellY);
+        entry.sizeModifier = this.getContinentSizeModifier(cellX, cellY);
+
+        if (!entry.skipped) {
+            boolean hasAnyBridge = false;
+            if (curBridge > 0.0F && this.canBridge(cellX, cellY)) {
+                for (int k = 0; k < v.edgeCount; k++) {
+                    if (v.isBridged[k]) {
+                        hasAnyBridge = true;
+                        break;
+                    }
+                }
+            }
+
+            int segCount = 0;
+            if (!hasAnyBridge) {
+                for (int k = 0; k < v.edgeCount; k++) {
+                    float p1x = v.mx[k] + v.lo[k] * v.tx[k];
+                    float p1y = v.my[k] + v.lo[k] * v.ty[k];
+                    float p2x = v.mx[k] + v.hi[k] * v.tx[k];
+                    float p2y = v.my[k] + v.hi[k] * v.ty[k];
+                    entry.setSegment(segCount++, p1x, p1y, p2x, p2y);
+                }
+            } else {
+                for (int dy = -2; dy <= 2; dy++) {
+                    int cy = cellY + dy;
+                    for (int dx = -2; dx <= 2; dx++) {
+                        int cx = cellX + dx;
+                        if (this.shouldSkip(cx, cy)) {
+                            continue;
+                        }
+                        PlateUpliftBridge.CellVoronoi cv = this.plateUpliftBridge.getVoronoi(cx, cy);
+                        for (int k = 0; k < cv.edgeCount; k++) {
+                            if (cv.isBridged[k]) {
+                                continue;
+                            }
+                            int ncx = cv.ncx[k];
+                            int ncy = cv.ncy[k];
+                            if (!this.shouldSkip(ncx, ncy) && (ncx < cx || (ncx == cx && ncy < cy)) && Math.abs(ncx - cellX) <= 2 && Math.abs(ncy - cellY) <= 2) {
+                                continue;
+                            }
+                            float p1x = cv.mx[k] + cv.lo[k] * cv.tx[k];
+                            float p1y = cv.my[k] + cv.lo[k] * cv.ty[k];
+                            float p2x = cv.mx[k] + cv.hi[k] * cv.tx[k];
+                            float p2y = cv.my[k] + cv.hi[k] * cv.ty[k];
+                            entry.setSegment(segCount++, p1x, p1y, p2x, p2y);
+                        }
+                    }
+                }
+            }
+            entry.segCount = segCount;
+        } else {
+            entry.segCount = 0;
+        }
+
+        entry.valid = true;
+        return entry;
+    }
+
+    private static float computeBoundaryDistanceSq(float px, float py, ContinentCellEntry e) {
+        int nSeg = e.segCount;
+        if (nSeg == 0) {
+            return 4.0F;
+        }
+        float[] axArr = e.segAx;
+        float[] ayArr = e.segAy;
+        float[] dxArr = e.segDx;
+        float[] dyArr = e.segDy;
+        float[] l2Arr = e.segL2;
+        float bestSq = Float.MAX_VALUE;
+        for (int s = 0; s < nSeg; s++) {
+            float ax = axArr[s];
+            float ay = ayArr[s];
+            float dx = dxArr[s];
+            float dy = dyArr[s];
+            float l2 = l2Arr[s];
+            float t = l2 < 1.0e-12F ? 0.0F : NoiseUtil.clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0.0F, 1.0F);
+            float ex = px - (ax + t * dx);
+            float ey = py - (ay + t * dy);
+            float dSq = ex * ex + ey * ey;
+            if (dSq < bestSq) {
+                bestSq = dSq;
+            }
+        }
+        return bestSq;
+    }
+
+    private static final class ContinentCellCache {
+        final ContinentCellEntry[] entries = new ContinentCellEntry[64];
+
+        ContinentCellCache() {
+            for (int i = 0; i < this.entries.length; i++) {
+                this.entries[i] = new ContinentCellEntry();
+            }
+        }
+    }
+
+    private static final class ContinentCellEntry {
+        boolean valid;
+        int cellX;
+        int cellY;
+        float bridgeChance;
+        int centroidWorldX;
+        int centroidWorldZ;
+        boolean skipped;
+        float continentId;
+        float sizeModifier;
+        int segCount;
+        float[] segAx = new float[64];
+        float[] segAy = new float[64];
+        float[] segDx = new float[64];
+        float[] segDy = new float[64];
+        float[] segL2 = new float[64];
+
+        void setSegment(int idx, float p1x, float p1y, float p2x, float p2y) {
+            if (idx >= this.segAx.length) {
+                int cap = this.segAx.length * 2;
+                this.segAx = java.util.Arrays.copyOf(this.segAx, cap);
+                this.segAy = java.util.Arrays.copyOf(this.segAy, cap);
+                this.segDx = java.util.Arrays.copyOf(this.segDx, cap);
+                this.segDy = java.util.Arrays.copyOf(this.segDy, cap);
+                this.segL2 = java.util.Arrays.copyOf(this.segL2, cap);
+            }
+            float dx = p2x - p1x;
+            float dy = p2y - p1y;
+            this.segAx[idx] = p1x;
+            this.segAy[idx] = p1y;
+            this.segDx[idx] = dx;
+            this.segDy[idx] = dy;
+            this.segL2[idx] = dx * dx + dy * dy;
+        }
     }
 
     // ------------------------------------------------------------------------------------------

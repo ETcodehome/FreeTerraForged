@@ -17,6 +17,15 @@ record Curve(Noise input, CurveFunction curveFunction) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.input.computeBatch(xs, zs, out, count, seed);
+		CurveFunction fn = this.curveFunction;
+		for (int i = 0; i < count; i++) {
+			out[i] = fn.apply(out[i]);
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}

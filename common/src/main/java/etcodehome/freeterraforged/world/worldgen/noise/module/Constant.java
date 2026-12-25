@@ -1,5 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.noise.module;
 
+import java.util.Arrays;
+
 import com.mojang.serialization.MapCodec;
 
 record Constant(float value) implements Noise {
@@ -8,6 +10,11 @@ record Constant(float value) implements Noise {
 	@Override
 	public float compute(float x, float z, int seed) {
 		return this.value;
+	}
+
+	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		Arrays.fill(out, 0, count, this.value);
 	}
 
 	@Override

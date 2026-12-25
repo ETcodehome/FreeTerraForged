@@ -41,20 +41,23 @@ public record ClimateDepthFunction(
 			mru.set(ownerId, bx, bz, surfaceY);
 		}
 		int by = ctx.blockY();
+		return computeDepth(by, surfaceY, this.worldDepth, this.worldHeight);
+	}
 
-		if (by <= surfaceY) {
-			int depthSpan = surfaceY + this.worldDepth;
+	public static double computeDepth(int blockY, int surfaceY, int worldDepth, int worldHeight) {
+		if (blockY <= surfaceY) {
+			int depthSpan = surfaceY + worldDepth;
 			if (depthSpan <= 0) {
 				return 1.5D;
 			}
-			double factor = (double) (surfaceY - by) / (double) depthSpan;
+			double factor = (double) (surfaceY - blockY) / (double) depthSpan;
 			return Math.clamp(factor, 0.0D, 1.0D) * 1.5D;
 		} else {
-			int heightSpan = this.worldHeight - surfaceY;
+			int heightSpan = worldHeight - surfaceY;
 			if (heightSpan <= 0) {
 				return -1.5D;
 			}
-			double factor = (double) (by - surfaceY) / (double) heightSpan;
+			double factor = (double) (blockY - surfaceY) / (double) heightSpan;
 			return -Math.clamp(factor, 0.0D, 1.0D) * 1.5D;
 		}
 	}

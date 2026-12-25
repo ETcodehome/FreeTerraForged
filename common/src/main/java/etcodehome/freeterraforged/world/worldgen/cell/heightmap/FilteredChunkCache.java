@@ -3,6 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
@@ -32,10 +33,65 @@ public class FilteredChunkCache {
         WorldgenThreadCaches.current().filteredChunkMru.clear();
     }
 
+    private static final class InFlightRegion {
+        static final int RAW_GRID_SIZE = REGION_CHUNKS + 2; // 6
+        static final int RAW_CHUNK_COUNT = RAW_GRID_SIZE * RAW_GRID_SIZE; // 36
+
+        final int startChunkX;
+        final int startChunkZ;
+        final AtomicInteger nextIndex = new AtomicInteger(0);
+        final Cell[][] rawChunks = new Cell[RAW_CHUNK_COUNT][];
+        final CountDownLatch rawDone = new CountDownLatch(RAW_CHUNK_COUNT);
+        final CountDownLatch regionDone = new CountDownLatch(1);
+        volatile Throwable rawFailure;
+
+        InFlightRegion(int regionChunkX, int regionChunkZ) {
+            this.startChunkX = regionChunkX - 1;
+            this.startChunkZ = regionChunkZ - 1;
+        }
+
+        void helpExtractRawChunks(RawChunkCache rawCache) {
+            if (rawCache == null) {
+                while (this.nextIndex.getAndIncrement() < RAW_CHUNK_COUNT) {
+                    this.rawDone.countDown();
+                }
+                return;
+            }
+            boolean perfActive = WorldgenPerfTracker.ACTIVE;
+            WorldgenPerfTracker.ThreadStats ts = perfActive ? WorldgenPerfTracker.stats() : null;
+            boolean prevInside = false;
+            if (ts != null) {
+                prevInside = ts.insideGridInit;
+                ts.insideGridInit = true;
+            }
+            try {
+                while (true) {
+                    int idx = this.nextIndex.getAndIncrement();
+                    if (idx >= RAW_CHUNK_COUNT) {
+                        return;
+                    }
+                    try {
+                        int dz = idx / RAW_GRID_SIZE;
+                        int dx = idx - dz * RAW_GRID_SIZE;
+                        this.rawChunks[idx] = rawCache.getRawChunk(this.startChunkX + dx, this.startChunkZ + dz);
+                    } catch (Throwable t) {
+                        this.rawFailure = t;
+                    } finally {
+                        this.rawDone.countDown();
+                    }
+                }
+            } finally {
+                if (ts != null) {
+                    ts.insideGridInit = prevInside;
+                }
+            }
+        }
+    }
+
     private final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
     private final ConcurrentHashMap<Long, Cell[]> cache = new ConcurrentHashMap<>(MAX_ENTRIES);
     private final ConcurrentLinkedQueue<Long> evictionQueue = new ConcurrentLinkedQueue<>();
-    private final ConcurrentHashMap<Long, CountDownLatch> inFlightRegions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, InFlightRegion> inFlightRegions = new ConcurrentHashMap<>();
     private final GeneratorContext context;
 
     public FilteredChunkCache(GeneratorContext context) {
@@ -76,14 +132,14 @@ public class FilteredChunkCache {
                 return existing;
             }
 
-            CountDownLatch latch = new CountDownLatch(1);
-            CountDownLatch inFlight = this.inFlightRegions.putIfAbsent(regionKey, latch);
+            InFlightRegion region = new InFlightRegion(regionChunkX, regionChunkZ);
+            InFlightRegion inFlight = this.inFlightRegions.putIfAbsent(regionKey, region);
             if (inFlight == null) {
                 try {
-                    this.generateRegion(regionChunkX, regionChunkZ);
+                    this.generateRegion(regionChunkX, regionChunkZ, region);
                 } finally {
-                    this.inFlightRegions.remove(regionKey, latch);
-                    latch.countDown();
+                    this.inFlightRegions.remove(regionKey, region);
+                    region.regionDone.countDown();
                 }
                 if (WorldgenPerfTracker.ACTIVE) {
                     WorldgenPerfTracker.stats().filteredChunkCacheMisses++;
@@ -92,23 +148,50 @@ public class FilteredChunkCache {
                 mru.set(gen, chunkKey, generated);
                 return generated;
             } else {
-                ThreadPools.awaitUncompensated(inFlight);
+                // Cooperative work-stealing: help extract this region's 36 raw chunks in parallel
+                // instead of sleeping idle while the owner thread extracts them sequentially.
+                inFlight.helpExtractRawChunks(this.context != null ? this.context.rawChunkCache : null);
+                boolean perfActive = WorldgenPerfTracker.ACTIVE;
+                long tWait0 = perfActive ? System.nanoTime() : 0L;
+                ThreadPools.awaitUncompensated(inFlight.regionDone);
+                if (perfActive) {
+                    WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
+                    ts.filteredChunkWaitCount++;
+                    ts.filteredChunkWaitNanos += (System.nanoTime() - tWait0);
+                }
             }
         }
     }
 
-    private void generateRegion(int regionChunkX, int regionChunkZ) {
+    private void generateRegion(int regionChunkX, int regionChunkZ, InFlightRegion region) {
         RegionFilterGrid grid = RegionFilterGrid.THREAD_LOCAL.get();
         boolean perfActive = WorldgenPerfTracker.ACTIVE;
         long t0 = perfActive ? System.nanoTime() : 0L;
         WorldgenPerfTracker.ThreadStats ts = perfActive ? WorldgenPerfTracker.stats() : null;
+        RawChunkCache rawCache = this.context != null ? this.context.rawChunkCache : null;
+        region.helpExtractRawChunks(rawCache);
+        ThreadPools.awaitUncompensated(region.rawDone);
+        Throwable failure = region.rawFailure;
+        if (failure != null) {
+            if (failure instanceof RuntimeException re) {
+                throw re;
+            }
+            if (failure instanceof Error err) {
+                throw err;
+            }
+            throw new RuntimeException(failure);
+        }
         boolean prevInside = false;
         if (ts != null) {
             prevInside = ts.insideGridInit;
             ts.insideGridInit = true;
         }
         try {
-            grid.init(regionChunkX, regionChunkZ, this.context);
+            if (rawCache != null) {
+                grid.initFromRawChunks(regionChunkX, regionChunkZ, region.rawChunks);
+            } else {
+                grid.init(regionChunkX, regionChunkZ, this.context);
+            }
             this.context.biomeSurfaceEnvelope.prepopulateFromRegionGrid(
                 this.context, regionChunkX, regionChunkZ, grid.getBacking(),
                 grid.getTotalSize(), grid.getBorder(), REGION_CHUNKS
