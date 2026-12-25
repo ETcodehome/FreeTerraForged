@@ -121,6 +121,7 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 				}
 			}
 			if ((Object) this instanceof TerraForgedChunkGenerator
+					&& etcodehome.freeterraforged.world.worldgen.WorldgenFastPathHooks.isFastTerrainEnabled()
 					&& chunk instanceof ProtoChunk
 					&& !SharedConstants.debugVoidTerrain(chunk.getPos())) {
 				BlockState defaultBlock = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().defaultBlock();

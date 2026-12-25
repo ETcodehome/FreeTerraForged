@@ -1042,7 +1042,8 @@ public final class WorldgenPlans {
 		DynamicOrePlan ores,
 		Map<ResourceKey<Biome>, BiomeGenerationSettings> generationSettings,
 		Map<ResourceKey<Biome>, Map<Integer, List<Holder<PlacedFeature>>>> byBiome,
-		Map<PlacedFeature, DynamicOrePlan.VerticalTransform> oreTransforms
+		Map<PlacedFeature, DynamicOrePlan.VerticalTransform> oreTransforms,
+		Map<PlacedFeature, etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange> canonicalHeightRanges
 	) implements DomainPlan {
 		public PlacedFeatures(
 			PlanDescriptor descriptor,
@@ -1053,7 +1054,8 @@ public final class WorldgenPlans {
 		) {
 			this(
 				descriptor, pipelines, steps, surfaceClassifications, Map.of(), ores,
-				Map.of(), indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores)
+				Map.of(), indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores),
+				indexCanonicalHeightRanges(pipelines)
 			);
 		}
 
@@ -1067,7 +1069,8 @@ public final class WorldgenPlans {
 		) {
 			this(
 				descriptor, pipelines, steps, surfaceClassifications, Map.of(), ores,
-				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores)
+				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores),
+				indexCanonicalHeightRanges(pipelines)
 			);
 		}
 
@@ -1082,7 +1085,8 @@ public final class WorldgenPlans {
 		) {
 			this(
 				descriptor, pipelines, steps, surfaceClassifications, chunkLocalClassifications, ores,
-				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores)
+				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores),
+				indexCanonicalHeightRanges(pipelines)
 			);
 		}
 
@@ -1100,6 +1104,7 @@ public final class WorldgenPlans {
 			generationSettings = Map.copyOf(generationSettings);
 			byBiome = immutableNestedMap(byBiome);
 			oreTransforms = Collections.unmodifiableMap(new IdentityHashMap<>(oreTransforms));
+			canonicalHeightRanges = Collections.unmodifiableMap(new IdentityHashMap<>(canonicalHeightRanges));
 		}
 
 		public List<Holder<PlacedFeature>> forBiome(Holder<Biome> biome, int generationStep) {
@@ -1127,6 +1132,13 @@ public final class WorldgenPlans {
 
 		public Optional<DynamicOrePlan.VerticalTransform> oreTransform(PlacedFeature feature) {
 			return Optional.ofNullable(this.oreTransforms.get(feature));
+		}
+
+		@org.jetbrains.annotations.Nullable
+		public etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange canonicalHeightRange(
+			PlacedFeature feature
+		) {
+			return this.canonicalHeightRanges.get(feature);
 		}
 	}
 
@@ -1238,6 +1250,24 @@ public final class WorldgenPlans {
 			indexed.put(biome, Map.copyOf(values));
 		});
 		return Map.copyOf(indexed);
+	}
+
+	private static Map<PlacedFeature, etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange> indexCanonicalHeightRanges(
+		List<PlacedFeaturePipeline> pipelines
+	) {
+		IdentityHashMap<PlacedFeature, etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange> indexed =
+			new IdentityHashMap<>();
+		for (PlacedFeaturePipeline pipeline : pipelines) {
+			Holder<PlacedFeature> holder = pipeline.placedFeature();
+			PlacedFeature feature = holder.value();
+			if (indexed.containsKey(feature)) {
+				continue;
+			}
+			etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement
+				.classifyCanonicalRange(holder)
+				.ifPresent(range -> indexed.put(feature, range));
+		}
+		return indexed;
 	}
 
 	private static Map<PlacedFeature, DynamicOrePlan.VerticalTransform> indexOreTransforms(
