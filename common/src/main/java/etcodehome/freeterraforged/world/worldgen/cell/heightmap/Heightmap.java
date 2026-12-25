@@ -211,6 +211,7 @@ public record Heightmap(
 			Cell cell = cells[i];
 			if (applyClimate) {
 				this.applyRiparianErosion(cell);
+				this.applyGeothermalWarming(cell);
 			}
 			CellSampler.classifySubmergedInland(cell, lvls, cps);
 			float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : waterLvl;
@@ -273,6 +274,7 @@ public record Heightmap(
         this.climate.apply(cell, x, z, applyClimate);
         if (applyClimate) {
             this.applyRiparianErosion(cell);
+            this.applyGeothermalWarming(cell);
         }
         CellSampler.classifySubmergedInland(cell, this.levels, this.controlPoints);
         float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
@@ -337,6 +339,19 @@ public record Heightmap(
         float headroom = RIPARIAN_EROSION_CEILING - cell.erosion;
         float boost = (rawBoost * headroom) / (rawBoost + headroom);
         cell.erosion = NoiseUtil.clamp(cell.erosion + boost, -1.0F, RIPARIAN_EROSION_CEILING);
+    }
+
+    private void applyGeothermalWarming(Cell cell) {
+        float heat = NoiseUtil.clamp(cell.geothermalHeat, 0.0F, 1.0F);
+        if (heat <= 0.0F || cell.height <= this.levels.water) {
+            return;
+        }
+        // Smoothly warm local climate around active volcanic calderas so the summit and immediate
+        // rim lean toward warmer rocky/volcanic biomes rather than frozen snow peaks.
+        float warmTarget = Math.max(cell.temperature, NoiseUtil.lerp(0.28F, 0.88F, heat));
+        cell.temperature = NoiseUtil.clamp(NoiseUtil.lerp(cell.temperature, warmTarget, heat * 0.92F), -1.0F, 1.0F);
+        float dryTarget = Math.min(cell.moisture, -0.25F);
+        cell.moisture = NoiseUtil.clamp(NoiseUtil.lerp(cell.moisture, dryTarget, heat * heat * 0.45F), -1.0F, 1.0F);
     }
 
 	public void applyBiomeRegion(Cell cell, float x, float z) {

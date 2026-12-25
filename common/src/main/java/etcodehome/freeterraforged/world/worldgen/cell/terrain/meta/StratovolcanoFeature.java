@@ -252,6 +252,7 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         float mainEnvelope = 0.0F;
         float valleyIncision = 0.0F;
         boolean inActivePipe = false;
+        float calderaGeothermalHeat = 0.0F;
 
         if (u < 1.06F) {
             float uClamped = Math.min(1.0F, u);
@@ -338,6 +339,16 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
                         inActivePipe = true;
                     }
                 }
+            }
+            // Broad organic geothermal warming aura around active lava calderas (~3.2x rim radius)
+            if (spec.activeCrater && uRaw < spec.craterRimU * 4.2F) {
+                float rawTheta = (float) Math.atan2(dz, dx);
+                float localRimR = evalCalderaRimRadius(spec, rawTheta);
+                float thermalNoise = (this.fineTextureNoise.compute(worldX * 0.35F, worldZ * 0.35F, 29) - 0.5F) * 0.42F;
+                float dBreach = absCircularDiff(rawTheta, spec.breachAngle);
+                float breachPlume = 0.48F * (float) Math.exp(-Math.pow(dBreach / 0.55F, 2.0D));
+                float heatU = (NoiseUtil.sqrt(rRawSq) / Math.max(1.0F, localRimR)) + thermalNoise - breachPlume;
+                calderaGeothermalHeat = 1.0F - smoothstep(0.65F, 3.15F, heatU);
             }
         }
 
@@ -532,6 +543,9 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
 
             if (saddleWetland > cell.alluvialWetland) {
                 cell.alluvialWetland = saddleWetland;
+            }
+            if (calderaGeothermalHeat > cell.geothermalHeat) {
+                cell.geothermalHeat = calderaGeothermalHeat;
             }
 
             Terrain prevTerrain = cell.terrain;

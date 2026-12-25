@@ -133,9 +133,10 @@ public class VolcanoCalderaBuilderTest {
 			BlockState air = Blocks.AIR.defaultBlockState();
 
 			long totalLava = 0;
+			long lakeSurfaceTotal = 0, lakeSurfaceLava = 0, lakeSurfaceMagma = 0, lakeSurfaceCrust = 0;
 			long surfaceMagma = 0, surfaceWallTotal = 0;
 			long deepMagma = 0, deepWallTotal = 0;
-			long obsidianCount = 0, cryingObsidianCount = 0, basaltCount = 0, blackstoneCount = 0;
+			long obsidianCount = 0, cryingObsidianCount = 0, gildedCount = 0, basaltCount = 0, blackstoneCount = 0;
 			boolean bedrockIntact = true;
 			boolean caveSealed = true;
 			int hollowOverhangBlocks = 0;
@@ -214,7 +215,7 @@ public class VolcanoCalderaBuilderTest {
 								if (b == Blocks.LAVA) {
 									lavaCenterXSumByY[yi] += wx;
 									lavaCountByY[yi]++;
-									if (y == metrics.calderaLavaY()) {
+									if (y == metrics.calderaLavaY() - 1) {
 										double dxL = wx - inst.centerX;
 										double dzL = wz - inst.centerZ;
 										double distL = Math.hypot(dxL, dzL);
@@ -235,18 +236,31 @@ public class VolcanoCalderaBuilderTest {
 										}
 									}
 								}
+								// Inspect lake surface (y == calderaLavaY directly above liquid lava at y - 1)
+								if (y == metrics.calderaLavaY() && chunk.getBlockState(pos.set(wx, y - 1, wz)).is(Blocks.LAVA)) {
+									lakeSurfaceTotal++;
+									if (b == Blocks.LAVA) lakeSurfaceLava++;
+									else if (b == Blocks.MAGMA_BLOCK) lakeSurfaceMagma++;
+									else if (b == Blocks.BLACKSTONE || b == Blocks.OBSIDIAN || b == Blocks.BASALT
+											|| b == Blocks.SMOOTH_BASALT || b == Blocks.COBBLED_DEEPSLATE) {
+										lakeSurfaceCrust++;
+									}
+								}
 								// Above the synthetic cave band (y > 60), NO lava or volcanic block may hover over air!
 								if (y > 60 && (b == Blocks.LAVA || b == Blocks.MAGMA_BLOCK || b == Blocks.BASALT
 										|| b == Blocks.SMOOTH_BASALT || b == Blocks.BLACKSTONE
+										|| b == Blocks.GILDED_BLACKSTONE
 										|| b == Blocks.OBSIDIAN || b == Blocks.CRYING_OBSIDIAN)) {
 									if (chunk.getBlockState(pos.set(wx, y - 1, wz)).isAir()) {
 										hollowOverhangBlocks++;
 									}
 								}
 								if (b == Blocks.MAGMA_BLOCK || b == Blocks.BASALT || b == Blocks.SMOOTH_BASALT
-										|| b == Blocks.BLACKSTONE || b == Blocks.OBSIDIAN || b == Blocks.CRYING_OBSIDIAN) {
+										|| b == Blocks.BLACKSTONE || b == Blocks.GILDED_BLACKSTONE
+										|| b == Blocks.OBSIDIAN || b == Blocks.CRYING_OBSIDIAN) {
 									if (b == Blocks.OBSIDIAN) obsidianCount++;
 									if (b == Blocks.CRYING_OBSIDIAN) cryingObsidianCount++;
+									if (b == Blocks.GILDED_BLACKSTONE) gildedCount++;
 									if (b == Blocks.BASALT || b == Blocks.SMOOTH_BASALT) basaltCount++;
 									if (b == Blocks.BLACKSTONE) blackstoneCount++;
 									if (y >= metrics.calderaLavaY() - 8) {
@@ -295,14 +309,27 @@ public class VolcanoCalderaBuilderTest {
 			}
 			double irregularityRatio = (minSectorR > 0.0 && Double.isFinite(minSectorR)) ? (maxSectorR / minSectorR) : 1.0;
 
+			// Verify geothermal climate temperature influence around active caldera
+			Cell rimClimate = new Cell();
+			ctx.heightmap.apply(rimClimate, inst.centerX + metrics.rimRadius() * 0.9F, inst.centerZ, true);
+			Cell flankClimate = new Cell();
+			ctx.heightmap.apply(flankClimate, inst.centerX + metrics.rimRadius() * 5.0F, inst.centerZ, true);
+
+			double lakeCrustFrac = lakeSurfaceTotal > 0 ? (double) lakeSurfaceCrust / lakeSurfaceTotal : 0.0;
+			double lakeLavaFrac = lakeSurfaceTotal > 0 ? (double) lakeSurfaceLava / lakeSurfaceTotal : 0.0;
+			double lakeMagmaFrac = lakeSurfaceTotal > 0 ? (double) lakeSurfaceMagma / lakeSurfaceTotal : 0.0;
+
 			System.out.printf(Locale.ROOT,
 				"[VolcanoCaldera] ModernDefault seed=%d center=(%d,%d) floorY=%d lavaY=%d minRimY=%d avgRimY=%d | "
 					+ "totalLava=%d neckMinArea=%d chamberMaxArea=%d maxTwistX=%.1f hollow=%d lakeIrreg=%.2f (%.1f..%.1f) | "
-					+ "magmaFrac surface=%.1f%% deep=%.1f%% obsidian=%d crying=%d basalt=%d blackstone=%d%n",
+					+ "lakeSurf lava=%.1f%% magma=%.1f%% crust=%.1f%% | temp rim=%.2f (heat=%.2f) vs flank=%.2f | "
+					+ "magmaFrac surface=%.1f%% deep=%.1f%% obsidian=%d crying=%d gilded=%d basalt=%d blackstone=%d%n",
 				seed, centerX, centerZ, metrics.floorY(), metrics.calderaLavaY(), metrics.minRimY(), metrics.avgRimY(),
 				totalLava, neckMinArea, chamberMaxArea, maxCenterShift, hollowOverhangBlocks, irregularityRatio, minSectorR, maxSectorR,
+				lakeLavaFrac * 100.0, lakeMagmaFrac * 100.0, lakeCrustFrac * 100.0,
+				rimClimate.temperature, rimClimate.geothermalHeat, flankClimate.temperature,
 				surfaceMagmaFrac * 100.0, deepMagmaFrac * 100.0,
-				obsidianCount, cryingObsidianCount, basaltCount, blackstoneCount
+				obsidianCount, cryingObsidianCount, gildedCount, basaltCount, blackstoneCount
 			);
 
 			// Render visual top-down and vertical cross-section PNGs
@@ -315,6 +342,14 @@ public class VolcanoCalderaBuilderTest {
 				"Caldera and breach rim must be 100% solid-supported with zero hollow/floating lava or basalt overhangs");
 			assertTrue(irregularityRatio >= 1.25,
 				"Caldera lava lake must have an organic non-circular shape (maxR/minR=" + irregularityRatio + ")");
+			assertTrue(rimClimate.geothermalHeat > 0.5F && rimClimate.temperature > flankClimate.temperature + 0.25F,
+				"Active caldera must establish a warmer geothermal climate aura around the summit (rimTemp="
+					+ rimClimate.temperature + ", flankTemp=" + flankClimate.temperature + ")");
+			assertTrue(lakeCrustFrac > 0.25 && lakeLavaFrac > 0.08 && lakeMagmaFrac > 0.05,
+				"Caldera surface must show cooled pahoehoe crust fractured by dendritic lava/magma splines (lava="
+					+ lakeLavaFrac + ", magma=" + lakeMagmaFrac + ", crust=" + lakeCrustFrac + ")");
+			assertTrue(gildedCount > 50 && cryingObsidianCount > 50,
+				"Deep magma chamber walls should include hydrothermal gilded blackstone & crying obsidian mineralization");
 			assertTrue(totalLava > 10_000,
 				"Active caldera + conduit must exceed 10,000 lava source blocks (Create infinite source threshold), got " + totalLava);
 			assertTrue(bedrockIntact, "Volcano pipe must preserve bedrock floor");
@@ -370,16 +405,20 @@ public class VolcanoCalderaBuilderTest {
 
 	private static int blockColor(Block b, float shade) {
 		int r, g, bl;
-		if (b == Blocks.LAVA) { r = 255; g = 104; bl = 18; }
-		else if (b == Blocks.MAGMA_BLOCK) { r = 175; g = 58; bl = 22; }
-		else if (b == Blocks.OBSIDIAN) { r = 34; g = 22; bl = 52; }
-		else if (b == Blocks.CRYING_OBSIDIAN) { r = 112; g = 34; bl = 176; }
-		else if (b == Blocks.BLACKSTONE) { r = 48; g = 45; bl = 52; }
-		else if (b == Blocks.BASALT) { r = 74; g = 74; bl = 82; }
-		else if (b == Blocks.SMOOTH_BASALT) { r = 86; g = 86; bl = 94; }
-		else if (b == Blocks.TUFF) { r = 108; g = 110; bl = 104; }
-		else if (b == Blocks.BEDROCK) { r = 26; g = 26; bl = 26; }
-		else { r = 148; g = 148; bl = 152; }
+		if (b == Blocks.LAVA) { r = 255; g = 112; bl = 20; }
+		else if (b == Blocks.MAGMA_BLOCK) { r = 212; g = 66; bl = 18; }
+		else if (b == Blocks.OBSIDIAN) { r = 28; g = 20; bl = 44; }
+		else if (b == Blocks.CRYING_OBSIDIAN) { r = 128; g = 42; bl = 196; }
+		else if (b == Blocks.GILDED_BLACKSTONE) { r = 166; g = 132; bl = 42; }
+		else if (b == Blocks.BLACKSTONE) { r = 44; g = 42; bl = 48; }
+		else if (b == Blocks.DEEPSLATE || b == Blocks.COBBLED_DEEPSLATE) { r = 64; g = 66; bl = 74; }
+		else if (b == Blocks.BASALT) { r = 74; g = 75; bl = 82; }
+		else if (b == Blocks.SMOOTH_BASALT) { r = 88; g = 89; bl = 96; }
+		else if (b == Blocks.TUFF) { r = 112; g = 113; bl = 108; }
+		else if (b == Blocks.ANDESITE) { r = 132; g = 133; bl = 134; }
+		else if (b == Blocks.GRAVEL) { r = 140; g = 138; bl = 136; }
+		else if (b == Blocks.BEDROCK) { r = 24; g = 24; bl = 24; }
+		else { r = 162; g = 164; bl = 168; }
 		int ir = Math.clamp(Math.round(r * shade), 0, 255);
 		int ig = Math.clamp(Math.round(g * shade), 0, 255);
 		int ib = Math.clamp(Math.round(bl * shade), 0, 255);
