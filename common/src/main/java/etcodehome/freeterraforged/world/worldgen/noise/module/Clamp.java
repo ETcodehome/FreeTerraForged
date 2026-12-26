@@ -18,6 +18,30 @@ record Clamp(Noise input, Noise min, Noise max) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.input.computeBatch(xs, zs, out, count, seed);
+		if (this.min instanceof Constant cMin && this.max instanceof Constant cMax) {
+			float lo = cMin.value();
+			float hi = cMax.value();
+			for (int i = 0; i < count; i++) {
+				float v = out[i];
+				out[i] = v < lo ? lo : (v > hi ? hi : v);
+			}
+			return;
+		}
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] loArr = scratch.alloc(count);
+		float[] hiArr = scratch.alloc(count);
+		this.min.computeBatch(xs, zs, loArr, count, seed);
+		this.max.computeBatch(xs, zs, hiArr, count, seed);
+		for (int i = 0; i < count; i++) {
+			out[i] = NoiseUtil.clamp(out[i], loArr[i], hiArr[i]);
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return this.min.minValue();
 	}

@@ -20,7 +20,6 @@ import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 
 import java.util.Arrays;
@@ -104,8 +103,7 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
                     generatorContext.lookup.applyCell(cell, worldX, worldZ, false, false);
                 }
 
-                if (cell.riverZone != RiverCarverSettings.RiverZone.None
-                        && cell.riverZone != RiverCarverSettings.RiverZone.ValleyFadeout) {
+                if (isGasketWaterColumn(cell)) {
                     riverIndices[riverCount++] = index;
                 }
             }
@@ -144,14 +142,11 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
             // Reuse any already evaluated cell directly from the cache
             Cell cell = chunkCells[index];
 
-            float targetWaterLevel = (ContinentalHydrology.getComplexWaterHeight(
-                    cell.waterTable,
-                    cell.globalContinentScale,
-                    cell.continentSizeModifier)
-            ) + oceanHeightOffset;
-
-            int localWaterY = levels.scale(targetWaterLevel);
+            int localWaterY = resolveTargetWaterY(cell, levels);
             int currentFloorHeight = levels.scale(cell.height);
+            if (localWaterY <= currentFloorHeight) {
+                continue;
+            }
 
             int scanTopY = Math.max(localWaterY, currentFloorHeight);
             int scanBottomY = Math.min(localWaterY, currentFloorHeight) - 8;
@@ -277,7 +272,51 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
     }
 
     /**
-     * Lazy lookup for neighbor water height.
+     * Returns true ONLY for columns that actually hold river, lake, or wetland water (matching
+     * {@link etcodehome.freeterraforged.mixin.MixinSurfaceSystem}). Dry {@code Banks} and
+     * {@code ValleyFloor} columns have {@code riverWaterLevel == 0} and must NEVER be selected
+     * for water reconstruction or gasket walls.
+     */
+    public static boolean isGasketWaterColumn(Cell cell) {
+        return cell.terrain.isWetland()
+                || ((cell.terrain.isRiver() || cell.terrain.isLake()) && cell.riverWaterLevel > 0.0F);
+    }
+
+    /**
+     * Resolves the authoritative water surface Y for a water column without ever falling back to
+     * legacy {@link ContinentalHydrology} uplift water tables on dry Voronoi riverbanks.
+     */
+    public static int resolveTargetWaterY(Cell cell, Levels levels) {
+        int oceanY = levels.scale(levels.water);
+        if (cell.riverWaterLevel > 0.0F) {
+            return Math.max(oceanY, levels.scale(cell.riverWaterLevel));
+        }
+        if (cell.terrain.isWetland()) {
+            float water = ContinentalHydrology.getComplexWaterHeight(
+                    cell.waterTable,
+                    cell.upliftVerticalScale,
+                    cell.continentSizeModifier,
+                    levels) + levels.water;
+            return Math.max(oceanY, levels.scale(water));
+        }
+        return oceanY;
+    }
+
+    /**
+     * Resolves the maximum safe gasket ceiling Y at a neighboring column:
+     * for water columns this is their water surface Y (never walling above a lower waterfall),
+     * and for dry land columns this is their terrain surface Y (sealing subsurface cave holes
+     * under banks without ever building vertical walls into open air above dry land).
+     */
+    public static int resolveNeighborGasketCeilingY(Cell cell, Levels levels) {
+        if (isGasketWaterColumn(cell)) {
+            return resolveTargetWaterY(cell, levels);
+        }
+        return Math.max(levels.scale(levels.water), levels.scale(cell.height));
+    }
+
+    /**
+     * Lazy lookup for neighbor gasket ceiling height.
      * Directly reuses CHUNK_CELLS for internal coordinates and caches external lookups on demand.
      */
     private static int getOrComputeWaterY(
@@ -296,12 +335,7 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
         // Reuse cached cell directly if the coordinate is within the current chunk bounds
         if (relX >= 0 && relX < 16 && relZ >= 0 && relZ < 16) {
             Cell cell = chunkCells[relX + (relZ * 16)];
-            float water = ContinentalHydrology.getComplexWaterHeight(
-                    cell.waterTable,
-                    cell.globalContinentScale,
-                    cell.continentSizeModifier
-            ) + oceanHeightOffset;
-            return levels.scale(water);
+            return resolveNeighborGasketCeilingY(cell, levels);
         }
 
         // Lazy computation & threadlocal caching for out of chunk coordinates
@@ -321,13 +355,7 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
                 false
         );
 
-        float water = ContinentalHydrology.getComplexWaterHeight(
-                cachedNeighbor.waterTable,
-                cachedNeighbor.globalContinentScale,
-                cachedNeighbor.continentSizeModifier
-        ) + oceanHeightOffset;
-
-        int computedY = levels.scale(water);
+        int computedY = resolveNeighborGasketCeilingY(cachedNeighbor, levels);
         cache[cacheIndex] = computedY;
         return computedY;
     }

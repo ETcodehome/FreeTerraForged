@@ -22,17 +22,16 @@ public class ActivePresetSnapshotTest {
 		List<Preset> presets = List.of(
 			Presets.makeFTFDefault(),
 			Presets.modernDefaultWithRivers(),
-			Presets.makeCommunityPreset1(),
-			Presets.makeLegacyDefault(),
-			Presets.makeLegacyBeautiful(),
-			Presets.makeLegacyHugeBiomes(),
-			Presets.makeLegacyLite(),
-			Presets.makeLegacyVanillaish()
+			Presets.makeSingleContinent(),
+			Presets.makeTallMountains()
 		);
 
 		for (Preset original : presets) {
 			JsonObject snapshotJson = EffectivePresetSnapshot.create(original);
 			assertNotNull(snapshotJson);
+			JsonObject continentJson = snapshotJson.getAsJsonObject("world").getAsJsonObject("continent");
+			assertFalse(continentJson.has("continentType"), "Snapshot must not expose removed continentType setting");
+			assertFalse(continentJson.has("continentShape"), "Snapshot must not expose removed continentShape setting");
 
 			Preset parsed = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, snapshotJson)
 				.resultOrPartial(err -> fail("Failed to parse snapshot: " + err))
@@ -40,16 +39,54 @@ public class ActivePresetSnapshotTest {
 
 			assertNotNull(parsed);
 			assertEquals(original.world().continent.continentScale, parsed.world().continent.continentScale);
+			assertEquals(original.world().continent.upliftVerticalScale, parsed.world().continent.upliftVerticalScale, 1e-6F);
+			assertEquals(original.world().continent.continentSpawnRadius, parsed.world().continent.continentSpawnRadius, 1e-6F);
 			assertEquals(original.world().properties.worldHeight, parsed.world().properties.worldHeight);
 			assertEquals(original.caves().cheeseCaveProbability, parsed.caves().cheeseCaveProbability);
 			assertEquals(original.climate().temperature.scale, parsed.climate().temperature.scale);
 			assertEquals(original.terrain().general.terrainRegionSize, parsed.terrain().general.terrainRegionSize);
-			assertEquals(original.rivers().riverCount, parsed.rivers().riverCount);
+			assertEquals(original.rivers().drainageDensity, parsed.rivers().drainageDensity);
+			assertEquals(original.rivers().maxBreachDistance, parsed.rivers().maxBreachDistance);
+			assertEquals(original.rivers().channels.meanderStrength, parsed.rivers().channels.meanderStrength);
+			assertEquals(original.rivers().lakes.basinDepthThreshold, parsed.rivers().lakes.basinDepthThreshold);
+			assertEquals(original.rivers().lakes.islandChance, parsed.rivers().lakes.islandChance);
+			assertEquals(original.rivers().deltas.chance, parsed.rivers().deltas.chance);
+			assertEquals(original.rivers().deltas.fanStrength, parsed.rivers().deltas.fanStrength);
+			assertEquals(original.rivers().deltas.abyssalFan, parsed.rivers().deltas.abyssalFan);
+			assertEquals(original.rivers().floodplains.chance, parsed.rivers().floodplains.chance);
+			assertEquals(original.rivers().floodplains.width, parsed.rivers().floodplains.width);
+			assertEquals(original.rivers().floodplains.bifurcationChance, parsed.rivers().floodplains.bifurcationChance);
 			assertEquals(original.flow().flowParticles, parsed.flow().flowParticles);
 			assertEquals(original.island().density, parsed.island().density);
 			assertEquals(original.erosionFilters().scale, parsed.erosionFilters().scale);
 			assertEquals(original.miscellaneous().smoothLayerDecorator, parsed.miscellaneous().smoothLayerDecorator);
 		}
+	}
+
+	@Test
+	public void testTallMountainsTemplateValues() {
+		Preset tall = Presets.makeTallMountains();
+		assertEquals("Tall Mountains", tall.presentation().presetName);
+		assertEquals(1024, tall.world().properties.worldHeight);
+		assertEquals(64, tall.world().properties.worldDepth);
+		assertEquals(63, tall.world().properties.seaLevel);
+		assertEquals(-53, tall.world().properties.lavaLevel);
+		assertEquals(117, tall.world().properties.oceanDepth);
+		assertEquals(SpawnType.CONTINENT_CENTER, tall.world().properties.spawnType);
+		assertEquals(0, tall.world().properties.spawnX);
+		assertEquals(0, tall.world().properties.spawnZ);
+		assertEquals(2445, tall.world().continent.continentScale);
+		assertEquals(0.9531935F, tall.world().continent.continentJitter, 1e-6F);
+		assertEquals(0.60489154F, tall.world().continent.continentSkipping, 1e-6F);
+		assertEquals(10.0F, tall.terrain().mountains.weight, 1e-6F);
+		assertEquals(1.6927084F, tall.terrain().mountains.verticalScale, 1e-6F);
+		assertEquals(1280, tall.climate().biomeShape.biomeSize);
+		assertEquals(ClimateSettings.BiomeNoise.EdgeType.BILLOW, tall.climate().biomeEdgeShape.type);
+		assertEquals(0.20054477F, tall.erosionFilters().scale, 1e-6F);
+		assertEquals(9.093523F, tall.erosionFilters().strengthMultiplier, 1e-6F);
+		assertEquals(850, tall.miscellaneous().strataRegionSize);
+		assertEquals(552, tall.surface().scree().rockMin);
+		assertEquals(311, tall.surface().scree().dirtMin);
 	}
 
 	@Test

@@ -1,25 +1,30 @@
 package etcodehome.freeterraforged.world.worldgen.cell.continent.advanced;
 
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
-import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.cell.continent.SimpleContinent;
-import etcodehome.freeterraforged.world.worldgen.cell.continent.simple.SimpleRiverGenerator;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverCache;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverGenerator;
 
-public abstract class AbstractContinent implements SimpleContinent {
+public abstract class AbstractContinent implements Continent {
     protected int seed;
     protected int skippingSeed;
     protected int continentScale;
     protected float jitter;
     protected boolean hasSkipping;
     protected float skipThreshold;
+    protected float continentSpawnRadius;
+    protected double maxSpawnRadiusBlocks;
+    protected double maxSpawnRadiusBlocksSq;
     protected RiverCache riverCache;
     protected ControlPoints controlPoints;
-    
+
     protected AbstractContinent(int seed, float jitter) {
         this.seed = seed;
         this.skippingSeed = seed ^ 0x9e3779b9;
@@ -27,6 +32,9 @@ public abstract class AbstractContinent implements SimpleContinent {
         this.continentScale = 4000;
         this.skipThreshold = 0.5F;
         this.hasSkipping = true;
+        this.continentSpawnRadius = WorldSettings.Continent.continentSpawnRadiusSetting.defaultValue;
+        this.maxSpawnRadiusBlocks = Double.POSITIVE_INFINITY;
+        this.maxSpawnRadiusBlocksSq = Double.POSITIVE_INFINITY;
     }
 
     public AbstractContinent(Seed seed, GeneratorContext context) {
@@ -37,84 +45,75 @@ public abstract class AbstractContinent implements SimpleContinent {
         this.jitter = settings.continent.continentJitter;
         this.skipThreshold = settings.continent.continentSkipping;
         this.hasSkipping = (this.skipThreshold > 0.0F);
+        this.setContinentSpawnRadius(settings.continent.continentSpawnRadius);
         this.controlPoints = settings.controlPoints;
-        this.riverCache = new RiverCache(new SimpleRiverGenerator(this, context));
+        this.riverCache = new RiverCache(Rivermap::empty);
     }
-    
-    @Override
-    public float getDistanceToOcean(int cx, int cz, float dx, float dz) {
-        float high = this.getDistanceToEdge(cx, cz, dx, dz);
-        float low = 0.0F;
-        for (int i = 0; i < 50; ++i) {
-            float mid = (low + high) / 2.0F;
-            float x = cx + dx * mid;
-            float z = cz + dz * mid;
-            float edge = this.getEdgeValue(x, z);
-            if (edge > this.controlPoints.shallowOcean) {
-                low = mid;
-            } else {
-                high = mid;
-            }
-            if (high - low < 10.0F) {
-                break;
-            }
-        }
-        return high;
+
+    protected void setContinentSpawnRadius(float sliderValue) {
+        this.continentSpawnRadius = NoiseUtil.clamp(sliderValue, 0.0F, 1.0F);
+        this.maxSpawnRadiusBlocks = WorldSettings.Continent.resolveSpawnRadiusBlocks(this.continentSpawnRadius, this.continentScale);
+        this.maxSpawnRadiusBlocksSq = Double.isInfinite(this.maxSpawnRadiusBlocks)
+                ? Double.POSITIVE_INFINITY
+                : this.maxSpawnRadiusBlocks * this.maxSpawnRadiusBlocks;
     }
-    
-    @Override
-    public float getDistanceToEdge(int cx, int cz, float dx, float dz) {
-        float distance = (float)(this.continentScale * 4);
-        for (int i = 0; i < 10; ++i) {
-            float x = cx + dx * distance;
-            float z = cz + dz * distance;
-            long centerPos = this.getNearestCenter(x, z);
-            int conX = PosUtil.unpackLeft(centerPos);
-            int conZ = PosUtil.unpackRight(centerPos);
-            distance += distance;
-            if (conX != cx || conZ != cz) {
-                float low = 0.0f;
-                float high = distance;
-                for (int j = 0; j < 50; ++j) {
-                    float mid = (low + high) / 2.0F;
-                    float px = cx + dx * mid;
-                    float pz = cz + dz * mid;
-                    centerPos = this.getNearestCenter(px, pz);
-                    conX = PosUtil.unpackLeft(centerPos);
-                    conZ = PosUtil.unpackRight(centerPos);
-                    if (conX == cx && conZ == cz) {
-                        low = mid;
-                    } else {
-                        high = mid;
-                    }
-                    if (high - low < 50.0F) {
-                        break;
-                    }
-                }
-                return high;
-            }
+
+    protected double getCellWorldScale() {
+        return this.continentScale * 4.0D;
+    }
+
+    protected boolean isOutsideSpawnRadius(int cellX, int cellY) {
+        if (Double.isInfinite(this.maxSpawnRadiusBlocks)) {
+            return false;
         }
-        return distance;
+        if (!(this.maxSpawnRadiusBlocks > 0.0D)) {
+            return true;
+        }
+        NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cellX, cellY);
+        double cellScale = this.getCellWorldScale();
+        double worldX = (cellX + vec.x() * this.jitter) * cellScale;
+        double worldZ = (cellY + vec.y() * this.jitter) * cellScale;
+        return (worldX * worldX + worldZ * worldZ) > this.maxSpawnRadiusBlocksSq;
+    }
+
+    @Override
+    public void bindHeightmap(Heightmap heightmap, RiverSettings riverSettings, long worldSeed) {
+        RiverCache prev = this.riverCache;
+        this.riverCache = new RiverCache(new VoronoiRiverGenerator(heightmap, riverSettings, worldSeed, this.continentScale));
+        if (prev != null) {
+            prev.close();
+        }
     }
 
     protected boolean isDefaultContinent(int cellX, int cellY) {
         return cellX == 0 && cellY == 0;
     }
-    
+
     protected boolean shouldSkip(int cellX, int cellY) {
-        if (this.hasSkipping && !this.isDefaultContinent(cellX, cellY)) {
+        if (this.isDefaultContinent(cellX, cellY)) {
+            return false;
+        }
+        if (this.isOutsideSpawnRadius(cellX, cellY)) {
+            return true;
+        }
+        if (this.hasSkipping) {
+            if (this.skipThreshold >= 1.0F) {
+                return true;
+            }
             float skipValue = getCellValue(this.skippingSeed, cellX, cellY);
             return skipValue < this.skipThreshold;
         }
         return false;
     }
-    
+
     protected static float getCellValue(int seed, int cellX, int cellY) {
         return 0.5F + NoiseUtil.valCoord2D(seed, cellX, cellY) * 0.5F;
     }
 
-	@Override
-	public void close() {
-		this.riverCache.close();
-	}
+    @Override
+    public void close() {
+        if (this.riverCache != null) {
+            this.riverCache.close();
+        }
+    }
 }

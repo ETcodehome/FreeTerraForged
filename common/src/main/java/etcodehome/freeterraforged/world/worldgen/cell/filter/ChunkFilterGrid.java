@@ -80,19 +80,61 @@ public class ChunkFilterGrid implements FilterGrid {
         this.blockX = minBlockX - BORDER;
         this.blockZ = minBlockZ - BORDER;
 
+        if (heightmap == null) {
+            for (int i = 0; i < TOTAL_CELLS; i++) {
+                this.cells[i].reset();
+            }
+            return;
+        }
+
+        Cell[] rowCells = new Cell[TOTAL_SIZE];
+        float[] rowXs = new float[TOTAL_SIZE];
+        float[] rowZs = new float[TOTAL_SIZE];
+        Cell[] climCells = new Cell[TOTAL_SIZE];
+        float[] climXs = new float[TOTAL_SIZE];
+        float[] climZs = new float[TOTAL_SIZE];
+        Cell[] noClimCells = new Cell[TOTAL_SIZE];
+        float[] noClimXs = new float[TOTAL_SIZE];
+        float[] noClimZs = new float[TOTAL_SIZE];
+
         for (int z = 0; z < TOTAL_SIZE; z++) {
-            int worldZ = this.blockZ + z;
+            float worldZ = this.blockZ + z;
             int rowOffset = z * TOTAL_SIZE;
             boolean zInChunk = z >= BORDER && z < BORDER + CHUNK_SIZE;
             boolean zQuart = (z & 3) == 0;
             for (int x = 0; x < TOTAL_SIZE; x++) {
-                int worldX = this.blockX + x;
-                boolean applyClimate = (zInChunk && x >= BORDER && x < BORDER + CHUNK_SIZE) || (zQuart && (x & 3) == 0);
                 Cell cell = this.cells[rowOffset + x];
                 cell.reset();
-                if (heightmap != null) {
-                    heightmap.apply(cell, worldX, worldZ, applyClimate);
+                rowCells[x] = cell;
+                rowXs[x] = this.blockX + x;
+                rowZs[x] = worldZ;
+            }
+            heightmap.applyTerrainBatch(rowCells, rowXs, rowZs, TOTAL_SIZE);
+            for (int x = 0; x < TOTAL_SIZE; x++) {
+                Cell cell = rowCells[x];
+                heightmap.applyRivers(cell, rowXs[x], rowZs[x], heightmap.continent().getRivermap(cell));
+            }
+            int climCount = 0;
+            int noClimCount = 0;
+            for (int x = 0; x < TOTAL_SIZE; x++) {
+                boolean applyClimate = (zInChunk && x >= BORDER && x < BORDER + CHUNK_SIZE) || (zQuart && (x & 3) == 0);
+                if (applyClimate) {
+                    climCells[climCount] = rowCells[x];
+                    climXs[climCount] = rowXs[x];
+                    climZs[climCount] = worldZ;
+                    climCount++;
+                } else {
+                    noClimCells[noClimCount] = rowCells[x];
+                    noClimXs[noClimCount] = rowXs[x];
+                    noClimZs[noClimCount] = worldZ;
+                    noClimCount++;
                 }
+            }
+            if (climCount > 0) {
+                heightmap.applyClimateBatch(climCells, climXs, climZs, climCount, true);
+            }
+            if (noClimCount > 0) {
+                heightmap.applyClimateBatch(noClimCells, noClimXs, noClimZs, noClimCount, false);
             }
         }
     }

@@ -15,6 +15,35 @@ record Add(Noise input1, Noise input2) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		if (this.input2 instanceof Constant c) {
+			this.input1.computeBatch(xs, zs, out, count, seed);
+			float v = c.value();
+			for (int i = 0; i < count; i++) {
+				out[i] += v;
+			}
+			return;
+		}
+		if (this.input1 instanceof Constant c) {
+			this.input2.computeBatch(xs, zs, out, count, seed);
+			float v = c.value();
+			for (int i = 0; i < count; i++) {
+				out[i] = v + out[i];
+			}
+			return;
+		}
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] tmp = scratch.alloc(count);
+		this.input1.computeBatch(xs, zs, out, count, seed);
+		this.input2.computeBatch(xs, zs, tmp, count, seed);
+		for (int i = 0; i < count; i++) {
+			out[i] += tmp[i];
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return this.input1.minValue() + this.input2.minValue();
 	}

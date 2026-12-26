@@ -5,9 +5,8 @@ import com.google.gson.JsonObject;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeNoise;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeShape;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Channel;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.River;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Wetland;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings.Terrain;
 
 /**
@@ -39,8 +38,6 @@ public final class EffectivePresetSnapshot {
 
 	private static JsonObject world(WorldSettings settings) {
 		JsonObject continent = new JsonObject();
-		continent.addProperty("continentType", settings.continent.continentType.getSerializedName());
-		continent.addProperty("continentShape", settings.continent.continentShape.getSerializedName());
 		continent.addProperty("continentScale", settings.continent.continentScale);
 		continent.addProperty("continentJitter", settings.continent.continentJitter);
 		continent.addProperty("continentSkipping", settings.continent.continentSkipping);
@@ -53,6 +50,8 @@ public final class EffectivePresetSnapshot {
 		continent.addProperty("tectonicRounding", settings.continent.tectonicRounding);
 		continent.addProperty("macroWarpStrength", settings.continent.macroWarpStrength);
 		continent.addProperty("coastalComplexity", settings.continent.coastalComplexity);
+		continent.addProperty("upliftVerticalScale", settings.continent.upliftVerticalScale);
+		continent.addProperty("continentSpawnRadius", settings.continent.continentSpawnRadius);
 
 		JsonObject controlPoints = new JsonObject();
 		controlPoints.addProperty("islandInland", settings.controlPoints.islandInland);
@@ -115,7 +114,6 @@ public final class EffectivePresetSnapshot {
 		JsonObject result = new JsonObject();
 		result.add("temperature", range(settings.temperature));
 		result.add("moisture", range(settings.moisture));
-		result.add("erosion", range(settings.erosion));
 		result.add("biomeShape", biomeShape(settings.biomeShape));
 		result.add("biomeEdgeShape", biomeNoise(settings.biomeEdgeShape));
 		result.addProperty("altitudeCoolingStrength", settings.altitudeCoolingStrength);
@@ -174,67 +172,90 @@ public final class EffectivePresetSnapshot {
 
 		JsonObject result = new JsonObject();
 		result.add("general", general);
-		result.add("steppe", terrainFamily(settings.steppe));
-		result.add("plains", terrainFamily(settings.plains));
-		result.add("hills", terrainFamily(settings.hills));
-		result.add("dales", terrainFamily(settings.dales));
-		result.add("plateau", terrainFamily(settings.plateau));
-		result.add("badlands", terrainFamily(settings.badlands));
-		result.add("torridonian", terrainFamily(settings.torridonian));
-		result.add("mountains", terrainFamily(settings.mountains));
-		result.add("volcano", terrainFamily(settings.volcano));
+		result.add("steppe", terrainFamily(settings.steppe, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("plains", terrainFamily(settings.plains, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("hills", terrainFamily(settings.hills, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("dales", terrainFamily(settings.dales, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("plateau", terrainFamily(settings.plateau, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("badlands", terrainFamily(settings.badlands, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("torridonian", terrainFamily(settings.torridonian, Terrain.HORIZONTAL_SCALE_V2_KEY));
+		result.add("mountains", terrainFamily(settings.mountains, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("volcano", terrainFamily(settings.volcano, Terrain.HORIZONTAL_SCALE_KEY));
+		result.add("stratovolcano", stratovolcano(settings.stratovolcano));
 		return result;
 	}
 
-	private static JsonObject terrainFamily(Terrain settings) {
+	private static JsonObject stratovolcano(TerrainSettings.Stratovolcano settings) {
+		JsonObject result = new JsonObject();
+		result.addProperty("enabled", settings.enabled);
+		result.addProperty("chance", settings.chance);
+		result.addProperty("oceanicChance", settings.oceanicChance);
+		result.addProperty("footprintScale", settings.footprintScale);
+		result.addProperty("heightScale", settings.heightScale);
+		result.addProperty("radialErosion", settings.radialErosion);
+		result.addProperty("parasiticCones", settings.parasiticCones);
+		result.addProperty("remnantRangeChance", settings.remnantRangeChance);
+		result.addProperty("activeCraterChance", settings.activeCraterChance);
+		return result;
+	}
+
+	private static JsonObject terrainFamily(Terrain settings, String horizontalScaleKey) {
 		JsonObject result = new JsonObject();
 		result.addProperty("weight", settings.weight);
 		result.addProperty("baseScale", settings.baseScale);
 		result.addProperty("verticalScale", settings.verticalScale);
-		result.addProperty("horizontalScale", settings.horizontalScale);
+		result.addProperty(horizontalScaleKey, settings.horizontalScale);
 		return result;
 	}
 
 	private static JsonObject rivers(RiverSettings settings) {
 		JsonObject result = new JsonObject();
 		result.addProperty("seedOffset", settings.seedOffset);
-		result.addProperty("riverCount", settings.riverCount);
-		result.add("mainRivers", river(settings.mainRivers));
-		result.add("branchRivers", river(settings.branchRivers));
+		result.addProperty("drainageDensity", settings.drainageDensity);
+		result.addProperty("maxBreachDistance", settings.maxBreachDistance);
+		result.add("channels", channel(settings.channels));
 		result.add("lakes", lake(settings.lakes));
-		result.add("wetlands", wetland(settings.wetlands));
+		result.add("deltas", delta(settings.deltas));
+		result.add("floodplains", floodplain(settings.floodplains));
 		return result;
 	}
 
-	private static JsonObject river(River settings) {
+	private static JsonObject channel(Channel settings) {
 		JsonObject result = new JsonObject();
-		result.addProperty("bedDepth", settings.bedDepth);
-		result.addProperty("minBankHeight", settings.minBankHeight);
-		result.addProperty("maxBankHeight", settings.maxBankHeight);
-		result.addProperty("bankWidth", settings.bankWidth);
 		result.addProperty("bedWidth", settings.bedWidth);
-		result.addProperty("fade", settings.fade);
+		result.addProperty("bedDepth", settings.bedDepth);
+		result.addProperty("bankWidth", settings.bankWidth);
+		result.addProperty("bankHeight", settings.bankHeight);
+		result.addProperty("valleySlope", settings.valleySlope);
+		result.addProperty("meanderStrength", settings.meanderStrength);
+		result.addProperty("meanderScale", settings.meanderScale);
 		return result;
 	}
 
 	private static JsonObject lake(Lake settings) {
 		JsonObject result = new JsonObject();
 		result.addProperty("chance", settings.chance);
-		result.addProperty("minStartDistance", settings.minStartDistance);
-		result.addProperty("maxStartDistance", settings.maxStartDistance);
 		result.addProperty("depth", settings.depth);
 		result.addProperty("sizeMin", settings.sizeMin);
 		result.addProperty("sizeMax", settings.sizeMax);
-		result.addProperty("minBankHeight", settings.minBankHeight);
-		result.addProperty("maxBankHeight", settings.maxBankHeight);
+		result.addProperty("basinDepthThreshold", settings.basinDepthThreshold);
+		result.addProperty("islandChance", settings.islandChance);
 		return result;
 	}
 
-	private static JsonObject wetland(Wetland settings) {
+	private static JsonObject delta(RiverSettings.Delta settings) {
 		JsonObject result = new JsonObject();
 		result.addProperty("chance", settings.chance);
-		result.addProperty("sizeMin", settings.sizeMin);
-		result.addProperty("sizeMax", settings.sizeMax);
+		result.addProperty("fanStrength", settings.fanStrength);
+		result.addProperty("abyssalFan", settings.abyssalFan);
+		return result;
+	}
+
+	private static JsonObject floodplain(RiverSettings.Floodplain settings) {
+		JsonObject result = new JsonObject();
+		result.addProperty("chance", settings.chance);
+		result.addProperty("width", settings.width);
+		result.addProperty("bifurcationChance", settings.bifurcationChance);
 		return result;
 	}
 

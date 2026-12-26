@@ -11,12 +11,8 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.PreviewGrid;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.wetland.Wetland;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
-import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
-import etcodehome.freeterraforged.world.worldgen.noise.module.Line;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomeCandidateRoot;
 import etcodehome.freeterraforged.world.worldgen.runtime.MinecraftBiomeSourceGraphs;
@@ -175,32 +171,14 @@ class ExpandedPreviewScaleTest {
     }
 
     @Test
-    void degenerateZeroLengthWetlandAndLowZoomPreviewStayFinite() {
+    void lowZoomPreviewStaysFinite() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-
-        assertEquals(0.0F, Line.distanceOnLine(10.0F, 20.0F, 5.0F, 5.0F, 5.0F, 5.0F));
 
         Preset preset = Presets.makeFTFDefault();
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
-            // Direct regression check for a zero-length wetland segment (a == b)
-            Wetland degenerate = new Wetland(
-                1, new NoiseUtil.Vec2f(-410017.0F, 332386.0F), new NoiseUtil.Vec2f(-410017.0F, 332386.0F),
-                120.0F, ctx.levels
-            );
-            Cell cell = new Cell();
-            cell.height = ctx.levels.ground + ctx.levels.unit * 10.0F;
-            cell.globalContinentScale = preset.world().continent.continentScale;
-            cell.continentSizeModifier = 1.0F;
-            degenerate.apply(cell, -410017.0F, 332386.0F, -410017.0F, 332386.0F);
-            assertTrue(Float.isFinite(cell.riverMask), "Zero-length wetland must not produce NaN riverMask");
-            ctx.heightmap.applyClimate(cell, -410017.0F, 332386.0F, true);
-            for (CellSampler.Field field : CellSampler.Field.values()) {
-                assertTrue(Float.isFinite(field.readFinite(cell, ctx.heightmap)));
-            }
-
             // Zoomed regular and fullscreen preview grids at low zoom levels (slider 1-5 and 1-31)
             int[][] cases = {
                 {256, 1953, 6946, 9314},

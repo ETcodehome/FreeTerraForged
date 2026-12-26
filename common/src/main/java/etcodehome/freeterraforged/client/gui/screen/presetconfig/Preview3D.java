@@ -97,7 +97,7 @@ public class Preview3D extends Button implements IPreviewHandler {
 
     @Override
     public void setZoomValue(double value) {
-        this.page.zoom3D().setValue(value);
+        this.page.zoom3D().setNormalizedValue(value);
     }
 
     @Override
@@ -123,7 +123,11 @@ public class Preview3D extends Button implements IPreviewHandler {
     }
 
     @Override
-    public int[] createRasterData(PreviewGrid activeTile, BiomePreview.Sidecar activeBiomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, RasterParams params) {
+    public int[] createRasterData(PreviewGrid activeTile, BiomePreview.Sidecar activeBiomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, boolean terrainCeilingEnabled, RasterParams params) {
+        return rasterize(activeTile, activeBiomes, mode, levels, properties, terrainCeilingEnabled, params);
+    }
+
+    static int[] rasterize(PreviewGrid activeTile, BiomePreview.Sidecar activeBiomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, boolean terrainCeilingEnabled, RasterParams params) {
         int width = params.width;
         int height = params.height;
         if (activeTile == null || width <= 0 || height <= 0) return new int[0];
@@ -141,7 +145,7 @@ public class Preview3D extends Button implements IPreviewHandler {
         float heightScale = getHeightScale((float) blockW, params.zoom);
         int halfTile = tileSize / 2;
         float maxCellHeight = properties.worldHeight * levels.unit;
-        int heightLimit = TerrainCeiling.buildLimitHeight(properties, TerrainCeiling.isEnabled(this.page.preset()));
+        int heightLimit = TerrainCeiling.buildLimitHeight(properties, terrainCeilingEnabled);
         float[] hsb = new float[3];
 
         for (int iz = 0; iz < tileSize; iz++) {
@@ -149,7 +153,8 @@ public class Preview3D extends Button implements IPreviewHandler {
                 Cell cell = activeTile.lookup(ix, iz);
                 float effectiveHeight = cell.height;
                 int color;
-                if (levels.scale(cell.height) > heightLimit) {
+                int cellHeightLimit = TerrainCeiling.cellBuildLimitHeight(heightLimit, properties.worldHeight, cell.postCeilingHeight);
+                if (levels.scale(cell.height) > cellHeightLimit) {
                     color = 0xFFFF00FF;
                     effectiveHeight = Math.min(cell.height, maxCellHeight);
                 } else {

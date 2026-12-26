@@ -44,6 +44,63 @@ record AdvancedTerrace(Noise source, Noise modulation, Noise mask, Noise slope, 
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.source.computeBatch(xs, zs, out, count, seed);
+		int activeCount = 0;
+		for (int i = 0; i < count; i++) {
+			if (out[i] > this.blendMin) {
+				activeCount++;
+			}
+		}
+		if (activeCount == 0) {
+			return;
+		}
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		int intMark = scratch.markInt();
+		float[] subX = scratch.alloc(activeCount);
+		float[] subZ = scratch.alloc(activeCount);
+		int[] subIdx = scratch.allocInt(activeCount);
+		int n = 0;
+		for (int i = 0; i < count; i++) {
+			if (out[i] > this.blendMin) {
+				subX[n] = xs[i];
+				subZ[n] = zs[i];
+				subIdx[n] = i;
+				n++;
+			}
+		}
+		float[] masks = scratch.alloc(n);
+		float[] slopes = scratch.alloc(n);
+		float[] mods = scratch.alloc(n);
+		this.mask.computeBatch(subX, subZ, masks, n, seed);
+		this.slope.computeBatch(subX, subZ, slopes, n, seed);
+		this.modulation.computeBatch(subX, subZ, mods, n, seed);
+		for (int k = 0; k < n; k++) {
+			float m = masks[k];
+			if (m == 0.0F) {
+				continue;
+			}
+			int idx = subIdx[k];
+			float value = out[idx];
+			float result = value;
+			float sl = slopes[k];
+			for (int oct = 1; oct <= this.octaves; ++oct) {
+				result = this.getStepped(result, this.steps * oct);
+				result = this.getSloped(value, result, sl);
+			}
+			result = this.getModulated(result, mods[k]);
+			float alpha = this.getAlpha(value);
+			if (m != 1.0F) {
+				alpha *= m;
+			}
+			out[idx] = NoiseUtil.lerp(value, result, alpha);
+		}
+		scratch.resetInt(intMark);
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return this.source.minValue();
 	}
@@ -67,9 +124,17 @@ record AdvancedTerrace(Noise source, Noise modulation, Noise mask, Noise slope, 
         return (value + modulation) / (this.source.maxValue() + this.modulation.maxValue());
     }
     
+    private static final float STEP_SMOOTH_HALF_WIDTH = 0.25F;
+
     private float getStepped(float value, int steps) {
-        value = (float) NoiseUtil.round(value * steps);
-        return value / steps;
+        float scaled = value * steps;
+        float base = (float) Math.floor(scaled);
+        float frac = scaled - base;
+        float t = NoiseUtil.clamp(
+                (frac - (0.5F - STEP_SMOOTH_HALF_WIDTH)) / (2.0F * STEP_SMOOTH_HALF_WIDTH),
+                0.0F, 1.0F);
+        float smoothStep = t * t * (3.0F - 2.0F * t);
+        return (base + smoothStep) / steps;
     }
     
     private float getSloped(float value, float stepped, float slope) {

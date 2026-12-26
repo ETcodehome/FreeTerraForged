@@ -1,13 +1,13 @@
 package etcodehome.freeterraforged.data.worldgen.preset.settings;
 
-import etcodehome.freeterraforged.world.worldgen.noise.function.DistanceFunction;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeNoise;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeShape;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue.NoiseType;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Channel;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Delta;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Floodplain;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.River;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Wetland;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings.General;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings.Terrain;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.Continent;
@@ -21,474 +21,214 @@ public class Presets {
 		preset.presentation().setPresetName("FreeTerraForged");
 		return preset;
 	}
-	
-	public static Preset makeLegacyDefault() {
-		return new Preset(
-			new WorldSettings(
-				new Continent(ContinentType.MULTI_IMPROVED, DistanceFunction.EUCLIDEAN, 3000, 0.7F, 0.25F, 0.25F, 5, 0.26F, 4.33F),
-				new ControlPoints(0.0F, 0.074F, 0.1F, 0.25F, 0.327F, 0.448F, 0.502F),
-				new Properties(SpawnType.CONTINENT_CENTER, 320, 64, 63, -54, 63, 0, 0)
-			),
-			new SurfaceSettings(new SurfaceSettings.Scree(30, 140, 40, 95, 0.65F, 0.475F, 0.4F)),
-			new CaveSettings(0.0F, 0.15F, 1.0F, 1.0F, 1.0F, 0.14285715F, 0.07F, 0.02F, true, false),
-			new ClimateSettings(
-				new RangeValue(NoiseType.SIN, 0, 6, 2, 0.0F, 0.98F, 0.0F, 0.05F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 6, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 8, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new BiomeShape(225, 8, 150, 80),
-				new BiomeNoise(ClimateSettings.BiomeNoise.EdgeType.SIMPLEX, 24, 2, 0.5F, 2.65F, 14),
-				ClimateSettings.makeDefault().altitudeCoolingStrength,
-				ClimateSettings.makeDefault().rainShadowStrength,
-				ClimateSettings.makeDefault().coastalMoistureBoost
-			), 
-			new TerrainSettings(
-				new General(0, 1200, 0.98F, 1.0F, true, true, 0.0F),
-				new Terrain(1.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F),
-				new Terrain(1.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(1.5F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(1.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(5.0F, 1.0F, 1.0F, 1.0F)
-		    ), 
-			new RiverSettings(
-				0, 8, 
-				new River(5, 2, 6, 20, 8, 0.75F),
-				new River(4, 1, 4, 14, 5, 0.975F), 
-				new Lake(0.3F, 0.0F, 0.03F, 10, 75, 150, 2, 10),
-				new Wetland(0.6F, 175, 225)
-			),
-			FlowSettings.makeDefault(),
-			IslandSettings.makeDefault(),
-			ErosionFilterSettings.makeDefault(),
-			new MiscellaneousSettings(true, 600, true, true, true, false, true, true, true, true, true, 0.4F, 0.4F, true),
-			PresentationSettings.makeDefault()
-		);
-	}
-	
-	public static Preset makeLegacyVanillaish() {
-		return new Preset(
-			new WorldSettings(
-				new Continent(ContinentType.MULTI, DistanceFunction.EUCLIDEAN, 2000, 0.763F, 0.25F, 0.25F, 5, 0.26F, 4.33F),
-				new ControlPoints(0.0F, 0.074F, 0.1F, 0.25F, 0.326F, 0.448F, 0.5F),
-				new Properties(SpawnType.WORLD_ORIGIN, 320, 64, 63, -54, 63, 0, 0)
-			), 
-			new SurfaceSettings(new SurfaceSettings.Scree(30, 140, 40, 95, 0.65F, 0.475F, 0.4F)),
-			new CaveSettings(1.0F, 0.15F, 1.0F, 1.0F, 1.0F, 0.15F, 0.07F, 0.021F, true, false),
-			new ClimateSettings(
-				new RangeValue(NoiseType.SIN, 0, 4, 1, 0.0F, 0.98F, 0.05F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 5, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 6, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new BiomeShape(176, 6, 150, 80),
-				new BiomeNoise(ClimateSettings.BiomeNoise.EdgeType.SIMPLEX, 24, 2, 0.5F, 2.65F, 14),
-				ClimateSettings.makeDefault().altitudeCoolingStrength,
-				ClimateSettings.makeDefault().rainShadowStrength,
-				ClimateSettings.makeDefault().coastalMoistureBoost
-			), 
-			new TerrainSettings(
-				new General(0, 690, 0.629F, 0.629F, false, true, 0.0F),
-				new Terrain(1.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(1.25F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F),
-				new Terrain(2.5F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(1.5F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(3.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(3.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(6.0F, 1.0F, 1.0F, 1.0F)
-			), 
-			new RiverSettings(
-				0, 11, 
-				new River(5, 2, 6, 20, 8, 0.507F),
-				new River(4, 1, 4, 14, 5, 0.493F), 
-				new Lake(0.462F, 0.0F, 0.028F, 10, 75, 150, 2, 10),
-				new Wetland(0.796F, 196, 255)
-			),
-			FlowSettings.makeDefault(),
-			IslandSettings.makeDefault(),
-			ErosionFilterSettings.makeDefault(),
-			new MiscellaneousSettings(false, 600, false, true, false, false, false, false, true, true, true, 1.0F, 0.75F, false),
-			PresentationSettings.makeDefault()
-		);
+
+	public static Preset makeSingleContinent() {
+		Preset preset = modernDefaultWithRivers();
+		preset.world().continent.continentSkipping = 1.0F;
+		preset.presentation().setPresetName("Single Continent");
+		return preset;
 	}
 
-	public static Preset makeLegacyBeautiful() {
-		return new Preset(
-			new WorldSettings(
-				new Continent(ContinentType.MULTI, DistanceFunction.EUCLIDEAN, 3000, 0.8F, 0.25F, 0.25F, 5, 0.26F, 4.33F),
-				new ControlPoints(0.0F, 0.074F, 0.1F, 0.25F, 0.326F, 0.448F, 0.5F),
-				new Properties(SpawnType.CONTINENT_CENTER, 320, 64, 63, -54, 63, 0, 0)
-			),
-			new SurfaceSettings(new SurfaceSettings.Scree(30, 140, 40, 95, 0.65F, 0.475F, 0.4F)),
-			new CaveSettings(0.0F, 0.15F, 1.0F, 1.0F, 1.0F, 0.14285715F, 0.07F, 0.02F, true, false),
-			new ClimateSettings(
-				new RangeValue(NoiseType.SIN, 0, 7, 1, 0.0F, 1.0F, -0.004F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 6, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 8, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new BiomeShape(185, 8, 150, 80),
-				new BiomeNoise(ClimateSettings.BiomeNoise.EdgeType.SIMPLEX, 24, 2, 0.5F, 2.65F, 14),
-				ClimateSettings.makeDefault().altitudeCoolingStrength,
-				ClimateSettings.makeDefault().rainShadowStrength,
-				ClimateSettings.makeDefault().coastalMoistureBoost
-			), 
-			new TerrainSettings(
-				new General(0, 1356, 1.0F, 1.175F, true, true, 0.0F),
-				new Terrain(1.519F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.164F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.706F, 1.0F, 1.0F, 1.0F),
-				new Terrain(1.184F, 1.0F, 1.0F, 1.0F),
-				new Terrain(2.576F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(1.493F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(3.555F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.911F, 1.0F, 1.0F, 1.0F),
-				new Terrain(7.5F, 1.0F, 1.0F, 1.0F)
-			), 
-			new RiverSettings(
-				0, 14, 
-				new River(5, 1, 4, 20, 5, 0.504F),
-				new River(3, 1, 2, 12, 4, 0.5F), 
-				new Lake(0.671F, 0.0F, 0.028F, 8, 75, 150, 2, 7),
-				new Wetland(0.865F, 134, 201)
-			),
-			FlowSettings.makeDefault(),
-			IslandSettings.makeDefault(),
-			ErosionFilterSettings.makeDefault(),
-			new MiscellaneousSettings(true, 684, true, true, true, false, true, true, true, true, false, 0.853F, 0.855F, true),
-			PresentationSettings.makeDefault()
-		); 
-	}
-	
-	public static Preset makeLegacyLite() {
-		return new Preset(
-			new WorldSettings(
-				new Continent(ContinentType.MULTI, DistanceFunction.EUCLIDEAN, 2000, 0.765F, 0.25F, 0.25F, 5, 0.26F, 4.33F),
-				new ControlPoints(0.0F, 0.074F, 0.1F, 0.25F, 0.326F, 0.448F, 0.5F),
-				new Properties(SpawnType.CONTINENT_CENTER, 320, 64, 63, -54, 63, 0, 0)
-			),
-			new SurfaceSettings(new SurfaceSettings.Scree(30, 140, 40, 95, 0.65F, 0.475F, 0.4F)),
-			new CaveSettings(0.0F, 0.15F, 1.0F, 1.0F, 1.0F, 0.14285715F, 0.07F, 0.02F, false, false),
-			new ClimateSettings(
-				new RangeValue(NoiseType.SIN, 0, 4, 1, 0.0F, 0.98F, 0.05F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 5, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 6, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new BiomeShape(176, 6, 150, 80),
-				new BiomeNoise(ClimateSettings.BiomeNoise.EdgeType.SIMPLEX, 24, 2, 0.5F, 2.65F, 14),
-				ClimateSettings.makeDefault().altitudeCoolingStrength,
-				ClimateSettings.makeDefault().rainShadowStrength,
-				ClimateSettings.makeDefault().coastalMoistureBoost
-			), 
-			new TerrainSettings(
-				new General(0, 690, 0.629F, 0.629F, false, true, 0.0F),
-				new Terrain(1.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(1.25F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F),
-				new Terrain(2.5F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(1.5F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(3.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(3.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(6.0F, 1.0F, 1.0F, 1.0F)
-			), 
-			new RiverSettings(
-				0, 11, 
-				new River(5, 2, 6, 20, 8, 0.507F),
-				new River(4, 1, 4, 14, 5, 0.493F), 
-				new Lake(0.462F, 0.0F, 0.028F, 10, 75, 150, 2, 10),
-				new Wetland(0.796F, 196, 255)
-			),
-			FlowSettings.makeDefault(),
-			IslandSettings.makeDefault(),
-			ErosionFilterSettings.makeDefault(),
-			new MiscellaneousSettings(true, 600, false, true, true, false, true, true, true, true, true, 1.0F, 0.75F, true),
-			PresentationSettings.makeDefault()
-		);
-	}
-	
-	public static Preset makeLegacyHugeBiomes() {
-		return new Preset(
-			new WorldSettings(
-				new Continent(ContinentType.MULTI, DistanceFunction.EUCLIDEAN, 4029, 0.8F, 0.25F, 0.25F, 5, 0.26F, 4.33F),
-				new ControlPoints(0.0F, 0.074F, 0.1F, 0.25F, 0.326F, 0.448F, 0.5F),
-				new Properties(SpawnType.CONTINENT_CENTER, 320, 64, 63, -54, 63, 0, 0)
-			), 
-			new SurfaceSettings(new SurfaceSettings.Scree(30, 140, 40, 95, 0.65F, 0.475F, 0.4F)),
-			new CaveSettings(0.0F, 0.15F, 1.0F, 1.0F, 1.0F, 0.14285715F, 0.07F, 0.02F, true, false),
-			new ClimateSettings(
-				new RangeValue(NoiseType.SIN, 0, 4, 2, 0.0F, 1.0F, 0.097F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 3, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new RangeValue(NoiseType.SIMPLEX, 0, 5, 1, 0.0F, 1.0F, 0.0F, 0.0F),
-				new BiomeShape(402, 5, 180, 110),
-				new BiomeNoise(ClimateSettings.BiomeNoise.EdgeType.PERLIN2, 24, 1, 0.5F, 2.65F, 60),
-				ClimateSettings.makeDefault().altitudeCoolingStrength,
-				ClimateSettings.makeDefault().rainShadowStrength,
-				ClimateSettings.makeDefault().coastalMoistureBoost
-			), 
-			new TerrainSettings(
-				new General(0, 1507, 1.0F, 1.175F, true, true, 0.0F),
-				new Terrain(1.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F),
-				new Terrain(1.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(1.5F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(1.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.0F, 1.0F, 1.0F, 1.0F), 
-				new Terrain(2.5F, 1.0F, 1.0F, 1.0F),
-				new Terrain(5.0F, 1.0F, 1.0F, 1.0F)
-			), 
-			new RiverSettings(
-				0, 13, 
-				new River(5, 1, 5, 28, 9, 0.27F),
-				new River(3, 1, 3, 18, 3, 0.7F), 
-				new Lake(0.595F, 0.0F, 0.028F, 10, 75, 150, 2, 10),
-				new Wetland(0.86F, 175, 225)
-			),
-			FlowSettings.makeDefault(),
-			IslandSettings.makeDefault(),
-			ErosionFilterSettings.makeDefault(),
-			new MiscellaneousSettings(true, 721, true, true, true, false, true, true, true, true, false, 0.902F, 0.945F, true),
-			PresentationSettings.makeDefault()
-		);
-	}
-
-	public static Preset makeCommunityPreset1() {
-		return new Preset(
-
+	public static Preset makeTallMountains() {
+		Preset preset = new Preset(
 				new WorldSettings(
-
-						new Continent(ContinentType.UPLIFT,
-								DistanceFunction.NATURAL,
-								4000,
-								0.8F,
-								0.2F,
-								0.6161F,
+						new Continent(
+								2445,
+								0.9531935F,
+								0.60489154F,
+								0.75F,
 								5,
-								0.2516F,
-								5.7262F),
-
-						new ControlPoints(0.0019F,
-								0.0065F,
-								0.0157F,
-								0.121F,
-								0.298F,
-								0.347F,
-								0.376F),
-
-						new Properties(SpawnType.CONTINENT_CENTER,
-								912,
-								128,
+								0.17347911F,
+								5.1646748F,
+								0.61062336F,
+								0.2667123F,
+								Continent.tectonicRoundingSetting.defaultValue,
+								1.4551063F,
+								Continent.coastalComplexitySetting.defaultValue,
+								Continent.upliftVerticalScaleSetting.defaultValue,
+								Continent.continentSpawnRadiusSetting.defaultValue
+						),
+						new ControlPoints(
+								0.0019007731F,
+								0.0030471436F,
+								0.045462843F,
+								0.10965958F,
+								0.14175795F,
+								0.17500268F,
+								0.49942547F
+						),
+						new Properties(
+								SpawnType.CONTINENT_CENTER,
+								1024,
+								64,
 								63,
-								-109,
-								63,
+								-53,
+								117,
 								0,
-								0)
+								0
+						)
 				),
-				new SurfaceSettings(new SurfaceSettings.Scree(30,
-						250,
-						20,
-						10,
-						1.2F,
-						0.4F,
-						0.8F)),
-
-				new CaveSettings(0.05578F,
-						0.15F,
+				new SurfaceSettings(new SurfaceSettings.Scree(
+						120,
+						552,
+						60,
+						311,
+						0.958336F,
+						0.40120006F,
+						0.6006685F
+				)),
+				new CaveSettings(
+						0.711504F,
+						0.0F,
 						1.0F,
-						0.4914F,
-						0.4902F,
-						0.4014F,
-						0.1997F,
-						0.0373F,
+						0.50515735F,
+						0.50515735F,
+						0.019096328F,
+						0.011071735F,
+						0.013364476F,
 						true,
-						false),
-
+						false
+				),
 				new ClimateSettings(
-
 						// temperature
-						new RangeValue(NoiseType.SIN,
-								0,
-								2,
-								7,
-								0.1124F,
+						new RangeValue(
+								NoiseType.SIN,
+								-1857467203,
+								4,
+								4,
+								0.0F,
 								1.0F,
-								0.002F,
+								0.0F,
 								0.0F
 						),
-
 						// moisture
-						new RangeValue(NoiseType.SIMPLEX,
-								0,
-								3,
+						new RangeValue(
+								NoiseType.SIMPLEX,
+								565442677,
 								2,
+								3,
 								0.0F,
 								1.0F,
-								0.0103F,
-								0.0F
+								0.0011436855F,
+								-0.051594716F
 						),
-
-						// erosion
-						new RangeValue(NoiseType.SIMPLEX,
-								0,
-								4,
-								1,
-								0.0F,
-								1.0F,
-								0.0F,
-								0.0F
+						new BiomeShape(
+								1280,
+								400,
+								164,
+								0.35039735F,
+								0.7000403F,
+								true,
+								3,
+								223,
+								218
 						),
-
-						new BiomeShape(586,
-								4,
-								38,
-								332),
-
-						new BiomeNoise(ClimateSettings.BiomeNoise.EdgeType.SIMPLEX,
-								137,
-								5,
-								1.601F,
-								10.5F,
-								300),
-
-						ClimateSettings.makeDefault().altitudeCoolingStrength,
-						ClimateSettings.makeDefault().rainShadowStrength,
-						ClimateSettings.makeDefault().coastalMoistureBoost
+						new BiomeNoise(
+								ClimateSettings.BiomeNoise.EdgeType.BILLOW,
+								227,
+								2,
+								1.5993235F,
+								5.075451F,
+								165
+						),
+						2.199855F,
+						0.55596006F,
+						0.32632357F
 				),
 				new TerrainSettings(
-
-						new General(0,
-								2246,
+						new General(
+								705344168,
+								2330,
 								1.0F,
-								5.0F,
+								6.070456F,
 								true,
 								false,
-								0.0F),
-
+								0.0F
+						),
 						// steppe
-						new Terrain(2.0366F,
-								2.0F,
-								5.1088F,
-								0.6151F),
-
+						new Terrain(2.1397927F, 2.0F, 3.0339615F, 0.6151203F),
 						// plains
-						new Terrain(10.0F,
-								2.0F,
-								7.0577F,
-								0.3744F),
-
+						new Terrain(5.0515733F, 2.0F, 2.7702963F, 0.37438253F),
 						// hills
-						new Terrain(5.361F,
-								1.0F,
-								2.0939F,
-								4.5013F),
-
+						new Terrain(5.028646F, 1.0F, 2.7015142F, 1.0F),
 						// dales
-						new Terrain(4.5816F,
-								1.5009F,
-								3.4237F,
-								5.3496F),
-
+						new Terrain(3.0339615F, 1.0F, 2.7588327F, 1.0F),
 						// plateau
-						new Terrain(10.0F,
-								2.0F,
-								4.3523F,
-								2.3346F),
-
+						new Terrain(2.9651794F, 1.0F, 1.5666076F, 1.0F),
 						// badlands
-						new Terrain(4.0084F,
-								1.8128F,
-								3.8479F,
-								2.174F),
-
+						new Terrain(2.1397927F, 1.0F, 1.1997691F, 1.0F),
 						// torridonian
-						new Terrain(10.0F,
-								2.0F,
-								2.35F,
-								4.066F),
-
+						new Terrain(5.601831F, 2.0F, 2.6098046F, 1.0F),
 						// mountains
-						new Terrain(1.0F,
-								2.0F,
-								1.578F,
-								0.317F),
-
+						new Terrain(10.0F, 2.0F, 1.6927084F, 0.24828179F),
 						// volcano
-						new Terrain(0.785395F,
-								1.1559F,
-								2.69F,
-								3.286F)
+						new Terrain(0.94756764F, 1.0F, 2.5410223F, 2.9881067F)
 				),
 				new RiverSettings(
-
-						1709794330,
-						2,
-
-						//main rivers
-						new River(5,
-								2,
-								10,
-								50,
-								11,
-								0.4467F),
-
-						//branch rivers
-						new River(7,
-								1,
-								3,
-								16,
-								10,
-								1.0F),
-
-						new Lake(0.3206F,
-								0.0F,
-								0.4605F,
-								10,
-								105,
-								393,
-								2,
-								10),
-
-						new Wetland(0.303F,
-								50,
-								500)
+						438183862,
+						0.8014793F,
+						0,
+						new Channel(12, 7, 24, 3, 2.202317F, 1.2510524F, 2.0F),
+						new Lake(1.0F, 8, 34, 501, 0.068F, 0.45F),
+						new Delta(0.053487435F, 1.4986684F, 1.2029048F),
+						new Floodplain(0.14F, 1.0F, 0.55F)
 				),
-				FlowSettings.makeDefault(),
+				new FlowSettings(true, true, true),
 				new IslandSettings(
-						true,
-						0.5224F,
-						51.8871F,
-						0.7704F,
-						0.51745F,
-						1.8076F,
-						0.9067F,
-						0.6F,
-						0.3355F,
-						0.1F,
-						0.1561F,
+						IslandSettings.spawnIslandsSetting.defaultValue,
+						0.47420532F,
+						50.0F,
+						0.25511357F,
+						0.24954441F,
+						1.521738F,
+						5.021614F,
+						0.49598637F,
+						0.4982791F,
+						0.30599388F,
+						0.26236066F,
 						1.0F,
-						0.5F,
-						0.355F,
-						1.0F,
-						1.0F,
-						0.5F
+						0.40427673F,
+						0.7000403F,
+						0.71389097F,
+						IslandSettings.volcanismHorizontalScaleSetting.defaultValue,
+						IslandSettings.macroDensityPercentageSetting.defaultValue
 				),
-				ErosionFilterSettings.makeDefault(),
-				new MiscellaneousSettings(true,
-						1000,
+				new ErosionFilterSettings(
+						0.20054477F,
+						9.093523F,
+						0.37967753F,
+						4,
+						3.222902F,
+						0.9039183F,
+						2.914001F,
+						0.49598637F,
+						0.3045425F,
+						0.40140894F,
+						1.1100193F,
+						1.0205528F,
+						14.604416F,
+						18.731142F
+				),
+				new MiscellaneousSettings(
+						true,
+						850,
 						true,
 						true,
 						true,
 						false,
 						true,
 						true,
+						true,
 						false,
 						false,
-						false,
-						0.85438144F,
+						0.8548003F,
 						0.855F,
-						true),
+						true
+				),
 				PresentationSettings.makeDefault()
 		);
+		preset.presentation().setPresetName("Tall Mountains");
+		return preset;
 	}
 
 	public static Preset modernDefaultWithRivers() {

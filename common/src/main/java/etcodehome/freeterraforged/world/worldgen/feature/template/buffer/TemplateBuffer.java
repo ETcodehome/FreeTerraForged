@@ -19,12 +19,19 @@ public class TemplateBuffer extends PasteBuffer {
     }
 
     public TemplateBuffer init(LevelAccessor world, BlockPos origin, Vec3i p1, Vec3i p2) {
-        super.clear();
-        this.placementMask.clear();
+        this.clear();
         this.world = world;
         this.origin = origin;
         this.placementMask.set(p1.getX(), p1.getY(), p1.getZ(), p2.getX(), p2.getY(), p2.getZ());
         return this;
+    }
+
+    @Override
+    public void clear() {
+        super.clear();
+        this.placementMask.clear();
+        this.world = null;
+        this.origin = null;
     }
 
     public void record(int i, BlockInfo block, BlockPos pastePos, TemplatePlacement<?> placement, PasteConfig config) {

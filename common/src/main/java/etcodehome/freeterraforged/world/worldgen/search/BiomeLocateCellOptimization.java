@@ -110,6 +110,14 @@ final class BiomeLocateCellOptimization {
 
 		if (allMatchingAreRivers && hasNonRiverSurfaceCandidatesInAllDomains(providers)
 			&& !anyNonRiverReplacedByTarget(providers, replacement, deferredPlaceholder, target)) {
+			if (hasFullSurfaceGridCoverage(providers)) {
+				List<Climate.ParameterPoint> targetPoints = collectTargetSurfacePoints(
+					providers, replacement, deferredPlaceholder, target
+				);
+				if (!targetPoints.isEmpty()) {
+					return TargetFilter.riverOnly(this.context, targetPoints);
+				}
+			}
 			return TargetFilter.riverOnly(this.context);
 		}
 
@@ -295,6 +303,7 @@ final class BiomeLocateCellOptimization {
 
 		private final GeneratorContext context;
 		private final boolean riverOnly;
+		private final boolean hasRiverClimateBounds;
 		private final long envMinT;
 		private final long envMaxT;
 		private final long envMinH;
@@ -321,6 +330,7 @@ final class BiomeLocateCellOptimization {
 		private TargetFilter(
 			GeneratorContext context,
 			boolean riverOnly,
+			boolean hasRiverClimateBounds,
 			long envMinT,
 			long envMaxT,
 			long envMinH,
@@ -346,6 +356,7 @@ final class BiomeLocateCellOptimization {
 		) {
 			this.context = context;
 			this.riverOnly = riverOnly;
+			this.hasRiverClimateBounds = hasRiverClimateBounds;
 			this.envMinT = envMinT;
 			this.envMaxT = envMaxT;
 			this.envMinH = envMinH;
@@ -373,8 +384,26 @@ final class BiomeLocateCellOptimization {
 		static TargetFilter riverOnly(GeneratorContext context) {
 			long[] empty = new long[0];
 			return new TargetFilter(
-				context, true,
+				context, true, false,
 				0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L,
+				empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty
+			);
+		}
+
+		static TargetFilter riverOnly(GeneratorContext context, List<Climate.ParameterPoint> points) {
+			long envMinT = Long.MAX_VALUE;
+			long envMaxT = Long.MIN_VALUE;
+			long minOffsetSq = Long.MAX_VALUE;
+			for (Climate.ParameterPoint p : points) {
+				if (p.temperature().min() < envMinT) envMinT = p.temperature().min();
+				if (p.temperature().max() > envMaxT) envMaxT = p.temperature().max();
+				long offSq = Mth.square(p.offset());
+				if (offSq < minOffsetSq) minOffsetSq = offSq;
+			}
+			long[] empty = new long[0];
+			return new TargetFilter(
+				context, true, true,
+				envMinT, envMaxT, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, minOffsetSq,
 				empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, empty
 			);
 		}
@@ -428,7 +457,7 @@ final class BiomeLocateCellOptimization {
 			}
 
 			return new TargetFilter(
-				context, false,
+				context, false, false,
 				envMinT, envMaxT, envMinH, envMaxH, envMinC, envMaxC, envMinE, envMaxE, envMinW, envMaxW, minOffsetSq,
 				pMinT, pMaxT, pMinH, pMaxH, pMinC, pMaxC, pMinE, pMaxE, pMinW, pMaxW, pOffsetSq
 			);
@@ -445,6 +474,26 @@ final class BiomeLocateCellOptimization {
 			Cell probe = PROBE_CELL.get();
 			int minX = tile.minBlockX();
 			int minZ = tile.minBlockZ();
+			int maxX = minX + 64;
+			int maxZ = minZ + 64;
+
+			// Fast exact bucket check when Voronoi hydrology is active (check tile corners in case a tile straddles continents)
+			boolean checkedVoronoi = false;
+			int[][] corners = { {0, 0}, {63, 0}, {0, 63}, {63, 63} };
+			for (int[] c : corners) {
+				this.context.heightmap.continent().apply(probe.reset(), minX + c[0], minZ + c[1]);
+				var rm = this.context.heightmap.continent().getRivermap(probe);
+				if (rm != null && rm.getHydrologyGraph() != null) {
+					checkedVoronoi = true;
+					if (rm.getHydrologyGraph().hasHydrologyInBounds(minX, minZ, maxX, maxZ)) {
+						return false;
+					}
+				}
+			}
+			if (checkedVoronoi) {
+				return true;
+			}
+
 			for (int[] offset : TILE_QUADRANT_OFFSETS) {
 				this.context.heightmap.apply(probe.reset(), minX + offset[0], minZ + offset[1], false);
 				if (probe.riverMask < 1.0F
@@ -455,6 +504,18 @@ final class BiomeLocateCellOptimization {
 				}
 			}
 			return true;
+		}
+
+		boolean canMatchAfterClimate(Cell raw) {
+			if (!this.riverOnly || !this.hasRiverClimateBounds) {
+				return true;
+			}
+			// cell.temperature is never modified by erosion or post-heightmap filters, so checking
+			// the target river's temperature envelope here avoids opening 64x64 filtered regions
+			// on warm rivers when locating frozen_river (and vice versa).
+			long qT = Climate.quantizeCoord(raw.temperature);
+			long distSq = Mth.square(intervalDist(this.envMinT, this.envMaxT, qT, qT)) + this.minOffsetSq;
+			return distSq <= MAX_GRID_ROUNDING_DIST_SQ;
 		}
 
 		boolean canMatchRaw(Cell raw) {
@@ -478,20 +539,26 @@ final class BiomeLocateCellOptimization {
 				cMax = Math.max(-1850L, qC);
 			}
 
-			float w1 = ReferenceWeirdness.fromSediment(-1.0F, raw.macroBiomeId);
-			float w2 = ReferenceWeirdness.fromSediment(1.0F, raw.macroBiomeId);
+			float w1 = ReferenceWeirdness.forLandCell(-1.0F, raw.macroBiomeId, raw.erosion, raw.terrain);
+			float w2 = ReferenceWeirdness.forLandCell(1.0F, raw.macroBiomeId, raw.erosion, raw.terrain);
 			long wMin = Climate.quantizeCoord(Math.min(w1, w2));
 			long wMax = Climate.quantizeCoord(Math.max(w1, w2));
+			if (raw.height <= this.context.levels.water) {
+				long oceanW = Climate.quantizeCoord(ReferenceWeirdness.forOcean(raw.macroBiomeId));
+				wMin = Math.min(wMin, oceanW);
+				wMax = Math.max(wMax, oceanW);
+			}
+			boolean isIsland = raw.terrain.getCategory() == etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory.ISLAND;
 			boolean isMountain = raw.terrain.isMountain() || raw.terrain == TerrainType.ISLAND_MOUNTAINS;
 			boolean isCoast = !isMountain && raw.terrain != TerrainType.MUSHROOM_FIELDS && (
 				raw.terrain.isCoast()
 				|| raw.terrain == TerrainType.BEACH
 				|| raw.terrain == TerrainType.ISLAND_BEACH
-				|| raw.controlPoint <= this.context.heightmap.controlPoints().coast
+				|| (!isIsland && raw.controlPoint <= this.context.heightmap.controlPoints().coast)
 			);
 			if (isCoast) {
-				wMin = Math.min(wMin, -1500L);
-				wMax = Math.max(wMax, 0L);
+				wMin = Math.min(wMin, -6667L);
+				wMax = Math.max(wMax, 6667L);
 			} else if (raw.height <= this.context.levels.ground(16)) {
 				wMin = Math.min(wMin, -550L);
 				wMax = Math.max(wMax, 550L);

@@ -22,6 +22,9 @@ public abstract class MixinChunkAccess implements IFlowFieldHolder, IChunkCellsH
 	@Nullable
 	private volatile SoftReference<Cell[]> freeterraforged$chunkCellsRef;
 
+	@Unique
+	private volatile int freeterraforged$clampedCellCountY = -1;
+
 	@Override
 	public ChunkFlowField freeterraforged$getFlowField() {
 		return this.freeterraforged$flowField;
@@ -78,5 +81,15 @@ public abstract class MixinChunkAccess implements IFlowFieldHolder, IChunkCellsH
 	public Cell freeterraforged$getCell(int localX, int localZ, GeneratorContext context) {
 		Cell[] cells = this.freeterraforged$getOrCreateChunkCells(context);
 		return cells[(localZ & 15) * 16 + (localX & 15)];
+	}
+
+	@Override
+	public int freeterraforged$getClampedCellCountY() {
+		return this.freeterraforged$clampedCellCountY;
+	}
+
+	@Override
+	public void freeterraforged$setClampedCellCountY(int cellCountY) {
+		this.freeterraforged$clampedCellCountY = cellCountY;
 	}
 }

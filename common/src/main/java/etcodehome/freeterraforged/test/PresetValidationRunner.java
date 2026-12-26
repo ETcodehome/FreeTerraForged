@@ -67,11 +67,9 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.client.command.FTFCommands;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.DefaultPresetArchive;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.ContinentType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.MiscellaneousSettings;
 import etcodehome.freeterraforged.tags.FTFBlockTags;
 import etcodehome.freeterraforged.world.worldgen.feature.DecorateSnowFeature;
@@ -123,7 +121,7 @@ public final class PresetValidationRunner {
 	public enum PresetIdentity {
 		RIVERS_DEFAULT("Rivers (Built-in Fallback Default)"),
 		BEAUTIFUL("Beautiful (Template)"),
-		UPSCALED("Modern - Upscaled Community Preset (Template)"),
+		TALL_MOUNTAINS("Tall Mountains (Template)"),
 		HUGE_BIOMES("Huge Biomes (Template)"),
 		CUSTOM_TEST("Custom Test Preset"),
 		UNKNOWN("Unknown Preset");
@@ -155,14 +153,13 @@ public final class PresetValidationRunner {
 		if (preset == null) {
 			return PresetIdentity.UNKNOWN;
 		}
-		if (preset.world().properties.worldHeight == 512
-			&& preset.world().continent.continentType == ContinentType.UPLIFT) {
+		if (preset.world().properties.worldHeight == 512) {
 			return PresetIdentity.RIVERS_DEFAULT;
 		}
-		if (preset.world().properties.worldHeight == 912
-			&& preset.world().properties.worldDepth == 128
-			&& preset.world().continent.continentScale == 4000) {
-			return PresetIdentity.UPSCALED;
+		if (preset.world().properties.worldHeight == 1024
+			&& preset.world().properties.worldDepth == 64
+			&& preset.world().continent.continentScale == 2445) {
+			return PresetIdentity.TALL_MOUNTAINS;
 		}
 		if (preset.world().properties.worldHeight == 320
 			&& preset.world().continent.continentScale == 3000
@@ -179,6 +176,15 @@ public final class PresetValidationRunner {
 			return PresetIdentity.CUSTOM_TEST;
 		}
 		return PresetIdentity.UNKNOWN;
+	}
+
+	public static Preset makeDistinctValidationPreset() {
+		Preset preset = Presets.makeFTFDefault().copy();
+		preset.world().properties.worldHeight = 320;
+		preset.world().continent.continentScale = 4029;
+		preset.climate().biomeShape.biomeSize = 402;
+		preset.presentation().setPresetName("Huge Biomes");
+		return preset;
 	}
 
 	public static Preset readPresetFromDatapackZip(Path zipPath) throws IOException {
@@ -258,6 +264,507 @@ public final class PresetValidationRunner {
 	}
 
 	public record TestRecord(String name, String notes, boolean passed, String error) {}
+
+	private static String verifyNoFloatingRivers(MinecraftServer server) {
+		ServerLevel overworld = server.overworld();
+		RandomState rs = overworld.getChunkSource().randomState();
+		if (!((Object) rs instanceof FTFRandomState ftfRs) || ftfRs.generatorContext() == null) {
+			throw new AssertionError("Live overworld does not expose an active FTF GeneratorContext for floating-river validation");
+		}
+		GeneratorContext genCtx = ftfRs.generatorContext();
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap ftfHm = genCtx.heightmap;
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels levels = ftfHm.levels();
+		int seaLevelY = levels.scale(levels.water);
+
+		// Locate an active continent HydrologyGraph near world origin
+		long centerPos = ftfHm.continent().getNearestCenter(0, 0);
+		int cx = etcodehome.freeterraforged.world.worldgen.util.PosUtil.unpackLeft(centerPos);
+		int cz = etcodehome.freeterraforged.world.worldgen.util.PosUtil.unpackRight(centerPos);
+		etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap rm = ftfHm.continent().getRivermap(cx, cz);
+		etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph graph = rm != null ? rm.getHydrologyGraph() : null;
+		if (graph == null || graph.reaches.length == 0) {
+			throw new AssertionError("Expected non-empty Voronoi HydrologyGraph for live overworld continent at (" + cx + ", " + cz + ")");
+		}
+
+		// Thresholds:
+		// - Natural alluvial levees / rounding may differ by 1-2 blocks; >= 3 blocks right at the bank edge
+		//   creates an unnatural MixinSurfaceSystem / RiverGasketFeature vertical retaining wall.
+		// - >= 4 blocks drop to adjacent dry ground within 24 blocks perpendicular to the river is a floating aqueduct.
+		final int maxAllowedGasketWall = 2;
+		final int maxAllowedAqueductDrop = 3;
+
+		int reachesScanned = 0;
+		int elevatedCrossSections = 0;
+		int gasketWallViolations = 0;
+		int aqueductFloatViolations = 0;
+		int maxGasketWall = 0;
+		int maxAqueductDrop = 0;
+		String worstGasketLoc = "none";
+		String worstAqueductLoc = "none";
+
+		// Track top distinct river sites (x, waterY, z, severity) for Phase 2 live FULL-chunk block inspection
+		java.util.List<int[]> liveInspectCandidates = new java.util.ArrayList<>();
+		java.util.List<int[]> fallbackElevatedSites = new java.util.ArrayList<>();
+
+		Cell centerCell = new Cell();
+		Cell bankCell = new Cell();
+
+		int reachStride = Math.max(1, graph.reaches.length / 350);
+		for (int ri = 0; ri < graph.reaches.length; ri += reachStride) {
+			etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph.RiverReach reach = graph.reaches[ri];
+			if (reach.distributary || reach.xs.length < 3) {
+				continue;
+			}
+			reachesScanned++;
+			int n = reach.xs.length;
+			int vertStride = Math.max(1, n / 12);
+
+			for (int vi = 1; vi < n - 1; vi += vertStride) {
+				int px = Math.round(reach.xs[vi]);
+				int pz = Math.round(reach.zs[vi]);
+
+				// Evaluate the exact filtered cell that MixinSurfaceSystem & RiverGasketFeature read
+				genCtx.lookup.applyCell(centerCell.reset(), px, pz, false, false);
+				if (!centerCell.terrain.isRiver() || centerCell.riverWaterLevel <= 0.0F) {
+					continue;
+				}
+				int riverWaterY = levels.scale(centerCell.riverWaterLevel);
+				if (riverWaterY < seaLevelY + 3) {
+					continue;
+				}
+
+				float dx = reach.xs[Math.min(n - 1, vi + 1)] - reach.xs[Math.max(0, vi - 1)];
+				float dz = reach.zs[Math.min(n - 1, vi + 1)] - reach.zs[Math.max(0, vi - 1)];
+				float len = (float) Math.sqrt(dx * dx + dz * dz);
+				if (len < 1.0e-3F) {
+					continue;
+				}
+				float nx = -dz / len;
+				float nz = dx / len;
+
+				elevatedCrossSections++;
+				if (fallbackElevatedSites.size() < 8) {
+					addSpacedCandidate(fallbackElevatedSites, px, riverWaterY, pz, 0, 128);
+				}
+
+				int worstSideGasket = 0;
+				int worstSideDrop = 0;
+				int worstSideBankY = riverWaterY;
+				int worstSideNearMinY = riverWaterY;
+
+				for (int side = -1; side <= 1; side += 2) {
+					boolean foundDryBank = false;
+					int immediateBankY = riverWaterY;
+					int nearBankMinY = riverWaterY;
+					int dryStepsChecked = 0;
+
+					for (int d = 1; d <= 40; d++) {
+						int bx = Math.round(px + nx * side * d);
+						int bz = Math.round(pz + nz * side * d);
+						genCtx.lookup.applyCell(bankCell.reset(), bx, bz, false, false);
+
+						boolean isWaterLike = bankCell.terrain.isRiver()
+							|| bankCell.terrain.isLake()
+							|| bankCell.terrain.isWetland()
+							|| bankCell.riverWaterLevel > 0.0F;
+						int by = levels.scale(bankCell.height);
+
+						if (!foundDryBank) {
+							if (isWaterLike) {
+								continue;
+							}
+							if (by <= seaLevelY) {
+								break;
+							}
+							foundDryBank = true;
+							immediateBankY = by;
+							nearBankMinY = by;
+							dryStepsChecked = 1;
+						} else {
+							if (isWaterLike || by <= seaLevelY) {
+								break;
+							}
+							if (by < nearBankMinY) {
+								nearBankMinY = by;
+							}
+							if (++dryStepsChecked >= 20) {
+								break;
+							}
+						}
+					}
+
+					if (foundDryBank) {
+						int gasketStep = riverWaterY - immediateBankY;
+						int bankDrop = riverWaterY - nearBankMinY;
+						if (gasketStep > worstSideGasket) {
+							worstSideGasket = gasketStep;
+							worstSideBankY = immediateBankY;
+						}
+						if (bankDrop > worstSideDrop) {
+							worstSideDrop = bankDrop;
+							worstSideNearMinY = nearBankMinY;
+						}
+					}
+				}
+
+				if (worstSideGasket > maxAllowedGasketWall) {
+					gasketWallViolations++;
+					if (worstSideGasket > maxGasketWall) {
+						maxGasketWall = worstSideGasket;
+						worstGasketLoc = String.format(java.util.Locale.ROOT,
+							"(%d, waterY=%d, adjBankY=%d, wall=%d blk, z=%d)",
+							px, riverWaterY, worstSideBankY, worstSideGasket, pz);
+					}
+				}
+				if (worstSideDrop > maxAllowedAqueductDrop) {
+					aqueductFloatViolations++;
+					if (worstSideDrop > maxAqueductDrop) {
+						maxAqueductDrop = worstSideDrop;
+						worstAqueductLoc = String.format(java.util.Locale.ROOT,
+							"(%d, waterY=%d, nearDryY=%d, float=%d blk, z=%d)",
+							px, riverWaterY, worstSideNearMinY, worstSideDrop, pz);
+					}
+				}
+				int severity = Math.max(worstSideGasket, worstSideDrop);
+				if (severity > maxAllowedGasketWall) {
+					addSpacedCandidate(liveInspectCandidates, px, riverWaterY, pz, severity, 128);
+				}
+			}
+		}
+
+		if (elevatedCrossSections < 20) {
+			throw new AssertionError("Insufficient elevated inland river cross-sections sampled (" + elevatedCrossSections + ") to validate floating rivers");
+		}
+
+		// Phase 1B: Elevated Lake Shoreline Floating Audit
+		int lakeShoreChecks = 0;
+		int lakeGasketViolations = 0;
+		int lakeFloatViolations = 0;
+		int maxLakeGasket = 0;
+		int maxLakeDrop = 0;
+		String worstLakeLoc = "none";
+
+		for (etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph.LakeBasin lake : graph.lakes) {
+			int lakeWaterY = levels.scale(lake.waterY);
+			if (lakeWaterY < seaLevelY + 3) {
+				continue;
+			}
+			int cellStride = Math.max(1, lake.cellXs.length / 24);
+			for (int ci = 0; ci < lake.cellXs.length; ci += cellStride) {
+				int lx = Math.round(lake.cellXs[ci]);
+				int lz = Math.round(lake.cellZs[ci]);
+				genCtx.lookup.applyCell(centerCell.reset(), lx, lz, false, false);
+				if (!centerCell.terrain.isLake() || centerCell.riverWaterLevel <= 0.0F) {
+					continue;
+				}
+				int actualLakeY = levels.scale(centerCell.riverWaterLevel);
+				if (actualLakeY < seaLevelY + 3) {
+					continue;
+				}
+
+				for (int dir = 0; dir < 8; dir++) {
+					double ang = dir * (Math.PI / 4.0);
+					float ldx = (float) Math.cos(ang);
+					float ldz = (float) Math.sin(ang);
+
+					boolean foundShore = false;
+					int immShoreY = actualLakeY;
+					int nearMinY = actualLakeY;
+					int drySteps = 0;
+					int shoreX = lx, shoreZ = lz;
+
+					for (int d = 4; d <= 96; d += 2) {
+						int bx = Math.round(lx + ldx * d);
+						int bz = Math.round(lz + ldz * d);
+						genCtx.lookup.applyCell(bankCell.reset(), bx, bz, false, false);
+						boolean isWaterLike = bankCell.terrain.isLake()
+							|| bankCell.terrain.isRiver()
+							|| bankCell.terrain.isWetland()
+							|| bankCell.riverWaterLevel > 0.0F;
+						int by = levels.scale(bankCell.height);
+
+						if (!foundShore) {
+							if (bankCell.terrain.isRiver() && levels.scale(bankCell.riverWaterLevel) >= actualLakeY - 2) {
+								break;
+							}
+							if (isWaterLike) {
+								continue;
+							}
+							if (by <= seaLevelY) {
+								break;
+							}
+							foundShore = true;
+							immShoreY = by;
+							nearMinY = by;
+							shoreX = bx;
+							shoreZ = bz;
+							drySteps = 1;
+						} else {
+							if (isWaterLike || by <= seaLevelY) {
+								break;
+							}
+							if (by < nearMinY) {
+								nearMinY = by;
+							}
+							if (++drySteps >= 10) {
+								break;
+							}
+						}
+					}
+
+					if (foundShore) {
+						lakeShoreChecks++;
+						int gasketStep = actualLakeY - immShoreY;
+						int shoreDrop = actualLakeY - nearMinY;
+						if (gasketStep > maxAllowedGasketWall) {
+							lakeGasketViolations++;
+							if (gasketStep > maxLakeGasket) {
+								maxLakeGasket = gasketStep;
+								worstLakeLoc = String.format(java.util.Locale.ROOT,
+									"(%d, lakeY=%d, shoreY=%d, wall=%d blk, z=%d)",
+									shoreX, actualLakeY, immShoreY, gasketStep, shoreZ);
+							}
+						}
+						if (shoreDrop > maxAllowedAqueductDrop) {
+							lakeFloatViolations++;
+							if (shoreDrop > maxLakeDrop) {
+								maxLakeDrop = shoreDrop;
+							}
+						}
+						int sev = Math.max(gasketStep, shoreDrop);
+						if (sev > maxAllowedGasketWall) {
+							addSpacedCandidate(liveInspectCandidates, shoreX, actualLakeY, shoreZ, sev, 128);
+						}
+					}
+				}
+			}
+		}
+
+		// Phase 2: Generate real ChunkStatus.FULL chunks on ServerLevel around worst offending (or representative)
+		// elevated river sites and verify placed water blocks vs. actual surrounding solid ground after RiverGasketFeature.
+		liveInspectCandidates.sort((a, b) -> Integer.compare(b[3], a[3]));
+		java.util.List<int[]> sitesToGenerate = new java.util.ArrayList<>();
+		for (int i = 0; i < Math.min(5, liveInspectCandidates.size()); i++) {
+			sitesToGenerate.add(liveInspectCandidates.get(i));
+		}
+		if (sitesToGenerate.isEmpty()) {
+			for (int i = 0; i < Math.min(4, fallbackElevatedSites.size()); i++) {
+				sitesToGenerate.add(fallbackElevatedSites.get(i));
+			}
+		}
+
+		net.minecraft.server.level.ServerChunkCache chunkSource = overworld.getChunkSource();
+		net.minecraft.server.level.TicketType<net.minecraft.util.Unit> testTicket =
+			net.minecraft.server.level.TicketType.create("ftf_float_river_test", (a, b) -> 0);
+
+		int liveChunksInspected = 0;
+		int liveRiverWaterColumns = 0;
+		int liveFloatingWaterColumns = 0;
+		int liveMaxFloatBlocks = 0;
+		String liveWorstLoc = "none";
+
+		int[] cardDx = { 1, -1, 0, 0 };
+		int[] cardDz = { 0, 0, 1, -1 };
+
+		for (int[] site : sitesToGenerate) {
+			int centerChunkX = net.minecraft.core.SectionPos.blockToSectionCoord(site[0]);
+			int centerChunkZ = net.minecraft.core.SectionPos.blockToSectionCoord(site[2]);
+			java.util.List<net.minecraft.world.level.ChunkPos> ticketed = new java.util.ArrayList<>(9);
+			java.util.List<java.util.concurrent.CompletableFuture<net.minecraft.server.level.ChunkResult<net.minecraft.world.level.chunk.ChunkAccess>>> futures =
+				new java.util.ArrayList<>(9);
+
+			try {
+				for (int dz = -1; dz <= 1; dz++) {
+					for (int dx = -1; dx <= 1; dx++) {
+						net.minecraft.world.level.ChunkPos cpos = new net.minecraft.world.level.ChunkPos(centerChunkX + dx, centerChunkZ + dz);
+						ticketed.add(cpos);
+						chunkSource.addRegionTicket(testTicket, cpos, 0, net.minecraft.util.Unit.INSTANCE);
+						futures.add(chunkSource.getChunkFuture(cpos.x, cpos.z, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true));
+					}
+				}
+				for (var f : futures) {
+					f.get(30, java.util.concurrent.TimeUnit.SECONDS);
+				}
+
+				liveChunksInspected++;
+				int minBx = centerChunkX << 4;
+				int minBz = centerChunkZ << 4;
+				BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
+
+				for (int lz = 0; lz < 16; lz++) {
+					for (int lx = 0; lx < 16; lx++) {
+						int wx = minBx + lx;
+						int wz = minBz + lz;
+						genCtx.lookup.applyCell(centerCell.reset(), wx, wz, false, false);
+						if ((!centerCell.terrain.isRiver() && !centerCell.terrain.isLake()) || centerCell.riverWaterLevel <= 0.0F) {
+							continue;
+						}
+						int riverWaterY = levels.scale(centerCell.riverWaterLevel);
+						if (riverWaterY < seaLevelY + 3) {
+							continue;
+						}
+
+						// Confirm actual water or ice was placed at this river surface column
+						mpos.set(wx, riverWaterY, wz);
+						net.minecraft.world.level.block.state.BlockState waterState = overworld.getBlockState(mpos);
+						boolean hasPlacedWater = waterState.is(Blocks.WATER) || waterState.is(Blocks.ICE);
+						if (!hasPlacedWater) {
+							mpos.set(wx, riverWaterY - 1, wz);
+							net.minecraft.world.level.block.state.BlockState belowState = overworld.getBlockState(mpos);
+							hasPlacedWater = belowState.is(Blocks.WATER) || belowState.is(Blocks.ICE);
+							if (hasPlacedWater) {
+								riverWaterY = riverWaterY - 1;
+							}
+						}
+						if (!hasPlacedWater) {
+							continue;
+						}
+
+						liveRiverWaterColumns++;
+						int colMaxFloat = 0;
+						int colWorstGx = wx, colWorstGz = wz, colWorstHmY = riverWaterY, colWorstSurfY = riverWaterY, colWorstGroundY = riverWaterY;
+
+						// Probe outward in the 4 cardinal directions past any 1-7 block gasket retaining wall.
+						// Stop a ray if it descends downstream through lower-elevation water (a natural mountain
+						// cascade/waterfall) or re-enters another water channel after crossing dry bank, so steep
+						// cascades never false-positive against their own lower downstream banks.
+						for (int dir = 0; dir < 4; dir++) {
+							boolean exitedSourceWater = false;
+							for (int step = 1; step <= 16; step++) {
+								int gx = wx + cardDx[dir] * step;
+								int gz = wz + cardDz[dir] * step;
+								genCtx.lookup.applyCell(bankCell.reset(), gx, gz, false, false);
+								boolean isWaterLike = bankCell.terrain.isRiver() || bankCell.terrain.isLake()
+									|| bankCell.terrain.isWetland() || bankCell.riverWaterLevel > 0.0F;
+								if (isWaterLike) {
+									if (exitedSourceWater) {
+										break;
+									}
+									int nbWaterY = bankCell.riverWaterLevel > 0.0F
+										? levels.scale(bankCell.riverWaterLevel)
+										: seaLevelY;
+									if (nbWaterY < riverWaterY) {
+										break;
+									}
+									continue;
+								}
+								exitedSourceWater = true;
+								if (step < 2) {
+									continue;
+								}
+								// Must be sky-open air at riverWaterY (not an underground cave beneath a hillside roof)
+								int surfWgY = overworld.getHeight(Heightmap.Types.WORLD_SURFACE_WG, gx, gz);
+								if (surfWgY > riverWaterY) {
+									continue;
+								}
+								mpos.set(gx, riverWaterY, gz);
+								net.minecraft.world.level.block.state.BlockState atWaterLevel = overworld.getBlockState(mpos);
+								if (!atWaterLevel.isAir()) {
+									continue;
+								}
+								int groundY = findSolidTerrainSurfaceY(overworld, gx, gz, riverWaterY, mpos);
+								if (groundY <= seaLevelY) {
+									continue;
+								}
+								// Ignore vanilla 3D surface cave/ravine pits punched into a solid heightmap bank
+								// that is itself at or above riverWaterY - maxAllowedGasketWall.
+								int hmBankY = levels.scale(bankCell.height);
+								if (hmBankY >= riverWaterY - maxAllowedGasketWall && groundY < hmBankY - 4) {
+									continue;
+								}
+								int drop = riverWaterY - groundY;
+								if (drop > colMaxFloat) {
+									colMaxFloat = drop;
+									colWorstGx = gx;
+									colWorstGz = gz;
+									colWorstHmY = hmBankY;
+									colWorstSurfY = surfWgY;
+									colWorstGroundY = groundY;
+								}
+							}
+						}
+
+						if (colMaxFloat > maxAllowedAqueductDrop) {
+							liveFloatingWaterColumns++;
+							if (colMaxFloat > liveMaxFloatBlocks) {
+								liveMaxFloatBlocks = colMaxFloat;
+								liveWorstLoc = String.format(java.util.Locale.ROOT,
+									"(%d, y=%d, z=%d -> dry(%d,%d) hmY=%d surfY=%d groundY=%d | drop=%d blk)",
+									wx, riverWaterY, wz, colWorstGx, colWorstGz, colWorstHmY, colWorstSurfY, colWorstGroundY, colMaxFloat);
+							}
+						}
+					}
+				}
+			} catch (Exception ex) {
+				throw new AssertionError("Failed generating live river chunks around (" + site[0] + ", " + site[2] + ")", ex);
+			} finally {
+				for (net.minecraft.world.level.ChunkPos cpos : ticketed) {
+					chunkSource.removeRegionTicket(testTicket, cpos, 0, net.minecraft.util.Unit.INSTANCE);
+				}
+			}
+		}
+
+		double gasketPct = (gasketWallViolations * 100.0) / Math.max(1, elevatedCrossSections);
+		double floatPct = (aqueductFloatViolations * 100.0) / Math.max(1, elevatedCrossSections);
+		double lakeGasketPct = (lakeGasketViolations * 100.0) / Math.max(1, lakeShoreChecks);
+		double lakeFloatPct = (lakeFloatViolations * 100.0) / Math.max(1, lakeShoreChecks);
+		String summary = String.format(java.util.Locale.ROOT,
+			"RIVERS[reaches=%d, sections=%d, gasketWalls(>=%d)=%d (%.1f%%, max=%d @ %s), aqueducts(>=%d)=%d (%.1f%%, max=%d @ %s)] | "
+				+ "LAKES[checks=%d, gasketWalls=%d (%.1f%%, max=%d @ %s), floating=%d (%.1f%%, max=%d)] | "
+				+ "LIVE[chunks=%d, waterCols=%d, floatingCols=%d (max=%d @ %s)]",
+			reachesScanned, elevatedCrossSections,
+			maxAllowedGasketWall + 1, gasketWallViolations, gasketPct, maxGasketWall, worstGasketLoc,
+			maxAllowedAqueductDrop + 1, aqueductFloatViolations, floatPct, maxAqueductDrop, worstAqueductLoc,
+			lakeShoreChecks, lakeGasketViolations, lakeGasketPct, maxLakeGasket, worstLakeLoc,
+			lakeFloatViolations, lakeFloatPct, maxLakeDrop,
+			liveChunksInspected, liveRiverWaterColumns, liveFloatingWaterColumns, liveMaxFloatBlocks, liveWorstLoc
+		);
+		FTFCommon.LOGGER.info("[FTF-Test] Floating River & Lake Audit: {}", summary);
+
+		if (gasketWallViolations > 0 || aqueductFloatViolations > 0
+			|| lakeGasketViolations > 0 || lakeFloatViolations > 0
+			|| liveFloatingWaterColumns > 0) {
+			throw new AssertionError("Floating rivers or lakes detected (sealed only by gasket walls above surrounding terrain): " + summary);
+		}
+		return summary;
+	}
+
+	private static void addSpacedCandidate(java.util.List<int[]> list, int x, int y, int z, int severity, int minDist) {
+		long minDistSq = (long) minDist * minDist;
+		for (int i = 0; i < list.size(); i++) {
+			int[] e = list.get(i);
+			long dx = (long) x - e[0];
+			long dz = (long) z - e[2];
+			if (dx * dx + dz * dz < minDistSq) {
+				if (severity > e[3]) {
+					list.set(i, new int[]{ x, y, z, severity });
+				}
+				return;
+			}
+		}
+		list.add(new int[]{ x, y, z, severity });
+	}
+
+	private static int findSolidTerrainSurfaceY(ServerLevel level, int x, int z, int startY, BlockPos.MutableBlockPos mpos) {
+		int topY = Math.min(startY, level.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z));
+		int minY = Math.max(level.getMinBuildHeight(), startY - 48);
+		for (int y = topY; y >= minY; y--) {
+			mpos.set(x, y, z);
+			net.minecraft.world.level.block.state.BlockState st = level.getBlockState(mpos);
+			if (st.isAir() || st.is(Blocks.CAVE_AIR) || st.is(Blocks.WATER) || st.is(Blocks.SNOW)
+				|| st.is(net.minecraft.tags.BlockTags.LEAVES)
+				|| st.is(net.minecraft.tags.BlockTags.LOGS)
+				|| st.is(net.minecraft.tags.BlockTags.FLOWERS)
+				|| st.is(net.minecraft.tags.BlockTags.REPLACEABLE)
+				|| st.is(Blocks.RED_MUSHROOM_BLOCK) || st.is(Blocks.BROWN_MUSHROOM_BLOCK) || st.is(Blocks.MUSHROOM_STEM)) {
+				continue;
+			}
+			if (st.blocksMotion()) {
+				return y;
+			}
+		}
+		return minY;
+	}
 
 	private static void verifySnowCoverCompatibility() {
 		// Presets enable snowCoversSmallPlants by default.
@@ -578,8 +1085,8 @@ public final class PresetValidationRunner {
 		// 4. Slider Proportionality Verification
 		WorldSettings.ControlPoints narrowInland = new WorldSettings.ControlPoints(0.0F, 0.074F, 0.102F, 0.13144F, 0.2210F, 0.3576F, 0.40F);
 		WorldSettings.ControlPoints wideInland = new WorldSettings.ControlPoints(0.0F, 0.074F, 0.102F, 0.13144F, 0.2210F, 0.3576F, 0.70F);
-		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmNarrow = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, narrowInland, 1.0F, null, null);
-		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmWide = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, wideInland, 1.0F, null, null);
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmNarrow = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, narrowInland, 1.0F, null);
+		etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap hmWide = new etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap(null, null, null, null, levels, wideInland, 1.0F, null);
 
 		cell.terrain = TerrainType.NONE;
 		cell.controlPoint = 0.55F;
@@ -784,22 +1291,22 @@ public final class PresetValidationRunner {
 			testRecords.add(new TestRecord(currentTestName, "Fallback resolution without source (rivers) saved to world pack", true, null));
 
 			// -----------------------------------------------------------------------------------------
-			// User-Selected Default Preset (Upscaled Community)
+			// User-Selected Default Preset (Tall Mountains)
 			// -----------------------------------------------------------------------------------------
 			currentTestName = "presetValidation.userSelectedDefault." + loader;
 			watchdog.setStep(currentTestName);
-			FTFCommon.LOGGER.info("[FTF-Test] Verifying User-Selected Default Preset (Upscaled Community)...");
-			DefaultPresetArchive.setBuiltinSource(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME);
+			FTFCommon.LOGGER.info("[FTF-Test] Verifying User-Selected Default Preset (Tall Mountains)...");
+			DefaultPresetArchive.setBuiltinSource("freeterraforged.gui.preset.tallMountains.name");
 			if (!DefaultPresetArchive.hasSource()) {
 				throw new AssertionError("DefaultPresetArchive should have source after setBuiltinSource()");
 			}
-			if (!DefaultPresetArchive.isBuiltinSource(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME)) {
-				throw new AssertionError("DefaultPresetArchive should identify Upscaled Community as builtin source");
+			if (!DefaultPresetArchive.isBuiltinSource("freeterraforged.gui.preset.tallMountains.name")) {
+				throw new AssertionError("DefaultPresetArchive should identify Tall Mountains as builtin source");
 			}
 			Preset userDefault = DefaultPresetArchive.getActiveDefaultPreset();
 			PresetIdentity userDefaultId = identifyPreset(userDefault);
-			if (userDefaultId != PresetIdentity.UPSCALED) {
-				throw new AssertionError("Expected user default to be UPSCALED, but was: " + userDefaultId);
+			if (userDefaultId != PresetIdentity.TALL_MOUNTAINS) {
+				throw new AssertionError("Expected user default to be TALL_MOUNTAINS, but was: " + userDefaultId);
 			}
 
 			Path testWorldUserDefaultDatapacks = testWorkDir.resolve("world-user-default/datapacks");
@@ -807,8 +1314,8 @@ public final class PresetValidationRunner {
 			FTFWorldPresetDataPacks.exportPresetAsDatapack(userDefaultPackPath, userDefault, "FreeTerraForged", server.registryAccess());
 			Preset userDefaultDiskPreset = readPresetFromDatapackZip(userDefaultPackPath);
 			PresetIdentity userDefaultDiskId = identifyPreset(userDefaultDiskPreset);
-			if (userDefaultDiskId != PresetIdentity.UPSCALED) {
-				throw new AssertionError("Datapack on disk should be UPSCALED, but was: " + userDefaultDiskId);
+			if (userDefaultDiskId != PresetIdentity.TALL_MOUNTAINS) {
+				throw new AssertionError("Datapack on disk should be TALL_MOUNTAINS, but was: " + userDefaultDiskId);
 			}
 			if (userDefaultDiskId == PresetIdentity.RIVERS_DEFAULT) {
 				throw new AssertionError("User default was overruled by built-in fallback default!");
@@ -822,9 +1329,9 @@ public final class PresetValidationRunner {
 			currentTestName = "presetValidation.manualSelectionOverrule." + loader;
 			watchdog.setStep(currentTestName);
 			FTFCommon.LOGGER.info("[FTF-Test] Verifying Manual Selection (Huge Biomes) Overrules User Default & Fallback...");
-			// Default is still Upscaled Community, fallback is still Rivers.
+			// Default is still Tall Mountains, fallback is still Rivers.
 			// User manually selects Huge Biomes in PresetListPage:
-			Preset manualSelection = Presets.makeLegacyHugeBiomes();
+			Preset manualSelection = makeDistinctValidationPreset();
 			PresetIdentity manualId = identifyPreset(manualSelection);
 			if (manualId != PresetIdentity.HUGE_BIOMES) {
 				throw new AssertionError("Manual selection preset should be HUGE_BIOMES");
@@ -846,8 +1353,8 @@ public final class PresetValidationRunner {
 			if (manualSavedId != PresetIdentity.HUGE_BIOMES) {
 				throw new AssertionError("World datapack on disk should be HUGE_BIOMES, but was: " + manualSavedId);
 			}
-			if (manualSavedId == PresetIdentity.UPSCALED) {
-				throw new AssertionError("CRITICAL FAILURE: User default preset (UPSCALED) overruled manually selected preset!");
+			if (manualSavedId == PresetIdentity.TALL_MOUNTAINS) {
+				throw new AssertionError("CRITICAL FAILURE: User default preset (TALL_MOUNTAINS) overruled manually selected preset!");
 			}
 			if (manualSavedId == PresetIdentity.RIVERS_DEFAULT) {
 				throw new AssertionError("CRITICAL FAILURE: Built-in fallback preset overruled manually selected preset!");
@@ -959,7 +1466,7 @@ public final class PresetValidationRunner {
 			Path customPresetFile = customPresetsDir.resolve("ValidationTestCustom.json");
 
 			// Create a distinct custom preset:
-			Preset customPreset = Presets.makeLegacyHugeBiomes();
+			Preset customPreset = makeDistinctValidationPreset();
 			customPreset.world().properties.worldHeight = 384;
 			customPreset.world().continent.continentScale = 5555;
 			try (var writer = Files.newBufferedWriter(customPresetFile, StandardCharsets.UTF_8)) {
@@ -1178,8 +1685,9 @@ public final class PresetValidationRunner {
 			}
 
 			// Stage 2: User opens PresetConfigScreen, customizes preset (terrain + island + erosion + USER_SELECTED spawn on 2D preview)
-			Preset userSpawnPreset = Presets.makeLegacyBeautiful().copy();
+			Preset userSpawnPreset = Presets.makeFTFDefault().copy();
 			userSpawnPreset.world().properties.worldHeight = 384;
+			userSpawnPreset.world().properties.oceanDepth = 96;
 			userSpawnPreset.world().continent.continentScale = 5555;
 			userSpawnPreset.world().properties.spawnType = SpawnType.USER_SELECTED;
 			userSpawnPreset.world().properties.spawnX = customSpawnX;
@@ -1564,6 +2072,9 @@ public final class PresetValidationRunner {
 			if (uninitializedRtfState.isTerraForged()) {
 				throw new AssertionError("Uninitialized RandomState referencing FTF density functions must NOT report isTerraForged=true before epoch initialization (Issue #340/#310)");
 			}
+			if (!uninitializedRtfState.hasFTFDensityFunctions()) {
+				throw new AssertionError("Uninitialized RandomState created from FTF NoiseGeneratorSettings.OVERWORLD must report hasFTFDensityFunctions=true so MixinChunkMap can guard non-FTF consumers");
+			}
 			var testPointCtx = new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(128, 64, -256);
 			double fallbackContinent = uninitializedFtfRouterState.router().continents().compute(testPointCtx);
 			double fallbackErosion = uninitializedFtfRouterState.router().erosion().compute(testPointCtx);
@@ -1573,6 +2084,47 @@ public final class PresetValidationRunner {
 			}
 			if (fallbackContinent == 0.0D && fallbackErosion == 0.0D && fallbackRidges == 0.0D) {
 				throw new AssertionError("Non-FTF dimension fallback noise evaluation returned all zeros instead of wired Vanilla shifted noise");
+			}
+
+			// Verify external dimensions referencing minecraft:overworld/* density functions (e.g. Valoria)
+			// receive untouched vanilla density functions rather than FTF markers (Issue #377)
+			var liveDensityFunctions = server.registryAccess().lookupOrThrow(Registries.DENSITY_FUNCTION);
+			var liveNoiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE);
+			net.minecraft.world.level.levelgen.NoiseRouter externalValoriaRouter =
+				net.minecraft.world.level.levelgen.NoiseRouterData.overworld(liveDensityFunctions, liveNoiseParams, false, false);
+			NoiseGeneratorSettings externalValoriaSettings = new NoiseGeneratorSettings(
+				net.minecraft.world.level.levelgen.NoiseSettings.create(-64, 256, 1, 2),
+				net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+				net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
+				externalValoriaRouter,
+				net.minecraft.world.level.levelgen.SurfaceRules.state(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()),
+				List.of(),
+				63,
+				false,
+				true,
+				false,
+				false
+			);
+			RandomState externalValoriaState = RandomState.create(externalValoriaSettings, liveNoiseParams, paritySeed);
+			FTFRandomState externalValoriaRtfState = (FTFRandomState) (Object) externalValoriaState;
+			if (externalValoriaRtfState.hasFTFDensityFunctions() || externalValoriaRtfState.isTerraForged()) {
+				throw new AssertionError("External dimension referencing minecraft:overworld/* density functions must NOT contain FTF density markers (Issue #377)");
+			}
+			int externalColumnsAboveSea = 0;
+			for (int ex = -2048; ex <= 2048; ex += 128) {
+				for (int ez = -2048; ez <= 2048; ez += 128) {
+					if (externalValoriaState.router().finalDensity().compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(ex, 68, ez)) > 0.0D) {
+						externalColumnsAboveSea++;
+					}
+				}
+			}
+			if (externalColumnsAboveSea == 0) {
+				throw new AssertionError("External dimension referencing minecraft:overworld/* density functions produced zero terrain above sea level (Issue #377 water-world regression)");
+			}
+			double externalDepthLow = externalValoriaState.router().depth().compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(0, 0, 0));
+			double externalDepthHigh = externalValoriaState.router().depth().compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(0, 128, 0));
+			if (!(externalDepthLow > externalDepthHigh + 0.5D)) {
+				throw new AssertionError("External dimension minecraft:overworld/depth did not vary with Y (y=0: " + externalDepthLow + ", y=128: " + externalDepthHigh + ")");
 			}
 
 			if (server.overworld().getChunkSource().getGenerator() instanceof TerraForgedChunkGenerator liveTfGen) {
@@ -2454,6 +3006,16 @@ public final class PresetValidationRunner {
 			verifySnowCoverCompatibility();
 			FTFCommon.LOGGER.info("[FTF-Test] PASSED: Default presets and decorate_snow configs enable snow cover; explicit values round-trip; snow_coverable resolves.");
 			testRecords.add(new TestRecord(currentTestName, "Default presets & decorate_snow configs enable snow cover; explicit values round-trip; snow_coverable resolves", true, null));
+
+			// -----------------------------------------------------------------------------------------
+			// No Floating Rivers (Aqueduct / Gasket-Sealed Elevated Channels Detection)
+			// -----------------------------------------------------------------------------------------
+			currentTestName = "presetValidation.noFloatingRivers." + loader;
+			watchdog.setStep(currentTestName);
+			FTFCommon.LOGGER.info("[FTF-Test] Auditing inland rivers for floating water channels sealed only by gasket walls...");
+			String floatingRiverNotes = verifyNoFloatingRivers(server);
+			FTFCommon.LOGGER.info("[FTF-Test] PASSED: Zero floating rivers detected ({})", floatingRiverNotes);
+			testRecords.add(new TestRecord(currentTestName, floatingRiverNotes, true, null));
 
 			// -----------------------------------------------------------------------------------------
 			// Complete Summary Banner

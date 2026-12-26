@@ -30,7 +30,6 @@ import etcodehome.freeterraforged.FTFCommon;
 public class PresetPlacedFeatures {
 	public static final ResourceKey<PlacedFeature> SCREE = createKey("scree");
 	public static final ResourceKey<PlacedFeature> DECORATE_SNOW = createKey("decorate_snow");
-	public static final ResourceKey<PlacedFeature> SWAMP_SURFACE = createKey("swamp_surface");
 
 	public static final ResourceKey<PlacedFeature> OAK_SMALL = createKey("oak/small");
 	public static final ResourceKey<PlacedFeature> OAK_FOREST = createKey("oak/forest");
@@ -99,7 +98,6 @@ public class PresetPlacedFeatures {
 			PlacementUtils.register(ctx, DECORATE_SNOW, features.getOrThrow(PresetConfiguredFeatures.DECORATE_SNOW));
 		}
 
-		PlacementUtils.register(ctx, SWAMP_SURFACE, features.getOrThrow(PresetConfiguredFeatures.SWAMP_SURFACE));
 		PlacementUtils.register(ctx, RIVER_GASKET, features.getOrThrow(PresetConfiguredFeatures.RIVER_GASKET));
 
         if(!miscellaneous.vanillaSprings) {

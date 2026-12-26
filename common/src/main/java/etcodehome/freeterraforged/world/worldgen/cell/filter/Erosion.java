@@ -18,12 +18,15 @@ package etcodehome.freeterraforged.world.worldgen.cell.filter;
 
 import java.util.function.IntFunction;
 
+import org.jetbrains.annotations.Nullable;
+
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ErosionFilterSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.biome.ReferenceWeirdness;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainCeiling;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
 
@@ -166,6 +169,20 @@ public class Erosion implements Filter {
 
     private static final float TAU = 6.2831855f;
 
+    // Precomputed L1-resident LUT for (float) Math.exp(-sqrDist * 2.0) - 0.01111f over [0.0, 2.25].
+    // Linear interpolation error bound is <= 1.5e-7f (~1-2 float ULPs), avoiding ~500k Math.exp calls/grid.
+    private static final int EXP_LUT_SIZE = 4096;
+    private static final float EXP_LUT_MAX = 2.25f;
+    private static final float EXP_LUT_SCALE = EXP_LUT_SIZE / EXP_LUT_MAX;
+    private static final float MAX_VALID_SQR_DIST = 2.24995f;
+    private static final float[] EXP_WEIGHT_LUT = new float[EXP_LUT_SIZE + 1];
+    static {
+        for (int i = 0; i <= EXP_LUT_SIZE; i++) {
+            double x = (i * (double) EXP_LUT_MAX) / EXP_LUT_SIZE;
+            EXP_WEIGHT_LUT[i] = (float) Math.exp(-x * 2.0) - 0.01111f;
+        }
+    }
+
     // Per thread scratch buffers, allocated once and reused across apply() calls.
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
@@ -183,6 +200,8 @@ public class Erosion implements Filter {
     private final float gain;
     private final ErosionFilterSettings s;
     private final Levels levels;
+    private final float ceilingMaxNorm;
+    private final float postCeilingMaxNorm;
 
     public Erosion(
             final int seed,
@@ -191,10 +210,23 @@ public class Erosion implements Filter {
             final Levels levels,
             final ErosionFilterSettings settings
     ) {
+        this(seed, mapSize, modifier, levels, settings, null);
+    }
+
+    public Erosion(
+            final int seed,
+            final int mapSize,
+            final Modifier modifier,
+            final Levels levels,
+            final ErosionFilterSettings settings,
+            final @Nullable TerrainCeiling terrainCeiling
+    ) {
         this.seed = seed;
         this.mapSize = mapSize;
         this.modifier = modifier;
         this.levels = levels;
+        this.ceilingMaxNorm = terrainCeiling != null ? terrainCeiling.maximum() : Float.POSITIVE_INFINITY;
+        this.postCeilingMaxNorm = Math.max(0.0F, levels.worldHeight - 1) / (float) levels.terrainScaleFactor;
 
         this.s = settings != null ? settings : (PresetManager.PM.erosionFilterSettings != null ? PresetManager.PM.erosionFilterSettings : ErosionFilterSettings.makeDefault());
         this.scaleBlocks = s.scale * BASE_WAVELENGTH_BLOCKS;
@@ -218,30 +250,22 @@ public class Erosion implements Filter {
 
         // Fetch this thread's scratch buffers, growing them only if this map is larger than any seen so far.
         final Scratch scratch = SCRATCH.get();
-        scratch.reserve(cells.length);
+        scratch.reserve(cells.length, this.octaves);
         final float[] heights = scratch.heights;
         final float[] envHi = scratch.envHi;
         final float[] slopeX = scratch.slopeX;
         final float[] slopeZ = scratch.slopeZ;
+        final float[] rawSlopeLen = scratch.rawSlopeLen;
         final float[] gateSlope = scratch.gateSlope;
         final float[] gateTmp = scratch.gateTmp;
-        final float[] phacelleOut = scratch.phacelleOut;
 
-        // Store the pre-erosion heights (the terrain as this filter received it).
-        for (Cell cell : cells) {
-            cell.preErosionHeight = cell.height;
-        }
-
-        // Step 1: Pre-extract initial height state into flat primitive array
+        // Step 1: Record pre-erosion heights and extract initial heights & envelope seed in one pass.
         for (int i = 0; i < cells.length; ++i) {
-            heights[i] = cells[i].height;
-        }
-
-        // Step 1b: Envelope of the highest original terrain near each cell (used by the headroom limit).
-        // gateTmp is free until step 2b, so it doubles as the temp buffer here.
-        for (int i = 0; i < cells.length; ++i) {
-            final float h = heights[i];
-            envHi[i] = Float.isFinite(h) ? h : Float.NEGATIVE_INFINITY; // non-finite cells can't raise the envelope
+            final Cell cell = cells[i];
+            final float h = cell.height;
+            cell.preErosionHeight = h;
+            heights[i] = h;
+            envHi[i] = Float.isFinite(h) ? h : Float.NEGATIVE_INFINITY;
         }
         windowMax(envHi, gateTmp, tileSize, ENVELOPE_RADIUS);
 
@@ -287,13 +311,13 @@ public class Erosion implements Filter {
             }
         }
 
-        // Step 2b: Build the smoothed slope field used ONLY for carve amplitude (gate and depth cap).
-        // Non-finite slopes are treated as 0 so they can't poison their neighbors through the blur.
+        // Step 2b: Build both raw and smoothed slope magnitude fields in a single sqrt pass.
         final int total = tileSize * tileSize;
         for (int i = 0; i < total; ++i) {
             final float sx = slopeX[i];
             final float sz = slopeZ[i];
             final float len = (float) Math.sqrt(sx * sx + sz * sz + 1e-10f);
+            rawSlopeLen[i] = len;
             gateSlope[i] = Float.isFinite(len) ? len : 0.0f;
         }
         if (GATE_SMOOTH_RADIUS > 0) {
@@ -305,6 +329,27 @@ public class Erosion implements Filter {
         final int worldBlockZ = map.getBlockZ();
 
         final float slopeGateRange = Math.max(1e-5f, FLAT_SLOPE_FULL - FLAT_SLOPE_START);
+        final float phacelleFreqTau = s.phacelleScale * TAU;
+        final float phacelleInvScale = phacelleFreqTau / (phacelleFreqTau + 1e-5f);
+        final float phacelleOffsetTau = s.phacelleOffset * TAU;
+        final float phacelleMinMag = 1.0f - s.phacelleNormalization;
+        final float baseFreq = 1.0f / (this.scaleBlocks * s.phacelleScale);
+        final float baseStrength = this.strength * this.scaleBlocks;
+        final float groundLevel = this.levels.ground;
+        final float worldH = this.worldHeight;
+        final float gullyW = this.gullyWeight;
+        final float lac = this.lacunarity;
+        final float g = this.gain;
+        final float detailPow = this.detail;
+        final boolean detailIsCube = detailPow == 3.0f;
+        final int numOctaves = this.octaves;
+        final float slopeOnsetBase = s.slopeOnsetBase;
+        final float slopeOnsetRidge = s.slopeOnsetRidge;
+        final float slopeOnsetOctave = s.slopeOnsetOctave;
+        final float roundingMin = s.roundingMin;
+        final float roundingMax = s.roundingMax;
+        final PhacelleOctaveCache[] octaveCaches = scratch.octaveCaches;
+        final float[] expLut = EXP_WEIGHT_LUT;
 
         // Step 3: Single procedural, ADDITIVE pass over all cells
         for (int z = 0; z < tileSize; ++z) {
@@ -315,7 +360,7 @@ public class Erosion implements Filter {
                 final int idx = row + x;
                 final Cell cell = cells[idx];
 
-                if (cell.erosionMask || cell.height <= this.levels.ground) {
+                if (cell.erosionMask || cell.height <= groundLevel) {
                     continue;
                 }
 
@@ -326,56 +371,42 @@ public class Erosion implements Filter {
 
                 final float curSlopeX = slopeX[idx];
                 final float curSlopeZ = slopeZ[idx];
-
-                // Raw slope: drives the noise SHAPE (masks, gully direction) and decides whether this cell
-                // runs the octave loop.
-                final float slopeLen = (float) Math.sqrt(curSlopeX * curSlopeX + curSlopeZ * curSlopeZ + 1e-10f);
+                final float slopeLen = rawSlopeLen[idx];
 
                 // Used ONLY for masking / sediment seeding, never as a height offset.
                 final float heightFade = NoiseUtil.clamp((baseHeight - HEIGHT_MIDPOINT) * 2.0f, -1.0f, 1.0f);
 
                 // Initial ridge mask, capped so it can't saturate (see RIDGE_MASK_MAX).
                 float ridgeMapCombiMask = Math.min(RIDGE_MASK_MAX,
-                        easeOut(slopeLen * RIDGE_SLOPE_SCALE * s.slopeOnsetRidge));
+                        easeOut(slopeLen * RIDGE_SLOPE_SCALE * slopeOnsetRidge));
 
                 final float rawT = NoiseUtil.clamp((slopeLen - FLAT_SLOPE_START) / slopeGateRange, 0.0f, 1.0f);
                 if (rawT <= 0.0f) {
-                    // Genuinely flat: skip all noise sampling and the carve, but still record sediment.
-                    // With no carve mask the octave loop would leave ridgeMapFadeTarget at heightFade and
-                    // the mask at its initial value, so the same update is written directly.
                     cell.sediment = NoiseUtil.clamp(
                             cell.sediment + heightFade * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
-                    cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
+                    cell.weirdness = ReferenceWeirdness.forLandCell(
+                            cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
                     continue;
                 }
 
-                // Smoothed slope: drives the carve AMPLITUDE only (gate and depth cap), so it is continuous
-                // across crests, rims and valley floors. It may be 0 here even though the raw gate is open;
-                // in that case the cell still updates sediment below but receives no carve.
                 final float smoothSlope = gateSlope[idx];
                 final float ampT = NoiseUtil.clamp((smoothSlope - FLAT_SLOPE_START) / slopeGateRange, 0.0f, 1.0f);
                 final float flatGate = ampT * ampT * (3.0f - 2.0f * ampT);
 
-                // Modifier is linear in its value argument and depends only on the cell (its height,
-                // terrain, river mask), so evaluate it once. If erosionFactor <= 0 (e.g. river valley mask),
-                // the height delta carve is skipped below, but sediment is still updated for full continuity.
                 final float erosionFactor = this.modifier.modify(cell, 1.0F);
-
                 final float worldX = (float) (worldBlockX + x * cellSpacing);
 
-                // Depth in BLOCKS, wavelength in blocks: the ratio stays constant at any world height.
-                float currentStrength = this.strength * this.scaleBlocks;
-                float freq = 1.0f / (this.scaleBlocks * s.phacelleScale);
+                float currentStrength = baseStrength;
+                float freq = baseFreq;
 
                 float roundingForInput = lerp(
-                        s.roundingMin,
-                        s.roundingMax,
+                        roundingMin,
+                        roundingMax,
                         NoiseUtil.clamp(heightFade + 0.5f, 0.0f, 1.0f));
 
-                // No mask floor: low slope can drive the mask all the way to zero.
                 float combiMask = easeOut(smoothStart(
-                        slopeLen * s.slopeOnsetBase,
-                        roundingForInput * s.slopeOnsetBase));
+                        slopeLen * slopeOnsetBase,
+                        roundingForInput * slopeOnsetBase));
 
                 float ridgeMapFadeTarget = heightFade;
 
@@ -384,40 +415,41 @@ public class Erosion implements Filter {
 
                 float accumulatedHeightDelta = 0.0f; // blocks
                 float roundingMult = 1.0f;
-                float fadeTarget = 0.0f; // zero-centered: no height-driven bias
+                float fadeTarget = 0.0f;
 
                 // Multi-octave flow erosion iteration
-                for (int octave = 0; octave < this.octaves; ++octave) {
+                for (int octave = 0; octave < numOctaves; ++octave) {
                     float gullyLen = (float) Math.sqrt(gullySlopeX * gullySlopeX + gullySlopeZ * gullySlopeZ);
                     float normGullyX = gullyLen > 1e-10f ? gullySlopeX / gullyLen : 0.0f;
                     float normGullyZ = gullyLen > 1e-10f ? gullySlopeZ / gullyLen : 0.0f;
 
-                    samplePhacelleNoise(
-                            worldX * freq, worldZ * freq,
-                            normGullyX, normGullyZ,
-                            s.phacelleScale,
-                            s.phacelleOffset,
-                            s.phacelleNormalization,
-                            this.seed + octave,
-                            phacelleOut
-                    );
+                    float sideDirX = -normGullyZ * phacelleFreqTau;
+                    float sideDirZ = normGullyX * phacelleFreqTau;
+                    float px = worldX * freq;
+                    float pz = worldZ * freq;
+                    int pIntX = px >= 0.0f ? (int) px : ((int) px == px ? (int) px : (int) px - 1);
+                    int pIntZ = pz >= 0.0f ? (int) pz : ((int) pz == pz ? (int) pz : (int) pz - 1);
 
-                    float phacelleX = phacelleOut[0];
-                    float phacelleY = phacelleOut[1];
-                    float phacelleZ = phacelleOut[2];
-                    float phacelleW = phacelleOut[3];
+                    PhacelleOctaveCache oc = octaveCaches[octave];
+                    int latBase = oc.getOrPopulate(pIntX, pIntZ, this.seed + octave);
+                    long packedXY = samplePhacelleCached(
+                            px - pIntX, pz - pIntZ,
+                            sideDirX, sideDirZ,
+                            phacelleOffsetTau, phacelleMinMag,
+                            oc.offX, oc.offZ, latBase, expLut
+                    );
+                    float phacelleX = Float.intBitsToFloat((int) (packedXY >>> 32));
+                    float phacelleY = Float.intBitsToFloat((int) packedXY);
+                    float phacelleZ = -normGullyZ * phacelleInvScale;
+                    float phacelleW = normGullyX * phacelleInvScale;
 
                     float sloping = Math.abs(phacelleY);
-
-                    // Slope of a wave with depth A (blocks) at this octave's frequency: A * TAU * phacelleScale * freq.
-                    // Keeps the slope feedback in blocks/block, the same units as gullySlope.
-                    float gradient = currentStrength * TAU * s.phacelleScale * freq;
+                    float gradient = currentStrength * phacelleFreqTau * freq;
                     float gullySign = Math.signum(phacelleY);
-                    gullySlopeX += gullySign * phacelleZ * gradient * this.gullyWeight;
-                    gullySlopeZ += gullySign * phacelleW * gradient * this.gullyWeight;
+                    gullySlopeX += gullySign * phacelleZ * gradient * gullyW;
+                    gullySlopeZ += gullySign * phacelleW * gradient * gullyW;
 
-                    // Purely additive
-                    float noiseTerm = phacelleX * this.gullyWeight;
+                    float noiseTerm = phacelleX * gullyW;
                     if (NON_NEGATIVE_NOISE) {
                         noiseTerm = 0.5f * (noiseTerm + 1.0f);
                     }
@@ -426,19 +458,20 @@ public class Erosion implements Filter {
                     fadeTarget = fadedGullyVal;
 
                     float roundingOctave = lerp(
-                            s.roundingMin,
-                            s.roundingMax,
+                            roundingMin,
+                            roundingMax,
                             NoiseUtil.clamp(phacelleX + 0.5f, 0.0f, 1.0f)) * roundingMult;
-                    float newMask = easeOut(smoothStart(sloping * s.slopeOnsetBase, roundingOctave * s.slopeOnsetBase));
-                    combiMask = powInv(combiMask, this.detail) * newMask; // no floor
+                    float newMask = easeOut(smoothStart(sloping * slopeOnsetBase, roundingOctave * slopeOnsetBase));
+                    float invCombi = 1.0f - NoiseUtil.clamp(combiMask, 0.0f, 1.0f);
+                    float powed = detailIsCube ? (1.0f - invCombi * invCombi * invCombi) : powInv(combiMask, detailPow);
+                    combiMask = powed * newMask;
 
                     ridgeMapFadeTarget = lerp(ridgeMapFadeTarget, phacelleX, ridgeMapCombiMask);
-                    // Capped so the mask can't pin at exactly 1.0 through every octave.
                     ridgeMapCombiMask = Math.min(RIDGE_MASK_MAX,
-                            ridgeMapCombiMask * easeOut(sloping * s.slopeOnsetOctave));
+                            ridgeMapCombiMask * easeOut(sloping * slopeOnsetOctave));
 
-                    currentStrength *= this.gain;
-                    freq *= this.lacunarity;
+                    currentStrength *= g;
+                    freq *= lac;
                     roundingMult *= ROUNDING_DECAY_PER_OCTAVE;
                 }
 
@@ -447,40 +480,24 @@ public class Erosion implements Filter {
                 }
 
                 cell.sediment = NoiseUtil.clamp(cell.sediment + ridgeMapFadeTarget * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
-                cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
+                cell.weirdness = ReferenceWeirdness.forLandCell(
+                        cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
 
-                // The smoothed gate can be closed while the raw gate is open, or erosionFactor can be 0.
-                // Sediment is already recorded above, so there is nothing left to carve for this cell.
                 if (flatGate <= 0.0f || erosionFactor <= 0.0f) {
                     continue;
                 }
 
-                // Up to 2.0 when sediment == -1, so the depth cap below must be applied AFTER this.
                 final float sedimentModifier = Math.max(MIN_SEDIMENT_MODIFIER, 1.0F - cell.sediment);
-
-                // Gate by slope, apply sediment, then cap by what the (saturated, smoothed) slope can
-                // physically support. Saturating keeps the cap finite on cliffs, and smoothing keeps it
-                // continuous from cell to cell.
                 final float capSlope = Math.min(smoothSlope, MAX_SLOPE_FOR_CAP);
                 final float maxDepth = MAX_DEPTH_PER_SLOPE * capSlope * this.scaleBlocks;
                 final float gatedBlocks = NoiseUtil.clamp(
                         accumulatedHeightDelta * flatGate * sedimentModifier,
                         -maxDepth, maxDepth);
 
-                // Soft headroom limit: positive carve may not push the cell meaningfully above the highest
-                // original terrain nearby. headroom >= ENVELOPE_MARGIN_BLOCKS > 0, so the division is safe.
-                float limitedBlocks = gatedBlocks;
-                if (limitedBlocks > 0.0f) {
-                    final float headroom = (envHi[idx] - baseHeight) * this.worldHeight + ENVELOPE_MARGIN_BLOCKS;
-                    limitedBlocks = limitedBlocks * headroom / (limitedBlocks + headroom);
-                }
-
-                // Blocks -> this world's normalized height units.
-                final float deltaNormalized = limitedBlocks / this.worldHeight;
-
-                final float change = erosionFactor * deltaNormalized;
-                cell.heightErosion += change;
-                cell.height += change;
+                final float nextHeight = this.applyBoundedHeightDelta(
+                        cell, baseHeight, envHi[idx], gatedBlocks, erosionFactor, worldH);
+                cell.heightErosion += (nextHeight - cell.height);
+                cell.height = nextHeight;
             }
         }
 
@@ -493,17 +510,65 @@ public class Erosion implements Filter {
                 cell.height = this.levels.ground;
             }
             float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
+            boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
             boolean isWater = cell.erosionMask || cell.height <= this.levels.ground
-                    || (cell.terrain.isRiver() && cell.height <= waterLevel)
-                    || (cell.terrain.isLake() && cell.height <= waterLevel)
-                    || (cell.terrain.isWetland() && cell.height <= waterLevel);
+                    || (isHydrology && cell.height <= waterLevel);
             if (isWater) {
                 cell.sediment = -0.5f;
-                cell.weirdness = 0.0f;
+                if (isHydrology) {
+                    cell.weirdness = 0.0f;
+                    if (cell.erosion < -0.37F) {
+                        cell.erosion = -0.37F;
+                    }
+                } else {
+                    cell.weirdness = ReferenceWeirdness.forOcean(cell.macroBiomeId);
+                }
             } else {
-                cell.weirdness = ReferenceWeirdness.fromSediment(cell.sediment, cell.macroBiomeId);
+                cell.weirdness = ReferenceWeirdness.forLandCell(
+                        cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
             }
         }
+    }
+
+    /**
+     * Applies the gated erosion delta while smoothly bounding positive lifts against both the local
+     * terrain envelope and the active ceiling headroom (keeping {@link #apply} compact for JIT).
+     */
+    private float applyBoundedHeightDelta(
+            final Cell cell,
+            final float baseHeight,
+            final float envMaxHeight,
+            final float gatedBlocks,
+            final float erosionFactor,
+            final float worldH
+    ) {
+        float limitedBlocks = gatedBlocks;
+        float positiveCeilingNorm = Float.POSITIVE_INFINITY;
+        if (limitedBlocks > 0.0f) {
+            float headroom = (envMaxHeight - baseHeight) * worldH + ENVELOPE_MARGIN_BLOCKS;
+            positiveCeilingNorm = cell.postCeilingHeight ? this.postCeilingMaxNorm : this.ceilingMaxNorm;
+            if (Float.isFinite(positiveCeilingNorm)) {
+                final float ceilingHeadroom = (positiveCeilingNorm - baseHeight) * worldH;
+                if (ceilingHeadroom <= 0.0f) {
+                    headroom = 0.0f;
+                } else if (ceilingHeadroom < headroom) {
+                    headroom = ceilingHeadroom;
+                }
+            }
+            limitedBlocks = headroom > 0.0f
+                    ? limitedBlocks * headroom / (limitedBlocks + headroom)
+                    : 0.0f;
+        }
+
+        final float change = erosionFactor * (limitedBlocks / worldH);
+        float nextHeight = cell.height + change;
+        if (change > 0.0f && Float.isFinite(positiveCeilingNorm) && baseHeight <= positiveCeilingNorm && nextHeight > positiveCeilingNorm) {
+            nextHeight = positiveCeilingNorm;
+        }
+        if (cell.lakeRimFloor > 0.0F && nextHeight < cell.lakeRimFloor) {
+            nextHeight = cell.lakeRimFloor;
+        }
+        return nextHeight;
     }
 
     /**
@@ -630,6 +695,53 @@ public class Erosion implements Filter {
     }
 
     /**
+     * Compact hot kernel for 4x4 Phacelle Noise using cached lattice offsets and L1-resident exp LUT.
+     * Returns {@code (phacelleX, phacelleY)} packed into a single {@code long} to avoid array traffic.
+     */
+    private static long samplePhacelleCached(
+            float pFracX, float pFracZ,
+            float sideDirX, float sideDirZ,
+            float offsetTau, float minMag,
+            float[] offX, float[] offZ, int latBase,
+            float[] expLut
+    ) {
+        float phaseDirX = 0.0f;
+        float phaseDirZ = 0.0f;
+        float weightSum = 0.0f;
+        int latEnd = latBase + 16;
+        for (int k = latBase; k < latEnd; ++k) {
+            float vecX = pFracX - offX[k];
+            float vecZ = pFracZ - offZ[k];
+            float sqrDist = vecX * vecX + vecZ * vecZ;
+            if (sqrDist >= MAX_VALID_SQR_DIST) {
+                continue;
+            }
+            float fIdx = sqrDist * EXP_LUT_SCALE;
+            int lutIdx = (int) fIdx;
+            float w0 = expLut[lutIdx];
+            float weight = w0 + (fIdx - lutIdx) * (expLut[lutIdx + 1] - w0);
+            if (weight <= 0.0f) {
+                continue;
+            }
+            weightSum += weight;
+            float waveInput = vecX * sideDirX + vecZ * sideDirZ + offsetTau;
+            phaseDirX += NoiseUtil.cos(waveInput) * weight;
+            phaseDirZ += NoiseUtil.sin(waveInput) * weight;
+        }
+        float invWeight = 1.0f / Math.max(weightSum, 1e-5f);
+        float interpX = phaseDirX * invWeight;
+        float interpZ = phaseDirZ * invWeight;
+        float magnitude = (float) Math.sqrt(interpX * interpX + interpZ * interpZ);
+        if (magnitude < minMag) {
+            magnitude = minMag;
+        }
+        float invMag = 1.0f / magnitude;
+        int bx = Float.floatToRawIntBits(interpX * invMag);
+        int by = Float.floatToRawIntBits(interpZ * invMag);
+        return ((long) bx << 32) | (by & 0xFFFFFFFFL);
+    }
+
+    /**
      * Samples 2D Phacelle Noise vector aligned with flow direction (normDirX, normDirZ).
      */
     private static void samplePhacelleNoise(
@@ -720,28 +832,95 @@ public class Erosion implements Filter {
     // Per thread scratch storage.
     private static final class Scratch {
         float[] heights = new float[0];
-        float[] envHi = new float[0];     // Highest original terrain within ENVELOPE_RADIUS of each cell
+        float[] envHi = new float[0];       // Highest original terrain within ENVELOPE_RADIUS of each cell
         float[] slopeX = new float[0];
         float[] slopeZ = new float[0];
-        float[] gateSlope = new float[0]; // Smoothed slope magnitude used for the carve gate and depth cap
-        float[] gateTmp = new float[0];   // Temp buffer for the separable max / min / blur passes
-        final float[] phacelleOut = new float[4];
+        float[] rawSlopeLen = new float[0]; // Raw slope magnitude reused between Step 2b and Step 3
+        float[] gateSlope = new float[0];   // Smoothed slope magnitude used for the carve gate and depth cap
+        float[] gateTmp = new float[0];     // Temp buffer for the separable max / min / blur passes
+        PhacelleOctaveCache[] octaveCaches = new PhacelleOctaveCache[0];
 
-        /** Grow-only: reallocates only when a larger map than any previously seen arrives on this thread. */
-        void reserve(final int n) {
+        /** Grow-only: reallocates only when a larger map or more octaves arrive on this thread. */
+        void reserve(final int n, final int octaves) {
             if (this.heights.length < n) {
                 this.heights = new float[n];
                 this.envHi = new float[n];
                 this.slopeX = new float[n];
                 this.slopeZ = new float[n];
+                this.rawSlopeLen = new float[n];
                 this.gateSlope = new float[n];
                 this.gateTmp = new float[n];
+            }
+            int needed = Math.max(1, octaves);
+            if (this.octaveCaches.length < needed) {
+                int old = this.octaveCaches.length;
+                this.octaveCaches = java.util.Arrays.copyOf(this.octaveCaches, needed);
+                for (int i = old; i < needed; i++) {
+                    this.octaveCaches[i] = new PhacelleOctaveCache();
+                }
             }
         }
     }
 
+    /** Direct-mapped 16-slot cache of precomputed 4x4 Phacelle lattice offsets per octave. */
+    private static final class PhacelleOctaveCache {
+        private static final int SLOTS = 16;
+        private static final int MASK = SLOTS - 1;
+
+        final boolean[] valid = new boolean[SLOTS];
+        final int[] keyX = new int[SLOTS];
+        final int[] keyZ = new int[SLOTS];
+        final int[] keySeed = new int[SLOTS];
+        final float[] offX = new float[SLOTS * 16];
+        final float[] offZ = new float[SLOTS * 16];
+
+        int lastX = Integer.MIN_VALUE;
+        int lastZ = Integer.MIN_VALUE;
+        int lastSeed;
+        int lastBase = -1;
+
+        int getOrPopulate(int pIntX, int pIntZ, int seed) {
+            if (this.lastBase >= 0 && this.lastX == pIntX && this.lastZ == pIntZ && this.lastSeed == seed) {
+                return this.lastBase;
+            }
+            int slot = ((pIntX * 73856093) ^ (pIntZ * 19349663)) & MASK;
+            int base = slot << 4;
+            if (!this.valid[slot] || this.keyX[slot] != pIntX || this.keyZ[slot] != pIntZ || this.keySeed[slot] != seed) {
+                int k = base;
+                for (int i = -1; i <= 2; ++i) {
+                    int cellX = pIntX + i;
+                    for (int j = -1; j <= 2; ++j) {
+                        int cellZ = pIntZ + j;
+                        this.offX[k] = i + hash(cellX, cellZ, seed) * 0.5f;
+                        this.offZ[k] = j + hash(cellX, cellZ, seed + 1013) * 0.5f;
+                        k++;
+                    }
+                }
+                this.valid[slot] = true;
+                this.keyX[slot] = pIntX;
+                this.keyZ[slot] = pIntZ;
+                this.keySeed[slot] = seed;
+            }
+            this.lastX = pIntX;
+            this.lastZ = pIntZ;
+            this.lastSeed = seed;
+            this.lastBase = base;
+            return base;
+        }
+    }
+
     public static IntFunction<Erosion> factory(final GeneratorContext context) {
-        return new Factory(Seed.toInt(context.seed.root()), context.levels, context.preset != null ? context.preset.erosionFilters() : null);
+        float coastCp = context.preset != null ? context.preset.world().controlPoints.coast : Float.NEGATIVE_INFINITY;
+        float inlandCp = context.preset != null ? context.preset.world().controlPoints.inland : Float.NEGATIVE_INFINITY;
+        TerrainCeiling ceiling = context.heightmap != null ? context.heightmap.terrainCeiling() : null;
+        return new Factory(
+            Seed.toInt(context.seed.root()),
+            context.levels,
+            context.preset != null ? context.preset.erosionFilters() : null,
+            coastCp,
+            inlandCp,
+            ceiling
+        );
     }
 
     private static class Factory implements IntFunction<Erosion> {
@@ -750,17 +929,19 @@ public class Erosion implements Filter {
         private final Modifier modifier;
         private final Levels levels;
         private final ErosionFilterSettings settings;
+        private final @Nullable TerrainCeiling terrainCeiling;
 
-        private Factory(final int seed, final Levels levels, final ErosionFilterSettings settings) {
+        private Factory(final int seed, final Levels levels, final ErosionFilterSettings settings, final float coastCp, final float inlandCp, final @Nullable TerrainCeiling terrainCeiling) {
             this.seed = seed + SEED_OFFSET;
-            this.modifier = Modifier.range(levels.ground, levels.ground(ERODE_RAMP_LEVELS));
+            this.modifier = Modifier.range(levels.ground, levels.ground(ERODE_RAMP_LEVELS), coastCp, inlandCp);
             this.levels = levels;
             this.settings = settings;
+            this.terrainCeiling = terrainCeiling;
         }
 
         @Override
         public Erosion apply(final int size) {
-            return new Erosion(this.seed, size, this.modifier, this.levels, this.settings);
+            return new Erosion(this.seed, size, this.modifier, this.levels, this.settings, this.terrainCeiling);
         }
     }
 }

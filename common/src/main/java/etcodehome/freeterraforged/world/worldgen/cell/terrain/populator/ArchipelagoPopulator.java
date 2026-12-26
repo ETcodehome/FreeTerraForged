@@ -10,6 +10,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.IslandSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellPopulator;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainRegionColors;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
@@ -58,6 +59,7 @@ public class ArchipelagoPopulator implements CellPopulator {
     private Noise oceanFloorVariance;   // Broad low-frequency mask — varies detail amplitude by region
 
     private Noise islandErosion;
+    private Noise mushroomErosionNoise;
     private Noise islandWeirdness;
     private Noise beachErosion;
     private Noise beachWeirdness;
@@ -67,7 +69,17 @@ public class ArchipelagoPopulator implements CellPopulator {
     private float gradientStep;
     private float macroDensityPercentage;
 
+    private final double maxSpawnRadiusBlocks;
+    private final double maxSpawnRadiusBlocksSq;
+    private final double spawnRadiusFadeStart;
+    private final double spawnRadiusFadeStartSq;
+    private final double invTerrainFrequency;
+
     public ArchipelagoPopulator(IslandSettings settings, Levels levels, ControlPoints controlPoints, Seed seed, int oceanDepth) {
+        this(settings, levels, controlPoints, seed, oceanDepth, Double.POSITIVE_INFINITY, 1.0F);
+    }
+
+    public ArchipelagoPopulator(IslandSettings settings, Levels levels, ControlPoints controlPoints, Seed seed, int oceanDepth, double maxSpawnRadiusBlocks, float terrainFrequency) {
         this.settings = settings.copy();
         settings = this.settings;
 
@@ -77,6 +89,19 @@ public class ArchipelagoPopulator implements CellPopulator {
         int salt = Seed.toInt(seed.get());
 
         int size = Math.round(settings.size);
+        this.maxSpawnRadiusBlocks = maxSpawnRadiusBlocks;
+        this.invTerrainFrequency = terrainFrequency > 0.0F ? (1.0D / terrainFrequency) : 1.0D;
+        if (Double.isFinite(maxSpawnRadiusBlocks) && maxSpawnRadiusBlocks > 0.0D) {
+            this.maxSpawnRadiusBlocksSq = maxSpawnRadiusBlocks * maxSpawnRadiusBlocks;
+            double fadeWidth = Math.min(maxSpawnRadiusBlocks * 0.25D, Math.max(256.0D, size * 4.0D * this.invTerrainFrequency));
+            this.spawnRadiusFadeStart = Math.max(0.0D, maxSpawnRadiusBlocks - fadeWidth);
+            this.spawnRadiusFadeStartSq = this.spawnRadiusFadeStart * this.spawnRadiusFadeStart;
+        } else {
+            double sentinel = Double.isInfinite(maxSpawnRadiusBlocks) ? Double.POSITIVE_INFINITY : 0.0D;
+            this.maxSpawnRadiusBlocksSq = sentinel;
+            this.spawnRadiusFadeStart = sentinel;
+            this.spawnRadiusFadeStartSq = sentinel;
+        }
         float hScale = Math.max(0.1F, settings.horizontalScale);
         float mountainHScale = Math.max(0.1F, settings.mountainHorizontalScale);
         float volcanismHScale = Math.max(0.1F, settings.volcanismHorizontalScale);
@@ -126,6 +151,7 @@ public class ArchipelagoPopulator implements CellPopulator {
         this.oceanFloorVariance = Noises.simplex(3141 + salt, Math.max(1, Math.round(size * 2.2F)), 2);
 
         this.islandErosion = Erosion.LEVEL_4.source();
+        this.mushroomErosionNoise = Noises.simplex(9187 + salt, Math.max(1, Math.round(size * 2.5F)), 2);
         this.islandWeirdness = ReferenceWeirdness.MID_SLICE_NORMAL_DESCENDING.source();
         this.beachErosion = Erosion.LEVEL_4.source();
         this.beachWeirdness = ReferenceWeirdness.LOW_SLICE_NORMAL_DESCENDING.source();
@@ -138,7 +164,37 @@ public class ArchipelagoPopulator implements CellPopulator {
         this.gradientStep = 5.0F;
     }
 
+    private float spawnRadiusMask(float x, float z) {
+        if (Double.isInfinite(this.maxSpawnRadiusBlocks)) {
+            return 1.0F;
+        }
+        if (!(this.maxSpawnRadiusBlocks > 0.0D)) {
+            return 0.0F;
+        }
+        double worldX = x * this.invTerrainFrequency;
+        double worldZ = z * this.invTerrainFrequency;
+        double distSq = worldX * worldX + worldZ * worldZ;
+        if (distSq >= this.maxSpawnRadiusBlocksSq) {
+            return 0.0F;
+        }
+        if (distSq <= this.spawnRadiusFadeStartSq) {
+            return 1.0F;
+        }
+        double dist = Math.sqrt(distSq);
+        float alpha = (float) NoiseUtil.clamp(
+                (dist - this.spawnRadiusFadeStart) / (this.maxSpawnRadiusBlocks - this.spawnRadiusFadeStart),
+                0.0D,
+                1.0D
+        );
+        return 1.0F - alpha * alpha * (3.0F - 2.0F * alpha);
+    }
+
     private float macroDensityMask(float x, float z) {
+        float radiusAlpha = this.spawnRadiusMask(x, z);
+        if (radiusAlpha <= 0.001F) {
+            return 0.0F;
+        }
+
         float densityValue = this.densityNoise.compute(x, z, 0);
         float regionValue = this.regionNoise.compute(x, z, 0);
 
@@ -150,7 +206,7 @@ public class ArchipelagoPopulator implements CellPopulator {
         float densityFade = NoiseUtil.clamp((1.0F - densityThreshold) * 0.5F, 0.12F, 0.30F);
         float densityAlpha = smoothStep(densityThreshold, densityThreshold + densityFade, densityValue);
 
-        return densityAlpha * regionAlpha;
+        return densityAlpha * regionAlpha * radiusAlpha;
     }
 
     private float rawShape(float x, float z) {
@@ -311,18 +367,36 @@ public class ArchipelagoPopulator implements CellPopulator {
         // Direct assignment without Math.max so negative continentalness values take effect
         cell.controlPoint = controlPoint(perturbedAlpha, shelfEnd, originalControlPoint);
 
+        boolean hasMountains = this.settings.mountainChance > 0.05F || vScale > 0.2F;
         if (cell.height <= this.levels.water) {
             if (perturbedAlpha >= 0.01F) {
                 cell.terrain = TerrainType.SHALLOW_OCEAN;
+                cell.terrainRegionBlendRgb = -1;
             }
         } else if (isMushroom) {
             cell.terrain = TerrainType.MUSHROOM_FIELDS;
+            cell.terrainRegionBlendRgb = -1;
         } else if (perturbedAlpha < dynamicBeachEnd) {
             cell.terrain = TerrainType.ISLAND_BEACH;
-        } else if (inlandAlpha > 0.4F && (this.settings.mountainChance > 0.05F || vScale > 0.2F)) {
-            cell.terrain = TerrainType.ISLAND_MOUNTAINS;
+            cell.terrainRegionBlendRgb = -1;
         } else {
-            cell.terrain = TerrainType.ISLAND;
+            if (inlandAlpha > 0.4F && hasMountains) {
+                cell.terrain = TerrainType.ISLAND_MOUNTAINS;
+            } else {
+                cell.terrain = TerrainType.ISLAND;
+            }
+            if (hasMountains) {
+                float mountainBlend = smoothStep(0.10F, 0.70F, inlandAlpha);
+                if (mountainBlend <= 0.0F || mountainBlend >= 1.0F) {
+                    cell.terrainRegionBlendRgb = -1;
+                } else {
+                    int islandRgb = TerrainRegionColors.resolveRgb(TerrainType.ISLAND);
+                    int mountainRgb = TerrainRegionColors.resolveRgb(TerrainType.ISLAND_MOUNTAINS);
+                    cell.terrainRegionBlendRgb = TerrainRegionColors.lerpRgb(islandRgb, mountainRgb, mountainBlend);
+                }
+            } else {
+                cell.terrainRegionBlendRgb = -1;
+            }
         }
 
         // --- WEIRDNESS & EROSION COMPUTATION ---
@@ -355,16 +429,35 @@ public class ArchipelagoPopulator implements CellPopulator {
             float weirdnessNoiseVal = this.islandWeirdness.compute(x, z, 0);
             float islandWeirdnessValue = NoiseUtil.clamp(baseWeirdness + weirdnessNoiseVal * 0.15F, -1.0F, 1.0F);
 
-            // 4. Smoothly interpolate weirdness and erosion to surrounding terrain weirdness (originalWeirdness)
+            // 4. Smoothly interpolate weirdness and erosion to surrounding terrain (originalWeirdness / originalErosion)
+            float targetBeachErosion = this.beachErosion.compute(x, z, 0);
+            float baseIslandErosion = this.islandErosion.compute(x, z, 0);
+            float targetIslandErosion;
+            if (cell.terrain == TerrainType.MUSHROOM_FIELDS) {
+                // Vary mushroom-band island erosion across both rocky/mesa (E1/E2: [-0.82, -0.22]) and gentle
+                // lowland (E3..E6: [0.0, +0.75]) bands so modded mushroom-island variants resolve naturally.
+                float mNoise = NoiseUtil.clamp(this.mushroomErosionNoise.compute(x, z, 0), 0.0F, 1.0F);
+                float macroMushroomErosion = NoiseUtil.lerp(-0.82F, 0.75F, mNoise);
+                targetIslandErosion = NoiseUtil.lerp(macroMushroomErosion, Erosion.LEVEL_0.mid(), reliefRatio * reliefRatio * 0.5F);
+            } else {
+                targetIslandErosion = NoiseUtil.lerp(baseIslandErosion, Erosion.LEVEL_0.mid(), reliefRatio * reliefRatio);
+            }
+
             float beachBlend = smoothStep(shelfEnd, dynamicBeachEnd, perturbedAlpha);
             if (cell.terrain == TerrainType.ISLAND_BEACH) {
                 cell.weirdness = NoiseUtil.lerp(originalWeirdness, targetBeachWeirdness, beachBlend);
+                cell.erosion = NoiseUtil.lerp(originalErosion, targetBeachErosion, beachBlend);
             } else {
                 float targetWeirdness = NoiseUtil.lerp(targetBeachWeirdness, islandWeirdnessValue, inlandAlpha);
+                float targetErosion = cell.terrain == TerrainType.MUSHROOM_FIELDS
+                    ? targetIslandErosion
+                    : NoiseUtil.lerp(targetBeachErosion, targetIslandErosion, inlandAlpha);
 
                 float islandBlend = NoiseUtil.lerp(beachBlend, 1.0F, inlandAlpha);
                 cell.weirdness = NoiseUtil.lerp(originalWeirdness, targetWeirdness, islandBlend);
+                cell.erosion = NoiseUtil.lerp(originalErosion, targetErosion, islandBlend);
             }
+            cell.terrainProminence = Math.max(0.0F, cell.height - this.levels.water);
         }
     }
 

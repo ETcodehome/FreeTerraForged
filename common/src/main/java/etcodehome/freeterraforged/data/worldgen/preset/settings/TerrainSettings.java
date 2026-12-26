@@ -8,13 +8,14 @@ public class TerrainSettings {
 		General.CODEC.fieldOf("general").forGetter((o) -> o.general),
 		Terrain.CODEC.fieldOf("steppe").forGetter((o) -> o.steppe),
 		Terrain.CODEC.fieldOf("plains").forGetter((o) -> o.plains),
-		Terrain.CODEC.fieldOf("hills").forGetter((o) -> o.hills),
-		Terrain.CODEC.fieldOf("dales").forGetter((o) -> o.dales),
-		Terrain.CODEC.fieldOf("plateau").forGetter((o) -> o.plateau),
-		Terrain.CODEC.fieldOf("badlands").forGetter((o) -> o.badlands),
-		Terrain.CODEC.fieldOf("torridonian").forGetter((o) -> o.torridonian),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("hills").forGetter((o) -> o.hills),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("dales").forGetter((o) -> o.dales),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("plateau").forGetter((o) -> o.plateau),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("badlands").forGetter((o) -> o.badlands),
+		Terrain.V2_HORIZONTAL_SCALE_CODEC.fieldOf("torridonian").forGetter((o) -> o.torridonian),
 		Terrain.CODEC.fieldOf("mountains").forGetter((o) -> o.mountains),
-		Terrain.CODEC.fieldOf("volcano").forGetter((o) -> o.volcano)		
+		Terrain.CODEC.fieldOf("volcano").forGetter((o) -> o.volcano),
+		Stratovolcano.CODEC.optionalFieldOf("stratovolcano", Stratovolcano.makeDefault()).forGetter((o) -> o.stratovolcano)
 	).apply(instance, TerrainSettings::new));
 	
     public General general;
@@ -27,8 +28,13 @@ public class TerrainSettings {
     public Terrain torridonian;
     public Terrain mountains;
     public Terrain volcano;
+    public Stratovolcano stratovolcano;
     
     public TerrainSettings(General general, Terrain steppe, Terrain plains, Terrain hills, Terrain dales, Terrain plateau, Terrain badlands, Terrain torridonian, Terrain mountains, Terrain volcano) {
+    	this(general, steppe, plains, hills, dales, plateau, badlands, torridonian, mountains, volcano, Stratovolcano.makeDefault());
+    }
+
+    public TerrainSettings(General general, Terrain steppe, Terrain plains, Terrain hills, Terrain dales, Terrain plateau, Terrain badlands, Terrain torridonian, Terrain mountains, Terrain volcano, Stratovolcano stratovolcano) {
     	this.general = general;
     	this.steppe = steppe;
     	this.plains = plains;
@@ -39,10 +45,11 @@ public class TerrainSettings {
     	this.torridonian = torridonian;
     	this.mountains = mountains;
     	this.volcano = volcano;
+    	this.stratovolcano = stratovolcano != null ? stratovolcano : Stratovolcano.makeDefault();
     }
     
     public TerrainSettings copy() {
-    	return new TerrainSettings(this.general.copy(), this.steppe.copy(), this.plains.copy(), this.hills.copy(), this.dales.copy(), this.plateau.copy(), this.badlands.copy(), this.torridonian.copy(), this.mountains.copy(), this.volcano.copy());
+    	return new TerrainSettings(this.general.copy(), this.steppe.copy(), this.plains.copy(), this.hills.copy(), this.dales.copy(), this.plateau.copy(), this.badlands.copy(), this.torridonian.copy(), this.mountains.copy(), this.volcano.copy(), this.stratovolcano.copy());
     }
     
     public static class General {
@@ -80,11 +87,27 @@ public class TerrainSettings {
     }
     
     public static class Terrain {
+    	public static final String HORIZONTAL_SCALE_KEY = "horizontalScale";
+    	public static final String HORIZONTAL_SCALE_V2_KEY = "horizontalScaleV2";
+    	public static final float DEFAULT_HORIZONTAL_SCALE = 1.0F;
+
     	public static final Codec<Terrain> CODEC = RecordCodecBuilder.create(instance -> instance.group(
     		Codec.FLOAT.fieldOf("weight").forGetter((o) -> o.weight),
     		Codec.FLOAT.fieldOf("baseScale").forGetter((o) -> o.baseScale),
     		Codec.FLOAT.fieldOf("verticalScale").forGetter((o) -> o.verticalScale),
-    		Codec.FLOAT.fieldOf("horizontalScale").forGetter((o) -> o.horizontalScale)
+    		Codec.FLOAT.fieldOf(HORIZONTAL_SCALE_KEY).forGetter((o) -> o.horizontalScale)
+    	).apply(instance, Terrain::new));
+
+    	/**
+    	 * Codec for terrain families whose legacy {@value #HORIZONTAL_SCALE_KEY} field was historically unwired.
+    	 * Reads and writes {@value #HORIZONTAL_SCALE_V2_KEY} (defaulting to {@code 1.0}) so stale values saved
+    	 * under {@value #HORIZONTAL_SCALE_KEY} in older presets are discarded instead of distorting terrain.
+    	 */
+    	public static final Codec<Terrain> V2_HORIZONTAL_SCALE_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+    		Codec.FLOAT.fieldOf("weight").forGetter((o) -> o.weight),
+    		Codec.FLOAT.fieldOf("baseScale").forGetter((o) -> o.baseScale),
+    		Codec.FLOAT.fieldOf("verticalScale").forGetter((o) -> o.verticalScale),
+    		Codec.FLOAT.optionalFieldOf(HORIZONTAL_SCALE_V2_KEY, DEFAULT_HORIZONTAL_SCALE).forGetter((o) -> o.horizontalScale)
     	).apply(instance, Terrain::new));
     	
         public float weight;
@@ -102,6 +125,70 @@ public class TerrainSettings {
         public Terrain copy() {
         	return new Terrain(this.weight, this.baseScale, this.verticalScale, this.horizontalScale);
         }
+    }
+
+    public static class Stratovolcano {
+    	public static final Codec<Stratovolcano> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+    		Codec.BOOL.optionalFieldOf("enabled", true).forGetter((o) -> o.enabled),
+    		Codec.FLOAT.optionalFieldOf("chance", 0.24F).forGetter((o) -> o.chance),
+    		Codec.FLOAT.optionalFieldOf("oceanicChance", 0.06F).forGetter((o) -> o.oceanicChance),
+    		Codec.FLOAT.optionalFieldOf("footprintScale", 1.0F).forGetter((o) -> o.footprintScale),
+    		Codec.FLOAT.optionalFieldOf("heightScale", 1.0F).forGetter((o) -> o.heightScale),
+    		Codec.FLOAT.optionalFieldOf("radialErosion", 0.75F).forGetter((o) -> o.radialErosion),
+    		Codec.FLOAT.optionalFieldOf("parasiticCones", 0.70F).forGetter((o) -> o.parasiticCones),
+    		Codec.FLOAT.optionalFieldOf("remnantRangeChance", 0.65F).forGetter((o) -> o.remnantRangeChance),
+    		Codec.FLOAT.optionalFieldOf("activeCraterChance", 0.25F).forGetter((o) -> o.activeCraterChance)
+    	).apply(instance, Stratovolcano::new));
+
+    	public boolean enabled;
+    	public float chance;
+    	public float oceanicChance;
+    	public float footprintScale;
+    	public float heightScale;
+    	public float radialErosion;
+    	public float parasiticCones;
+    	public float remnantRangeChance;
+    	public float activeCraterChance;
+
+    	public Stratovolcano(
+    		boolean enabled,
+    		float chance,
+    		float oceanicChance,
+    		float footprintScale,
+    		float heightScale,
+    		float radialErosion,
+    		float parasiticCones,
+    		float remnantRangeChance,
+    		float activeCraterChance
+    	) {
+    		this.enabled = enabled;
+    		this.chance = Math.max(0.0F, Math.min(1.0F, chance));
+    		this.oceanicChance = Math.max(0.0F, Math.min(1.0F, oceanicChance));
+    		this.footprintScale = Math.max(0.25F, Math.min(2.5F, footprintScale));
+    		this.heightScale = Math.max(0.25F, Math.min(2.0F, heightScale));
+    		this.radialErosion = Math.max(0.0F, Math.min(1.0F, radialErosion));
+    		this.parasiticCones = Math.max(0.0F, Math.min(1.0F, parasiticCones));
+    		this.remnantRangeChance = Math.max(0.0F, Math.min(1.0F, remnantRangeChance));
+    		this.activeCraterChance = Math.max(0.0F, Math.min(1.0F, activeCraterChance));
+    	}
+
+    	public Stratovolcano copy() {
+    		return new Stratovolcano(
+    			this.enabled,
+    			this.chance,
+    			this.oceanicChance,
+    			this.footprintScale,
+    			this.heightScale,
+    			this.radialErosion,
+    			this.parasiticCones,
+    			this.remnantRangeChance,
+    			this.activeCraterChance
+    		);
+    	}
+
+    	public static Stratovolcano makeDefault() {
+    		return new Stratovolcano(true, 0.24F, 0.06F, 1.0F, 1.0F, 0.75F, 0.70F, 0.65F, 0.25F);
+    	}
     }
 
 	public static TerrainSettings makeDefault(){
@@ -137,7 +224,7 @@ public class TerrainSettings {
 				2.5F,
 				1.5889F,
 				2.5F,
-				4.9291F
+				1.0F
 			),
 
 			// dales
@@ -145,7 +232,7 @@ public class TerrainSettings {
 				1.184F,
 				1.3685F,
 				2.5F,
-				5.5347F
+				1.0F
 			),
 
 			// plateau
@@ -153,7 +240,7 @@ public class TerrainSettings {
 				2.576F,
 				1.0309F,
 				2.5F,
-				3.1894F
+				1.0F
 			),
 
 			// badlands
@@ -161,7 +248,7 @@ public class TerrainSettings {
 				5.3737F,
 				1.5940F,
 				2.5F,
-				1.9329F
+				1.0F
 			),
 
 			// torridonian
@@ -169,7 +256,7 @@ public class TerrainSettings {
 				6.9716F,
 				1.0F,
 				2.0F,
-				3.78221F
+				1.0F
 			),
 
 			// mountains

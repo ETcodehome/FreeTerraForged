@@ -16,6 +16,11 @@ record ShiftSeed(Noise input, int shift) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.input.computeBatch(xs, zs, out, count, seed + this.shift);
+	}
+
+	@Override
 	public Noise mapAll(Visitor visitor) {
 		return visitor.apply(new ShiftSeed(this.input.mapAll(visitor), this.shift));
 	}

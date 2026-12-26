@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.world.worldgen.densityfunction;
 
-import java.lang.ref.WeakReference;
 import java.util.function.Supplier;
 
 import com.mojang.serialization.MapCodec;
@@ -19,7 +18,9 @@ import net.minecraft.world.level.biome.Climate;
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.util.StringRepresentable;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.biome.Continentalness;
+import etcodehome.freeterraforged.world.worldgen.biome.ReferenceWeirdness;
 import etcodehome.freeterraforged.world.worldgen.biome.ReferenceWeirdness;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
@@ -41,15 +42,14 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	public CellSampler(Supplier<WorldLookup> deferredLookup, Field field) {
 		this(deferredLookup, field, DensityFunctions.zero());
 	}
-	private static final ThreadLocal<Cache2d> CELL = ThreadLocal.withInitial(Cache2d::new);
 	private static final ThreadLocal<LookupFrame> LOOKUP_OVERRIDE = new ThreadLocal<>();
 
 	public static Cache2d threadCache2d() {
-		return CELL.get();
+		return WorldgenThreadCaches.current().cellSampler2d;
 	}
 
 	public static Cell getCachedOrLookup(WorldLookup lookup, int blockX, int blockZ, boolean sampleClimate) {
-		return CELL.get().getAndUpdate(lookup, blockX, blockZ, sampleClimate);
+		return WorldgenThreadCaches.current().cellSampler2d.getAndUpdate(lookup, blockX, blockZ, sampleClimate);
 	}
 
 	/**
@@ -119,7 +119,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		int chunkSize,
 		Cell[] grid
 	) {
-		Cache2d cache = CELL.get();
+		Cache2d cache = WorldgenThreadCaches.current().cellSampler2d;
 		cache.ensureOwner(lookup);
 		int minBorder = border - 1;
 		int maxBorder = border + chunkSize;
@@ -151,7 +151,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		if (worldLookup == null) {
 			return this.fallback.compute(ctx);
 		}
-		Cell cell = CELL.get().getAndUpdate(worldLookup, ctx.blockX(), ctx.blockZ(), true);
+		Cell cell = WorldgenThreadCaches.current().cellSampler2d.getAndUpdate(worldLookup, ctx.blockX(), ctx.blockZ(), true);
 		if (WorldgenPerfTracker.ACTIVE) {
 			WorldgenPerfTracker.stats().fieldReadCounts[this.field.ordinal()]++;
 		}
@@ -174,7 +174,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		private static final int TABLE_MASK = TABLE_SIZE - 1;
 
 		private long lastPos = Long.MAX_VALUE;
-		private WeakReference<WorldLookup> lastLookup = new WeakReference<>(null);
+		private long lastLookupId = WorldgenThreadCaches.INVALID_GENERATION;
 		private boolean lastSampleClimate;
 		private boolean valid;
 		private Cell mruCell = new Cell();
@@ -184,9 +184,17 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		private final boolean[] tableHasClimate = new boolean[TABLE_SIZE];
 		private final Cell[] tableCells = new Cell[TABLE_SIZE];
 
+		public void clear() {
+			this.lastPos = Long.MAX_VALUE;
+			this.lastLookupId = WorldgenThreadCaches.INVALID_GENERATION;
+			this.valid = false;
+			java.util.Arrays.fill(this.tableValid, false);
+		}
+
 		void ensureOwner(WorldLookup lookup) {
-			if (this.lastLookup.get() != lookup) {
-				this.lastLookup = new WeakReference<>(lookup);
+			long lookupId = lookup.cacheGenerationId();
+			if (this.lastLookupId != lookupId) {
+				this.lastLookupId = lookupId;
 				this.valid = false;
 				java.util.Arrays.fill(this.tableValid, false);
 			}
@@ -216,9 +224,9 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				}
 			}
 			long packedPos = PosUtil.pack(blockX, blockZ);
-			boolean sameOwner = this.lastLookup.get() == lookup;
-			if (!sameOwner) {
-				this.lastLookup = new WeakReference<>(lookup);
+			long lookupId = lookup.cacheGenerationId();
+			if (this.lastLookupId != lookupId) {
+				this.lastLookupId = lookupId;
 				this.valid = false;
 				java.util.Arrays.fill(this.tableValid, false);
 			}
@@ -285,8 +293,12 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	public class CacheChunk implements MarkerFunction.Mapped {
 		@Nullable
 		private final Cell[] chunkCells;
+		@Nullable
+		private final double[] paddedHeights;
 		private final int minBlockX;
 		private final int minBlockZ;
+		private final int paddedOriginX;
+		private final int paddedOriginZ;
 		private int lastX = Integer.MIN_VALUE;
 		private int lastZ = Integer.MIN_VALUE;
 		private double lastValue;
@@ -297,7 +309,27 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			this.chunkCells = chunkCells;
 			this.minBlockX = minBlockX;
 			this.minBlockZ = minBlockZ;
+			this.paddedOriginX = minBlockX - 1;
+			this.paddedOriginZ = minBlockZ - 1;
 			this.perfStats = WorldgenPerfTracker.ACTIVE ? WorldgenPerfTracker.stats() : null;
+			double[] extractedHeights = null;
+			if (CellSampler.this.field == Field.HEIGHT
+					&& chunkCells != null
+					&& chunkCells.length >= etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.HOLDER_ARRAY_LENGTH
+					&& CellSampler.this.deferredLookup.get() != null) {
+				int offset = etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.PADDED_OFFSET;
+				int count = etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.PADDED_SIZE
+						* etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.PADDED_SIZE;
+				extractedHeights = new double[count];
+				for (int i = 0; i < count; i++) {
+					float h = chunkCells[offset + i].height;
+					if (!Float.isFinite(h)) {
+						throw new IllegalStateException("Non-finite FTF cell density field height: " + h);
+					}
+					extractedHeights[i] = h;
+				}
+			}
+			this.paddedHeights = extractedHeights;
 		}
 
 		public CacheChunk(@Nullable Cache2d cache2d) {
@@ -312,6 +344,18 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		public double compute(FunctionContext ctx) {
 			int bx = ctx.blockX();
 			int bz = ctx.blockZ();
+			double[] heights = this.paddedHeights;
+			if (heights != null) {
+				int rx = bx - this.paddedOriginX;
+				int rz = bz - this.paddedOriginZ;
+				if ((rx | rz) >= 0 && rx < 18 && rz < 18) {
+					if (this.perfStats != null) {
+						this.perfStats.cellSamplerChunkHits++;
+						this.perfStats.fieldReadCounts[0]++;
+					}
+					return heights[rz * 18 + rx];
+				}
+			}
 			if (bx == this.lastX && bz == this.lastZ) {
 				return this.lastValue;
 			}
@@ -336,7 +380,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 					this.perfStats.fieldReadCounts[CellSampler.this.field.ordinal()]++;
 				}
 			} else {
-				cell = CELL.get().getAndUpdate(worldLookup, bx, bz, false);
+				cell = WorldgenThreadCaches.current().cellSampler2d.getAndUpdate(worldLookup, bx, bz, false);
 				if (this.perfStats != null) {
 					this.perfStats.fieldReadCounts[CellSampler.this.field.ordinal()]++;
 				}
@@ -346,6 +390,33 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			this.lastZ = bz;
 			this.lastValue = val;
 			return val;
+		}
+
+		@Override
+		public void fillArray(double[] arr, ContextProvider ctx) {
+			double[] heights = this.paddedHeights;
+			if (heights != null) {
+				int baseX = this.paddedOriginX;
+				int baseZ = this.paddedOriginZ;
+				int hits = 0;
+				for (int i = 0; i < arr.length; i++) {
+					FunctionContext fc = ctx.forIndex(i);
+					int rx = fc.blockX() - baseX;
+					int rz = fc.blockZ() - baseZ;
+					if ((rx | rz) >= 0 && rx < 18 && rz < 18) {
+						arr[i] = heights[rz * 18 + rx];
+						hits++;
+					} else {
+						arr[i] = this.compute(fc);
+					}
+				}
+				if (this.perfStats != null && hits > 0) {
+					this.perfStats.cellSamplerChunkHits += hits;
+					this.perfStats.fieldReadCounts[0] += hits;
+				}
+				return;
+			}
+			ctx.fillAllDirectly(arr, this);
 		}
 
 		@Override
@@ -421,17 +492,33 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				// Therefore, coastal/beach land above water that is not a carved river channel must evaluate to -0.15F.
 				boolean isHydrology = cell.erosionMask || cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
 				if (cell.height > heightmap.levels().water && !isHydrology) {
-					boolean isMountain = cell.terrain.isMountain() || cell.terrain == TerrainType.ISLAND_MOUNTAINS;
+					boolean isIsland = cell.terrain.getCategory() == TerrainCategory.ISLAND;
+					boolean isMountain = isElevatedCoastalMountain(cell, heightmap.levels(), heightmap.controlPoints());
+					if (!isMountain && isCoastalCliff(cell, heightmap.levels(), heightmap.controlPoints())) {
+						float elevBlocks = (cell.height - heightmap.levels().water) / Math.max(1.0e-6F, heightmap.levels().unit);
+						float cliffT = NoiseUtil.clamp(
+							(elevBlocks - COASTAL_CLIFF_MIN_ELEVATION_BLOCKS)
+								/ (COASTAL_CLIFF_PEAK_ELEVATION_BLOCKS - COASTAL_CLIFF_MIN_ELEVATION_BLOCKS),
+							0.0F,
+							1.0F
+						);
+						float cliffMag = NoiseUtil.lerp(0.42F, ReferenceWeirdness.PEAK_MAGNITUDE, cliffT);
+						float mag = Math.min(Math.max(Math.abs(w), cliffMag), ReferenceWeirdness.PEAK_MAGNITUDE);
+						float sign = w != 0.0F ? Math.signum(w) : (cell.macroBiomeId >= 0.5F ? 1.0F : -1.0F);
+						return sign * mag;
+					}
 					boolean isCoast = !isMountain && cell.terrain != TerrainType.MUSHROOM_FIELDS && (
 						cell.terrain.isCoast()
 						|| cell.terrain == TerrainType.BEACH
 						|| cell.terrain == TerrainType.ISLAND_BEACH
-						|| cell.controlPoint <= heightmap.controlPoints().coast
+						|| (!isIsland && cell.controlPoint <= heightmap.controlPoints().coast)
 					);
 					if (isCoast) {
 						return -0.15F;
 					}
-					if (w >= -0.05F && w <= 0.05F) {
+					boolean allowDryMountainValley = cell.erosion <= ReferenceWeirdness.DRY_MOUNTAIN_VALLEY_EROSION_MAX
+						&& cell.controlPoint >= heightmap.controlPoints().inland;
+					if (!allowDryMountainValley && w >= -0.05F && w <= 0.05F) {
 						return w < 0.0F ? -0.055F : 0.055F;
 					}
 				}
@@ -505,6 +592,81 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		}
 	}
 
+	public static int submergedWaterDepthBlocks(Cell cell, Levels levels) {
+		if (cell.height > levels.water) {
+			return 0;
+		}
+		return Math.max(1, (levels.waterY - levels.scale(cell.height)) + 1);
+	}
+
+	/**
+	 * Classifies submerged non-hydrology continental terrain ({@code cell.height <= levels.water}
+	 * with {@code cell.controlPoint > controlPoints.beach}) as {@link TerrainType#SHALLOW_OCEAN}
+	 * or {@link TerrainType#DEEP_OCEAN} based on water depth, preventing submerged coastal shelves
+	 * and basins from keeping drowned land biomes or being coerced into bare ocean swamps.
+	 */
+	public static void classifySubmergedInland(Cell cell, Levels levels, ControlPoints controlPoints) {
+		if (cell.height > levels.water || cell.controlPoint <= controlPoints.beach) {
+			return;
+		}
+		if (cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland()
+				|| cell.terrain.getCategory() == TerrainCategory.ISLAND
+				|| cell.terrain == TerrainType.MUSHROOM_FIELDS) {
+			return;
+		}
+
+		int waterDepth = submergedWaterDepthBlocks(cell, levels);
+		float shallowBlocks = Math.min(22.0F, levels.oceanDepth * 0.40F);
+		cell.terrain = (waterDepth > shallowBlocks) ? TerrainType.DEEP_OCEAN : TerrainType.SHALLOW_OCEAN;
+		cell.riverWaterLevel = 0.0F;
+	}
+
+	/**
+	 * Minimum elevation (in blocks above {@code levels.water}) at which rugged coastal terrain
+	 * ({@code erosion <= -0.22}) inside the {@code C4} coast band transitions from beach weirdness
+	 * ({@code -0.15}) to cliff weirdness ({@code |W| in [0.42, 2/3]}) while remaining in {@code C4 Coast}.
+	 * Reaches {@code PEAK_MAGNITUDE (2/3)} by {@link #COASTAL_CLIFF_PEAK_ELEVATION_BLOCKS} so upper
+	 * coastal cliff faces ({@code 15..36} blocks) comfortably cover high-weirdness coastal cliff niches
+	 * such as {@code terralith:basalt_cliffs} ({@code W <= -0.57}).
+	 */
+	private static final float COASTAL_CLIFF_MIN_ELEVATION_BLOCKS = 8.0F;
+	private static final float COASTAL_CLIFF_PEAK_ELEVATION_BLOCKS = 20.0F;
+	private static final float COASTAL_CLIFF_MAX_EROSION = -0.22F;
+
+	/**
+	 * Minimum elevation (in blocks above {@code levels.water}) required for coastal mountain terrain
+	 * inside the {@code C4} coast band ({@code controlPoint <= coast}) to bypass coastal cliff/shore
+	 * biomes and jump to {@code C5 Near-Inland}. Retaining coastal cliff faces between 8 and 36 blocks
+	 * in {@code C4} lets coastal cliff biomes (e.g. basalt/frozen/granite/white cliffs) resolve naturally.
+	 */
+	private static final float COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS = 36.0F;
+
+	static boolean isCoastalCliff(Cell cell, Levels levels, ControlPoints controlPoints) {
+		if (cell.height <= levels.water
+				|| cell.controlPoint > controlPoints.coast
+				|| cell.erosion > COASTAL_CLIFF_MAX_EROSION
+				|| cell.terrain.getCategory() == TerrainCategory.ISLAND
+				|| cell.terrain == TerrainType.MUSHROOM_FIELDS
+				|| cell.terrain == TerrainType.BEACH
+				|| cell.terrain == TerrainType.ISLAND_BEACH) {
+			return false;
+		}
+		float elevAboveWater = cell.height - levels.water;
+		return elevAboveWater >= (COASTAL_CLIFF_MIN_ELEVATION_BLOCKS * levels.unit)
+			&& elevAboveWater <= (COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS * levels.unit);
+	}
+
+	private static boolean isElevatedCoastalMountain(Cell cell, Levels levels, ControlPoints controlPoints) {
+		boolean isMountain = cell.terrain.isMountain() || cell.terrain == TerrainType.ISLAND_MOUNTAINS;
+		if (!isMountain) {
+			return false;
+		}
+		if (cell.controlPoint > controlPoints.coast) {
+			return true;
+		}
+		return (cell.height - levels.water) > (COASTAL_MOUNTAIN_MIN_ELEVATION_BLOCKS * levels.unit);
+	}
+
 	public static float computeContinentalness(Cell cell, Levels levels, ControlPoints controlPoints) {
 		float islandInland = controlPoints.islandInland;
 		float islandCoast = controlPoints.islandCoast;
@@ -521,9 +683,14 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		// Smoothly interpolated based on height from max ocean depth up to water level.
 		// Ratio balance between C2 and C3 derived from max ocean depth setting.
 		// Excludes inland hydrology (rivers, lakes, wetlands) which belong to the continent.
-		// Excludes inland terrain (controlPoint > beach) which belongs to the continent.
+		// Submerged non-hydrology continental areas resolve to C3/C2 ocean biomes
+		// rather than drowned land biomes or coerced ocean swamp blotches.
 		// ---------------------------------------------------------------------------------
-		if (cell.height <= levels.water && !isHydrology && cell.controlPoint <= beach) {
+		boolean isSubmergedOceanInland = cell.height <= levels.water
+				&& !isHydrology
+				&& cell.terrain.getCategory() != TerrainCategory.ISLAND
+				&& cell.terrain != TerrainType.MUSHROOM_FIELDS;
+		if (cell.height <= levels.water && !isHydrology && (cell.controlPoint <= beach || isSubmergedOceanInland)) {
 			float floorHeight = levels.water(-levels.oceanDepth);
 			float waterHeight = levels.water;
 			float hNorm = (waterHeight > floorHeight)
@@ -590,30 +757,35 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 
 		// Mountain terrain protection:
 		// In vanilla Minecraft, mountains DO NOT EXIST in C4 (Coast: [-0.19F, -0.11F]).
-		// If a coastal mountain is given C4 continentalness, vanilla falls back to Ocean!
-		// Therefore, mountains above water level must always be at least C5 (Near-Inland min: -0.11F).
-		boolean isMountain = cell.terrain.isMountain() || cell.terrain == TerrainType.ISLAND_MOUNTAINS;
+		// If an elevated coastal mountain is given C4 continentalness, vanilla falls back to Ocean!
+		// Therefore, elevated mountains above the sea-level beach apron must always be at least C5 (Near-Inland min: -0.11F).
+		boolean isMountain = isElevatedCoastalMountain(cell, levels, controlPoints);
 
 		// Standard oceanic islands (non-mushroom):
-		// Oceanic islands above water are beaches/shores (C4) and near-inland biomes (C5),
-		// capped at Near-Inland max (0.03F) so they never become deep continental interior.
+		// Island controlPoint runs downward from islandCoast (waterline) to islandInland (core),
+		// so islandT = 0.0 at the shoreline and 1.0 at the island interior.
+		// - ISLAND_BEACH stays in C4 Coast [-0.185F, -0.11F].
+		// - ISLAND and ISLAND_MOUNTAINS ramp smoothly from C4 (-0.185F) at islandCoast through
+		//   C5 Near-Inland [-0.11F, 0.03F] across the interior (with elevated island mountains
+		//   floored at C5 min -0.11F so vanilla never drops them to ocean), giving zero jump
+		//   across the ISLAND -> ISLAND_MOUNTAINS label threshold.
 		if (cell.terrain.getCategory() == TerrainCategory.ISLAND) {
-			if (isMountain) {
-				return Continentalness.NEAR_INLAND.min();
+			float islandT = (islandCoast > islandInland)
+				? NoiseUtil.clamp((islandCoast - cell.controlPoint) / (islandCoast - islandInland), 0.0F, 1.0F)
+				: 1.0F;
+			if (cell.terrain == TerrainType.ISLAND_BEACH || cell.terrain.isCoast()) {
+				return NoiseUtil.lerp(coastStart, Continentalness.COAST.max(), islandT);
 			}
-			if (cell.terrain.isCoast() || cell.terrain == TerrainType.ISLAND_BEACH || cell.controlPoint <= coast) {
-				if (coast <= beach) {
-					return Continentalness.COAST.mid();
+			float coastSplit = 0.25F;
+			if (islandT <= coastSplit) {
+				if (isMountain) {
+					return Continentalness.NEAR_INLAND.min();
 				}
-				float t = NoiseUtil.clamp((cell.controlPoint - beach) / (coast - beach), 0.0F, 1.0F);
-				return NoiseUtil.lerp(coastStart, Continentalness.COAST.max(), t);
+				float subT = islandT / coastSplit;
+				return NoiseUtil.lerp(coastStart, Continentalness.COAST.max(), subT);
 			}
-			// Island inland: C5 Near-Inland
-			if (inland <= coast) {
-				return Continentalness.NEAR_INLAND.mid();
-			}
-			float t = NoiseUtil.clamp((cell.controlPoint - coast) / (inland - coast), 0.0F, 1.0F);
-			return NoiseUtil.lerp(Continentalness.NEAR_INLAND.min(), Continentalness.NEAR_INLAND.max(), t);
+			float subT = (islandT - coastSplit) / (1.0F - coastSplit);
+			return NoiseUtil.lerp(Continentalness.NEAR_INLAND.min(), Continentalness.NEAR_INLAND.max(), subT);
 		}
 
 		// Continental mountains near coast: start at C5 (Near-Inland)

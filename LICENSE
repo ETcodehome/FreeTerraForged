@@ -28,7 +28,7 @@ Exceptions and Exclusions
 The following source file is excluded from the MIT License and is licensed
 under the Mozilla Public License, Version 2.0 (MPL-2.0):
 
-- common/src/main/java/etcodehome/freeterraforged/world/worldgen/densityfunction/tile/filter/Erosion.java
+- common/src/main/java/etcodehome/freeterraforged/world/worldgen/cell/filter/Erosion.java
   Single-pass procedural erosion filter based on Runevision's Phacelle Noise
   algorithm / Fast & Gorgeous Erosion Filter.
   Source: https://www.shadertoy.com/view/wXcfWn

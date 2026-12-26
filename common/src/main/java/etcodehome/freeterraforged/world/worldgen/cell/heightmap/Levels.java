@@ -82,4 +82,12 @@ public class Levels {
     public float getNormalizedElevation(float rawCellHeight) {
         return (scale(rawCellHeight) + worldDepth) * invElevationSpan;
     }
+
+    /**
+     * Complete span between sea level and maximum world height in normalized {@code cell.height}
+     * ({@code terrainScaleFactor}) units.
+     */
+    public float upliftSpan() {
+        return Math.max(0.0F, (this.worldHeight - this.waterLevel) / (float) this.terrainScaleFactor);
+    }
 }
