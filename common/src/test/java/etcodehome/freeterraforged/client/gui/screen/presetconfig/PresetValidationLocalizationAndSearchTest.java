@@ -59,12 +59,13 @@ class PresetValidationLocalizationAndSearchTest {
 	}
 
 	@Test
-	@DisplayName("Validation controls and climate chart have matching, non-blank English and Chinese translations")
+	@DisplayName("Validation controls and climate chart have matching, non-blank English, Chinese, and Russian translations")
 	void validationTranslationsAreComplete() throws IOException {
 		JsonObject english = language("en_us");
 		JsonObject chinese = language("zh_cn");
+		JsonObject russian = language("ru_ru");
 		Set<String> keys = new HashSet<>();
-		for (JsonObject lang : List.of(english, chinese)) {
+		for (JsonObject lang : List.of(english, chinese, russian)) {
 			lang.keySet().stream().filter(key -> key.startsWith("freeterraforged.gui.validation.")).forEach(keys::add);
 		}
 		for (var filter : PresetValidationPage.FilterMode.values()) {
@@ -81,6 +82,7 @@ class PresetValidationLocalizationAndSearchTest {
 		for (String key : keys) {
 			assertTrue(english.has(key) && !english.get(key).getAsString().isBlank(), "Missing English: " + key);
 			assertTrue(chinese.has(key) && !chinese.get(key).getAsString().isBlank(), "Missing Chinese: " + key);
+			assertTrue(russian.has(key) && !russian.get(key).getAsString().isBlank(), "Missing Russian: " + key);
 		}
 	}
 
