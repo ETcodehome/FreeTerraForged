@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
@@ -57,8 +58,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * Regression tests for custom biome tree elevation scaling, range interpolation,
- * and gradual treeline thinning.
+ * Regression tests for custom biome tree elevation scaling, smooth stature transitions,
+ * and ensuring no arbitrary elevation treeline cutoff overrides the 6D climate biome model.
  */
 class CustomTreeElevationPlacementTest {
 
@@ -82,28 +83,18 @@ class CustomTreeElevationPlacementTest {
         assertEquals(0.0F, ElevationChanceModifier.computeElevation(levels1024, levels1024.scale(40)), 1.0e-5F);
         assertEquals(0.0F, ElevationChanceModifier.computeElevation(levels1024, levels1024.scale(63)), 1.0e-5F);
 
-        // In a 1024-block world, y=160 is only ~10% inland elevation (NOT 0.50!),
-        // redwood treeline (0.50) sits around y=543, and fir treeline (0.55) sits around y=591.
+        // In a 1024-block world, y=160 is ~10% inland elevation and y=250 is ~19.5%
         float e1024At160 = ElevationChanceModifier.computeElevation(levels1024, levels1024.scale(160));
         float e1024At250 = ElevationChanceModifier.computeElevation(levels1024, levels1024.scale(250));
-        float e1024At543 = ElevationChanceModifier.computeElevation(levels1024, levels1024.scale(543));
-        float e1024At591 = ElevationChanceModifier.computeElevation(levels1024, levels1024.scale(591));
         assertEquals((160 - 63) / 961.0F, e1024At160, 1.0e-4F);
         assertEquals((250 - 63) / 961.0F, e1024At250, 1.0e-4F);
-        assertTrue(e1024At160 < 0.15F, "At y=160 in a 1024 world, redwoods/firs must still be far below treeline");
-        assertTrue(e1024At250 < 0.25F, "At y=250 in a 1024 world, redwoods/firs must still grow abundantly");
-        assertEquals(0.50F, e1024At543, 0.002F, "0.50 treeline in 1024 world should be around y=543");
-        assertEquals(0.55F, e1024At591, 0.002F, "0.55 treeline in 1024 world should be around y=591");
+        assertTrue(e1024At160 < 0.15F, "At y=160 in a 1024 world, huge redwoods and large trees must remain eligible");
+        assertTrue(e1024At250 < 0.25F, "At y=250 in a 1024 world, large redwoods and spruces must remain eligible");
 
-        // In modern default 512-block world, y=160 is ~21.6% inland elevation (NOT 0.50!),
-        // redwood treeline (0.50) sits around y=288, and fir treeline (0.55) sits around y=310.
+        // In modern default 512-block world, y=160 is ~21.6% inland elevation
         float e512At160 = ElevationChanceModifier.computeElevation(levels512, levels512.scale(160));
-        float e512At288 = ElevationChanceModifier.computeElevation(levels512, levels512.scale(288));
-        float e512At310 = ElevationChanceModifier.computeElevation(levels512, levels512.scale(310));
         assertEquals((160 - 63) / 449.0F, e512At160, 1.0e-4F);
-        assertTrue(e512At160 < 0.25F, "At y=160 in a 512 world, trees must not hit the 0.50 cutoff");
-        assertEquals(0.50F, e512At288, 0.003F, "0.50 treeline in 512 world should be around y=288");
-        assertEquals(0.55F, e512At310, 0.003F, "0.55 treeline in 512 world should be around y=310");
+        assertTrue(e512At160 < 0.25F, "At y=160 in a 512 world, large trees must remain eligible");
 
         // In a 256-block world, y=160 remains ~0.50
         float e256At160 = ElevationChanceModifier.computeElevation(levels256, levels256.scale(160));
@@ -133,10 +124,7 @@ class CustomTreeElevationPlacementTest {
                         float expected = Math.max(0.0F, levels.getNormalizedInlandElevation(cell.height));
                         assertEquals(expected, resolved, 1.0e-5F);
                         assertTrue(resolved < 0.50F,
-                            "At y=" + surfaceY + " in a 1024-height world, resolved elevation must be < 0.50, got " + resolved);
-                        // Confirm legacy levels.elevation(cell.height) would have wrongly killed trees here
-                        assertTrue(levels.elevation(cell.height) >= 0.55F,
-                            "Legacy Levels.elevation at y=" + surfaceY + " exceeded 0.55 cutoff (" + levels.elevation(cell.height) + ")");
+                            "At y=" + surfaceY + " in a 1024-height world, resolved elevation must scale with worldHeight, got " + resolved);
                     }
                 }
             }
@@ -148,14 +136,14 @@ class CustomTreeElevationPlacementTest {
     @Test
     @DisplayName("RangeChanceModifier interpolates linearly across [from, to] without boundary jumps")
     void rangeChanceModifierInterpolatesSmoothlyAcrossConfiguredSpan() {
-        // Descending range: fir_trees spruceSmall uses elevation(0.55F, 0.20F)
-        RangeChanceModifier descending = constantRange(0.55F, 0.20F, false, 0.375F);
+        // Descending range: fir_trees spruceLarge uses elevation(0.30F, 0.00F)
+        RangeChanceModifier descending = constantRange(0.30F, 0.00F, false, 0.15F);
         assertEquals(0.5F, descending.getChance(ChanceContext.make(1), null), 1.0e-4F,
-            "Midpoint 0.375 of descending range [0.55 -> 0.20] must yield 0.5 chance");
+            "Midpoint 0.15 of descending range [0.30 -> 0.00] must yield 0.5 chance");
 
-        RangeChanceModifier nearCutoff = constantRange(0.55F, 0.20F, false, 0.54F);
-        assertEquals((0.55F - 0.54F) / (0.55F - 0.20F), nearCutoff.getChance(ChanceContext.make(1), null), 1.0e-4F,
-            "Value 0.54 just below cutoff 0.55 must approach 0 smoothly instead of jumping from ~0.24 to 0");
+        RangeChanceModifier nearCutoff = constantRange(0.30F, 0.00F, false, 0.29F);
+        assertEquals((0.30F - 0.29F) / 0.30F, nearCutoff.getChance(ChanceContext.make(1), null), 1.0e-4F,
+            "Value 0.29 just below upper bound 0.30 must approach 0 smoothly");
 
         // Ascending range: birch_trees birchSmall uses elevation(0.25F, 0.65F)
         RangeChanceModifier ascending = constantRange(0.25F, 0.65F, false, 0.45F);
@@ -172,76 +160,101 @@ class CustomTreeElevationPlacementTest {
     }
 
     @Test
-    @DisplayName("FIR_TREES and REDWOOD_TREES thin smoothly over the top 0.15 treeline band while BIRCH_TREES keeps full density")
-    void presetTreeConfigsThinGraduallyNearUpperTreeline() {
-        AtomicInteger firCounter = new AtomicInteger();
-        Holder<PlacedFeature> firStub = makeCountingPlacedFeature(firCounter);
-        ChanceFeature.Config firConfig = PresetConfiguredFeatures.createFirTreesConfig(firStub, firStub);
+    @DisplayName("FIR_TREES, REDWOOD_TREES, and BIRCH_TREES have no arbitrary treeline cutoff and shift only stature at high altitude")
+    void presetTreeConfigsHaveNoArbitraryTreelineCutoff() {
+        // 1. FIR_TREES / GROVE_FIR_TREES: lowland mixes large + small; high altitude keeps placing small spruces indefinitely
+        AtomicInteger firSmallCount = new AtomicInteger();
+        AtomicInteger firLargeCount = new AtomicInteger();
+        ChanceFeature.Config firConfig = PresetConfiguredFeatures.createFirTreesConfig(
+            makeCountingPlacedFeature(firSmallCount),
+            makeCountingPlacedFeature(firLargeCount)
+        );
 
-        assertEquals(1, firConfig.modifiers().size(), "FIR_TREES must include a feature-level treeline fade modifier");
-        // Below fade zone (0.20 <= 0.40): full density (~100%)
-        assertEquals(1.0, measurePlacementRate(firConfig, firCounter, 0.20F, 0.5F, 500), 1.0e-6);
-        // Halfway through top 0.15 fade band (0.475): ~50%
-        double firMidFade = measurePlacementRate(firConfig, firCounter, 0.475F, 0.5F, 2000);
-        assertTrue(firMidFade > 0.42 && firMidFade < 0.58, "FIR_TREES mid-fade rate expected ~0.50, got " + firMidFade);
-        // Near upper cutoff (0.535 -> 0.015 below 0.55): ~10%
-        double firNearTop = measurePlacementRate(firConfig, firCounter, 0.535F, 0.5F, 2000);
-        assertTrue(firNearTop > 0.05 && firNearTop < 0.16, "FIR_TREES near-treeline rate expected ~0.10, got " + firNearTop);
-        // Above cutoff (0.55): 0%
-        assertEquals(0.0, measurePlacementRate(firConfig, firCounter, 0.55F, 0.5F, 500), 1.0e-6);
+        runTrials(firConfig, 0.05F, 0.5F, 500, firSmallCount, firLargeCount);
+        assertEquals(500, firSmallCount.get() + firLargeCount.get(), "Lowland FIR_TREES must place 100% of attempts");
+        assertTrue(firLargeCount.get() > 200, "Lowland FIR_TREES should include large spruces");
+        assertTrue(firSmallCount.get() > 50, "Lowland FIR_TREES should include small spruces");
 
-        AtomicInteger redwoodCounter = new AtomicInteger();
-        Holder<PlacedFeature> redwoodStub = makeCountingPlacedFeature(redwoodCounter);
-        ChanceFeature.Config redwoodConfig = PresetConfiguredFeatures.createRedwoodTreesConfig(redwoodStub, redwoodStub, redwoodStub, redwoodStub);
+        for (float highElevation : new float[] { 0.35F, 0.55F, 0.75F, 1.00F }) {
+            runTrials(firConfig, highElevation, 0.5F, 200, firSmallCount, firLargeCount);
+            assertEquals(200, firSmallCount.get(),
+                "FIR_TREES at elevation " + highElevation + " must keep placing small spruces (6D climate owns treeline)");
+            assertEquals(0, firLargeCount.get(),
+                "FIR_TREES at elevation " + highElevation + " should shift stature away from large spruces");
+        }
 
-        assertEquals(1, redwoodConfig.modifiers().size(), "REDWOOD_TREES must include a feature-level treeline fade modifier");
-        // Below fade zone (0.20 <= 0.35): full density (100%)
-        assertEquals(1.0, measurePlacementRate(redwoodConfig, redwoodCounter, 0.20F, 0.5F, 500), 1.0e-6);
-        // Halfway through top 0.15 fade band (0.425): ~50%
-        double redwoodMidFade = measurePlacementRate(redwoodConfig, redwoodCounter, 0.425F, 0.5F, 2000);
-        assertTrue(redwoodMidFade > 0.42 && redwoodMidFade < 0.58, "REDWOOD_TREES mid-fade rate expected ~0.50, got " + redwoodMidFade);
-        // Near upper cutoff (0.485): ~10%
-        double redwoodNearTop = measurePlacementRate(redwoodConfig, redwoodCounter, 0.485F, 0.5F, 2000);
-        assertTrue(redwoodNearTop > 0.05 && redwoodNearTop < 0.16, "REDWOOD_TREES near-treeline rate expected ~0.10, got " + redwoodNearTop);
-        // Above cutoff (0.50): 0%
-        assertEquals(0.0, measurePlacementRate(redwoodConfig, redwoodCounter, 0.50F, 0.5F, 500), 1.0e-6);
+        // 2. REDWOOD_TREES: lowland mixes redwoods + spruces; high altitude keeps placing small spruces indefinitely
+        AtomicInteger rwHugeCount = new AtomicInteger();
+        AtomicInteger rwLargeCount = new AtomicInteger();
+        AtomicInteger rwSpruceLargeCount = new AtomicInteger();
+        AtomicInteger rwSpruceSmallCount = new AtomicInteger();
+        ChanceFeature.Config redwoodConfig = PresetConfiguredFeatures.createRedwoodTreesConfig(
+            makeCountingPlacedFeature(rwHugeCount),
+            makeCountingPlacedFeature(rwLargeCount),
+            makeCountingPlacedFeature(rwSpruceLargeCount),
+            makeCountingPlacedFeature(rwSpruceSmallCount)
+        );
 
-        AtomicInteger birchCounter = new AtomicInteger();
-        Holder<PlacedFeature> birchStub = makeCountingPlacedFeature(birchCounter);
-        ChanceFeature.Config birchConfig = PresetConfiguredFeatures.createBirchTreesConfig(birchStub, birchStub, birchStub);
-        assertTrue(birchConfig.modifiers().isEmpty(), "BIRCH_TREES must not apply an upper treeline fade that creates mid-elevation bald bands");
-        assertEquals(1.0, measurePlacementRate(birchConfig, birchCounter, 0.10F, 0.5F, 200), 1.0e-6);
-        assertEquals(1.0, measurePlacementRate(birchConfig, birchCounter, 0.28F, 0.5F, 200), 1.0e-6);
-        assertEquals(1.0, measurePlacementRate(birchConfig, birchCounter, 0.65F, 0.5F, 200), 1.0e-6);
+        runTrials(redwoodConfig, 0.05F, 0.5F, 500, rwHugeCount, rwLargeCount, rwSpruceLargeCount, rwSpruceSmallCount);
+        assertEquals(500, rwHugeCount.get() + rwLargeCount.get() + rwSpruceLargeCount.get() + rwSpruceSmallCount.get(),
+            "Lowland REDWOOD_TREES must place 100% of attempts");
+        assertTrue(rwHugeCount.get() > 50, "Lowland REDWOOD_TREES should include huge redwoods");
+
+        for (float highElevation : new float[] { 0.40F, 0.55F, 0.75F, 1.00F }) {
+            runTrials(redwoodConfig, highElevation, 0.5F, 200, rwHugeCount, rwLargeCount, rwSpruceLargeCount, rwSpruceSmallCount);
+            assertEquals(200, rwSpruceSmallCount.get(),
+                "REDWOOD_TREES at elevation " + highElevation + " must keep placing small spruces (6D climate owns treeline)");
+            assertEquals(0, rwHugeCount.get() + rwLargeCount.get() + rwSpruceLargeCount.get(),
+                "REDWOOD_TREES at elevation " + highElevation + " should shift stature to small spruces");
+        }
+
+        // 3. BIRCH_TREES: places at 100% across all elevations with stature shift to birchSmall
+        AtomicInteger birchLargeCount = new AtomicInteger();
+        AtomicInteger birchForestCount = new AtomicInteger();
+        AtomicInteger birchSmallCount = new AtomicInteger();
+        ChanceFeature.Config birchConfig = PresetConfiguredFeatures.createBirchTreesConfig(
+            makeCountingPlacedFeature(birchLargeCount),
+            makeCountingPlacedFeature(birchForestCount),
+            makeCountingPlacedFeature(birchSmallCount)
+        );
+
+        for (float elevation : new float[] { 0.10F, 0.28F, 0.55F, 0.90F }) {
+            runTrials(birchConfig, elevation, 0.5F, 200, birchLargeCount, birchForestCount, birchSmallCount);
+            assertEquals(200, birchLargeCount.get() + birchForestCount.get() + birchSmallCount.get(),
+                "BIRCH_TREES at elevation " + elevation + " must never drop to 0");
+        }
+        assertEquals(200, birchSmallCount.get(), "High altitude BIRCH_TREES should select small birches");
     }
 
     @Test
-    @DisplayName("ChanceFeature.Config decodes legacy configs without top-level modifiers field")
-    void chanceFeatureConfigDecodesLegacyJsonWithoutModifiers() {
-        ChanceFeature.Config emptyLegacy = new ChanceFeature.Config(List.of());
-        JsonElement encoded = ChanceFeature.Config.CODEC.encodeStart(JsonOps.INSTANCE, emptyLegacy)
+    @DisplayName("ChanceFeature.Config ignores leftover top-level modifiers field from 1.0.0068 packs")
+    void chanceFeatureConfigIgnoresRemovedTopLevelModifiersField() {
+        ChanceFeature.Config empty = new ChanceFeature.Config(List.of());
+        JsonElement encoded = ChanceFeature.Config.CODEC.encodeStart(JsonOps.INSTANCE, empty)
             .getOrThrow(msg -> new IllegalStateException("Encode failed: " + msg));
         JsonObject obj = encoded.getAsJsonObject();
-        obj.remove("modifiers");
+        obj.add("modifiers", new JsonArray());
 
         ChanceFeature.Config decoded = ChanceFeature.Config.CODEC.parse(JsonOps.INSTANCE, obj)
-            .getOrThrow(msg -> new IllegalStateException("Legacy decode failed: " + msg));
-        assertTrue(decoded.modifiers().isEmpty(), "Legacy ChanceFeature.Config without modifiers must decode with empty modifiers list");
+            .getOrThrow(msg -> new IllegalStateException("Decode failed: " + msg));
+        assertTrue(decoded.entries().isEmpty());
     }
 
-    private static double measurePlacementRate(
+    private static void runTrials(
         ChanceFeature.Config presetConfig,
-        AtomicInteger counter,
         float elevation,
         float biomeEdge,
-        int trials
+        int trials,
+        AtomicInteger... counters
     ) {
+        for (AtomicInteger c : counters) {
+            c.set(0);
+        }
         ChanceFeature.Config boundConfig = bindModifiers(presetConfig, elevation, biomeEdge);
         ChanceFeature feature = new ChanceFeature(ChanceFeature.Config.CODEC);
         WorldGenLevel dummyLevel = createDummyLevel();
         ChunkGenerator dummyGenerator = createDummyGenerator();
 
-        counter.set(0);
         RandomSource random = RandomSource.create(42L);
         for (int i = 0; i < trials; i++) {
             FeaturePlaceContext<ChanceFeature.Config> ctx = new FeaturePlaceContext<>(
@@ -249,13 +262,9 @@ class CustomTreeElevationPlacementTest {
             );
             feature.place(ctx);
         }
-        return counter.get() / (double) trials;
     }
 
     private static ChanceFeature.Config bindModifiers(ChanceFeature.Config config, float elevation, float biomeEdge) {
-        List<ChanceModifier> boundTop = config.modifiers().stream()
-            .map(m -> bindModifier(m, elevation, biomeEdge))
-            .toList();
         List<ChanceFeature.Entry> boundEntries = config.entries().stream()
             .map(e -> new ChanceFeature.Entry(
                 e.feature(),
@@ -263,7 +272,7 @@ class CustomTreeElevationPlacementTest {
                 e.modifiers().stream().map(m -> bindModifier(m, elevation, biomeEdge)).toList()
             ))
             .toList();
-        return new ChanceFeature.Config(boundEntries, boundTop);
+        return new ChanceFeature.Config(boundEntries);
     }
 
     private static ChanceModifier bindModifier(ChanceModifier modifier, float elevation, float biomeEdge) {

@@ -310,9 +310,8 @@ public class PresetConfiguredFeatures {
 		Holder<PlacedFeature> spruceSmall,
 		Holder<PlacedFeature> spruceLarge
 	) {
-		return makeChanceWithModifiers(
-			List.of(FTFChanceModifiers.elevation(0.55F, 0.40F)),
-			makeChanceEntry(spruceSmall, 0.1F, FTFChanceModifiers.elevation(0.55F, 0.2F)),
+		return makeChance(
+			makeChanceEntry(spruceSmall, 0.1F),
 			makeChanceEntry(spruceLarge, 0.25F, FTFChanceModifiers.elevation(0.3F, 0.0F))
 		);
 	}
@@ -323,21 +322,16 @@ public class PresetConfiguredFeatures {
 		Holder<PlacedFeature> spruceLarge,
 		Holder<PlacedFeature> spruceSmall
 	) {
-		return makeChanceWithModifiers(
-			List.of(FTFChanceModifiers.elevation(0.50F, 0.35F)),
+		return makeChance(
 			makeChanceEntry(redwoodHuge, 0.4F, FTFChanceModifiers.elevation(0.15F, 0.0F), FTFChanceModifiers.biomeEdge(0.1F, 0.3F)),
 			makeChanceEntry(redwoodLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F), FTFChanceModifiers.biomeEdge(0.05F, 0.25F)),
 			makeChanceEntry(spruceLarge, 0.4F, FTFChanceModifiers.elevation(0.35F, 0.15F)),
-			makeChanceEntry(spruceSmall, 0.2F, FTFChanceModifiers.elevation(0.5F, 0.2F))
+			makeChanceEntry(spruceSmall, 0.2F)
 		);
 	}
 	
 	private static ChanceFeature.Config makeChance(ChanceFeature.Entry... entries) {
 		return new ChanceFeature.Config(ImmutableList.copyOf(entries));
-	}
-
-	private static ChanceFeature.Config makeChanceWithModifiers(List<ChanceModifier> modifiers, ChanceFeature.Entry... entries) {
-		return new ChanceFeature.Config(ImmutableList.copyOf(entries), ImmutableList.copyOf(modifiers));
 	}
 
 	private static ChanceFeature.Entry makeChanceEntry(Holder<PlacedFeature> feature, float chance, ChanceModifier... modifiers) {
