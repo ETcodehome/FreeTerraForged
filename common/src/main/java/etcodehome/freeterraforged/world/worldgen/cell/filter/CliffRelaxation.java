@@ -112,6 +112,12 @@ public class CliffRelaxation implements Filter {
         final float minRelief = (MIN_CLIFF_BLOCKS * cellSpacing) / this.worldHeight;
         final float maxRelief = (MAX_CLIFF_BLOCKS * cellSpacing) / this.worldHeight;
         final float reliefSpan = Math.max(1e-5f, maxRelief - minRelief);
+        // At coarse spacing (> 1 block), match 1-block 3-pass Jacobi diffusion variance (passes * spacing^2 = 3)
+        // in a single pass instead of diffusing over 12-24 blocks. Bit-identical when cellSpacing <= 1.
+        final int passes = cellSpacing <= 1.0F ? CLIFF_PASSES : 1;
+        final float passRateScale = cellSpacing <= 1.0F
+                ? 1.0F
+                : Math.min(1.0F, (float) CLIFF_PASSES / (cellSpacing * cellSpacing));
 
         // Per-cell lateral variation, computed once (constant across passes). World-space so chunks match.
         // Only cells that can change need it.
@@ -132,13 +138,13 @@ public class CliffRelaxation implements Filter {
                 final float wx = (float) (worldBlockX + x * cellSpacing);
                 final float strengthN = centeredNoise(wx, wz, broadFreq, detailFreq, this.seed);
                 final float thresholdN = centeredNoise(wx, wz, broadFreq, detailFreq, this.seed + 6007);
-                rateMul[idx] = 1.0f + STRENGTH_VARIATION * strengthN;
+                rateMul[idx] = (1.0f + STRENGTH_VARIATION * strengthN) * passRateScale;
                 reliefMul[idx] = 1.0f + THRESHOLD_VARIATION * thresholdN;
             }
         }
 
         final int last = tileSize - 1;
-        for (int pass = 0; pass < CLIFF_PASSES; ++pass) {
+        for (int pass = 0; pass < passes; ++pass) {
             for (int z = 0; z < tileSize; ++z) {
                 final int row = z * tileSize;
                 final int zPrevRow = (z > 0 ? z - 1 : 0) * tileSize;

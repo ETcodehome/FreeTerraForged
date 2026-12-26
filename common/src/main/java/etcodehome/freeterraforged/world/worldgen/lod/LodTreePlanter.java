@@ -24,6 +24,8 @@ import org.jetbrains.annotations.Nullable;
  */
 final class LodTreePlanter {
 	private static final int MARGIN = 8;
+	/** Minimum fractional disk-area coverage of a coarse voxel before it becomes foliage (prevents 4x4/8x8 corner bloat). */
+	private static final float MIN_VOXEL_COVER = 0.55F;
 
 	private final LodBiomeTrees trees;
 	private final long seed;
@@ -89,7 +91,7 @@ final class LodTreePlanter {
 		for (int z = 0; z < LodTile.SIZE; z++) {
 			for (int x = 0; x < LodTile.SIZE; x++) {
 				int column = x + z * LodTile.SIZE;
-				if (this.cover[column] <= 0.0F) {
+				if (this.cover[column] < MIN_VOXEL_COVER) {
 					continue;
 				}
 				int surface = tile.columnTop(column);
@@ -328,14 +330,31 @@ final class LodTreePlanter {
 		int maxZ = column((int) Math.ceil(cz + r), originZ, step);
 		int minX = column((int) Math.floor(cx - r), originX, step);
 		int maxX = column((int) Math.ceil(cx + r), originX, step);
+		float voxelArea = (float) (step * step);
 		for (int z = minZ; z <= maxZ; z++) {
+			float z0 = originZ + z * step;
+			float oz = Math.min(z0 + step, cz + r) - Math.max(z0, cz - r);
+			if (oz <= 0.0F) {
+				continue;
+			}
 			for (int x = minX; x <= maxX; x++) {
-				float nx = Mth.clamp(cx, originX + x * step, originX + (x + 1) * step);
-				float nz = Mth.clamp(cz, originZ + z * step, originZ + (z + 1) * step);
+				float x0 = originX + x * step;
+				float ox = Math.min(x0 + step, cx + r) - Math.max(x0, cx - r);
+				if (ox <= 0.0F) {
+					continue;
+				}
+				float nx = Mth.clamp(cx, x0, x0 + step);
+				float nz = Mth.clamp(cz, z0, z0 + step);
 				float dx = nx - cx;
 				float dz = nz - cz;
 				if (dx * dx + dz * dz <= r * r) {
-					this.addCover(x + z * LodTile.SIZE, 1.0F, kind, bottom, top);
+					// Approximate disk overlap fraction (pi/4 * box overlap / voxelArea); ensure a tree's own
+					// center voxel registers when its crown diameter is large enough for this coarse voxel scale.
+					float frac = Math.min(1.0F, (ox * oz * 0.7854F) / voxelArea);
+					if (cx >= x0 && cx < x0 + step && cz >= z0 && cz < z0 + step && r >= step * 0.42F) {
+						frac = Math.max(frac, MIN_VOXEL_COVER);
+					}
+					this.addCover(x + z * LodTile.SIZE, frac, kind, bottom, top);
 				}
 			}
 		}
@@ -349,7 +368,8 @@ final class LodTreePlanter {
 			this.crownBottom[col] = Math.min(this.crownBottom[col], bottom);
 			this.crownTop[col] = Math.max(this.crownTop[col], top);
 		}
-		this.cover[col] += amount;
+		// Probabilistic area union prevents multiple small overlapping edges from inflating coverage beyond 100%.
+		this.cover[col] += (1.0F - this.cover[col]) * Math.min(1.0F, amount);
 		if (amount > this.strongest[col]) {
 			this.strongest[col] = amount;
 			this.leaves[col] = kind.leaves();

@@ -349,6 +349,52 @@ public final class FTFVoxyLodTree {
 	}
 
 	/**
+	 * Clears a {@code 16x16x16} real chunk section at {@code lvl 0} when Voxy's {@code insertUpdate}
+	 * early-returned on an all-air sky section ({@code lvl0NonAirCount == 0}) that still held stale
+	 * upsampled coarse FTF voxels.
+	 */
+	public static void clearEmptyRealSectionLvl0(WorldEngine engine, int sx, int sy, int sz) {
+		WorldSection worldSection = engine.acquireIfExists(0, sx >> 1, sy >> 1, sz >> 1);
+		if (worldSection == null) {
+			return;
+		}
+		try {
+			long[] raw = worldSection._unsafeGetRawDataArray();
+			int bx = (sx & 1) << 4;
+			int by = (sy & 1) << 4;
+			int bz = (sz & 1) << 4;
+			int removed = 0;
+			boolean changed = false;
+			for (int ly = by; ly < by + 16; ly++) {
+				int yBase = ly << 10;
+				for (int lz = bz; lz < bz + 16; lz++) {
+					int rowBase = yBase | (lz << 5);
+					for (int lx = bx; lx < bx + 16; lx++) {
+						int i = rowBase | lx;
+						long old = raw[i];
+						if (!Mapper.isAir(old)) {
+							raw[i] = UNWRITTEN;
+							removed++;
+							changed = true;
+						}
+					}
+				}
+			}
+			if (changed) {
+				worldSection.addNonEmptyBlockCount(-removed);
+				boolean stateChanged = worldSection.updateLvl0State();
+				engine.markDirty(
+						worldSection,
+						WorldEngine.UPDATE_TYPE_BLOCK_BIT | (stateChanged ? WorldEngine.UPDATE_TYPE_CHILD_EXISTENCE_BIT : 0),
+						0b111111
+				);
+			}
+		} finally {
+			worldSection.release();
+		}
+	}
+
+	/**
 	 * Backported 1.21.1 upper-level mip sync: replicates Voxy's inlined {@code WorldUpdater.insertUpdate}
 	 * loop for levels {@code fromLvl..MAX_LOD_LAYER} whenever Voxy broke out early on an unchanged lower level,
 	 * ensuring real chunk mips replace independently synthesized coarse FTF approximations.

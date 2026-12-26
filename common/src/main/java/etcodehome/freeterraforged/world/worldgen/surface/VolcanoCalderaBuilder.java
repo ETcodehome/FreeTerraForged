@@ -1,10 +1,12 @@
 package etcodehome.freeterraforged.world.worldgen.surface;
 
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -20,6 +22,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionInstance;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionLayer;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.StratovolcanoFeature;
+import etcodehome.freeterraforged.world.worldgen.lod.LodTile;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 /**
@@ -119,6 +122,353 @@ public final class VolcanoCalderaBuilder {
 			lavaPlaced += applyLegacyVolcanoPipes(chunk, genCtx);
 		}
 		return lavaPlaced;
+	}
+
+	/**
+	 * Applies the visible surface aspects of active volcanic calderas (molten lava lake, 3D floating
+	 * basalt/obsidian/magma crust rafts, bulbous pillow-lava rim accretions, dendritic magma veins, and
+	 * 5-zone volcanic rock transitions) directly to a native LOD {@link LodTile}.
+	 *
+	 * <p>Returns immediately in O(1) when no active stratovolcano intersects the tile bounds.
+	 */
+	public static void applyToLod(
+		GeneratorContext genCtx,
+		LodTile tile,
+		Cell[] cellGrid,
+		int[] solidTopY,
+		int[] topVoxel,
+		BitSet floodedColumns,
+		int originX,
+		int originZ,
+		int step,
+		int minBuildY,
+		int maxBuildY
+	) {
+		if (genCtx == null || tile == null) {
+			return;
+		}
+		int size = tile.size;
+		int maxBlockX = originX + size * step - 1;
+		int maxBlockZ = originZ + size * step - 1;
+
+		MetaRegionLayer meta = genCtx.heightmap.metaRegions();
+		if (meta != null && !meta.isEmpty()) {
+			List<MetaRegionInstance> nearby = meta.collectInstancesInBounds(
+				originX - 320, originZ - 320, maxBlockX + 320, maxBlockZ + 320
+			);
+			if (nearby.isEmpty()) {
+				return;
+			}
+			for (int i = 0; i < nearby.size(); i++) {
+				MetaRegionInstance inst = nearby.get(i);
+				if (!(inst.payload instanceof StratovolcanoFeature.StratovolcanoSpec spec) || !spec.activeCrater) {
+					continue;
+				}
+				float maxRimRadius = spec.coneRadius * spec.craterRimU * 1.42F;
+				float maxReach = maxRimRadius * 1.95F + 36.0F;
+				if (!intersectsSquare(inst.centerX, inst.centerZ, maxReach, originX, originZ, maxBlockX, maxBlockZ)) {
+					continue;
+				}
+				CalderaMetrics metrics = getOrComputeMetrics(genCtx, inst, spec);
+				if (metrics != null) {
+					applyStratovolcanoCalderaToLod(
+						tile, solidTopY, topVoxel, floodedColumns, originX, originZ, step,
+						minBuildY, maxBuildY, inst, spec, metrics
+					);
+				}
+			}
+		} else if (genCtx.preset == null
+				|| genCtx.preset.terrain().stratovolcano == null
+				|| !genCtx.preset.terrain().stratovolcano.enabled) {
+			applyLegacyVolcanoPipesToLod(tile, cellGrid, solidTopY, topVoxel, floodedColumns, genCtx.levels, step, minBuildY);
+		}
+	}
+
+	private static void applyStratovolcanoCalderaToLod(
+		LodTile tile,
+		int[] solidTopY,
+		int[] topVoxel,
+		BitSet floodedColumns,
+		int originX,
+		int originZ,
+		int step,
+		int minBuildY,
+		int maxBuildY,
+		MetaRegionInstance inst,
+		StratovolcanoFeature.StratovolcanoSpec spec,
+		CalderaMetrics m
+	) {
+		int minPipeY = minBuildY + 5;
+		int calderaLavaY = Math.min(m.calderaLavaY, maxBuildY - 6);
+		if (calderaLavaY <= minPipeY + 4) {
+			return;
+		}
+		int size = tile.size;
+		int half = step >> 1;
+		int voxelMinY = tile.voxelMinY;
+		int voxelsY = tile.voxelsY;
+		float maxTwistAmp = Math.min(m.rimRadius * 0.24F, 20.0F);
+		float maxRimRadius = m.rimRadius * 1.42F;
+		float maxDistCheck = maxRimRadius * 1.95F + maxTwistAmp + 16.0F;
+		byte lavaLight = (byte) 0xFF; // sky 15 | block 15 so Voxy renders blazing glowing lava
+
+		float[] cellOutA = new float[2];
+		float[] cellOutB = new float[2];
+
+		for (int z = 0; z < size; z++) {
+			int wz = originZ + z * step + half;
+			float rawDz = wz - inst.centerZ;
+			int zRow = z * size;
+			for (int x = 0; x < size; x++) {
+				int wx = originX + x * step + half;
+				float rawDx = wx - inst.centerX;
+				float rawDist = NoiseUtil.sqrt(rawDx * rawDx + rawDz * rawDz);
+				if (rawDist > maxDistCheck) {
+					continue;
+				}
+
+				int col = x + zRow;
+				int surfaceY = solidTopY[col];
+				int svy = topVoxel[col];
+				if (svy < 0) {
+					continue;
+				}
+
+				float rawTheta = (float) Math.atan2(rawDz, rawDx);
+				float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, rawTheta);
+				float normRimRaw = rawDist / Math.max(1.0F, localRimR);
+				float dither = orderedDither(wx, wz);
+				float splineSignal = normRimRaw < 1.30F ? evalDendriticMagmaSpline(wx, wz, m, localRimR) : 0.0F;
+
+				// 1. Summit caldera lava lake + 3D floating basalt/obsidian/magma crust rafts
+				boolean inFloodedBowl = normRimRaw < 0.94F && surfaceY < calderaLavaY;
+				if (inFloodedBowl) {
+					int lavaTopVy = Mth.clamp(Math.floorDiv(calderaLavaY - half, step) - voxelMinY, 0, voxelsY - 1);
+					int fillStartVy = Math.min(lavaTopVy, Math.max(0, svy + 1));
+					for (int vy = fillStartVy; vy <= lavaTopVy; vy++) {
+						tile.setVoxel(col, vy, LAVA, lavaLight);
+					}
+					if (lavaTopVy > svy) {
+						floodedColumns.set(col);
+					} else {
+						tile.setVoxel(col, svy, LAVA, lavaLight);
+						floodedColumns.set(col);
+					}
+
+					float fDx = wx - m.focalX;
+					float fDz = wz - m.focalZ;
+					float focalDist = NoiseUtil.sqrt(fDx * fDx + fDz * fDz);
+					float openCoreR = NoiseUtil.clamp(m.lakeRadius * 0.34F, 10.0F, 18.0F);
+					float coreWarp = coherentField(wx * 0.14F + m.phaseA, wz * 0.14F + m.phaseB) * 3.0F;
+					float inOpenCenter = 1.0F - smoothstep(openCoreR * 0.72F, openCoreR * 1.18F, focalDist + coreWarp);
+					float cellCrack = 1.0F - Math.abs(coherentField(wx * 0.11F + m.phaseC, wz * 0.11F - m.phaseD));
+					float riftCrack = smoothstep(0.84F, 0.97F, cellCrack) * 0.76F;
+					float moltenChannel = Math.max(inOpenCenter, Math.max(splineSignal * 1.06F, riftCrack));
+
+					int lakeDepthHere = calderaLavaY - surfaceY;
+					if (lakeDepthHere <= 2) {
+						float shoreGap = coherentField(wx * 0.20F - m.phaseB, wz * 0.20F + m.phaseC);
+						if (shoreGap > 0.26F) {
+							moltenChannel = Math.max(moltenChannel, 0.56F + shoreGap * 0.30F);
+						}
+					}
+
+					if (moltenChannel <= 0.50F) {
+						float plateInterior = smoothstep(0.50F, 0.04F, moltenChannel);
+						evalPillowCell(wx, wz, 8.5F, m.seed ^ 0x3A17B5, cellOutA);
+						float raftDome = cellOutA[0];
+						float raftCrease = cellOutA[1];
+						float edgeLip = smoothstep(0.02F, 0.62F, plateInterior);
+						float shoreBoost = lakeDepthHere <= 3 ? 0.55F * edgeLip : 0.0F;
+						float plateReliefF = (0.30F + raftDome * 2.25F + shoreBoost) * edgeLip
+							+ coherentField(wx * 0.24F + m.phaseD, wz * 0.24F) * 0.35F * edgeLip;
+						int plateTopOffset = Math.clamp(Math.round(plateReliefF), 0, 3);
+						int keelDepth = Math.min(
+							Math.max(0, lakeDepthHere - 1),
+							Math.clamp(1 + Math.round(plateInterior * 2.4F + raftDome * 1.0F), 1, 4)
+						);
+						int plateBottomY = Math.max(surfaceY + 1, calderaLavaY - keelDepth);
+						int plateTopY = Math.min(maxBuildY - 1, calderaLavaY + plateTopOffset);
+
+						boolean rimGlowEdge = moltenChannel > 0.36F;
+						boolean raftCreaseGlow = raftCrease > 0.58F && plateInterior > 0.25F && plateTopOffset <= 1;
+
+						int pTopVy = Mth.clamp(Math.floorDiv(plateTopY - half, step) - voxelMinY, 0, voxelsY - 1);
+						int pBotVy = Math.max(0, Math.min(pTopVy, Math.floorDiv(plateBottomY - half, step) - voxelMinY));
+						for (int vy = pBotVy; vy <= pTopVy; vy++) {
+							int y = (vy == pTopVy) ? plateTopY : ((voxelMinY + vy) * step + half);
+							BlockState plateState;
+							if (vy == pBotVy && keelDepth >= 1 && (mixHash(wx, y, wz) & 3) == 0) {
+								plateState = ((mixHash(wx, y, wz) & 4) == 0) ? MAGMA : OBSIDIAN;
+							} else if ((rimGlowEdge && y <= calderaLavaY + 1) || (raftCreaseGlow && vy == pTopVy)) {
+								float glowT = rimGlowEdge ? (moltenChannel - 0.36F) / 0.14F : 0.65F;
+								plateState = (glowT > dither * 0.72F) ? MAGMA : OBSIDIAN;
+							} else {
+								plateState = pickFloatingPlateBlock(wx, y, wz, y - calderaLavaY, plateTopOffset, raftDome, dither, m);
+							}
+							tile.setVoxel(col, vy, plateState, (byte) 0);
+						}
+						if (plateTopY > solidTopY[col]) {
+							solidTopY[col] = plateTopY;
+						}
+						if (pTopVy > topVoxel[col]) {
+							topVoxel[col] = pTopVy;
+						}
+					}
+					continue;
+				}
+
+				// 2. High-frequency cellular bulbous volcanic accretions on inner walls & rim crest
+				int effectiveSurfaceY = surfaceY;
+				int effTopVy = svy;
+				float accretionCreaseGlow = 0.0F;
+				float accretionDomeSignal = 0.0F;
+				float dBreach = absCircularDiff(rawTheta, spec.breachAngle);
+				float breachTongue = 0.28F * (float) Math.exp(-Math.pow(dBreach / 0.44F, 2.0D));
+				if (surfaceY >= calderaLavaY - 3 && normRimRaw < 1.82F) {
+					float warpLow = coherentField(wx * 0.032F + m.phaseA, wz * 0.032F + m.phaseC);
+					float warpedAccR = normRimRaw + warpLow * 0.22F - breachTongue * 0.42F;
+					float rawEnv = 1.0F - smoothstep(0.84F, 1.56F, warpedAccR);
+					float radialEnvelope = rawEnv * (0.35F + 0.65F * rawEnv);
+
+					if (radialEnvelope > 0.04F) {
+						evalPillowCell(wx, wz, 10.0F, m.seed ^ 0x1B93D4, cellOutA);
+						evalPillowCell(wx, wz, 5.0F, m.seed ^ 0x6E27F1, cellOutB);
+						float clusterMod = 0.70F + 0.48F * (0.5F + 0.5F * coherentField(wx * 0.065F + m.phaseB, wz * 0.065F - m.phaseD));
+						float coarseH = cellOutA[0] * 7.2F;
+						float fineH = cellOutB[0] * 3.8F;
+						float combinedAccH = (coarseH + fineH * (0.55F + 0.45F * cellOutA[0])) * radialEnvelope * clusterMod;
+						accretionDomeSignal = NoiseUtil.clamp(cellOutA[0] * 0.65F + cellOutB[0] * 0.35F, 0.0F, 1.0F);
+
+						float creaseRaw = Math.max(cellOutA[1], cellOutB[1] * 0.72F);
+						float elevAboveLava = Math.max(0.0F, (float) (surfaceY - calderaLavaY));
+						float thermalReach = (1.0F - smoothstep(4.0F, 34.0F, elevAboveLava))
+							* (1.0F - smoothstep(0.75F, 1.18F, normRimRaw));
+						accretionCreaseGlow = creaseRaw * thermalReach;
+
+						int extraH = Math.round(combinedAccH);
+						if (extraH >= 1 && surfaceY + extraH < maxBuildY - 1) {
+							int topAccY = surfaceY + extraH;
+							int accTopVy = Mth.clamp(Math.floorDiv(topAccY - half, step) - voxelMinY, 0, voxelsY - 1);
+							int startVy = Math.min(accTopVy, Math.max(0, svy + 1));
+							for (int vy = startVy; vy <= accTopVy; vy++) {
+								int y = (vy == accTopVy) ? topAccY : ((voxelMinY + vy) * step + half);
+								boolean atTop = (vy == accTopVy);
+								BlockState accState;
+								if (atTop && accretionCreaseGlow > 0.46F && extraH <= 3) {
+									accState = (accretionCreaseGlow > 0.62F || dither < 0.45F) ? MAGMA : OBSIDIAN;
+								} else {
+									accState = pickAccretionBlock(wx, y, wz, Math.max(1, y - surfaceY), extraH, radialEnvelope, dither);
+								}
+								tile.setVoxel(col, vy, accState, (byte) 0);
+							}
+							effectiveSurfaceY = topAccY;
+							effTopVy = Math.max(svy, accTopVy);
+							solidTopY[col] = effectiveSurfaceY;
+							topVoxel[col] = effTopVy;
+						}
+					}
+				}
+
+				// 4. Inner caldera wall dendritic magma splines + cohesive dithered 5-zone volcanic transition
+				if (effectiveSurfaceY > minPipeY && normRimRaw < 1.88F) {
+					float warpLow = coherentField(wx * 0.028F + m.phaseA, wz * 0.028F + m.phaseC);
+					float warpMid = coherentField(wx * 0.068F + m.phaseB, wz * 0.068F + m.phaseD);
+					float patchNoise = coherentField(wx * 0.11F - m.phaseC, wz * 0.11F + m.phaseA);
+
+					float elevAboveLava = Math.max(0.0F, (float) (effectiveSurfaceY - calderaLavaY));
+					float elevFade = smoothstep(12.0F, 62.0F, elevAboveLava) * 0.15F;
+
+					float warpedRim = normRimRaw + warpLow * 0.30F + warpMid * 0.15F - breachTongue + elevFade;
+					float volcanicIntensity = NoiseUtil.clamp(
+						(1.0F - smoothstep(0.55F, 1.76F, warpedRim)) + patchNoise * 0.18F,
+						0.0F, 1.0F
+					);
+
+					float wallSplineDecay = (1.0F - smoothstep(6.0F, 44.0F, elevAboveLava))
+						* (1.0F - smoothstep(0.70F, 1.15F, normRimRaw));
+					float wallMagmaVein = Math.max(splineSignal * wallSplineDecay, accretionCreaseGlow * 0.85F);
+
+					if (volcanicIntensity > 0.06F || wallMagmaVein > 0.32F) {
+						int topDepthBlocks = volcanicIntensity > 0.55F ? 5 : (volcanicIntensity > 0.25F ? 3 : 2);
+						int depthVoxels = Math.max(1, Math.ceilDiv(topDepthBlocks, step));
+						int base = col * voxelsY;
+						for (int dvy = 0; dvy < depthVoxels; dvy++) {
+							int vy = effTopVy - dvy;
+							if (vy < 0) {
+								break;
+							}
+							int sy = (dvy == 0) ? effectiveSurfaceY : ((voxelMinY + vy) * step + half);
+							if (sy < minPipeY) {
+								break;
+							}
+							BlockState cur = tile.states[base + vy];
+							if (cur == null || cur.isAir() || !cur.getFluidState().isEmpty()
+									|| cur.is(Blocks.MAGMA_BLOCK) || cur.is(Blocks.OBSIDIAN)
+									|| cur.is(Blocks.CRYING_OBSIDIAN) || cur.is(Blocks.GILDED_BLACKSTONE)) {
+								continue;
+							}
+							if (sy > surfaceY && wallMagmaVein <= 0.44F) {
+								continue;
+							}
+							BlockState chosen = pickDitheredCalderaSurfaceBlock(
+								wx, sy, wz, volcanicIntensity, wallMagmaVein, elevAboveLava, accretionDomeSignal, dvy == 0, dither
+							);
+							if (chosen != null) {
+								tile.setVoxel(col, vy, chosen, (byte) 0);
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	private static void applyLegacyVolcanoPipesToLod(
+		LodTile tile,
+		Cell[] cellGrid,
+		int[] solidTopY,
+		int[] topVoxel,
+		BitSet floodedColumns,
+		Levels levels,
+		int step,
+		int minBuildY
+	) {
+		int cols = tile.size * tile.size;
+		int half = step >> 1;
+		int minPipeY = minBuildY + 5;
+		int voxelMinY = tile.voxelMinY;
+		int voxelsY = tile.voxelsY;
+		byte lavaLight = (byte) 0xFF;
+
+		for (int col = 0; col < cols; col++) {
+			Cell cell = cellGrid[col];
+			if (cell.terrain != TerrainType.VOLCANO_PIPE) {
+				continue;
+			}
+			int surfaceY = solidTopY[col];
+			int svy = topVoxel[col];
+			if (svy < 0) {
+				continue;
+			}
+			int baseWaterY = levels.scale(
+				ContinentalHydrology.getComplexWaterHeight(
+					cell.waterTable, cell.upliftVerticalScale, cell.continentSizeModifier, levels
+				) + levels.water
+			);
+			int lavaY = Math.max(baseWaterY + 8, surfaceY - 6);
+			if (lavaY <= minPipeY) {
+				continue;
+			}
+			int lavaVy = Mth.clamp(Math.floorDiv(lavaY - half, step) - voxelMinY, 0, voxelsY - 1);
+			for (int vy = svy; vy > lavaVy; vy--) {
+				tile.setVoxel(col, vy, null, (byte) 15);
+			}
+			tile.setVoxel(col, lavaVy, LAVA, lavaLight);
+			solidTopY[col] = lavaY;
+			topVoxel[col] = lavaVy;
+			floodedColumns.set(col);
+		}
 	}
 
 	/**

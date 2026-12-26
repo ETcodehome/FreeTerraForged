@@ -48,11 +48,15 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
+import net.minecraft.world.level.biome.BiomeSpecialEffects;
 import net.minecraft.world.level.biome.FeatureSorter;
+import net.minecraft.world.level.biome.MobSpawnSettings;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
@@ -514,8 +518,10 @@ class LodTreePlacementTest {
 		LodSurfaceDecorators.computeGridGradients(lod2Cells, size, 4, 0.25F);
 		float g0 = lod0Cells[16 + 16 * size].gradient;
 		float g2 = lod2Cells[16 + 16 * size].gradient;
-		assertEquals(g0, g2, 1e-4F, "LOD 2 step-normalized gradient must match LOD 0 gradient");
-		assertTrue(g0 > 0.85F, "Expected steep gradient > 0.85, got " + g0);
+		float expectedSteepness = 160.0F * slopePerBlock; // Exact Steepness.make(1, 10.0F) 4x4 stencil value (16 * s * 10)
+		assertEquals(expectedSteepness, g0, 1e-4F, "LOD 0 gradient must match real Steepness 4x4 stencil (160 * slope)");
+		assertEquals(expectedSteepness, g2, 1e-4F, "LOD 2 step-normalized gradient must match real Steepness 4x4 stencil");
+		assertEquals(expectedSteepness, lod0Cells[0 + 16 * size].gradient, 1e-3F, "Tile border gradient must not collapse");
 
 		// 2. Build a LOD 2 tile: x in [0..15] is flat grassy/snowy plateau, x in [16..31] is steep slope over GRANITE strata
 		ScreeFeature.Config screeCfg = new ScreeFeature.Config(30, 150, 40, 95, 0.65F, 0.475F, 0.55F, 6F / 255F, 3F / 255F);
@@ -646,5 +652,169 @@ class LodTreePlacementTest {
 		LodBiomeFeatures features = new LodBiomeFeatures(List.of(biome), b -> strippedSteps, compiled);
 		assertEquals(screeCfg, features.screeConfig, "Must discover ScreeFeature.Config from compiled RAW_GENERATION step");
 		assertEquals(snowCfg, features.snowConfig, "Must discover DecorateSnowFeature.Config from compiled TOP_LAYER_MODIFICATION step");
+	}
+
+	@Test
+	@DisplayName("LodFrost matches real snow depth at LOD 0, erodes steep snow, and keeps coarse LOD 2 snow aligned without burying trees")
+	void lodFrostMatchesRealSnowDepthErosionAndCoarseAlignment() {
+		ScreeFeature.Config screeCfg = new ScreeFeature.Config(30, 150, 40, 95, 0.65F, 0.475F, 0.55F, 6F / 255F, 3F / 255F);
+		DecorateSnowFeature.Config snowCfg = new DecorateSnowFeature.Config(true, true, screeCfg, true);
+		DecorateSnowFeature snowFeature = new DecorateSnowFeature(DecorateSnowFeature.Config.CODEC);
+
+		PlacedFeature freezeTop = new PlacedFeature(
+				Holder.direct(new ConfiguredFeature<>(Feature.FREEZE_TOP_LAYER, net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration.INSTANCE)),
+				List.of()
+		);
+		PlacedFeature decorateSnow = new PlacedFeature(
+				Holder.direct(new ConfiguredFeature<>(snowFeature, snowCfg)),
+				List.of()
+		);
+
+		Biome coldBiomeValue = new Biome.BiomeBuilder()
+				.hasPrecipitation(true)
+				.temperature(-0.2F)
+				.downfall(0.8F)
+				.specialEffects(new BiomeSpecialEffects.Builder()
+						.fogColor(0).waterColor(0).waterFogColor(0).skyColor(0).build())
+				.mobSpawnSettings(MobSpawnSettings.EMPTY)
+				.generationSettings(BiomeGenerationSettings.EMPTY)
+				.build();
+		Holder<Biome> coldBiome = Holder.direct(coldBiomeValue);
+
+		int stepCount = GenerationStep.Decoration.values().length;
+		List<HolderSet<PlacedFeature>> steps = new ArrayList<>(stepCount);
+		for (int i = 0; i < stepCount; i++) {
+			if (i == LodBiomeFeatures.TOP_LAYER_STEP) {
+				steps.add(HolderSet.direct(Holder.direct(freezeTop), Holder.direct(decorateSnow)));
+			} else {
+				steps.add(HolderSet.direct());
+			}
+		}
+		LodBiomeFeatures features = new LodBiomeFeatures(List.of(coldBiome), b -> steps);
+		Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
+		LodFrost frost = new LodFrost(features, levels, 63, 42);
+
+		// --- LOD 0 (step = 1) ---
+		LodTile lod0 = new LodTile(0, 0, 0, 0, 160);
+		Cell[] cells0 = new Cell[LodTile.SIZE * LodTile.SIZE];
+		for (int i = 0; i < cells0.length; i++) {
+			cells0[i] = new Cell();
+			cells0[i].terrain = TerrainType.FLATS;
+			cells0[i].height = 100.5F * levels.unit; // continuousHeight = 100.5 -> realScaledY = 100 -> depth = 0.5 -> layers = 4
+			lod0.biomes[i] = coldBiome;
+		}
+		// Column (4, 4): gentle grassy ground at y = 99
+		int gentleCol = 4 + 4 * LodTile.SIZE;
+		cells0[gentleCol].gradient = 0.10F;
+		lod0.states[lod0.index(4, 99, 4)] = Blocks.GRASS_BLOCK.defaultBlockState();
+		lod0.colTop[gentleCol] = 99;
+		// Column (8, 8): steep stone cliff at y = 99
+		int steepCol = 8 + 8 * LodTile.SIZE;
+		cells0[steepCol].gradient = 0.90F;
+		lod0.states[lod0.index(8, 99, 8)] = Blocks.STONE.defaultBlockState();
+		lod0.colTop[steepCol] = 99;
+		// Column (12, 12): gentle ground with spruce tree canopy at y = 105
+		int treeCol = 12 + 12 * LodTile.SIZE;
+		cells0[treeCol].gradient = 0.10F;
+		lod0.states[lod0.index(12, 99, 12)] = Blocks.GRASS_BLOCK.defaultBlockState();
+		lod0.states[lod0.index(12, 105, 12)] = Blocks.SPRUCE_LEAVES.defaultBlockState();
+		lod0.colTop[treeCol] = 105;
+		lod0.maxSolidY = 105;
+
+		frost.apply(lod0, cells0, LodTile.SIZE, 0, 0);
+
+		BlockState gentleSnow = lod0.states[lod0.index(4, 100, 4)];
+		assertNotNull(gentleSnow, "Gentle cold column at LOD 0 must receive smoothed snow");
+		assertTrue(gentleSnow.is(Blocks.SNOW), "Depth 0.5 must produce smooth SNOW layer, not SNOW_BLOCK: " + gentleSnow);
+		assertEquals(4, gentleSnow.getValue(SnowLayerBlock.LAYERS), "Depth 0.5 must produce 4 snow layers matching real gen");
+		assertEquals(null, lod0.states[lod0.index(8, 100, 8)], "Steep cliff at LOD 0 must have snow eroded");
+		assertEquals(Blocks.SNOW.defaultBlockState(), lod0.states[lod0.index(12, 106, 12)], "Tree canopy at LOD 0 gets snow dusting");
+
+		// --- LOD 2 (step = 4) ---
+		LodTile lod2 = new LodTile(2, 0, 0, 0, 40);
+		Cell[] cells2 = new Cell[LodTile.SIZE * LodTile.SIZE];
+		for (int i = 0; i < cells2.length; i++) {
+			cells2[i] = new Cell();
+			cells2[i].terrain = TerrainType.FLATS;
+			cells2[i].height = 100.5F * levels.unit;
+			lod2.biomes[i] = coldBiome;
+		}
+		cells2[gentleCol].gradient = 0.10F;
+		lod2.states[lod2.index(4, 24, 4)] = Blocks.GRASS_BLOCK.defaultBlockState();
+		lod2.colTop[gentleCol] = 24;
+
+		cells2[steepCol].gradient = 0.90F;
+		lod2.states[lod2.index(8, 24, 8)] = Blocks.STONE.defaultBlockState();
+		lod2.colTop[steepCol] = 24;
+
+		cells2[treeCol].gradient = 0.10F;
+		lod2.states[lod2.index(12, 24, 12)] = Blocks.GRASS_BLOCK.defaultBlockState();
+		lod2.states[lod2.index(12, 26, 12)] = Blocks.SPRUCE_LEAVES.defaultBlockState();
+		lod2.colTop[treeCol] = 26;
+		lod2.maxSolidY = 26;
+
+		frost.apply(lod2, cells2, LodTile.SIZE, 0, 0);
+
+		assertEquals(Blocks.SNOW_BLOCK.defaultBlockState(), lod2.states[lod2.index(4, 24, 4)], "Gentle LOD 2 terrain paints surface voxel with SNOW_BLOCK");
+		assertEquals(null, lod2.states[lod2.index(4, 25, 4)], "LOD 2 snow must not float 4 blocks above terrain at y + 1");
+		assertEquals(Blocks.STONE.defaultBlockState(), lod2.states[lod2.index(8, 24, 8)], "Steep LOD 2 cliff must remain bare eroded stone");
+		assertEquals(Blocks.SPRUCE_LEAVES.defaultBlockState(), lod2.states[lod2.index(12, 26, 12)], "LOD 2 tree canopy must remain foliage");
+		assertEquals(null, lod2.states[lod2.index(12, 27, 12)], "LOD 2 must not stack a floating 4m snow slab atop tree canopies");
+
+		// --- LOD 1 (step = 2) still gets thin canopy frosting ---
+		LodTile lod1 = new LodTile(1, 0, 0, 0, 80);
+		Cell[] cells1 = new Cell[LodTile.SIZE * LodTile.SIZE];
+		for (int i = 0; i < cells1.length; i++) {
+			cells1[i] = new Cell();
+			cells1[i].terrain = TerrainType.FLATS;
+			cells1[i].height = 100.5F * levels.unit;
+			lod1.biomes[i] = coldBiome;
+		}
+		cells1[treeCol].gradient = 0.10F;
+		lod1.states[lod1.index(12, 49, 12)] = Blocks.GRASS_BLOCK.defaultBlockState();
+		lod1.states[lod1.index(12, 52, 12)] = Blocks.SPRUCE_LEAVES.defaultBlockState();
+		lod1.colTop[treeCol] = 52;
+		lod1.maxSolidY = 52;
+		frost.apply(lod1, cells1, LodTile.SIZE, 0, 0);
+		assertEquals(Blocks.SNOW.defaultBlockState(), lod1.states[lod1.index(12, 53, 12)], "LOD 1 cold tree canopy keeps crisp 2x2 SNOW frosting");
+	}
+
+	@Test
+	@DisplayName("LodSurfaceDecorators.computeSymmetricGridGradients is directionally unbiased across cardinal and diagonal slopes")
+	void symmetricCoarseGradientsHaveZeroDirectionalShift() {
+		int size = 16;
+		int step = 4;
+		float ocean = 0.24F;
+		Cell[] cells = new Cell[size * size];
+		for (int z = 0; z < size; z++) {
+			for (int x = 0; x < size; x++) {
+				Cell c = new Cell();
+				// Symmetric cone centered at (7.5, 7.5): gradient must be mirror-symmetric across x and z
+				float dx = x - 7.5F;
+				float dz = z - 7.5F;
+				c.height = 0.60F - 0.02F * (float) Math.hypot(dx, dz);
+				cells[x + z * size] = c;
+			}
+		}
+		LodSurfaceDecorators.computeSymmetricGridGradients(cells, size, step, ocean);
+
+		// Mirror pairs around center (7.5, 7.5) must match to float precision
+		assertEquals(cells[5 + 7 * size].gradient, cells[10 + 7 * size].gradient, 1e-5F, "East/West mirror gradients must match");
+		assertEquals(cells[7 + 5 * size].gradient, cells[7 + 10 * size].gradient, 1e-5F, "North/South mirror gradients must match");
+		assertEquals(cells[5 + 5 * size].gradient, cells[10 + 10 * size].gradient, 1e-5F, "NW/SE diagonal mirror gradients must match");
+		assertTrue(cells[5 + 7 * size].gradient > 0.5F, "Steep cone flank should produce substantial gradient");
+	}
+
+	@Test
+	@DisplayName("Translucent/non-solid-render surface blocks like ICE and POWDER_SNOW are detected so Voxy receives skylight instead of black light=0")
+	void translucentSurfaceBlocksAreDetectedAsNonOccluding() {
+		assertFalse(Blocks.ICE.defaultBlockState().isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
+				"ICE must not be solidRender so surface rules assign skylight 15");
+		assertFalse(Blocks.POWDER_SNOW.defaultBlockState().isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
+				"POWDER_SNOW must not be solidRender so surface rules assign skylight 15");
+		assertTrue(Blocks.PACKED_ICE.defaultBlockState().isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
+				"PACKED_ICE is solidRender");
+		assertTrue(Blocks.SNOW_BLOCK.defaultBlockState().isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
+				"SNOW_BLOCK is solidRender");
 	}
 }

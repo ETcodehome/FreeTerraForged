@@ -48,18 +48,28 @@ public final class LodBenchmarkRunner {
 				FTFCommon.LOGGER.error("[FTF-LodBench] Overworld is not an initialized FreeTerraForged world.");
 				return;
 			}
-			BlockPos center = WorldgenBenchmarkRunner.resolveContinentCenter(overworld, 100_000, 100_000);
-			String report = runBenchmark(view, center.getX(), center.getZ(), groupsPerLevel, threads);
-			for (String line : report.split("\n")) {
-				if (!line.isBlank()) {
-					FTFCommon.LOGGER.info("[FTF-LodBench] {}", line);
-				}
-			}
 			Path outDir = resolveOutputDir();
 			Files.createDirectories(outDir);
-			Path reportFile = outDir.resolve("lod_benchmark_report.txt");
-			Files.writeString(reportFile, report, StandardCharsets.UTF_8);
-			FTFCommon.LOGGER.info("[FTF-LodBench] Saved report to: {}", reportFile.toAbsolutePath());
+			if (Boolean.getBoolean("freeterraforged.lodbench.parity")) {
+				String parityReport = LodParityAuditor.runAudit(overworld, view, outDir);
+				for (String line : parityReport.split("\n")) {
+					if (!line.isBlank()) {
+						FTFCommon.LOGGER.info("[FTF-LodParity] {}", line);
+					}
+				}
+			}
+			if (!Boolean.getBoolean("freeterraforged.lodbench.skipPerf")) {
+				BlockPos center = WorldgenBenchmarkRunner.resolveContinentCenter(overworld, 100_000, 100_000);
+				String report = runBenchmark(view, center.getX(), center.getZ(), groupsPerLevel, threads);
+				for (String line : report.split("\n")) {
+					if (!line.isBlank()) {
+						FTFCommon.LOGGER.info("[FTF-LodBench] {}", line);
+					}
+				}
+				Path reportFile = outDir.resolve("lod_benchmark_report.txt");
+				Files.writeString(reportFile, report, StandardCharsets.UTF_8);
+				FTFCommon.LOGGER.info("[FTF-LodBench] Saved report to: {}", reportFile.toAbsolutePath());
+			}
 		} catch (Exception e) {
 			FTFCommon.LOGGER.error("[FTF-LodBench] Benchmark failed", e);
 		} finally {
@@ -124,6 +134,11 @@ public final class LodBenchmarkRunner {
 
 		// 3. Multi-threaded throughput benchmark per LOD level
 		sb.append("\n--- Multi-Thread Throughput (").append(threads).append(" workers) ---\n");
+		// Warm the MT continent's Rivermap cache once before timing so LOD 0 measures steady-state MT scaling.
+		try (FTFLodTileGenerator mtWarm = new FTFLodTileGenerator(view)) {
+			int span0 = 2 * LodTile.SIZE;
+			mtWarm.generateGroup(0, Math.floorDiv(centerX + 50_000, span0), Math.floorDiv(centerZ + 50_000, span0));
+		}
 		ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
 			Thread t = new Thread(r, "ftf-lodbench-worker");
 			t.setDaemon(true);

@@ -267,7 +267,11 @@ public class Erosion implements Filter {
             heights[i] = h;
             envHi[i] = Float.isFinite(h) ? h : Float.NEGATIVE_INFINITY;
         }
-        windowMax(envHi, gateTmp, tileSize, ENVELOPE_RADIUS);
+        final float cellSpacing = map.getCellSpacing() > 0.0F ? map.getCellSpacing() : 1.0F;
+        final int envRadius = cellSpacing <= 1.0F
+                ? ENVELOPE_RADIUS
+                : Math.max(1, Math.round(ENVELOPE_RADIUS / cellSpacing));
+        windowMax(envHi, gateTmp, tileSize, envRadius);
 
         // Step 2: Compute slopes with clamped boundary checks.
         // Multiplying by worldHeight gives blocks of rise per block of run.
@@ -275,7 +279,6 @@ public class Erosion implements Filter {
         // Slopes use a minmod of the one-sided differences (not a central difference), so a plateau rim
         // cell whose far side is flat reads slope 0 instead of half the cliff drop. Border cases are
         // handled outside the hot loops so the interior loops are branch-light. Requires tileSize >= 2.
-        final float cellSpacing = map.getCellSpacing() > 0.0F ? map.getCellSpacing() : 1.0F;
         final float slopeScale = this.worldHeight / cellSpacing;
         final int last = tileSize - 1;
         for (int z = 0; z < tileSize; ++z) {
@@ -320,9 +323,12 @@ public class Erosion implements Filter {
             rawSlopeLen[i] = len;
             gateSlope[i] = Float.isFinite(len) ? len : 0.0f;
         }
-        if (GATE_SMOOTH_RADIUS > 0) {
-            windowMin(gateSlope, gateTmp, tileSize, GATE_SMOOTH_RADIUS);
-            boxBlur(gateSlope, gateTmp, tileSize, GATE_SMOOTH_RADIUS);
+        final int gateRadius = cellSpacing <= 1.0F
+                ? GATE_SMOOTH_RADIUS
+                : Math.max(0, Math.round(GATE_SMOOTH_RADIUS / cellSpacing));
+        if (gateRadius > 0) {
+            windowMin(gateSlope, gateTmp, tileSize, gateRadius);
+            boxBlur(gateSlope, gateTmp, tileSize, gateRadius);
         }
 
         final int worldBlockX = map.getBlockX();

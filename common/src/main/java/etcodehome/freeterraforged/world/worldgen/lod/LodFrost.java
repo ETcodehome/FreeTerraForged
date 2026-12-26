@@ -32,17 +32,19 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Mirrors vanilla's {@code freeze_top_layer} step and FreeTerraForged's {@link DecorateSnowFeature}
- * (steep-slope snow erosion and fractional snow-layer smoothing) for LOD tiles.
+ * (steep-slope snow erosion and fractional snow-layer smoothing) consistently across LOD 0-4.
  */
 final class LodFrost {
 	private static final BlockState ICE = Blocks.ICE.defaultBlockState();
 	private static final BlockState SNOW = Blocks.SNOW.defaultBlockState();
+	private static final BlockState SNOW_BLOCK = Blocks.SNOW_BLOCK.defaultBlockState();
 	private static final Predicate<BlockState> MOTION_BLOCKING = Heightmap.Types.MOTION_BLOCKING.isOpaque();
 	private static final Predicate<BlockState> MOTION_BLOCKING_NO_LEAVES = Heightmap.Types.MOTION_BLOCKING_NO_LEAVES.isOpaque();
 
-	private final FTFLodWorldView view;
+	private final LodBiomeFeatures features;
 	private final @Nullable DecorateSnowFeature.Config snowConfig;
 	private final Levels levels;
+	private final int seaLevel;
 	private final Noise snowRand;
 	private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 	private final Reference2BooleanOpenHashMap<BlockState> holdsSnow = new Reference2BooleanOpenHashMap<>();
@@ -51,10 +53,20 @@ final class LodFrost {
 	private final Reference2IntOpenHashMap<Holder<Biome>> biomeMinColdY = new Reference2IntOpenHashMap<>();
 
 	LodFrost(FTFLodWorldView view) {
-		this.view = view;
-		this.snowConfig = view.features.snowConfig;
-		this.levels = view.generatorContext.levels;
-		this.snowRand = Noises.white(view.generatorContext.heightmap.climate().randomSeed(), 1);
+		this(
+				view.features,
+				view.generatorContext.levels,
+				view.seaLevel,
+				view.generatorContext.heightmap.climate().randomSeed()
+		);
+	}
+
+	LodFrost(LodBiomeFeatures features, Levels levels, int seaLevel, int climateSeed) {
+		this.features = features;
+		this.snowConfig = features.snowConfig;
+		this.levels = levels;
+		this.seaLevel = seaLevel;
+		this.snowRand = Noises.white(climateSeed, 1);
 		this.holdsSnow.defaultReturnValue(false);
 		this.motionBlocking.defaultReturnValue(false);
 		this.motionBlockingNoLeaves.defaultReturnValue(false);
@@ -66,18 +78,17 @@ final class LodFrost {
 			return this.biomeMinColdY.getInt(holder);
 		}
 		int minY;
-		if (!this.view.features.freezes(holder)) {
+		if (!this.features.freezes(holder)) {
 			minY = Integer.MAX_VALUE;
 		} else {
 			Biome biome = holder.value();
 			float base = biome.getBaseTemperature();
-			if (base < 0.15F || (holder.is(BiomeTags.IS_OCEAN) && base <= 0.55F)) {
-				// Frozen biomes and oceans using TemperatureModifier.FROZEN (e.g. frozen_ocean / deep_frozen_ocean)
-				// can freeze or snow at sea level regardless of elevation.
+			if (base <= 0.15F || (holder.is(BiomeTags.IS_OCEAN) && base <= 0.55F)) {
+				// Frozen biomes and oceans using TemperatureModifier.FROZEN can freeze or snow at sea level.
 				minY = Integer.MIN_VALUE;
 			} else {
-				// Vanilla 1.21.1 height-adjusted temperature threshold starts at y = 80 (with simplex noise up to ~10 blocks).
-				minY = 70 + (int) Math.floor((base - 0.15F) * 800.0F);
+				// Conservative floor below vanilla's height-adjusted snowline (temp < 0.15 above y = 80 with ~12 block noise).
+				minY = 64 + (int) Math.floor((base - 0.15F) * 800.0F);
 			}
 		}
 		this.biomeMinColdY.put(holder, minY);
@@ -107,7 +118,7 @@ final class LodFrost {
 	}
 
 	void apply(LodTile tile, @Nullable Cell[] areaCells, int areaSize, int offsetX, int offsetZ) {
-		if (!this.view.features.anyFreezes && this.snowConfig == null) {
+		if (!this.features.anyFreezes && this.snowConfig == null) {
 			return;
 		}
 		int step = 1 << tile.lvl;
@@ -126,7 +137,11 @@ final class LodFrost {
 		int voxelMinY = tile.voxelMinY;
 		DecorateSnowFeature.Config snowCfg = areaCells != null ? this.snowConfig : null;
 		ScreeFeature.Config erodeCfg = snowCfg != null ? snowCfg.erodeConfig() : null;
-		int seaLevel = this.view.seaLevel;
+		float minSnowErodeThresh = erodeCfg != null
+				? Math.min(erodeCfg.rockSteepness(), erodeCfg.dirtSteepness())
+				: Float.POSITIVE_INFINITY;
+		float maxSnowErodeNoise = erodeCfg != null ? erodeCfg.slopeModifier() : 0.0F;
+		int seaLevel = this.seaLevel;
 
 		int maxPossibleBlockY = (voxelMinY + startMaxY + 1) * step;
 		Holder<Biome> lastHolder = null;
@@ -165,98 +180,144 @@ final class LodFrost {
 				if (top == null) {
 					continue;
 				}
-				int height = (voxelMinY + y + 1) * step;
+
 				int worldX = (voxelX + x) * step + half;
+				int voxelTopY = (voxelMinY + y + 1) * step;
+				Cell cell = areaCells != null ? areaCells[x + offsetX + areaRow] : null;
+				boolean topIsGround = this.isMotionBlockingNoLeaves(top);
+				boolean topIsFluid = !top.getFluidState().isEmpty();
+				// Use exact continuous solid terrain height for elevation snowline and snow-depth math so coarse
+				// voxel quantization (step = 2..16) never shifts the snowline or produces banded SNOW_BLOCK stripes.
+				int realSolidY = cell != null
+						? (int) Math.ceil(cell.height * (double) this.levels.terrainScaleFactor) - 1
+						: voxelTopY - 1;
+				int snowCheckY = (topIsGround && !topIsFluid) ? (realSolidY + 1) : voxelTopY;
 				Biome biome = holder.value();
-				if (height >= minColdY) {
-					this.pos.set(worldX, height - 1, worldZ);
+
+				if (snowCheckY >= minColdY) {
+					this.pos.set(worldX, snowCheckY - 1, worldZ);
 					if (top.getBlock() instanceof LiquidBlock && top.getFluidState().is(Fluids.WATER) && !biome.warmEnoughToRain(this.pos)) {
 						states[base + y] = top = ICE;
 						light[base + y] = 15;
 						tile.invalidateRock(col, y);
 					}
-					if (y + 1 < vy && states[base + y + 1] == null) {
-						this.pos.setY(height);
-						if (biome.getPrecipitationAt(this.pos) == Biome.Precipitation.SNOW && this.holdsSnow(top)) {
-							states[base + y + 1] = SNOW;
-							light[base + y + 1] = 15;
-							tile.recordWrite(col, y + 1, true);
-							if (top.hasProperty(BlockStateProperties.SNOWY)) {
-								states[base + y] = top.setValue(BlockStateProperties.SNOWY, true);
-								tile.invalidateRock(col, y);
-							}
+				}
+
+				// Resolve terrain ground column (below any tree canopy) for FTF DecorateSnowFeature checks.
+				int groundVy = y;
+				BlockState ground = top;
+				if (!topIsGround) {
+					while (groundVy >= 0) {
+						BlockState s = states[base + groundVy];
+						if (s != null && this.isMotionBlockingNoLeaves(s)) {
+							ground = s;
+							break;
+						}
+						groundVy--;
+					}
+					if (groundVy < 0) {
+						ground = null;
+					}
+				}
+
+				boolean volcanoOrHotGround = cell != null && (cell.terrain == TerrainType.VOLCANO_PIPE
+						|| (ground != null && (ground.is(Blocks.MAGMA_BLOCK)
+						|| ground.is(Blocks.OBSIDIAN)
+						|| ground.is(Blocks.CRYING_OBSIDIAN)
+						|| !ground.getFluidState().isEmpty())));
+
+				if (volcanoOrHotGround) {
+					if (groundVy >= 0) {
+						if (groundVy + 1 < vy && states[base + groundVy + 1] != null && states[base + groundVy + 1].is(Blocks.SNOW)) {
+							states[base + groundVy + 1] = null;
+						}
+						if (ground != null && ground.is(Blocks.SNOW)) {
+							states[base + groundVy] = null;
+						}
+					}
+					continue;
+				}
+
+				// Determine whether FTF DecorateSnowFeature.snowErosion strips ground snow on this steep slope.
+				boolean snowEroded = false;
+				if (snowCfg != null && snowCfg.erode() && erodeCfg != null && cell != null && ground != null && realSolidY >= seaLevel) {
+					float vModifier = cell.terrain == TerrainType.VOLCANO ? 0.15F : 0.0F;
+					// Exact early skip: var <= 0 and mipSnowRand <= 1, so steepness <= gradient + maxSnowErodeNoise + vModifier.
+					if (cell.gradient + maxSnowErodeNoise + vModifier > minSnowErodeThresh) {
+						this.pos.set(worldX, realSolidY, worldZ);
+						if (biome.getTemperature(this.pos) <= 0.25F) {
+							float var = -ColumnDecorator.sampleNoise(worldX, worldZ, 16, 0);
+							float rawSnowRand = this.snowRand.compute(worldX, worldZ, 5);
+							float mipSnowRand = step == 1 ? rawSnowRand : (0.5F + (rawSnowRand - 0.5F) / step);
+							float sNoise = mipSnowRand * erodeCfg.slopeModifier();
+							float steepness = cell.gradient + var + sNoise + vModifier;
+							snowEroded = DecorateSnowFeature.shouldErodeSnow(erodeCfg, steepness);
 						}
 					}
 				}
 
-				if (snowCfg == null) {
+				if (snowCheckY < minColdY) {
 					continue;
 				}
-				// Apply FTF DecorateSnowFeature (steep-slope snow erosion & smooth snow) on the terrain surface.
-				int groundVy = y;
-				BlockState ground = states[base + groundVy];
-				while (groundVy >= 0 && (ground == null || !this.isMotionBlockingNoLeaves(ground))) {
-					groundVy--;
-					ground = groundVy >= 0 ? states[base + groundVy] : null;
-				}
-				if (ground == null) {
+
+				this.pos.set(worldX, snowCheckY, worldZ);
+				boolean shouldSnow = biome.coldEnoughToSnow(this.pos) && this.holdsSnow(top);
+				if (!shouldSnow) {
 					continue;
 				}
-				Cell cell = areaCells[x + offsetX + areaRow];
-				if (cell.terrain == TerrainType.VOLCANO_PIPE
-						|| ground.is(Blocks.MAGMA_BLOCK)
-						|| ground.is(Blocks.OBSIDIAN)
-						|| ground.is(Blocks.CRYING_OBSIDIAN)
-						|| !ground.getFluidState().isEmpty()) {
-					if (groundVy + 1 < vy && states[base + groundVy + 1] != null && states[base + groundVy + 1].is(Blocks.SNOW)) {
-						states[base + groundVy + 1] = null;
-					}
-					if (ground.is(Blocks.SNOW)) {
-						states[base + groundVy] = null;
-					}
-					continue;
-				}
-				int groundBlockY = (voxelMinY + groundVy + 1) * step - 1;
-				if (groundBlockY < seaLevel) {
-					continue;
-				}
-				this.pos.set(worldX, groundBlockY, worldZ);
-				if (snowCfg.erode() && erodeCfg != null && biome.getTemperature(this.pos) <= 0.25F) {
-					float var = -ColumnDecorator.sampleNoise(worldX, worldZ, 16, 0);
-					float sNoise = this.snowRand.compute(worldX, worldZ, 5) * erodeCfg.slopeModifier();
-					float vModifier = cell.terrain == TerrainType.VOLCANO ? 0.15F : 0.0F;
-					float steepness = cell.gradient + var + sNoise + vModifier;
-					if (DecorateSnowFeature.shouldErodeSnow(erodeCfg, steepness)) {
-						boolean eroded = false;
-						if (groundVy + 1 < vy && states[base + groundVy + 1] != null && states[base + groundVy + 1].is(Blocks.SNOW)) {
-							states[base + groundVy + 1] = null;
-							eroded = true;
+
+				if (step == 1) {
+					// LOD 0 (1x1x1): mirror real chunkgen block-for-block.
+					if (topIsGround && snowEroded) {
+						if (top.hasProperty(GrassBlock.SNOWY) && top.getValue(GrassBlock.SNOWY)) {
+							states[base + y] = top.setValue(GrassBlock.SNOWY, false);
+							tile.invalidateRock(col, y);
 						}
-						if (groundVy + 2 < vy && states[base + groundVy + 2] != null && states[base + groundVy + 2].is(Blocks.SNOW)) {
-							states[base + groundVy + 2] = null;
-							eroded = true;
-						}
-						if (eroded && ground.hasProperty(GrassBlock.SNOWY) && ground.getValue(GrassBlock.SNOWY)) {
-							states[base + groundVy] = ground.setValue(GrassBlock.SNOWY, false);
-							tile.invalidateRock(col, groundVy);
-						}
+						continue;
 					}
-				}
-				if (snowCfg.smooth() && groundVy + 1 < vy) {
-					BlockState above = states[base + groundVy + 1];
-					if (above != null && above.is(Blocks.SNOW)) {
-						int snowLevel = DecorateSnowFeature.computeSnowLevel(cell, this.levels, groundBlockY);
-						BlockState layer = DecorateSnowFeature.snowStateForLevel(snowLevel);
-						if (!layer.isAir()) {
-							states[base + groundVy + 1] = layer;
-							if (step == 1 && snowLevel > 1
-									&& (layer.is(Blocks.SNOW) || layer.is(Blocks.SNOW_BLOCK))
-									&& ground.getBlock() instanceof SpreadingSnowyDirtBlock) {
-								states[base + groundVy] = Blocks.DIRT.defaultBlockState();
-								tile.invalidateRock(col, groundVy);
+					if (y + 1 < vy && states[base + y + 1] == null) {
+						BlockState snowState = SNOW;
+						int snowLevel = 1;
+						if (topIsGround && snowCfg != null && snowCfg.smooth() && cell != null && realSolidY >= seaLevel) {
+							snowLevel = DecorateSnowFeature.computeSnowLevel(cell, this.levels, realSolidY);
+							BlockState smoothed = DecorateSnowFeature.snowStateForLevel(snowLevel);
+							if (!smoothed.isAir()) {
+								snowState = smoothed;
 							}
 						}
+						states[base + y + 1] = snowState;
+						light[base + y + 1] = 15;
+						tile.recordWrite(col, y + 1, true);
+						if (topIsGround && snowLevel > 1
+								&& (snowState.is(Blocks.SNOW) || snowState.is(Blocks.SNOW_BLOCK))
+								&& top.getBlock() instanceof SpreadingSnowyDirtBlock) {
+							states[base + y] = Blocks.DIRT.defaultBlockState();
+							tile.invalidateRock(col, y);
+						} else if (top.hasProperty(BlockStateProperties.SNOWY)) {
+							states[base + y] = top.setValue(BlockStateProperties.SNOWY, true);
+							tile.invalidateRock(col, y);
+						}
 					}
+				} else {
+					// Coarse LOD 1-4 (2x2..16x16): match Voxy's mipmap of real chunks.
+					// - On non-eroded open snowy terrain, paint the surface voxel directly with SNOW_BLOCK so snow stays
+					//   at the exact terrain elevation instead of floating 2-16 blocks above ground.
+					// - On snowy tree canopies, add thin SNOW dusting at LOD 1 (step = 2) only; at LOD 2-4 (4x4..16x16),
+					//   placing a SNOW block at y + 1 renders as a giant 4-16m wide floating tabletop slab in 3D Voxy and
+					//   can protrude into empty upper chunk sections above real trees.
+					if (!topIsGround) {
+						if (step == 2 && y + 1 < vy && states[base + y + 1] == null) {
+							states[base + y + 1] = SNOW;
+							light[base + y + 1] = 15;
+							tile.recordWrite(col, y + 1, true);
+						}
+						continue;
+					}
+					if (snowEroded) {
+						continue;
+					}
+					states[base + y] = SNOW_BLOCK;
+					tile.invalidateRock(col, y);
 				}
 			}
 		}

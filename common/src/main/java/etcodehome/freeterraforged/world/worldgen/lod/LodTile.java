@@ -137,6 +137,25 @@ public final class LodTile {
 		return col < 0 || vy < 0 || vy >= this.voxelsY ? -1 : vy + col * this.voxelsY;
 	}
 
+	public void setVoxel(int col, int vy, @Nullable BlockState state, byte lightVal) {
+		if (vy < 0 || vy >= this.voxelsY) {
+			return;
+		}
+		int idx = vy + col * this.voxelsY;
+		this.states[idx] = state;
+		this.light[idx] = lightVal;
+		boolean nonAir = state != null && !state.isAir();
+		this.recordWrite(col, vy, nonAir);
+		if (!nonAir && vy == this.colTop[col]) {
+			int base = col * this.voxelsY;
+			int nextTop = vy - 1;
+			while (nextTop >= 0 && (this.states[base + nextTop] == null || this.states[base + nextTop].isAir())) {
+				nextTop--;
+			}
+			this.colTop[col] = nextTop;
+		}
+	}
+
 	void recordWrite(int col, int vy, boolean nonAir) {
 		if (vy <= this.rockTop[col]) {
 			this.rockTop[col] = vy - 1;

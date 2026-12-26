@@ -2,12 +2,16 @@ package etcodehome.freeterraforged.world.worldgen.lod;
 
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeClimatePolicy;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.TerrainFilters;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerrainBiomeRoleSelection;
+import etcodehome.freeterraforged.world.worldgen.surface.VolcanoCalderaBuilder;
+import etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -18,7 +22,9 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -56,9 +62,14 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 	private final float beachLevel;
 	private final int oceanY;
 	private final BiomeCache biomeCache = new BiomeCache();
+	private final BiomeManager biomeManager;
+	private final BlockPos.MutableBlockPos biomeQueryPos = new BlockPos.MutableBlockPos();
 	private final BiomeResolver biomeResolver;
+	private final TerrainFilters terrainFilters;
+	private final LodFilterGrid filterGrid = new LodFilterGrid();
 	private final LodSurfaceChunk surfaceChunk;
 	private final SurfaceRules.Context ruleContext;
+	private final @Nullable SurfaceRules.SurfaceRule strataRule;
 	private final Map<Holder<Biome>, SurfaceRules.SurfaceRule> compiledBiomeRules = new IdentityHashMap<>();
 	private @Nullable Holder<Biome> lastRuleBiome;
 	private @Nullable SurfaceRules.SurfaceRule lastCompiledRule;
@@ -124,19 +135,26 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 	private final @Nullable LodTile[] spareArea = new LodTile[LEVELS];
 	private final @Nullable LodTile[][] spareTiles = new LodTile[LEVELS][4];
 
-	// Active column state for O(1) CellSampler override during biome resolution
-	private int activeBiomeBlockX;
-	private int activeBiomeBlockZ;
-	private @Nullable Cell activeBiomeCell;
+	// Active grid bounds for O(1) CellSampler override during biome resolution & coastal expansion
+	private int activeGridOriginX;
+	private int activeGridOriginZ;
+	private int activeGridLvl;
+	private int activeGridSize;
+	private boolean activeGridValid;
 
 	public FTFLodTileGenerator(FTFLodWorldView view) {
 		this.view = view;
 		this.lookup = view.generatorContext.lookup;
 		this.heightmap = view.generatorContext.heightmap;
 		this.levels = view.generatorContext.levels;
+		this.terrainFilters = view.generatorContext.filters;
 		this.oceanLevel = this.levels.water;
 		this.beachLevel = this.levels.water(5);
 		this.oceanY = this.levels.scale(this.oceanLevel);
+		this.biomeManager = new BiomeManager(
+				this.biomeCache::atQuart,
+				BiomeManager.obfuscateSeed(view.seed)
+		);
 		this.biomeResolver = (qx, qy, qz, sampler) -> view.generator.resolveBiome(qx, qy, qz, sampler);
 		this.surfaceChunk = new LodSurfaceChunk(view);
 		this.ruleContext = new SurfaceRules.Context(
@@ -148,6 +166,11 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 				view.biomeRegistry,
 				view.genContext
 		);
+		SurfaceRules.SurfaceRule compiledStrata = null;
+		if (view.surfaceRule instanceof FastStrataSequenceRule.Source fast && fast.strata() != null) {
+			compiledStrata = fast.strata().apply(this.ruleContext);
+		}
+		this.strataRule = compiledStrata;
 		this.treePlanter = new LodTreePlanter(view.trees, view.seed, this.lookup);
 		this.realTrees = new LodRealTrees(view, this.biomeResolver);
 		this.surfaceDecorators = new LodSurfaceDecorators(view);
@@ -254,7 +277,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 		int voxelMaxY = Math.ceilDiv(this.view.minY + this.view.height, step);
 		int voxelsY = voxelMaxY - voxelMinY;
 		LodTile tile = new LodTile(lvl, voxelX, voxelZ, size, voxelMinY, voxelsY, spare, false);
-		this.biomeCache.maybeTrim();
+		this.biomeCache.resetForArea();
 
 		int cols = size * size;
 		this.ensureColumnBuffers(cols);
@@ -262,63 +285,74 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 
 		// Never force cold FilteredChunkCache 88x88 erosion grids from background LOD workers:
 		// lookup.applyCell(..., false, true) already reuses warm server-filtered cells near the player
-		// and falls back to fast direct Heightmap.apply. At LOD 3-4 (8-16 blocks/voxel), skip full
-		// continent Voronoi hydrology solves so distant horizon tiles do not thrash RiverCache.
-		boolean includeRivers = lvl <= 2;
+		// and falls back to fast direct Heightmap.apply. Carve rivers through LOD 0-3 (up to 8b/vox) so
+		// river valleys match real chunks without leaving uncarved LOD 3 hills; skip only far-horizon LOD 4.
+		boolean includeRivers = lvl <= 3;
 		boolean hasDefaultFluid = !this.view.defaultFluid.isAir();
 		int seaLevel = this.view.seaLevel;
 
-		// Pass 1: Sample 2D FTF Cells in row batches (vectorized noise + cached erosion) and resolve
-		// base solid height + river/lake/wetland water heights.
+		// Pass 1: Sample 2D FTF Cells in row batches, then apply FTF's full TerrainFilters pipeline
+		// (CliffRelaxation -> Phacelle Erosion -> BeachDetect -> Steepness -> Continentalness) directly
+		// on the tile grid at cellSpacing = step so eroded heights, sediment, beaches, and gradients match real gen.
 		ProfileStats prof = this.profile;
 		long tCell0 = prof != null ? System.nanoTime() : 0L;
 		this.ensureRowBatchBuffers(size);
-		var filteredCache = includeRivers && this.lookup.getContext() != null
-				? this.lookup.getContext().filteredChunkCache
-				: null;
 		Cell[] batchCells = this.rowBatchCells;
 		float[] batchXs = this.rowBatchXs;
 		float[] batchZs = this.rowBatchZs;
+		// Sample exact geometric center of each voxel ((step - 1) * 0.5F: 0.0 at LOD 0, 0.5 at LOD 1, 1.5 at LOD 2)
+		// to avoid a +0.5 block SE sample bias on coarse LODs.
+		float centerOffset = (step - 1) * 0.5F;
+		boolean anyLand = false;
 		for (int z = 0; z < size; z++) {
-			int blockZ = originZ + z * step + half;
+			float sampleZ = originZ + z * step + centerOffset;
 			int zRow = z * size;
-			int missCount = 0;
 			for (int x = 0; x < size; x++) {
-				int blockX = originX + x * step + half;
 				int col = x + zRow;
 				Cell cell = this.cellGrid[col];
 				cell.reset();
-				if (filteredCache != null) {
-					Cell cached = filteredCache.getExistingFilteredCell(blockX, blockZ);
-					if (cached != null) {
-						cell.copyFrom(cached);
-						continue;
-					}
-				}
-				batchCells[missCount] = cell;
-				batchXs[missCount] = blockX;
-				batchZs[missCount] = blockZ;
-				missCount++;
+				batchCells[x] = cell;
+				batchXs[x] = originX + x * step + centerOffset;
+				batchZs[x] = sampleZ;
 			}
-
-			if (missCount > 0) {
-				this.heightmap.applyBatch(batchCells, batchXs, batchZs, missCount, includeRivers, true);
-				for (int m = 0; m < missCount; m++) {
-					Cell cell = batchCells[m];
-					if (cell.terrain == TerrainType.COAST && cell.height > this.oceanLevel && cell.height <= this.beachLevel) {
+			this.heightmap.applyBatch(batchCells, batchXs, batchZs, size, includeRivers, true);
+			for (int x = 0; x < size; x++) {
+				Cell cell = batchCells[x];
+				if (cell.height > this.oceanLevel) {
+					anyLand = true;
+					if (cell.terrain == TerrainType.COAST && cell.height <= this.beachLevel) {
 						cell.terrain = TerrainType.BEACH;
 						cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.heightmap.controlPoints());
 					}
 				}
 			}
+		}
 
+		// Run FTF's native TerrainFilters directly on land grids (skipping dead Steepness on coarse LOD 1-2
+		// where symmetric gradients replace it, and skipping all filters on pure open-ocean areas).
+		if (anyLand) {
+			if (this.terrainFilters != null && lvl <= 2) {
+				this.filterGrid.bind(originX + half, originZ + half, size, step, this.cellGrid);
+				this.terrainFilters.apply(this.filterGrid, lvl == 0);
+				if (lvl >= 1) {
+					LodSurfaceDecorators.computeSymmetricGridGradients(this.cellGrid, size, step, this.oceanLevel);
+				} else if (margin == 0) {
+					LodSurfaceDecorators.recomputeBorderGradients(this.cellGrid, size, step, this.oceanLevel);
+				}
+			} else if (this.surfaceDecorators.hasScree() || this.view.features.snowConfig != null) {
+				LodSurfaceDecorators.computeSymmetricGridGradients(this.cellGrid, size, step, this.oceanLevel);
+			}
+		}
+
+		for (int z = 0; z < size; z++) {
+			int zRow = z * size;
 			for (int x = 0; x < size; x++) {
 				int col = x + zRow;
 				Cell cell = this.cellGrid[col];
 
-				// levels.scale(cell.height) is the first free block above solid ground (matching resolveBaseHeight).
-				int terrainY = this.levels.scale(cell.height);
-				int solidY = terrainY - 1;
+				// Exact solid top matching PresetNoiseRouterData:
+				// terrainDensity(y) = (cell.height * terrainScaleFactor - y) / 128 > 0 <=> y < cell.height * terrainScaleFactor.
+				int solidY = (int) Math.ceil(cell.height * (double) this.levels.terrainScaleFactor) - 1;
 
 				boolean isWaterCell = includeRivers
 						&& cell.terrain != null
@@ -339,17 +373,12 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 
 				this.solidTopY[col] = solidY;
 				this.waterTopY[col] = wY;
-				this.surfaceHeightY[col] = Math.max(terrainY, wY != Integer.MIN_VALUE ? wY + 1 : terrainY);
+				this.surfaceHeightY[col] = wY != Integer.MIN_VALUE ? Math.max(solidY, wY) : solidY;
 			}
 		}
 		if (prof != null) {
 			prof.cellSampleNanos += System.nanoTime() - tCell0;
 			prof.columns += cols;
-		}
-
-		// Pass 1c: Populate cell.gradient from the already-sampled 2D height grid whenever Scree or Snow erosion is active.
-		if (this.surfaceDecorators.hasScree() || this.view.features.snowConfig != null) {
-			LodSurfaceDecorators.computeGridGradients(this.cellGrid, size, step, this.oceanLevel);
 		}
 
 		// Pass 1b: FTF river/lake gasket pillars (matching MixinSurfaceSystem) so elevated channels never tear cliffs.
@@ -363,7 +392,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 						continue;
 					}
 					int solidY = this.solidTopY[col];
-					if (solidY + 1 < this.oceanY) {
+					if (solidY < this.oceanY) {
 						continue;
 					}
 					int maxNbWater = solidY;
@@ -381,7 +410,7 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 					}
 					if (maxNbWater > solidY) {
 						this.solidTopY[col] = maxNbWater;
-						this.surfaceHeightY[col] = Math.max(this.surfaceHeightY[col], maxNbWater + 1);
+						this.surfaceHeightY[col] = Math.max(this.surfaceHeightY[col], maxNbWater);
 					}
 				}
 			}
@@ -390,36 +419,43 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			prof.gasketNanos += System.nanoTime() - tGasket0;
 		}
 
-		// Pass 2: Resolve surface biomes using FTF's compiled UnifiedBiomeSource, reusing our precomputed Cells
-		// and skipping underground cave-biome banding + ClimatePointCache WeakReference allocations.
+		// Pass 2: Resolve surface biomes using FTF's compiled UnifiedBiomeSource, reusing our filtered cellGrid
+		// for O(1) CellSampler lookups (including coastal beach expansion at LOD 0-2) and exact BiomeManager
+		// Voronoi zoom at LOD 0-1 so biome boundaries match real chunk generation smoothly.
 		long tBiome0 = prof != null ? System.nanoTime() : 0L;
+		this.activeGridOriginX = originX;
+		this.activeGridOriginZ = originZ;
+		this.activeGridLvl = lvl;
+		this.activeGridSize = size;
+		this.activeGridValid = true;
+		boolean skipCoastal = lvl > 2;
 		boolean prevSkipBanding = UndergroundBiomeClimatePolicy.beginSkipBanding();
-		boolean prevSkipCoastal = TerrainBiomeRoleSelection.beginSkipCoastalExpansion();
+		boolean prevSkipCoastal = skipCoastal && TerrainBiomeRoleSelection.beginSkipCoastalExpansion();
 		try (CellSampler.LookupScope ignored = CellSampler.pushLookupOverride(this.lookup, (bx, bz, sampleClimate) -> {
-			Cell current = this.activeBiomeCell;
-			if (current != null && (bx >> 2) == (this.activeBiomeBlockX >> 2) && (bz >> 2) == (this.activeBiomeBlockZ >> 2)) {
-				return current;
+			if (!this.activeGridValid) {
+				return null;
+			}
+			int gx = (bx - this.activeGridOriginX) >> this.activeGridLvl;
+			int gz = (bz - this.activeGridOriginZ) >> this.activeGridLvl;
+			if (gx >= 0 && gx < this.activeGridSize && gz >= 0 && gz < this.activeGridSize) {
+				return this.cellGrid[gx + gz * this.activeGridSize];
 			}
 			return null;
 		})) {
 			if (step < 4) {
+				BlockPos.MutableBlockPos queryPos = this.biomeQueryPos;
 				for (int z = 0; z < size; z++) {
 					int blockZ = originZ + z * step + half;
 					int zRow = z * size;
 					for (int x = 0; x < size; x++) {
 						int blockX = originX + x * step + half;
 						int col = x + zRow;
-						Cell cell = this.cellGrid[col];
-						this.activeBiomeBlockX = blockX;
-						this.activeBiomeBlockZ = blockZ;
-						this.activeBiomeCell = cell;
 						int surfaceY = Math.max(this.solidTopY[col], seaLevel - 1);
-						tile.biomes[col] = this.biomeCache.atInCell(blockX, surfaceY, blockZ, cell.biomeRegionX, cell.biomeRegionZ);
+						tile.biomes[col] = this.biomeManager.getBiome(queryPos.set(blockX, surfaceY, blockZ));
 					}
 				}
 			} else {
-				// At step >= 4 every column occupies a distinct quart; bypass BiomeCache map hashing/inserts
-				// and call resolveBiomeInCell directly using the already-computed biomeRegionX/Z (zero Rivermap/cache contention).
+				// At step >= 4 every column occupies a distinct quart; resolve directly via our filtered cellGrid.
 				for (int z = 0; z < size; z++) {
 					int blockZ = originZ + z * step + half;
 					int qz = QuartPos.fromBlock(blockZ);
@@ -428,9 +464,6 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 						int blockX = originX + x * step + half;
 						int col = x + zRow;
 						Cell cell = this.cellGrid[col];
-						this.activeBiomeBlockX = blockX;
-						this.activeBiomeBlockZ = blockZ;
-						this.activeBiomeCell = cell;
 						int surfaceY = Math.max(this.solidTopY[col], seaLevel - 1);
 						tile.biomes[col] = this.view.generator.resolveBiomeInCell(
 								QuartPos.fromBlock(blockX),
@@ -444,8 +477,10 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 				}
 			}
 		} finally {
-			this.activeBiomeCell = null;
-			TerrainBiomeRoleSelection.endSkipCoastalExpansion(prevSkipCoastal);
+			this.activeGridValid = false;
+			if (skipCoastal) {
+				TerrainBiomeRoleSelection.endSkipCoastalExpansion(prevSkipCoastal);
+			}
 			UndergroundBiomeClimatePolicy.endSkipBanding(prevSkipBanding);
 		}
 		if (prof != null) {
@@ -570,11 +605,33 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			}
 		}
 
+		// Pass 3a: Apply FTF active stratovolcano calderas (molten lava lakes, floating crust rafts,
+		// bulbous basalt/obsidian accretions, and 5-zone volcanic surfaces) — O(1) no-op outside volcanoes.
+		if (anyLand) {
+			VolcanoCalderaBuilder.applyToLod(
+					this.view.generatorContext,
+					tile,
+					this.cellGrid,
+					this.solidTopY,
+					this.topVoxel,
+					this.floodedColumns,
+					originX,
+					originZ,
+					step,
+					this.view.minY,
+					this.view.minY + this.view.height - 1
+			);
+			if (tile.maxSolidY > maxSolidY) {
+				maxSolidY = tile.maxSolidY;
+			}
+		}
+
 		// Pass 3b: Run FTF ScreeFeature surface erosion BEFORE tree placement so both steep surfaces
 		// and subsequent tree survival checks match real chunkgen's SurfaceColumnPlan.
-		if (this.surfaceDecorators.hasScree()) {
+		if (anyLand && this.surfaceDecorators.hasScree()) {
+			LodSurfaceDecorators.RockResolver rockResolver = this.strataRule != null ? this::resolveStrataRock : null;
 			this.surfaceDecorators.applyScree(
-					tile, this.cellGrid, this.solidTopY, this.topVoxel, this.floodedColumns, originX, originZ, step
+					tile, this.cellGrid, this.solidTopY, this.topVoxel, this.floodedColumns, originX, originZ, step, rockResolver
 			);
 		}
 		if (prof != null) {
@@ -583,6 +640,35 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 
 		tile.maxSolidY = maxSolidY;
 		return tile;
+	}
+
+	private @Nullable BlockState resolveStrataRock(int colX, int colZ, int blockX, int surfaceY, int blockZ) {
+		SurfaceRules.SurfaceRule strata = this.strataRule;
+		if (strata == null) {
+			return null;
+		}
+		this.surfaceChunk.setChunkOrigin(blockX & ~15, blockZ & ~15);
+		this.surfaceChunk.setActiveColumn(colX, colZ, blockX, blockZ);
+		this.ruleContext.updateXZ(blockX, blockZ);
+		int minY = this.view.minY;
+		// Mirror ScreeFeature.erodeRock: scan dy = 3..31 down through StrataRule past any top
+		// SOIL/SEDIMENT/CLAY strata bands until hitting the first FTFBlockTags.ROCK layer (null = STONE).
+		for (int dy = 3; dy < 32; dy++) {
+			int by = surfaceY - dy;
+			if (by < minY) {
+				break;
+			}
+			int depthBelow = Math.max(1, by - minY + 1);
+			this.ruleContext.updateY(dy + 1, depthBelow, Integer.MIN_VALUE, blockX, by, blockZ);
+			BlockState candidate = strata.tryApply(blockX, by, blockZ);
+			if (candidate == null) {
+				return this.view.defaultBlock;
+			}
+			if (this.surfaceDecorators.isRock(candidate)) {
+				return candidate;
+			}
+		}
+		return null;
 	}
 
 	private SurfaceRules.SurfaceRule ruleForBiome(Holder<Biome> biome) {
@@ -663,8 +749,18 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			this.ruleContext.updateY(depthAbove, depthBelow, waterHeightForRules, blockX, blockY, blockZ);
 			BlockState applied = columnRule.tryApply(blockX, blockY, blockZ);
 			if (prof != null) prof.surfaceRuleCalls++;
-			states[idx] = applied != null ? applied : defaultBlock;
-			light[idx] = 0;
+			BlockState state = applied != null ? applied : defaultBlock;
+			states[idx] = state;
+			// Non-solid-render / translucent surface blocks (e.g. Blocks.ICE in frozen_peaks, POWDER_SNOW in
+			// snowy_slopes/grove) are shaded by Voxy using their own voxel light rather than adjacent air.
+			if (!state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
+				int voxelTopY = (tile.voxelMinY + y + 1) * step;
+				light[idx] = waterTopVy > solidTopVy
+						? (byte) Mth.clamp(15 - (waterHeightForRules - voxelTopY), 0, 15)
+						: (byte) 15;
+			} else {
+				light[idx] = 0;
+			}
 		}
 
 		// Deep unseen interior rock: fill only above recycled tile's existing uniform rockTop.
@@ -761,6 +857,10 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			this.quarts.trim();
 		}
 
+		void resetForArea() {
+			this.quarts.clear();
+		}
+
 		void maybeTrim() {
 			if (this.quarts.size() > MAX_QUARTS) {
 				this.quarts.clear();
@@ -771,40 +871,97 @@ public final class FTFLodTileGenerator implements AutoCloseable {
 			this.column = biome;
 		}
 
-		Holder<Biome> atInCell(int blockX, int surfaceY, int blockZ, long regionX, long regionZ) {
-			long key = ((long) (blockX >> 2) << 32) | ((blockZ >> 2) & 0xFFFFFFFFL);
+		Holder<Biome> atQuart(int qx, int qy, int qz) {
+			long key = BlockPos.asLong(qx, qy, qz);
 			Holder<Biome> biome = this.quarts.get(key);
 			if (biome == null) {
-				biome = FTFLodTileGenerator.this.view.generator.resolveBiomeInCell(
-						QuartPos.fromBlock(blockX),
-						QuartPos.fromBlock(surfaceY),
-						QuartPos.fromBlock(blockZ),
-						FTFLodTileGenerator.this.view.climateSampler,
-						regionX,
-						regionZ
-				);
+				FTFLodTileGenerator gen = FTFLodTileGenerator.this;
+				if (gen.activeGridValid) {
+					int bx = QuartPos.toBlock(qx);
+					int bz = QuartPos.toBlock(qz);
+					int gx = (bx - gen.activeGridOriginX) >> gen.activeGridLvl;
+					int gz = (bz - gen.activeGridOriginZ) >> gen.activeGridLvl;
+					if (gx >= 0 && gx < gen.activeGridSize && gz >= 0 && gz < gen.activeGridSize) {
+						Cell c = gen.cellGrid[gx + gz * gen.activeGridSize];
+						biome = gen.view.generator.resolveBiomeInCell(
+								qx, qy, qz, gen.view.climateSampler, c.biomeRegionX, c.biomeRegionZ
+						);
+					}
+				}
+				if (biome == null) {
+					biome = gen.view.generator.resolveBiome(qx, qy, qz, gen.view.climateSampler);
+				}
 				this.quarts.put(key, biome);
 			}
 			return biome;
 		}
 
 		Holder<Biome> at(int blockX, int surfaceY, int blockZ) {
-			long key = ((long) (blockX >> 2) << 32) | ((blockZ >> 2) & 0xFFFFFFFFL);
-			Holder<Biome> biome = this.quarts.get(key);
-			if (biome == null) {
-				biome = FTFLodTileGenerator.this.view.generator.resolveBiome(
-						QuartPos.fromBlock(blockX),
-						QuartPos.fromBlock(surfaceY),
-						QuartPos.fromBlock(blockZ),
-						FTFLodTileGenerator.this.view.climateSampler
-				);
-				this.quarts.put(key, biome);
-			}
-			return biome;
+			return this.atQuart(QuartPos.fromBlock(blockX), QuartPos.fromBlock(surfaceY), QuartPos.fromBlock(blockZ));
 		}
 
 		Holder<Biome> get(BlockPos pos) {
 			return this.column;
+		}
+	}
+
+	/** Zero-allocation {@link FilterGrid} view over the per-thread LOD {@code cellGrid}. */
+	private static final class LodFilterGrid implements FilterGrid {
+		private int blockX;
+		private int blockZ;
+		private int size;
+		private float spacing;
+		private Cell[] backing;
+
+		void bind(int blockX, int blockZ, int size, int step, Cell[] backing) {
+			this.blockX = blockX;
+			this.blockZ = blockZ;
+			this.size = size;
+			this.spacing = (float) step;
+			this.backing = backing;
+		}
+
+		@Override
+		public int getBlockX() {
+			return this.blockX;
+		}
+
+		@Override
+		public int getBlockZ() {
+			return this.blockZ;
+		}
+
+		@Override
+		public int getSize() {
+			return this.size;
+		}
+
+		@Override
+		public int getBorder() {
+			return 0;
+		}
+
+		@Override
+		public int getTotalSize() {
+			return this.size;
+		}
+
+		@Override
+		public Cell[] getBacking() {
+			return this.backing;
+		}
+
+		@Override
+		public Cell getCellRaw(int x, int z) {
+			if (x < 0 || x >= this.size || z < 0 || z >= this.size) {
+				return Cell.empty();
+			}
+			return this.backing[x + z * this.size];
+		}
+
+		@Override
+		public float getCellSpacing() {
+			return this.spacing;
 		}
 	}
 

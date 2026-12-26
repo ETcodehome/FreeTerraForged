@@ -308,6 +308,9 @@ public final class LodRealTrees {
 		int seaVy;
 		int[] baseTopVoxel;
 		int[] baseWaterTopVy = new int[0];
+		// Per-column 4-bit horizontal sub-block occupancy mask at LOD 1 (step = 2) so stray 1-corner leaves
+		// do not dilate tree crowns into full 2x2 voxels (+50% canopy bloat).
+		private byte[] coarseColLeafMask = new byte[0];
 		private final BitSet flooded = new BitSet();
 		final BlockPos.MutableBlockPos scratchPos = new BlockPos.MutableBlockPos();
 		private final Reference2BooleanOpenHashMap<BlockState> leavesCache = new Reference2BooleanOpenHashMap<>();
@@ -334,6 +337,7 @@ public final class LodRealTrees {
 			this.area = null;
 			this.baseTopVoxel = null;
 			this.baseWaterTopVy = new int[0];
+			this.coarseColLeafMask = new byte[0];
 			this.undoCount = 0;
 			this.recordingUndo = false;
 			if (this.undoState.length > 2048) {
@@ -358,6 +362,13 @@ public final class LodRealTrees {
 			int columns = area.size * area.size;
 			if (this.baseWaterTopVy.length < columns) {
 				this.baseWaterTopVy = new int[columns];
+			}
+			if (area.lvl > 0) {
+				if (this.coarseColLeafMask.length < columns) {
+					this.coarseColLeafMask = new byte[columns];
+				} else {
+					Arrays.fill(this.coarseColLeafMask, 0, columns, (byte) 0);
+				}
 			}
 			this.seaVy = this.view.defaultFluid.isAir()
 					? -1
@@ -597,6 +608,14 @@ public final class LodRealTrees {
 			return blockY > baseY + MAX_TREE_HEIGHT;
 		}
 
+		private boolean registerCoarseLeafHit(int col, int bx, int bz) {
+			int bit = 1 << ((bx & 1) | ((bz & 1) << 1));
+			int mask = (this.coarseColLeafMask[col] & 0xFF) | bit;
+			this.coarseColLeafMask[col] = (byte) mask;
+			// Require at least 2 of the 4 horizontal sub-blocks (50% coverage) to commit a 2x2 leaf voxel.
+			return (mask & (mask - 1)) != 0;
+		}
+
 		/**
 		 * Fast row-hoisted leaf placement called from {@code MixinLodFoliagePlacer.placeLeavesRow}:
 		 * zero {@code MutableBlockPos}, zero property-map mutations on open air, and direct tile writes.
@@ -615,6 +634,9 @@ public final class LodRealTrees {
 			LodTile a = this.area;
 			int col = a.column(bx, bz);
 			if (col < 0 || this.flooded.get(col) || this.exceedsTreeHeightCap(by, col)) {
+				return;
+			}
+			if (a.lvl == 1 && !this.registerCoarseLeafHit(col, bx, bz)) {
 				return;
 			}
 			int idx = vy + col * a.voxelsY;
@@ -665,6 +687,9 @@ public final class LodRealTrees {
 			LodTile a = this.area;
 			int col = a.column(pos.getX(), pos.getZ());
 			if (col < 0 || this.flooded.get(col) || this.exceedsTreeHeightCap(pos.getY(), col)) {
+				return false;
+			}
+			if (a.lvl == 1 && !this.registerCoarseLeafHit(col, pos.getX(), pos.getZ())) {
 				return false;
 			}
 			int vy = (pos.getY() >> a.lvl) - a.voxelMinY;
@@ -734,6 +759,9 @@ public final class LodRealTrees {
 			if (col < 0 || this.flooded.get(col) || this.exceedsTreeHeightCap(pos.getY(), col)) {
 				return false;
 			}
+			if (a.lvl == 1 && !this.registerCoarseLeafHit(col, pos.getX(), pos.getZ())) {
+				return false;
+			}
 			int vy = (pos.getY() >> a.lvl) - a.voxelMinY;
 			if (vy < 0 || vy >= a.voxelsY) {
 				return false;
@@ -743,6 +771,9 @@ public final class LodRealTrees {
 			boolean air = state.isAir();
 			if (a.lvl > 0) {
 				if (air) {
+					return true;
+				}
+				if (a.lvl == 1 && this.isLeaves(state) && !this.registerCoarseLeafHit(col, pos.getX(), pos.getZ())) {
 					return true;
 				}
 				if (current != null) {
@@ -768,11 +799,15 @@ public final class LodRealTrees {
 			if (col < 0) {
 				return this.view.minY;
 			}
-			// Always return the pre-tree terrain/water heightmap so trees never stack vertically atop earlier trunks.
+			// At LOD 0 (1x1), WORLD_SURFACE / MOTION_BLOCKING reflect placed canopies so understory
+			// HeightmapPlacement trees (e.g. dark_forest) are rejected identically to real chunkgen.
+			// At coarse LOD 1 (2x2), use pre-tree terrain/water so 2x2 voxels never block adjacent trunks.
 			int vy = switch (type) {
 				case OCEAN_FLOOR, OCEAN_FLOOR_WG -> this.baseTopVoxel[col];
-				case WORLD_SURFACE, WORLD_SURFACE_WG, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES ->
-						this.baseWaterTopVy[col];
+				case WORLD_SURFACE, MOTION_BLOCKING -> this.area.lvl == 0
+						? Math.max(this.baseWaterTopVy[col], this.area.colTop[col])
+						: this.baseWaterTopVy[col];
+				case WORLD_SURFACE_WG, MOTION_BLOCKING_NO_LEAVES -> this.baseWaterTopVy[col];
 			};
 			return vy < 0 ? this.view.minY : (this.area.voxelMinY + vy + 1) << this.area.lvl;
 		}

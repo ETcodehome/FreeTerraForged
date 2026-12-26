@@ -35,6 +35,8 @@ loom {
             vmArg "-Xmx4G"
             vmArg "-Djava.awt.headless=true"
             vmArg "-Dfreeterraforged.lodbench.auto=true"
+            vmArg "-Dfreeterraforged.lodbench.parity=${project.findProperty('ftfLodBenchParity') ?: 'false'}"
+            vmArg "-Dfreeterraforged.lodbench.skipPerf=${project.findProperty('ftfLodBenchSkipPerf') ?: 'false'}"
             vmArg "-Dfreeterraforged.lodbench.groups=${project.findProperty('ftfLodBenchGroups') ?: '16'}"
             vmArg "-Dfreeterraforged.lodbench.threads=${project.findProperty('ftfLodBenchThreads') ?: '4'}"
             vmArg "-Dfreeterraforged.lodbench.exit=true"

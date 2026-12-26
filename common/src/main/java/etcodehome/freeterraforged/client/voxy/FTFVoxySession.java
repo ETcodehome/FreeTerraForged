@@ -37,7 +37,7 @@ import me.cortex.voxy.common.world.WorldEngine;
  */
 public final class FTFVoxySession {
 	private static final int FILE_VERSION = 5;
-	private static final String DECORATION_SCHEMA = ";trees-v3";
+	private static final String DECORATION_SCHEMA = ";trees-v9";
 	private static final int REPLAN_DISTANCE = 64;
 	private static final int RULE_CHECK_INTERVAL_TICKS = 40;
 	/** Cosine of ~15 degrees: reprioritize queue when player turns beyond this angle. */

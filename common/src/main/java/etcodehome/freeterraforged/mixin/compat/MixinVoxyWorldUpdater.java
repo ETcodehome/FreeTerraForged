@@ -54,10 +54,10 @@ public abstract class MixinVoxyWorldUpdater {
 			return;
 		}
 		freeterraforged$withColumn(x, z, () -> {
-			if (hasBlocks) {
+			if (hasBlocks || real.hasAnySection(x, z)) {
 				real.addSection(x, y, z);
 			}
-			if (into.isLive()) {
+			if (hasBlocks && into.isLive()) {
 				FTFVoxyLodTree.prepareRealInsert(into, x, y, z);
 			}
 			int[] last = FTF_LAST_LEVEL.get();
@@ -69,8 +69,15 @@ public abstract class MixinVoxyWorldUpdater {
 			} finally {
 				last[0] = Integer.MIN_VALUE;
 			}
-			if (hasBlocks && reached >= 0 && reached < WorldEngine.MAX_LOD_LAYER && into.isLive()) {
-				FTFVoxyLodTree.syncUpperLevels(into, section, reached + 1);
+			if (into.isLive()) {
+				if (!hasBlocks && reached < 0) {
+					// Voxy early-returned on an all-air real sky section: clear any stale coarse FTF voxels
+					// (e.g. uncarved LOD 3/4 hills over a river valley) at lvl 0 and all upper LOD levels.
+					FTFVoxyLodTree.clearEmptyRealSectionLvl0(into, x, y, z);
+					FTFVoxyLodTree.syncUpperLevels(into, section, 1);
+				} else if (reached >= 0 && reached < WorldEngine.MAX_LOD_LAYER) {
+					FTFVoxyLodTree.syncUpperLevels(into, section, reached + 1);
+				}
 			}
 		});
 		if (!hasBlocks) {

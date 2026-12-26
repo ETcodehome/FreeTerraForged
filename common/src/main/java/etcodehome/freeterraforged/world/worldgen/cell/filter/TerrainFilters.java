@@ -33,6 +33,10 @@ public class TerrainFilters {
     }
 
     public void apply(FilterGrid grid) {
+        this.apply(grid, true);
+    }
+
+    public void apply(FilterGrid grid, boolean computeSteepness) {
         int seedX = grid.getBlockX();
         int seedZ = grid.getBlockZ();
 
@@ -49,8 +53,10 @@ public class TerrainFilters {
             // 4. Beach detection: marks coastal cells as BEACH where slope is low
             this.beachDetect.apply(grid, seedX, seedZ, 1);
 
-            // 5. Steepness: computes cell.gradient
-            this.steepness.apply(grid, seedX, seedZ, 1);
+            // 5. Steepness: computes cell.gradient (optional when coarse LODs compute symmetric gradients)
+            if (computeSteepness) {
+                this.steepness.apply(grid, seedX, seedZ, 1);
+            }
 
             // 6. Refine submerged inland wetlands (demoting narrow steep ribbons) and recompute continentalness
             this.refineSubmergedInland(grid);
@@ -75,7 +81,9 @@ public class TerrainFilters {
         long t4 = System.nanoTime();
         ts.filterBeachNanos += (t4 - t3);
 
-        this.steepness.apply(grid, seedX, seedZ, 1);
+        if (computeSteepness) {
+            this.steepness.apply(grid, seedX, seedZ, 1);
+        }
         long t5 = System.nanoTime();
         ts.filterSteepnessNanos += (t5 - t4);
 

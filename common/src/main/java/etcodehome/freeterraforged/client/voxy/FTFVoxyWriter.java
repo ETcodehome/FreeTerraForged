@@ -93,8 +93,9 @@ final class FTFVoxyWriter {
 			return;
 		}
 		int minSection = Math.floorDiv(tile.voxelMinY, 32);
+		int worldMaxSection = Math.floorDiv(tile.voxelMinY + tile.voxelsY - 1, 32);
 		int maxSection = Math.min(
-				Math.floorDiv(tile.voxelMinY + tile.voxelsY - 1, 32),
+				worldMaxSection,
 				Math.floorDiv(tile.voxelMinY + maxSolidY, 32) + SKY_SECTIONS
 		);
 		this.allRealMasksZero = this.real.fillColumnMasks(tile.lvl, tile.tileX, tile.tileZ, this.colMasks);
@@ -125,7 +126,86 @@ final class FTFVoxyWriter {
 				continue;
 			}
 			this.place(tile.lvl, tile.tileX, sy, tile.tileZ, sectionData, count);
+			if (count == 0 && tile.lvl < WorldEngine.MAX_LOD_LAYER) {
+				this.clearStaleCoarseSky(tile.lvl, tile.tileX, sy, tile.tileZ);
+			}
 		}
+		if (highestSolid != Integer.MIN_VALUE && tile.lvl < WorldEngine.MAX_LOD_LAYER) {
+			for (int sy = maxSection + 1; sy <= worldMaxSection; sy++) {
+				this.clearStaleCoarseSky(tile.lvl, tile.tileX, sy, tile.tileZ);
+			}
+		}
+	}
+
+	/**
+	 * When a finer LOD proves a {@code 32x32x32} sky section above terrain is completely empty, clears any
+	 * stale coarse voxels (e.g. taller coarse canopy tips or snow) protruding into that exact sub-volume
+	 * in ancestor sections so they never float in mid-air when Voxy skips empty child octants.
+	 */
+	private void clearStaleCoarseSky(int lvl, int sx, int sy, int sz) {
+		if (!this.allRealMasksZero && FTFVoxyLodTree.allReal(this.real, lvl, sx, sy, sz)) {
+			return;
+		}
+		boolean checkReal = !this.allRealMasksZero;
+		boolean isComplete = this.real.complete;
+		for (int pLvl = lvl + 1; pLvl <= WorldEngine.MAX_LOD_LAYER; pLvl++) {
+			int d = pLvl - lvl;
+			int px = sx >> d;
+			int py = sy >> d;
+			int pz = sz >> d;
+			WorldSection parent = this.engine.acquireIfExists(pLvl, px, py, pz);
+			if (parent == null) {
+				continue;
+			}
+			try {
+				long[] raw = parent._unsafeGetRawDataArray();
+				int span = 32 >> d;
+				int mask = (1 << d) - 1;
+				int bx = (sx & mask) * span;
+				int by = (sy & mask) * span;
+				int bz = (sz & mask) * span;
+				boolean changed = false;
+				for (int ly = by; ly < by + span; ly++) {
+					long yMask = checkReal ? FTFVoxyLodTree.RealChunks.voxelSectionMask(pLvl, py, ly) : 0L;
+					int yBase = ly << 10;
+					for (int lz = bz; lz < bz + span; lz++) {
+						int rowBase = yBase | (lz << 5);
+						for (int lx = bx; lx < bx + span; lx++) {
+							int i = rowBase | lx;
+							long old = raw[i];
+							if (Mapper.isAir(old)) {
+								continue;
+							}
+							if (checkReal && this.hasAnyRealInSubCol((lx - bx) << d, (lz - bz) << d, 1 << d, yMask)) {
+								continue;
+							}
+							if (!isComplete && old != 0L && old != FTFVoxyLodTree.UNWRITTEN) {
+								continue;
+							}
+							raw[i] = FTFVoxyLodTree.UNWRITTEN;
+							changed = true;
+						}
+					}
+				}
+				if (changed) {
+					this.engine.markDirty(parent, WorldEngine.UPDATE_TYPE_BLOCK_BIT, 0b111111);
+				}
+			} finally {
+				parent.release();
+			}
+		}
+	}
+
+	private boolean hasAnyRealInSubCol(int startX, int startZ, int width, long yMask) {
+		for (int dz = 0; dz < width; dz++) {
+			int row = (startZ + dz) << 5;
+			for (int dx = 0; dx < width; dx++) {
+				if ((this.colMasks[row + startX + dx] & yMask) != 0L) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private int buildRock(BlockState rock, long[] out) {
