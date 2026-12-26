@@ -33,10 +33,10 @@ import java.util.function.Supplier;
 import java.util.IdentityHashMap;
 
 final class StrataPreview extends AbstractWidget implements AutoCloseable {
-    private static final int IMAGE_WIDTH = 384;
+    static final int IMAGE_WIDTH = 384;
     private static final int IMAGE_HEIGHT = 192;
     private static final int[] SLICE_OFFSETS = {0, 1, -1, 3, -3, 7, -7};
-    private static final Formation[] FOCUSED_SLICES = {Formation.PLUTON, Formation.DIAPIR, Formation.SILL, Formation.XENOLITH, Formation.DIKE};
+    private static final Formation[] FOCUSED_SLICES = {Formation.PLUTON, Formation.DIAPIR, Formation.SILL, Formation.DIKE};
     private static final int SLICE_COUNT = SLICE_OFFSETS.length * 2 + FOCUSED_SLICES.length;
     private static final Formation[] FORMATIONS = Formation.values();
 
@@ -92,10 +92,6 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
             settings.geologicalTilt, settings.geologicalFolding, settings.geology);
         return geology.formationCenterNearOrigin(FOCUSED_SLICES[slice - 1],
             -Math.max(0, world.worldDepth), Math.max(0, world.worldHeight - 1));
-    }
-
-    static int focusedWidth(int slice) {
-        return FOCUSED_SLICES[slice - 1] == Formation.XENOLITH ? 240 : IMAGE_WIDTH;
     }
 
     @Override
@@ -232,10 +228,6 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
             case PLUTON -> FTFTranslationKeys.GUI_FORMATION_PLUTON;
             case DIAPIR -> FTFTranslationKeys.GUI_FORMATION_DIAPIR;
             case SILL -> FTFTranslationKeys.GUI_FORMATION_SILL;
-            case XENOLITH -> FTFTranslationKeys.GUI_FORMATION_XENOLITH;
-            case VOLCANIC_FEEDER -> FTFTranslationKeys.GUI_FORMATION_VOLCANIC_FEEDER;
-            case VOLCANIC_CHAMBER -> FTFTranslationKeys.GUI_FORMATION_VOLCANIC_CHAMBER;
-            case ASH_FALL -> FTFTranslationKeys.GUI_FORMATION_ASH_FALL;
             case AUREOLE -> FTFTranslationKeys.GUI_FORMATION_AUREOLE;
         });
     }

@@ -39,30 +39,60 @@ class MiscellaneousSettingsTest {
     @Test
     void igneousControlsSurvivePresetCopyAndBothSerializers() {
         var preset = Presets.makeFTFDefault();
-        var igneous = new GeologySettings.Igneous(true, false, true, true, true, true);
+        var igneous = new GeologySettings.Igneous(true, false, true, true);
         preset.miscellaneous().geology = preset.miscellaneous().geology.withIgneous(igneous).withFaultThrow(12);
         var copy = preset.miscellaneous().copy();
         assertEquals(igneous, copy.geology.igneous());
 
         var json = MiscellaneousSettings.CODEC.encodeStart(JsonOps.INSTANCE, copy).getOrThrow().getAsJsonObject();
+        var igneousJson = json.getAsJsonObject("geology").getAsJsonObject("igneous");
+        assertFalse(igneousJson.has("xenoliths"));
+        assertFalse(igneousJson.has("volcanicSystems"));
+        igneousJson.addProperty("xenoliths", true);
+        igneousJson.addProperty("volcanicSystems", true);
         assertEquals(igneous, MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.igneous());
         json.getAsJsonObject("geology").remove("igneous");
         assertEquals(GeologySettings.Igneous.DEFAULT,
             MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.igneous());
 
         var snapshot = EffectivePresetSnapshot.create(preset);
+        var snapshotGeology = snapshot.getAsJsonObject("miscellaneous").getAsJsonObject("geology");
+        var snapshotIgneous = snapshotGeology.getAsJsonObject("igneous");
+        assertFalse(snapshotIgneous.has("xenoliths"));
+        assertFalse(snapshotIgneous.has("volcanicSystems"));
+        snapshotIgneous.addProperty("xenoliths", true);
+        snapshotIgneous.addProperty("volcanicSystems", true);
         assertEquals(igneous, Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, snapshot).getOrThrow().miscellaneous().geology.igneous());
     }
 
     @Test
     void decorationControlsSurviveCopyAndSerializationAndDefaultToZero() {
-        var settings = MiscellaneousSettings.makeDefault();
+        var preset = Presets.makeFTFDefault();
+        var settings = preset.miscellaneous();
         var decoration = GeologySettings.Decoration.DEFAULT.withCliffAccents(0.75F).withRegionalBeds(1)
-            .withTerrainPalettes(0.4F).withOutcrops(new GeologySettings.Outcrops(0.75F, 0.5F, 1)).withMesaDepth(24);
+            .withTerrainPalettes(0.4F).withOutcrops(new GeologySettings.Outcrops(0.75F, 0.8F)).withMesaDepth(24);
         settings.geology = settings.geology.withDecoration(decoration).withFaultThrow(12);
         var json = MiscellaneousSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings.copy()).getOrThrow().getAsJsonObject();
+        var decorationJson = json.getAsJsonObject("geology").getAsJsonObject("decoration");
+        var outcropsJson = decorationJson.getAsJsonObject("outcrops");
+        assertFalse(outcropsJson.has("partings"));
+        assertFalse(outcropsJson.has("crossBedding"));
+        outcropsJson.addProperty("partings", 0.5F);
+        outcropsJson.addProperty("crossBedding", 1);
         assertEquals(decoration, MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.decoration());
-        json.getAsJsonObject("geology").getAsJsonObject("decoration").remove("outcrops");
+
+        var snapshot = EffectivePresetSnapshot.create(preset);
+        var snapshotOutcrops = snapshot.getAsJsonObject("miscellaneous").getAsJsonObject("geology")
+            .getAsJsonObject("decoration").getAsJsonObject("outcrops");
+        assertFalse(snapshotOutcrops.has("partings"));
+        assertFalse(snapshotOutcrops.has("crossBedding"));
+        snapshotOutcrops.addProperty("partings", 0.5F);
+        snapshotOutcrops.addProperty("crossBedding", 1);
+        assertEquals(decoration, Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, snapshot)
+            .getOrThrow().miscellaneous().geology.decoration());
+        outcropsJson.remove("creviceShading");
+        assertEquals(0, MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.decoration().outcrops().creviceShading());
+        decorationJson.remove("outcrops");
         assertEquals(GeologySettings.Outcrops.DEFAULT,
             MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().geology.decoration().outcrops());
         json.getAsJsonObject("geology").remove("decoration");

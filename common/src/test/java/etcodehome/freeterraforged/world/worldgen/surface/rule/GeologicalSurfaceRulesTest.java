@@ -147,7 +147,13 @@ class GeologicalSurfaceRulesTest {
         }
         var water = Blocks.WATER.defaultBlockState();
         assertSame(water, GeologicalSurfaceRules.carverSubstrate(water, settings));
+        var coal = Blocks.COAL_BLOCK.defaultBlockState();
+        assertSame(coal, GeologicalSurfaceRules.carverSubstrate(coal, settings));
+        var decoration = settings.geology.decoration();
+        settings.geology = settings.geology.withDecoration(decoration.withOutcrops(decoration.outcrops().withCreviceShading(1)));
+        assertSame(Blocks.STONE.defaultBlockState(), GeologicalSurfaceRules.carverSubstrate(coal, settings));
         settings.structuredStrata = false;
+        assertSame(coal, GeologicalSurfaceRules.carverSubstrate(coal, settings));
         for (var block : extraStones) {
             var state = block.defaultBlockState();
             assertSame(state, GeologicalSurfaceRules.carverSubstrate(state, settings));

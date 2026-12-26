@@ -21,20 +21,21 @@ import java.util.function.Consumer;
 final class PaletteBlockPicker extends Screen {
     private final Screen parent;
     private final Consumer<ResourceLocation> select;
-    private final List<Entry> available = BuiltInRegistries.BLOCK.keySet().stream()
-        .map(id -> new Entry(id, BuiltInRegistries.BLOCK.get(id)))
-        .filter(entry -> RegionalPalette.resolve(entry.id()) != null)
-        .sorted(Comparator.comparing(entry -> entry.id().toString()))
-        .toList();
+    private final List<Entry> available;
     private final List<Button> rows = new ArrayList<>();
     private String query = "";
     private int page, pageSize;
     private Button previous, next;
 
-    PaletteBlockPicker(Screen parent, Consumer<ResourceLocation> select) {
+    PaletteBlockPicker(Screen parent, RegionalPalette.Role role, Consumer<ResourceLocation> select) {
         super(RegionalPalettesScreen.label("picker"));
         this.parent = parent;
         this.select = select;
+        this.available = BuiltInRegistries.BLOCK.keySet().stream()
+            .map(id -> new Entry(id, BuiltInRegistries.BLOCK.get(id)))
+            .filter(entry -> RegionalPalette.resolve(entry.id(), role) != null)
+            .sorted(Comparator.comparing(entry -> entry.id().toString()))
+            .toList();
     }
 
     @Override

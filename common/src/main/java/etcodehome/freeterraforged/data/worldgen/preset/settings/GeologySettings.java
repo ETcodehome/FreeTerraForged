@@ -97,44 +97,29 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
     }
 
     /** Additional intrusions. The original intrusions switch controls dikes. */
-    public record Igneous(boolean plutons, boolean diapirs, boolean sills, boolean xenoliths,
-                          boolean regionalHistory, boolean volcanicSystems) {
+    public record Igneous(boolean plutons, boolean diapirs, boolean sills, boolean regionalHistory) {
         public static final Igneous DEFAULT = new Igneous(false, false, false, false);
         public static final Codec<Igneous> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.BOOL.optionalFieldOf("plutons", false).forGetter(Igneous::plutons),
             Codec.BOOL.optionalFieldOf("diapirs", false).forGetter(Igneous::diapirs),
             Codec.BOOL.optionalFieldOf("sills", false).forGetter(Igneous::sills),
-            Codec.BOOL.optionalFieldOf("xenoliths", false).forGetter(Igneous::xenoliths),
-            Codec.BOOL.optionalFieldOf("regionalHistory", false).forGetter(Igneous::regionalHistory),
-            Codec.BOOL.optionalFieldOf("volcanicSystems", false).forGetter(Igneous::volcanicSystems)
+            Codec.BOOL.optionalFieldOf("regionalHistory", false).forGetter(Igneous::regionalHistory)
         ).apply(i, Igneous::new));
 
-        public Igneous(boolean plutons, boolean diapirs, boolean sills, boolean xenoliths) {
-            this(plutons, diapirs, sills, xenoliths, false, false);
-        }
-
         public Igneous withPlutons(boolean value) {
-            return new Igneous(value, diapirs, sills, xenoliths, regionalHistory, volcanicSystems);
+            return new Igneous(value, diapirs, sills, regionalHistory);
         }
 
         public Igneous withDiapirs(boolean value) {
-            return new Igneous(plutons, value, sills, xenoliths, regionalHistory, volcanicSystems);
+            return new Igneous(plutons, value, sills, regionalHistory);
         }
 
         public Igneous withSills(boolean value) {
-            return new Igneous(plutons, diapirs, value, xenoliths, regionalHistory, volcanicSystems);
-        }
-
-        public Igneous withXenoliths(boolean value) {
-            return new Igneous(plutons, diapirs, sills, value, regionalHistory, volcanicSystems);
+            return new Igneous(plutons, diapirs, value, regionalHistory);
         }
 
         public Igneous withRegionalHistory(boolean value) {
-            return new Igneous(plutons, diapirs, sills, xenoliths, value, volcanicSystems);
-        }
-
-        public Igneous withVolcanicSystems(boolean value) {
-            return new Igneous(plutons, diapirs, sills, xenoliths, regionalHistory, value);
+            return new Igneous(plutons, diapirs, sills, value);
         }
     }
 
@@ -191,34 +176,28 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
         }
     }
 
-    public record Outcrops(float weathering, float partings, float crossBedding) {
-        public static final Outcrops DEFAULT = new Outcrops(0, 0, 0);
+    public record Outcrops(float weathering, float creviceShading) {
+        public static final Outcrops DEFAULT = new Outcrops(0, 0);
         public static final Codec<Outcrops> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.floatRange(0, 1).optionalFieldOf("weathering", 0F).forGetter(Outcrops::weathering),
-            Codec.floatRange(0, 1).optionalFieldOf("partings", 0F).forGetter(Outcrops::partings),
-            Codec.floatRange(0, 1).optionalFieldOf("crossBedding", 0F).forGetter(Outcrops::crossBedding)
+            Codec.floatRange(0, 1).optionalFieldOf("creviceShading", 0F).forGetter(Outcrops::creviceShading)
         ).apply(i, Outcrops::new));
 
         public Outcrops {
             Decoration.checkRange("bedding weathering", weathering);
-            Decoration.checkRange("ledge partings", partings);
-            Decoration.checkRange("cross-bedding", crossBedding);
+            Decoration.checkRange("crevice shading", creviceShading);
         }
 
         public boolean enabled() {
-            return weathering > 0 || partings > 0 || crossBedding > 0;
+            return weathering > 0 || creviceShading > 0;
         }
 
         public Outcrops withWeathering(float value) {
-            return new Outcrops(value, partings, crossBedding);
+            return new Outcrops(value, creviceShading);
         }
 
-        public Outcrops withPartings(float value) {
-            return new Outcrops(weathering, value, crossBedding);
-        }
-
-        public Outcrops withCrossBedding(float value) {
-            return new Outcrops(weathering, partings, value);
+        public Outcrops withCreviceShading(float value) {
+            return new Outcrops(weathering, value);
         }
     }
 

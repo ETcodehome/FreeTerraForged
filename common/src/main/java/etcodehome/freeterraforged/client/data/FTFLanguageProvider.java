@@ -73,6 +73,8 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.primary"), "Primary blocks");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.secondary"), "Secondary blocks");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.contrast"), "Contrast blocks");
+			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.shading"), "Shading blocks");
+			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.shadingHint"), "Auto (darker than palette)");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.add"), "Add…");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.reset"), "Reset Palette");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.weight"), "Spawn weight");
@@ -83,6 +85,7 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.search"), "Search blocks by name or ID");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.empty"), "No matching palette blocks");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.input"), "Enter block IDs in layer order, separated by commas. Clear the field to use the default.");
+			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.shadingInput"), "Enter shading block IDs separated by commas. Multiple blocks form a light-to-dark gradient. Clear to use automatic shading.");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.invalid"), "Use registered, stable full blocks. Check the block IDs or choose Add.");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.sequence.carbonate_shelf"), "Carbonate shelf");
 			this.add(FTFTranslationKeys.resolve("gui.regionalPalettes.sequence.black_shale_basin"), "Black shale basin");
@@ -102,10 +105,6 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_FORMATION_PLUTON, "Pluton");
 			this.add(FTFTranslationKeys.GUI_FORMATION_DIAPIR, "Diapir");
 			this.add(FTFTranslationKeys.GUI_FORMATION_SILL, "Sill");
-			this.add(FTFTranslationKeys.GUI_FORMATION_XENOLITH, "Xenolith");
-			this.add(FTFTranslationKeys.GUI_FORMATION_VOLCANIC_FEEDER, "Volcanic Feeder");
-			this.add(FTFTranslationKeys.GUI_FORMATION_VOLCANIC_CHAMBER, "Magma Chamber");
-			this.add(FTFTranslationKeys.GUI_FORMATION_ASH_FALL, "Ash-fall Bed");
 			this.add(FTFTranslationKeys.GUI_FORMATION_AUREOLE, "Contact metamorphism");
 			this.add(FTFTranslationKeys.GUI_STRATA_PREVIEW_DEEPSLATE, "%s | Ore mode preserves deep deepslate");
 			this.add(FTFTranslationKeys.GUI_BUTTON_NEXT_STRATA_SLICE, "Next Cross-Section");
@@ -157,16 +156,13 @@ public final class FTFLanguageProvider {
 			this.add(FTFTranslationKeys.GUI_SLIDER_TERRAIN_PALETTES, "Terrain Palette Strength");
 			this.add(FTFTranslationKeys.GUI_SLIDER_MESA_DEPTH, "Mesa Layer Depth");
 			this.add(FTFTranslationKeys.GUI_SLIDER_BEDDING_WEATHERING, "Bedding Weathering");
-			this.add(FTFTranslationKeys.GUI_SLIDER_LEDGE_PARTINGS, "Ledge Partings");
-			this.add(FTFTranslationKeys.GUI_SLIDER_SANDSTONE_CROSS_BEDDING, "Sandstone Cross-Bedding");
+			this.add(FTFTranslationKeys.GUI_SLIDER_CREVICE_SHADING, "Crevice Shading");
 			this.add(FTFTranslationKeys.GUI_SLIDER_FAULT_THROW, "Fault Throw");
 			this.add(FTFTranslationKeys.GUI_BUTTON_GEOLOGICAL_INTRUSIONS, "Igneous Dikes");
 			this.add(FTFTranslationKeys.GUI_BUTTON_PLUTONS, "Plutons");
 			this.add(FTFTranslationKeys.GUI_BUTTON_DIAPIRS, "Igneous Diapirs");
 			this.add(FTFTranslationKeys.GUI_BUTTON_SILLS, "Sills and Laccoliths");
 			this.add(FTFTranslationKeys.GUI_BUTTON_REGIONAL_HISTORY, "Regional Event History");
-			this.add(FTFTranslationKeys.GUI_BUTTON_VOLCANIC_SYSTEMS, "Connected Volcanoes");
-			this.add(FTFTranslationKeys.GUI_BUTTON_XENOLITHS, "Xenoliths in Plutons");
 			this.add(FTFTranslationKeys.GUI_BUTTON_UNCONFORMITIES, "Unconformities");
 			this.add(FTFTranslationKeys.GUI_BUTTON_ORE_COMPATIBLE_STONE_ONLY, "Ore Compatible Stone Only");
 			this.add(FTFTranslationKeys.GUI_BUTTON_EROSION_DECORATOR, "Erosion Decorator");
@@ -352,8 +348,7 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_TERRAIN_PALETTES), "Adds shallow volcanic and coastal palettes. Zero uses standard materials.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_MESA_DEPTH), "Adds mesa layers to exposed stone below the badlands surface. Zero uses biome materials only. Requires the full palette.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_BEDDING_WEATHERING), "Adds weathered rock where exposed surfaces follow the bedding. Zero disables weathering.");
-			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_LEDGE_PARTINGS), "Traces basal contacts across ledges. Higher values extend and widen the seams and reveal the upper contact. Zero disables partings.");
-			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_SANDSTONE_CROSS_BEDDING), "Adds angled stripes inside exposed mesa or coastal sandstone beds. Requires the full palette. Zero disables cross-bedding.");
+			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_CREVICE_SHADING), "Shades exposed crevices and the stone base where it contacts ground or grass, especially on rounded terrain. Uses custom palette shading blocks when set, or darker rocks automatically. Zero disables shading.");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATA_PREVIEW_SPAN), "Horizontal width of the cross-section, in blocks");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_SLIDER_STRATA_PREVIEW_Y), "Move the cross-section up or down in the world");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_NEXT_STRATA_SLICE), "Center the view on enabled formations and cycle through nearby cross-sections");
@@ -368,8 +363,6 @@ public final class FTFLanguageProvider {
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_DIAPIRS), "Adds broad caps, leaning andesite feeders, and contrasting crowns");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_SILLS), "Adds folded sheets that can dome overlying beds or step upward along faults");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_REGIONAL_HISTORY), "Varies whether intrusions predate the younger cover and whether faults offset them");
-			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_VOLCANIC_SYSTEMS), "Connects selected volcanic cones to a buried chamber, feeder and ash beds. Changes terrain at those cones");
-			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_XENOLITHS), "Adds clusters of angular rock fragments near the roofs and inside enabled plutons");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_UNCONFORMITIES), "Allows younger layers to overlie and cut off older folded layers");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_ORE_COMPATIBLE_STONE_ONLY), "Use ore-replaceable stone in strata and preserve the world's deepslate layer");
 			this.add(Tooltips.translationKey(FTFTranslationKeys.GUI_BUTTON_EROSION_DECORATOR), "Replace surface materials where erosion has occurred");

@@ -1,27 +1,23 @@
 package etcodehome.freeterraforged.world.worldgen.geology;
 
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.geology.IgneousFormations.Interval;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /** Samples folded basement, younger cover and the intrusions that alter them. */
 public final class StructuredGeology implements GeologySampler {
     public enum Formation {
-        DIKE, DIAPIR, XENOLITH, PLUTON, SILL, AUREOLE, VOLCANIC_FEEDER, VOLCANIC_CHAMBER, ASH_FALL;
+        DIKE, DIAPIR, PLUTON, SILL, AUREOLE;
 
         public boolean enabled(GeologySettings settings) {
             var igneous = settings.igneous();
             return switch (this) {
                 case DIKE -> settings.intrusions();
                 case DIAPIR -> igneous.diapirs();
-                case XENOLITH -> igneous.plutons() && igneous.xenoliths();
                 case PLUTON -> igneous.plutons();
                 case SILL -> igneous.sills();
-                case VOLCANIC_FEEDER, VOLCANIC_CHAMBER, ASH_FALL -> igneous.volcanicSystems();
                 case AUREOLE -> settings.intrusions() || igneous.diapirs() || igneous.plutons() || igneous.sills();
             };
         }
@@ -36,18 +32,10 @@ public final class StructuredGeology implements GeologySampler {
     private final int seaLevel;
     private final GeologySettings settings;
     private final @Nullable IgneousFormations igneous;
-    private final @Nullable VolcanicGeology volcanoes;
-    private final GeologySampler countryRock = this::sampleCountryRock;
-    private final GeologySampler unfaultedCountryRock = this::sampleUnfaultedCountryRock;
     private final ThreadLocal<Column[]> columns = ThreadLocal.withInitial(() -> new Column[512]);
 
     public StructuredGeology(GeologySampler basement, GeologySampler cover, long seed, int regionSize,
                              int seaLevel, GeologySettings settings) {
-        this(basement, cover, seed, regionSize, seaLevel, settings, null);
-    }
-
-    private StructuredGeology(GeologySampler basement, GeologySampler cover, long seed, int regionSize,
-                              int seaLevel, GeologySettings settings, @Nullable Heightmap terrain) {
         this.basement = basement;
         this.cover = cover;
         this.seed = seed;
@@ -57,23 +45,17 @@ public final class StructuredGeology implements GeologySampler {
         var shapes = settings.igneous();
         this.igneous = settings.intrusions() || shapes.plutons() || shapes.diapirs() || shapes.sills()
             ? new IgneousFormations(seed, seaLevel, regionSize, shapes) : null;
-        this.volcanoes = terrain != null && shapes.volcanicSystems() ? new VolcanicGeology(terrain) : null;
     }
 
     /** Shared construction for generation and preview/regression sampling. */
     public static StructuredGeology create(long seed, int regionSize, int seaLevel, float tilt,
                                            float folding, GeologySettings settings) {
-        return create(seed, regionSize, seaLevel, tilt, folding, settings, null);
-    }
-
-    public static StructuredGeology create(long seed, int regionSize, int seaLevel, float tilt,
-                                           float folding, GeologySettings settings, @Nullable Heightmap terrain) {
         float regionalBeds = settings.decoration().regionalBeds();
         return new StructuredGeology(new LayeredGeology(seed, regionSize, seaLevel, tilt, folding, settings.layers(),
             regionalBeds, LayeredGeology.Stratigraphy.BASEMENT, settings.regionalPalettes(), null),
             new LayeredGeology(seed, regionSize, seaLevel, tilt * 0.75F, folding * 0.6F,
                 settings.layers(), regionalBeds, LayeredGeology.Stratigraphy.COVER, settings.regionalPalettes(), null),
-            seed, regionSize, seaLevel, settings, terrain);
+            seed, regionSize, seaLevel, settings);
     }
 
     private Column column(int x, int z) {
@@ -84,19 +66,10 @@ public final class StructuredGeology implements GeologySampler {
             double displacement = this.displacementAt(x, z);
             double contact = this.coverBase(x, z) + displacement;
             IgneousFormations.Column magma = this.igneous == null ? null : this.igneous.column(this.basement,
-                this.countryRock, this.unfaultedCountryRock, x, z, displacement, contact, this::faultValue,
-                this.settings.intrusions());
+                x, z, displacement, contact, this::faultValue, this.settings.intrusions());
             var dome = magma == null ? null : magma.dome();
             if (dome != null && dome.liftsCover() && contact >= dome.floor()) contact += dome.lift();
             List<Interval> intervals = magma == null ? List.of() : magma.intervals();
-            if (this.volcanoes != null) {
-                List<Interval> volcanics = new ArrayList<>();
-                this.volcanoes.addIntervals(volcanics, x, z);
-                if (!volcanics.isEmpty()) {
-                    volcanics.addAll(intervals);
-                    intervals = volcanics;
-                }
-            }
             c = new Column(x, z, displacement, contact, intervals, dome);
             cache[slot] = c;
         }
@@ -122,14 +95,6 @@ public final class StructuredGeology implements GeologySampler {
             + 192 * (1 - basin) * (1 - basin) / basin;
     }
 
-    private RockSample sampleCountryRock(int x, double y, int z) {
-        return this.sampleUnfaultedCountryRock(x, y - this.displacementAt(x, z), z);
-    }
-
-    private RockSample sampleUnfaultedCountryRock(int x, double y, int z) {
-        return (y >= this.coverBase(x, z) ? this.cover : this.basement).sample(x, y, z);
-    }
-
     public @Nullable Formation formationAt(int x, double y, int z) {
         Interval intrusion = this.column(x, z).intrusionAt(y);
         return intrusion == null ? null : intrusion.formation();
@@ -137,8 +102,7 @@ public final class StructuredGeology implements GeologySampler {
 
     public @Nullable FormationCenter formationCenterNearOrigin(Formation formation, int minY, int maxY) {
         if (this.igneous == null || !formation.enabled(this.settings)) return null;
-        if (formation == Formation.AUREOLE || formation == Formation.VOLCANIC_FEEDER
-            || formation == Formation.VOLCANIC_CHAMBER || formation == Formation.ASH_FALL) return null;
+        if (formation == Formation.AUREOLE) return null;
         Section best = null;
         for (int radius = 0; radius <= 2; radius++) {
             for (int dz = -radius; dz <= radius; dz++) {
@@ -159,10 +123,8 @@ public final class StructuredGeology implements GeologySampler {
     private @Nullable Section findVisibleSection(Formation formation, IgneousFormations.Site site, int minY, int maxY) {
         FormationCenter center = null;
         double bestScore = Double.NEGATIVE_INFINITY;
-        boolean fragments = formation == Formation.XENOLITH;
-        int sliceStep = fragments ? 4 : 8;
         // Find a visible section close to the body's axis, including when a dike cuts through it.
-        for (int dz = -32; dz <= 32; dz += sliceStep) {
+        for (int dz = -32; dz <= 32; dz += 8) {
             FormationCenter sliceCenter = null;
             double tallest = Double.NEGATIVE_INFINITY;
             int visibleBlocks = 0;
@@ -186,7 +148,6 @@ public final class StructuredGeology implements GeologySampler {
                     }
                 }
             }
-            // For xenoliths favor a section that intersects a cluster over one large fragment.
             double score = visibleBlocks - Math.abs(dz) * 1.5;
             if (sliceCenter != null && score > bestScore) {
                 center = sliceCenter;
@@ -270,7 +231,7 @@ public final class StructuredGeology implements GeologySampler {
 
     private static Bedding translate(Bedding bed, Column column, boolean young) {
         return new Bedding(bed.band(), bed.index(), domain(column, young),
-            column.toWorld(bed.lowerY(), young), column.toWorld(bed.upperY(), young));
+            column.toWorld(bed.lowerY(), young), column.toWorld(bed.upperY(), young), bed.sequence());
     }
 
     private static int domain(Column column, boolean young) {

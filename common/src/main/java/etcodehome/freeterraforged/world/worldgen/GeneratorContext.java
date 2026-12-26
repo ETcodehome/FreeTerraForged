@@ -44,13 +44,15 @@ public class GeneratorContext implements AutoCloseable {
         this.seed = new Seed(seed);
         var miscellaneous = preset.miscellaneous();
         this.heightmap = Heightmap.make(this);
-        var volcanicTerrain = miscellaneous.strataDecorator && miscellaneous.structuredStrata
-            && preset.terrain().volcano.weight > 0 ? this.heightmap : null;
         GeologySampler bedrock = StructuredGeology.create(seed, miscellaneous.strataRegionSize,
             this.levels.waterLevel, miscellaneous.geologicalTilt, miscellaneous.geologicalFolding,
-            miscellaneous.geology, volcanicTerrain);
+            miscellaneous.geology);
         var decoration = miscellaneous.geology.decoration();
-        this.outcropDecoration = decoration.outcrops().enabled() ? new OutcropDecoration(bedrock, seed, decoration.outcrops()) : null;
+        double groundSlopeLimit = miscellaneous.screeDecorator
+            ? preset.surface().scree().rockSteepness * 0.8 : 0.75;
+        this.outcropDecoration = decoration.outcrops().enabled()
+            ? new OutcropDecoration(bedrock, seed, decoration.outcrops(),
+                miscellaneous.geology.regionalPalettes(), groundSlopeLimit) : null;
         GeologySampler surface = decoration.cliffAccents() > 0 || decoration.terrainPalettes() > 0
             ? new TerrainStrata(bedrock, seed, this.levels.waterLevel, decoration) : bedrock;
         this.surfaceGeology = new RiverSubstrate(surface, seed);

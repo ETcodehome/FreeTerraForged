@@ -7,7 +7,12 @@ public interface GeologySampler {
     RockSample sample(int x, double y, int z);
 
     /** Parent bed geometry, independent of material lenses and decorative seams. */
-    record Bedding(long band, int index, int domain, double lowerY, double upperY) {}
+    record Bedding(long band, int index, int domain, double lowerY, double upperY,
+                   @Nullable RegionalSequence sequence) {
+        public Bedding(long band, int index, int domain, double lowerY, double upperY) {
+            this(band, index, domain, lowerY, upperY, null);
+        }
+    }
 
     default @Nullable Bedding bedding(int x, double y, int z) {
         return null;

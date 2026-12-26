@@ -185,7 +185,7 @@ public final class LayeredGeology implements GeologySampler {
     private Bedding bedding(ColumnCache cache, long band, int bed) {
         double base = cache.reference + band * this.bandHeight;
         double top = bed == BED_COUNT - 1 ? cache.reference + (band + 1.0) * this.bandHeight : base + cache.offsets[bed + 1];
-        return new Bedding(band, bed, 0, base + cache.offsets[bed], top);
+        return new Bedding(band, bed, 0, base + cache.offsets[bed], top, cache.sequences[cache.bedSites[bed]]);
     }
 
     private long bandAt(ColumnCache cache, double y) {

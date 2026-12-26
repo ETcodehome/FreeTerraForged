@@ -82,12 +82,9 @@ final class StrataSettingsPage extends PresetEditorPage {
         this.addSlider(outcrops.weathering(), 0, 1, FTFTranslationKeys.GUI_SLIDER_BEDDING_WEATHERING, value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withOutcrops(
                 settings.geology.decoration().outcrops().withWeathering(value))));
-        this.addSlider(outcrops.partings(), 0, 1, FTFTranslationKeys.GUI_SLIDER_LEDGE_PARTINGS, value ->
+        this.addSlider(outcrops.creviceShading(), 0, 1, FTFTranslationKeys.GUI_SLIDER_CREVICE_SHADING, value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withOutcrops(
-                settings.geology.decoration().outcrops().withPartings(value))));
-        this.addSlider(outcrops.crossBedding(), 0, 1, FTFTranslationKeys.GUI_SLIDER_SANDSTONE_CROSS_BEDDING, value ->
-            settings.geology = settings.geology.withDecoration(settings.geology.decoration().withOutcrops(
-                settings.geology.decoration().outcrops().withCrossBedding(value))));
+                settings.geology.decoration().outcrops().withCreviceShading(value))));
         this.left.addWidget(PresetWidgets.createIntSlider(settings.strataRegionSize, 50, 1000,
             FTFTranslationKeys.GUI_SLIDER_STRATA_REGION_SIZE, (slider, value) -> {
                 settings.strataRegionSize = (int) slider.scaleValue(value);
@@ -110,10 +107,6 @@ final class StrataSettingsPage extends PresetEditorPage {
             value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withSills(value)));
         this.addToggle(igneous.regionalHistory(), FTFTranslationKeys.GUI_BUTTON_REGIONAL_HISTORY,
             value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withRegionalHistory(value)));
-        this.addToggle(igneous.volcanicSystems(), FTFTranslationKeys.GUI_BUTTON_VOLCANIC_SYSTEMS,
-            value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withVolcanicSystems(value)));
-        this.addToggle(igneous.xenoliths(), FTFTranslationKeys.GUI_BUTTON_XENOLITHS,
-            value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withXenoliths(value)));
         this.addToggle(settings.geology.unconformities(), FTFTranslationKeys.GUI_BUTTON_UNCONFORMITIES,
             value -> settings.geology = settings.geology.withUnconformities(value));
         this.addSlider(layers.bedThicknessScale(), Layers.MIN_BED_SCALE, Layers.MAX_BED_SCALE,
@@ -157,7 +150,7 @@ final class StrataSettingsPage extends PresetEditorPage {
                 this.slice = StrataPreview.nextSlice(this.slice, settings.geology);
                 var focus = this.preview.focusForSlice(this.slice);
                 if (focus != null) {
-                    this.span = StrataPreview.focusedWidth(this.slice);
+                    this.span = StrataPreview.IMAGE_WIDTH;
                     this.centerY = focus.y();
                     spanSlider.setValue(spanSlider.getSliderValue(this.span));
                     elevationSlider.setValue(elevationSlider.getSliderValue(this.centerY));

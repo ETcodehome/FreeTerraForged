@@ -30,11 +30,11 @@ calcite as visual proxies. The coastal and mesa palettes place sandstone blocks.
 
 Open **World → Strata Settings → Regional Palettes** and select one of the nine
 sequences. Edit the block IDs directly or use **Add** to search registered
-blocks. List IDs in the order you want them layered. Primary blocks replace
-the dominant beds, secondary blocks replace other beds and lenses, and
-contrast blocks go into seams. The existing seam settings control those
-seams. Clear a field to restore its default or use **Reset Palette** to reset
-all three fields and the spawn weight for the selected sequence.
+blocks. List IDs in the order you want them layered. Primary blocks replace the dominant beds, secondary blocks replace other beds and lenses,
+contrast blocks go into seams, and shading blocks override crevice and base-contact
+shading for that sequence (forming a light-to-dark gradient when multiple blocks are listed).
+The existing seam settings control those seams. Clear a field to restore its default or
+use **Reset Palette** to reset all four fields and the spawn weight for the selected sequence.
 
 **Spawn weight** controls how often the sequence is picked for a province.
 The default is 1, and the editor accepts whole numbers from 0 to 100. A
@@ -62,7 +62,8 @@ use the built-in blocks. Reopen or reselect a preset after editing its file.
     "weight": 3,
     "primary": ["minecraft:blackstone", "minecraft:deepslate"],
     "secondary": ["minecraft:smooth_basalt"],
-    "contrast": ["minecraft:gray_terracotta"]
+    "contrast": ["minecraft:gray_terracotta"],
+    "shading": ["minecraft:coal_block"]
   }
 }
 ```
@@ -75,38 +76,29 @@ change where vanilla ores find suitable host rock.
 The corresponding JSON fields are `miscellaneous.strataDecorator` and
 `miscellaneous.structuredStrata`. Tilt and folding, fault throw, intrusion and
 unconformity toggles, and bed, seam, and lens dimensions control the
-appearance of the rock. Connected Volcanoes is the setting that changes terrain shape at selected volcanic cones.
+appearance of the rock.
 
 **Strata Settings** has separate toggles for igneous dikes, plutons, diapirs,
-sills, and xenoliths. Intrusions cluster in magmatically active regions.
+and sills. Intrusions cluster in magmatically active regions.
 Plutons form lobed granite or diorite bodies with darker margins and intermittent
 contrasting veins. Regional uplift brings some plutons to higher elevations.
 Diapirs have a wide cap and a leaning andesite feeder. Sills trace folded beds and can connect to a dike.
 The upper sill can thicken into a laccolith that lifts the overlying beds.
 Some sills climb a fault and continue along the next bed up. Heat from an intrusion alters the surrounding country
 rock, forming marble next to limestone, quartzite next to sandstone, and dark
-hornfels in other hosts. Xenoliths are fragments of local country rock entrained
-inside plutons. **Next Cross-Section** centers the preview horizontally and vertically
+hornfels in other hosts. **Next Cross-Section** centers the preview horizontally and vertically
 on each enabled formation. Hover over the rock to see its name and material.
 In newly generated chunks, look for these bodies where slopes, ravines, and
-caves expose rock. The four formation toggles default to off
+caves expose rock. The pluton, diapir, and sill toggles default to off
 and are saved under `miscellaneous.geology.igneous`. Dikes use the existing
 `miscellaneous.geology.intrusions` field.
 
 **Regional Event History** varies the age of intrusions by region. Early
 bodies and their baked margins are truncated by younger cover, intermediate
 bodies cut the cover and are offset by faults, and late bodies cut across
-earlier faults. The setting is off by default.
-
-**Connected Volcanoes** gives selected volcanic terrain regions a cone and
-crater centered above a buried chamber and feeder. Two ash beds taper away
-from the vent, and rivers and erosion can expose them. This option uses the
-terrain's volcano weight and is off by default. These terrain-dependent
-formations are visible in generated worlds. The Strata Settings
+earlier faults. The setting is off by default and is stored as
+`regionalHistory` under `miscellaneous.geology.igneous`. The Strata Settings
 cross-section shows the sills and regional event history.
-
-The two options are stored as `regionalHistory` and `volcanicSystems` under
-`miscellaneous.geology.igneous`.
 
 The following controls apply when **Structured Rock Layers** is enabled. Set an
 individual control to zero to disable it.
@@ -128,17 +120,30 @@ fields are under `miscellaneous.geology.decoration.outcrops`.
 | Setting | Preset field | Effect |
 | --- | --- | --- |
 | Bedding Weathering | `weathering` | Adds weathered patches to exposed rock where the terrain surface follows the dip of the bed, including short steps along the slope. |
-| Ledge Partings | `partings` | Traces basal contacts across shelf-backed cliffs. Higher values extend the seam farther from the foot of the ledge and allow it to reach two blocks thick. Values above 0.5 can also trace the base of the upper group of beds. |
-| Sandstone Cross-Bedding | `crossBedding` | Adds short angled bands inside exposed sandstone from the mesa or coastal palette. |
+| Crevice Shading | `creviceShading` | Shades inward bends, shallow fissures, and the base of exposed stone where it contacts ground or grass (more prominently on rounded terrain). Higher values shade more of the face and can use deeper tones. |
 
-Cross-bedding requires the full palette and exposed sandstone from the badlands
-mesa or coastal palette.
 Biome cover, including vanilla badlands terracotta, keeps priority. The outcrop
 sliders use the generated height field to select block materials.
 Look for weathering on exposed slabs and terraces. Steep faces that cut across
 the beds show their usual rock colors. Grass, snow, and other biome cover take
 priority over weathering.
 
+Crevice shading follows exposed cliff faces, the treads of steep, stepped slopes,
+and the base of exposed stone where it meets ground or grass, accentuating rounded
+hills and outcrops. By default, a palette whose darkest rock is tuff can get
+deepslate or basalt streaks, and a palette that reaches blackstone gets blocks of
+coal. You can also choose custom **Shading blocks** per sequence in **Regional Palettes**;
+when multiple blocks are selected, they are ordered from lighter to darker into a
+gradient toward the deepest shaded areas. The decorator compares the
+primary, secondary, and contrast materials using vanilla texture colors for
+geology materials and map colors for other blocks. **Ore Compatible Stone Only**
+limits accents to ore hosts. If no eligible accent is darker than both the
+palette and the exposed rock, the face keeps its current material.
+
 The cross-section shows the underlying beds, including regional variation.
 Cliff accents, shallow terrain palettes, and outcrop details depend on the
 generated surface and are visible in newly generated chunks.
+
+With **Erosion Decorator** and **Structured Rock Layers** enabled, rubble below
+steep faces takes its color from the bed exposed uphill. It can spread farther
+where the slope flattens and mixes with patches of moss and coarse dirt.

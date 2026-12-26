@@ -73,7 +73,7 @@ class StructuredGeologyTest {
     @Test
     void realBedsTraverseFractionalContactsAndIntrusionsWithoutSkippingOrStalling() {
         var settings = GeologySettings.DEFAULT.withFaultThrow(23.7F)
-            .withIgneous(new GeologySettings.Igneous(true, true, true, true));
+            .withIgneous(new GeologySettings.Igneous(true, true, true, false));
         var g = StructuredGeology.create(42, 256, 64, 0.06F, 1, settings);
         for (int x = -257; x < 300; x += 19) for (int z = -129; z < 200; z += 31) {
             double y = 350.125;
@@ -94,28 +94,26 @@ class StructuredGeologyTest {
 
     @Test
     void centeredPreviewSectionsIntersectEachEnabledFormation() {
-        var settings = GeologySettings.DEFAULT.withIgneous(new GeologySettings.Igneous(true, true, true, true));
+        var settings = GeologySettings.DEFAULT.withIgneous(new GeologySettings.Igneous(true, true, true, false));
         for (long seed : new long[]{0, 42, 58, -4182, Long.MAX_VALUE}) {
             var g = StructuredGeology.create(seed, 889, 64, 0.06F, 1, settings);
             int lowest = Integer.MAX_VALUE;
             int highest = Integer.MIN_VALUE;
-            for (Formation formation : new Formation[]{Formation.PLUTON, Formation.DIAPIR, Formation.SILL, Formation.XENOLITH}) {
+            for (Formation formation : new Formation[]{Formation.PLUTON, Formation.DIAPIR, Formation.SILL}) {
                 var center = g.formationCenterNearOrigin(formation, -64, 319);
                 assertNotNull(center, formation + " at seed " + seed);
                 assertEquals(formation, g.formationAt(center.x(), center.y(), center.z()));
                 lowest = Math.min(lowest, center.y());
                 highest = Math.max(highest, center.y());
                 int bottom = Math.clamp(center.y() - 96, -64, 128);
-                int width = formation == Formation.XENOLITH ? 240 : 384;
                 int pixels = 0;
                 for (int column = 0; column < 384; column++) {
-                    int x = center.x() + column * width / 384 - width / 2;
+                    int x = center.x() + column - 192;
                     for (int y = bottom; y < bottom + 192; y++) {
                         if (g.formationAt(x, y, center.z()) == formation) pixels++;
                     }
                 }
-                int minimumPixels = formation == Formation.XENOLITH ? 200 : 80;
-                assertTrue(pixels >= minimumPixels, formation + " should be visible in the cross-section for seed " + seed + ": " + pixels);
+                assertTrue(pixels >= 80, formation + " should be visible in the cross-section for seed " + seed + ": " + pixels);
             }
             assertTrue(highest - lowest >= 36, "The formation views should cover different elevations for seed " + seed);
         }
@@ -147,37 +145,13 @@ class StructuredGeologyTest {
     }
 
     @Test
-    void xenolithsReplaceOnlyTheInsideOfPlutons() {
-        var plutons = GeologySettings.DISABLED.withIgneous(GeologySettings.Igneous.DEFAULT.withPlutons(true));
-        var withFragments = geology(plutons.withIgneous(plutons.igneous().withXenoliths(true)));
-        var host = geology(plutons);
-        var center = withFragments.formationCenterNearOrigin(Formation.XENOLITH, -64, 319);
-        assertNotNull(center);
-        int fragments = 0;
-        for (int x = center.x() - 90; x <= center.x() + 90; x++) {
-            for (int y = center.y() - 50; y <= center.y() + 50; y++) {
-                if (withFragments.formationAt(x, y, center.z()) != Formation.XENOLITH) continue;
-                assertEquals(Formation.PLUTON, host.formationAt(x, y - 1, center.z()));
-                assertEquals(Formation.PLUTON, host.formationAt(x, y + 1, center.z()));
-                assertEquals(RockType.STONE, withFragments.sample(x, y, center.z()).type());
-                assertNull(withFragments.bedding(x, y, center.z()));
-                fragments++;
-            }
-        }
-        assertTrue(fragments > 200);
-        var withoutHost = geology(plutons.withIgneous(GeologySettings.Igneous.DEFAULT.withXenoliths(true)));
-        assertNull(withoutHost.formationCenterNearOrigin(Formation.XENOLITH, -64, 319));
-        assertNull(withoutHost.formationAt(center.x(), 60, center.z()));
-    }
-
-    @Test
-    void magmaAltersItsCountryRockAndCarriesFragmentsOfThatRock() {
+    void magmaAltersItsCountryRock() {
         GeologySampler limestone = (x, y, z) -> new RockSample(RockType.LIMESTONE, Double.NEGATIVE_INFINITY);
-        var settings = GeologySettings.DISABLED.withIgneous(new GeologySettings.Igneous(true, false, false, true));
+        var settings = GeologySettings.DISABLED.withIgneous(GeologySettings.Igneous.DEFAULT.withPlutons(true));
         var geology = new StructuredGeology(limestone, limestone, 42, 889, 64, settings);
         var center = geology.formationCenterNearOrigin(Formation.PLUTON, -64, 384);
         assertNotNull(center);
-        int aureoles = 0, fragments = 0;
+        int aureoles = 0;
         for (int x = center.x() - 110; x <= center.x() + 110; x++) {
             for (int y = center.y() - 100; y <= center.y() + 100; y++) {
                 var formation = geology.formationAt(x, y, center.z());
@@ -185,15 +159,12 @@ class StructuredGeologyTest {
                 if (formation == Formation.AUREOLE) {
                     assertEquals(RockType.MARBLE, rock);
                     aureoles++;
-                } else if (formation == Formation.XENOLITH) {
-                    assertEquals(RockType.LIMESTONE, rock);
-                    fragments++;
                 } else if (formation == null) {
                     assertEquals(RockType.LIMESTONE, rock);
                 }
             }
         }
-        assertTrue(aureoles > 100 && fragments > 100);
+        assertTrue(aureoles > 100);
     }
 
     @Test
@@ -268,11 +239,11 @@ class StructuredGeologyTest {
             var site = magma.siteAt(Formation.SILL, gridX * 272, 0);
             if (!magma.active(site) || site.value(23) <= -0.25) continue;
             IgneousFormations.FaultField fault = (x, z) -> (x - site.x()) * 0.01;
-            var left = magma.column(bedrock, OLD, OLD, site.x() - 5, site.z(), -12,
+            var left = magma.column(bedrock, site.x() - 5, site.z(), -12,
                 Double.POSITIVE_INFINITY, fault, false);
-            var right = magma.column(bedrock, OLD, OLD, site.x() + 5, site.z(), 12,
+            var right = magma.column(bedrock, site.x() + 5, site.z(), 12,
                 Double.POSITIVE_INFINITY, fault, false);
-            var atFault = magma.column(bedrock, OLD, OLD, site.x(), site.z(), 12,
+            var atFault = magma.column(bedrock, site.x(), site.z(), 12,
                 Double.POSITIVE_INFINITY, fault, false);
             assertTrue(right.dome().floor() - left.dome().floor() > 24);
             assertTrue(atFault.intervals().stream().anyMatch(interval -> interval.formation() == Formation.SILL
@@ -291,13 +262,13 @@ class StructuredGeologyTest {
             var site = magma.siteAt(Formation.DIKE, gridX * 272, 0);
             var age = magma.age(site, 701);
             if (!magma.active(site) || !seen.add(age)) continue;
-            var neutral = magma.column(OLD, OLD, OLD, site.x(), site.z(), 0, Double.POSITIVE_INFINITY, (x, z) -> 0, true);
-            var shifted = magma.column(OLD, OLD, OLD, site.x(), site.z(), 16, Double.POSITIVE_INFINITY, (x, z) -> 0, true);
+            var neutral = magma.column(OLD, site.x(), site.z(), 0, Double.POSITIVE_INFINITY, (x, z) -> 0, true);
+            var shifted = magma.column(OLD, site.x(), site.z(), 16, Double.POSITIVE_INFINITY, (x, z) -> 0, true);
             for (int index = 0; index < neutral.intervals().size(); index++) {
                 double throwAmount = age == IgneousFormations.Age.AFTER_FAULT ? 0 : 16;
                 assertEquals(neutral.intervals().get(index).top() + throwAmount, shifted.intervals().get(index).top());
             }
-            var erosionSurface = magma.column(OLD, OLD, OLD, site.x(), site.z(), 0, 60, (x, z) -> 0, true);
+            var erosionSurface = magma.column(OLD, site.x(), site.z(), 0, 60, (x, z) -> 0, true);
             assertEquals(age == IgneousFormations.Age.BEFORE_COVER,
                 erosionSurface.intervals().stream().noneMatch(interval -> interval.top() > 60));
         }

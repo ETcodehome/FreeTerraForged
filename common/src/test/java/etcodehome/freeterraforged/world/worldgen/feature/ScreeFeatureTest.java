@@ -1,11 +1,16 @@
 package etcodehome.freeterraforged.world.worldgen.feature;
 
 import com.mojang.serialization.Lifecycle;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings.Outcrops;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RegionalPalette;
 import etcodehome.freeterraforged.tags.FTFBlockTags;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.CellLookup;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.geology.GeologySampler;
+import etcodehome.freeterraforged.world.worldgen.geology.OutcropDecoration;
+import etcodehome.freeterraforged.world.worldgen.geology.RegionalSequence;
 import etcodehome.freeterraforged.world.worldgen.geology.RockSample;
 import etcodehome.freeterraforged.world.worldgen.geology.RockType;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
@@ -17,6 +22,7 @@ import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
@@ -29,6 +35,7 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.MobSpawnSettings;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import org.junit.jupiter.api.AfterAll;
@@ -43,6 +50,8 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ScreeFeatureTest {
     private static final Map<TagKey<Block>, List<Holder<Block>>> previousTags = new HashMap<>();
@@ -170,6 +179,171 @@ class ScreeFeatureTest {
         ScreeFeature.erodeGeologicalCover(chunk, pos, 150, calcite, new Cell(), 512, true, null);
 
         assertEquals(Blocks.STONE.defaultBlockState(), chunk.getBlockState(pos.setY(150)));
+    }
+
+    @Test
+    void rubbleUsesTheUphillFaceAcrossAChunkBorderAndLeavesBuriedOre() {
+        ProtoChunk chunk = makeChunk();
+        var pos = new BlockPos.MutableBlockPos(15, 100, 7);
+        chunk.setBlockState(pos, Blocks.GRASS_BLOCK.defaultBlockState(), false);
+        chunk.setBlockState(pos.below(), Blocks.IRON_ORE.defaultBlockState(), false);
+        var config = new ScreeFeature.Config(30, 140, 40, 95, 0.65F, 0.475F, 0.4F, 0, 0);
+        Cell apron = new Cell();
+        apron.height = 100 / 256F;
+        apron.sediment = 0.8F;
+        Cell cliff = new Cell();
+        cliff.height = 112 / 256F;
+        CellLookup terrain = (x, z) -> x >= 18 ? cliff : apron;
+        GeologySampler geology = (x, y, z) -> new RockSample(
+            x == 18 && y == 106 ? RockType.CHALK : RockType.BASALT, y);
+        var zero = Noises.zero();
+
+        ScreeFeature.placeGeologicalScree(config, zero, zero, zero, zero, chunk, apron, pos, 100, 0.2F,
+            terrain, geology, 256, false);
+
+        assertEquals(Blocks.CALCITE.defaultBlockState(), chunk.getBlockState(pos.setY(100)));
+        assertEquals(Blocks.IRON_ORE.defaultBlockState(), chunk.getBlockState(pos.below()));
+        assertNull(ScreeFeature.findScreeSource((x, z) -> apron, geology, 15, 7, apron, 256, 0));
+    }
+
+    @Test
+    void groundContactShadingFormsGradientAtBaseOfRoundedStoneHill() {
+        ProtoChunk chunk = makeChunk();
+        var calcite = Blocks.CALCITE.defaultBlockState();
+        var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        var palettes = Map.of(RegionalSequence.CARBONATE_SHELF, new RegionalPalette(
+            List.of(ResourceLocation.withDefaultNamespace("calcite")),
+            List.of(ResourceLocation.withDefaultNamespace("calcite")),
+            List.of(ResourceLocation.withDefaultNamespace("calcite")),
+            List.of(
+                ResourceLocation.withDefaultNamespace("stone"),
+                ResourceLocation.withDefaultNamespace("tuff"),
+                ResourceLocation.withDefaultNamespace("deepslate"),
+                ResourceLocation.withDefaultNamespace("blackstone")),
+            RegionalPalette.DEFAULT_WEIGHT));
+        GeologySampler geology = new GeologySampler() {
+            @Override
+            public RockSample sample(int x, double y, int z) {
+                return new RockSample(RockType.CHALK, 64);
+            }
+
+            @Override
+            public Bedding bedding(int x, double y, int z) {
+                return new Bedding(0, 0, 0, 64, 128, RegionalSequence.CARBONATE_SHELF);
+            }
+        };
+        var outcrop = new OutcropDecoration(geology, 42, Outcrops.DEFAULT.withCreviceShading(1), palettes);
+
+        final int radius = 4;
+        final int stride = 16 + 2 * radius;
+        boolean[] isGround = new boolean[stride * stride];
+        int[] topY = new int[stride * stride];
+        boolean[] rockCandidate = new boolean[16 * 16];
+        CellLookup terrain = (wx, wz) -> {
+            double dx = wx - 8.0;
+            double dz = wz - 8.0;
+            double h = Math.max(80.0, 92.0 - 0.35 * (dx * dx + dz * dz));
+            Cell cell = new Cell();
+            cell.height = (float) (h / 256.0);
+            return cell;
+        };
+        var pos = new BlockPos.MutableBlockPos();
+        for (int lz = -radius; lz < 16 + radius; lz++) {
+            for (int lx = -radius; lx < 16 + radius; lx++) {
+                int h = (int) Math.round(terrain.lookup(lx, lz).height * 256.0);
+                int idx = (lz + radius) * stride + (lx + radius);
+                topY[idx] = h;
+                boolean ground = h <= 80;
+                isGround[idx] = ground;
+                if (lx >= 0 && lx < 16 && lz >= 0 && lz < 16) {
+                    rockCandidate[lz * 16 + lx] = !ground;
+                    for (int y = 78; y <= h; y++) {
+                        chunk.setBlockState(pos.set(lx, y, lz), ground && y == h ? grass : calcite, false);
+                    }
+                }
+            }
+        }
+
+        ScreeFeature.shadeGroundContacts(chunk, null, terrain, geology, outcrop, 256, false,
+            isGround, topY, rockCandidate, radius);
+
+        // Base block right above grass (y=81) gets the darkest shade, stepping up (y=82, y=83)
+        // shifts lighter along the gradient, and the top center stays unshaded calcite.
+        int edgeX = 3;
+        int edgeTopY = topY[(8 + radius) * stride + (edgeX + radius)];
+        int peakY = topY[(8 + radius) * stride + (8 + radius)];
+        BlockState baseBlock = chunk.getBlockState(pos.set(edgeX, 81, 8));
+        BlockState midBlock = chunk.getBlockState(pos.set(edgeX, 82, 8));
+        BlockState edgeTopBlock = chunk.getBlockState(pos.set(edgeX, edgeTopY, 8));
+        BlockState peakBlock = chunk.getBlockState(pos.set(8, peakY, 8));
+        assertEquals(Blocks.BLACKSTONE.defaultBlockState(), baseBlock);
+        assertNotEquals(calcite, midBlock);
+        assertNotEquals(Blocks.BLACKSTONE.defaultBlockState(), midBlock);
+        assertNotEquals(calcite, edgeTopBlock);
+        assertNotEquals(Blocks.BLACKSTONE.defaultBlockState(), edgeTopBlock);
+        assertEquals(calcite, peakBlock);
+    }
+
+    @Test
+    void shortTerracesUnderFourBlocksDoNotGetGroundShaded() {
+        ProtoChunk chunk = makeChunk();
+        var stone = Blocks.STONE.defaultBlockState();
+        var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        var palettes = Map.of(RegionalSequence.CARBONATE_SHELF, new RegionalPalette(
+            List.of(ResourceLocation.withDefaultNamespace("stone")),
+            List.of(ResourceLocation.withDefaultNamespace("stone")),
+            List.of(ResourceLocation.withDefaultNamespace("stone")),
+            List.of(
+                ResourceLocation.withDefaultNamespace("tuff"),
+                ResourceLocation.withDefaultNamespace("deepslate")),
+            RegionalPalette.DEFAULT_WEIGHT));
+        GeologySampler geology = new GeologySampler() {
+            @Override
+            public RockSample sample(int x, double y, int z) {
+                return new RockSample(RockType.STONE, 64);
+            }
+
+            @Override
+            public Bedding bedding(int x, double y, int z) {
+                return new Bedding(0, 0, 0, 64, 128, RegionalSequence.CARBONATE_SHELF);
+            }
+        };
+        var outcrop = new OutcropDecoration(geology, 42, Outcrops.DEFAULT.withCreviceShading(1), palettes);
+
+        final int radius = 4;
+        final int stride = 16 + 2 * radius;
+        boolean[] isGround = new boolean[stride * stride];
+        int[] topY = new int[stride * stride];
+        boolean[] rockCandidate = new boolean[16 * 16];
+        // Short 3-block-tall terrace: x < 6 is grass at Y=80, x >= 6 is stone at Y=83.
+        CellLookup terrain = (wx, wz) -> {
+            Cell cell = new Cell();
+            cell.height = (wx >= 6 ? 83.0F : 80.0F) / 256.0F;
+            return cell;
+        };
+        var pos = new BlockPos.MutableBlockPos();
+        for (int lz = -radius; lz < 16 + radius; lz++) {
+            for (int lx = -radius; lx < 16 + radius; lx++) {
+                int h = (int) Math.round(terrain.lookup(lx, lz).height * 256.0);
+                int idx = (lz + radius) * stride + (lx + radius);
+                topY[idx] = h;
+                boolean ground = h <= 80;
+                isGround[idx] = ground;
+                if (lx >= 0 && lx < 16 && lz >= 0 && lz < 16) {
+                    rockCandidate[lz * 16 + lx] = !ground;
+                    for (int y = 78; y <= h; y++) {
+                        chunk.setBlockState(pos.set(lx, y, lz), ground && y == h ? grass : stone, false);
+                    }
+                }
+            }
+        }
+
+        ScreeFeature.shadeGroundContacts(chunk, null, terrain, geology, outcrop, 256, false,
+            isGround, topY, rockCandidate, radius);
+
+        for (int y = 81; y <= 83; y++) {
+            assertEquals(stone, chunk.getBlockState(pos.set(6, y, 8)));
+        }
     }
 
     private static ProtoChunk makeChunk() {

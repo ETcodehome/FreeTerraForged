@@ -36,8 +36,7 @@ final class IgneousFormations {
         private static final Column EMPTY = new Column(List.of(), null);
     }
 
-    Column column(GeologySampler basement, GeologySampler countryRock, GeologySampler unfaultedCountryRock,
-                  int x, int z, double displacement, double contact, FaultField fault,
+    Column column(GeologySampler basement, int x, int z, double displacement, double contact, FaultField fault,
                   boolean dikes) {
         Site plumbing = dikes || this.settings.sills() ? this.sillSite(x, z) : null;
         Site diapir = this.settings.diapirs() ? this.diapirSite(x, z) : null;
@@ -60,12 +59,7 @@ final class IgneousFormations {
                 this.addDiapir(intervals, aureoles, x, z);
             }
             if (age == plutonAge) {
-                GeologySampler host = switch (age) {
-                    case BEFORE_COVER -> basement;
-                    case BEFORE_FAULT -> unfaultedCountryRock;
-                    case AFTER_FAULT -> countryRock;
-                };
-                this.addPluton(intervals, aureoles, host, x, z);
+                this.addPluton(intervals, aureoles, x, z);
             }
             if (age == plumbingAge && this.settings.sills() && activePlumbing) {
                 dome = this.addSill(intervals, aureoles, basement, plumbing, x, z, displacement - shift,
@@ -118,7 +112,7 @@ final class IgneousFormations {
         }
     }
 
-    private void addPluton(List<Interval> intervals, List<Interval> aureoles, GeologySampler countryRock, int x, int z) {
+    private void addPluton(List<Interval> intervals, List<Interval> aureoles, int x, int z) {
         Site body = this.plutonSite(x, z);
         if (!this.active(body)) return;
         double dx = (x - body.x()) / (double) this.plutonSpacing;
@@ -137,13 +131,6 @@ final class IgneousFormations {
         double bottom = center - floorDepth * profile;
         double top = center + roofHeight * profile;
         double rim = Math.min(4 + 5 * (1 - profile), (top - bottom) * 0.25);
-        if (this.settings.xenoliths()) {
-            this.addXenolith(intervals, countryRock, body, x, z, bottom, top, 20, 3301, 0.80, -0.52);
-            if (extent > 0.08) {
-                this.addXenolith(intervals, countryRock, body, x, z, bottom + rim, top - rim, 16, 3407, 0.57, 0.08);
-            }
-        }
-
         RockType core = body.value(2) < 0 ? RockType.DIORITE : RockType.GRANITE;
         RockType vein = core == RockType.GRANITE ? RockType.DIORITE : RockType.GRANITE;
         // A later pulse leaves a broken, oblique band within the earlier rock.
@@ -167,32 +154,6 @@ final class IgneousFormations {
 
     private static double plutonRoofHeight(Site body, double dx, double dz) {
         return 84 + 24 * body.value(4) + 19 * LayeredGeology.noise(body.hash() + 41, dx * 18, dz * 18);
-    }
-
-    private void addXenolith(List<Interval> intervals, GeologySampler countryRock, Site pluton, int x, int z,
-                             double bottom, double top, int spacing, long salt, double roofFraction, double densityThreshold) {
-        Site fragment = this.site(x, z, spacing, 0, pluton.hash() + salt);
-        double swarm = LayeredGeology.noise(pluton.hash() + salt, fragment.x() / 48.0, fragment.z() / 48.0);
-        if (swarm + fragment.value(19) * 0.30 < densityThreshold) return;
-        double dx = x - fragment.x();
-        double dz = z - fragment.z();
-        double radius = spacing * (0.36 + 0.07 * fragment.value(3));
-        // Oblique faces and a skewed roof give each fragment a broken, angular silhouette.
-        double u = Math.abs(dx + dz * fragment.value(4) * 0.45);
-        double v = Math.abs(dz - dx * fragment.value(5) * 0.45);
-        double edge = Math.max(Math.max(Math.abs(dx), Math.abs(dz)), Math.max(u, v));
-        double profile = 1 - edge / radius;
-        if (profile <= 0) return;
-        double y = bottom + (top - bottom) * roofFraction + fragment.value(7) * 13 + dx * 0.52;
-        double half = (spacing * 0.55 + fragment.value(9) * 3) * profile;
-        double fx = (fragment.x() - pluton.x()) / (double) this.plutonSpacing;
-        double fz = (fragment.z() - pluton.z()) / (double) this.plutonSpacing;
-        double roof = this.plutonCenter(pluton, fx, fz)
-            + plutonRoofHeight(pluton, fx, fz) * Math.sqrt(Math.max(0, plutonReach(pluton, fx, fz)));
-        RockType rock = countryRock.sample(fragment.x(), roof + 3 + 14 * Math.abs(fragment.value(9)), fragment.z()).type();
-        if (rock == RockType.GRAVEL) rock = RockType.MUDSTONE;
-        Interval.add(intervals, Formation.XENOLITH, rock, Math.max(bottom + 3, y - half * 0.74),
-            Math.min(top - 3, y + half));
     }
 
     private void addDiapir(List<Interval> intervals, List<Interval> aureoles, int x, int z) {
@@ -296,10 +257,10 @@ final class IgneousFormations {
 
     Site siteAt(Formation formation, int x, int z) {
         return switch (formation) {
-            case PLUTON, XENOLITH -> this.plutonSite(x, z);
+            case PLUTON -> this.plutonSite(x, z);
             case DIAPIR -> this.diapirSite(x, z);
             case SILL, DIKE -> this.sillSite(x, z);
-            case AUREOLE, VOLCANIC_FEEDER, VOLCANIC_CHAMBER, ASH_FALL ->
+            case AUREOLE ->
                 throw new IllegalArgumentException("No independent intrusion site for " + formation);
         };
     }

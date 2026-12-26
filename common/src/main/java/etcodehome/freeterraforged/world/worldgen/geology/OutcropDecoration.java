@@ -1,16 +1,51 @@
 package etcodehome.freeterraforged.world.worldgen.geology;
 
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings.Outcrops;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RegionalPalette;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory;
 import etcodehome.freeterraforged.world.worldgen.geology.GeologySampler.Bedding;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
 /** Applies material variants to exposed bedding using the finished height field. */
-public record OutcropDecoration(GeologySampler bedrock, long seed, Outcrops settings) {
+public final class OutcropDecoration {
+    private static final double DEFAULT_GROUND_SLOPE_LIMIT = 0.75;
+    private final GeologySampler bedrock;
+    private final long seed;
+    private final Outcrops settings;
+    private final @Nullable CreviceShading shading;
+    private final double groundSlopeLimit;
+
+    public OutcropDecoration(GeologySampler bedrock, long seed, Outcrops settings) {
+        this(bedrock, seed, settings, Map.of());
+    }
+
+    public OutcropDecoration(GeologySampler bedrock, long seed, Outcrops settings,
+                             Map<RegionalSequence, RegionalPalette> palettes) {
+        this(bedrock, seed, settings, palettes, DEFAULT_GROUND_SLOPE_LIMIT);
+    }
+
+    public OutcropDecoration(GeologySampler bedrock, long seed, Outcrops settings,
+                             Map<RegionalSequence, RegionalPalette> palettes, double groundSlopeLimit) {
+        this.bedrock = bedrock;
+        this.seed = seed;
+        this.settings = settings;
+        this.shading = settings.creviceShading() > 0 ? new CreviceShading(palettes) : null;
+        this.groundSlopeLimit = groundSlopeLimit;
+    }
+
+    public boolean hasShading() {
+        return this.shading != null;
+    }
+
     public @Nullable Column column(int x, int z, int surfaceY, @Nullable Cell[] cells, int terrainScale) {
         if (cells == null || cells.length < ChunkFilterGrid.HOLDER_ARRAY_LENGTH) return null;
         int localX = x & 15;
@@ -21,18 +56,162 @@ public record OutcropDecoration(GeologySampler bedrock, long seed, Outcrops sett
         double north = ChunkFilterGrid.getPaddedCell(cells, localX, localZ - 1).height * terrainScale - center;
         double south = ChunkFilterGrid.getPaddedCell(cells, localX, localZ + 1).height * terrainScale - center;
         if (!Double.isFinite(west + east + north + south)) return null;
-        return new Column(x, z, surfaceY, west, east, north, south);
+        List<Crevice> crevices = List.of();
+        double groundDist = Double.POSITIVE_INFINITY;
+        int groundY = Integer.MIN_VALUE;
+        double faceHeight = 0;
+        double roundness = 0;
+        double minCardinal = Math.min(Math.min(west, east), Math.min(north, south));
+        if (this.shading != null && minCardinal < 0) {
+            double nw = relativeHeight(cells, localX - 1, localZ - 1, terrainScale, center);
+            double ne = relativeHeight(cells, localX + 1, localZ - 1, terrainScale, center);
+            double sw = relativeHeight(cells, localX - 1, localZ + 1, terrainScale, center);
+            double se = relativeHeight(cells, localX + 1, localZ + 1, terrainScale, center);
+            if (Double.isFinite(nw + ne + sw + se)) {
+                if (minCardinal <= -3) {
+                    crevices = new ArrayList<>(4);
+                    addCrevice(crevices, west, nw, sw, surfaceY);
+                    addCrevice(crevices, east, ne, se, surfaceY);
+                    addCrevice(crevices, north, nw, ne, surfaceY);
+                    addCrevice(crevices, south, sw, se, surfaceY);
+                }
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx == 0 && dz == 0) continue;
+                        Cell neighbor = ChunkFilterGrid.getPaddedCell(cells, localX + dx, localZ + dz);
+                        if (isAquatic(neighbor) || neighbor.gradient > this.groundSlopeLimit) continue;
+                        double relY = neighbor.height * terrainScale - center;
+                        int ny = surfaceY + (int) Math.round(relY);
+                        if (ny >= surfaceY) continue;
+                        double dist = Math.hypot(dx, dz);
+                        if (dist < groundDist || (dist == groundDist && ny < groundY)) {
+                            groundDist = dist;
+                            groundY = ny;
+                        }
+                    }
+                }
+                if (Double.isFinite(groundDist)) {
+                    double maxRel = Math.max(0, Math.max(
+                        Math.max(Math.max(west, east), Math.max(north, south)),
+                        Math.max(Math.max(nw, ne), Math.max(sw, se))));
+                    int faceTop = surfaceY + (int) Math.round(maxRel);
+                    faceHeight = faceTop - groundY;
+                    if (faceHeight > 4.0) {
+                        roundness = terrainRoundness(west, east, north, south, nw, ne, sw, se, 0, 0);
+                    }
+                }
+            }
+        }
+        return new Column(x, z, surfaceY, west, east, north, south, crevices, groundDist, groundY, faceHeight, roundness);
+    }
+
+    private static boolean isAquatic(Cell cell) {
+        return cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland()
+            || cell.terrain.getCategory() == TerrainCategory.DEEP_OCEAN
+            || cell.terrain.getCategory() == TerrainCategory.SHALLOW_OCEAN;
+    }
+
+    public static double terrainRoundness(double west, double east, double north, double south,
+                                          double nw, double ne, double sw, double se,
+                                          double extraContourCurv, double extraProfileCurv) {
+        double gx = (east - west) * 0.5;
+        double gz = (south - north) * 0.5;
+        double slope = Math.hypot(gx, gz);
+        double maxDrop = Math.max(0, -Math.min(Math.min(west, east), Math.min(north, south)));
+        double sheerFactor = 1.0 / (1.0 + Math.pow(Math.max(0, maxDrop - 2.0) / 2.5, 2));
+        double hxx = west + east;
+        double hzz = north + south;
+        double hxz = (se - sw - ne + nw) * 0.25;
+        double contourCurv = 0;
+        double profileCurv = 0;
+        double domeCurv = Math.max(0, -(hxx + hzz)) * 0.5;
+        if (slope > 0.05) {
+            double ux = gx / slope;
+            double uz = gz / slope;
+            double tx = -uz;
+            double tz = ux;
+            contourCurv = Math.max(0, -(hxx * tx * tx + 2 * hxz * tx * tz + hzz * tz * tz));
+            profileCurv = Math.abs(hxx * ux * ux + 2 * hxz * ux * uz + hzz * uz * uz);
+        }
+        contourCurv = Math.max(contourCurv, extraContourCurv);
+        profileCurv = Math.max(profileCurv, extraProfileCurv);
+        double curvatureSignal = Math.clamp((contourCurv * 1.4 + profileCurv * 0.7 + domeCurv * 0.9) / 1.2, 0, 1);
+        return sheerFactor * (0.25 + 0.75 * curvatureSignal);
+    }
+
+    static double baseContactStrength(double horizDist, int dy, double faceHeight, double roundness) {
+        if (dy < 0 || faceHeight <= 4.0 || !Double.isFinite(horizDist)) return 0;
+        double heightFactor = Math.clamp((faceHeight - 4.0) / 20.0, 0.0, 1.0);
+        double reach = (1.2 + 0.5 * roundness) + heightFactor * (2.3 + 3.0 * roundness);
+        double dx0 = Math.max(0.0, horizDist - 1.0);
+        double dy0 = Math.max(0.0, dy - 1.0);
+        double dist = Math.hypot(dx0, dy0);
+        if (dist >= reach) return 0;
+        double peak = (0.45 + 0.55 * roundness) * (0.55 + 0.45 * Math.min(1.0, (faceHeight - 4.0) / 6.0));
+        return peak * Math.clamp(1.0 - dist / reach, 0, 1);
+    }
+
+    public BlockState shadeBaseContact(int x, int y, int z, BlockState current, BlockState baseRock,
+                                       double horizDist, int groundY, double faceHeight, double roundness,
+                                       boolean oreCompatibleOnly) {
+        if (this.shading == null || current.is(Blocks.GRAVEL) || current.is(Blocks.PACKED_MUD)) return current;
+        double baseStrength = baseContactStrength(horizDist, y - groundY, faceHeight, roundness);
+        if (baseStrength <= 0) return current;
+        double softContinuity = 0.92 + 0.08 * LayeredGeology.noise(this.seed + 3083, (x - 0.51 * z) / 13, y / 7.0);
+        double shade = baseStrength * softContinuity;
+        if (shade < 0.84 - 0.62 * this.settings.creviceShading()) return current;
+        Bedding bed = this.bedrock.bedding(x, y, z);
+        if (bed == null || bed.sequence() == null) return current;
+        BlockState shaded = this.shading.shade(baseRock, bed.sequence(),
+            Math.min(1, shade) * this.settings.creviceShading(), oreCompatibleOnly);
+        if (shaded == baseRock) return current;
+        return current == baseRock || CreviceShading.isDarker(shaded, current) ? shaded : current;
+    }
+
+    public boolean isShadingBlock(int x, int y, int z, BlockState state, boolean oreCompatibleOnly) {
+        if (this.shading == null) return false;
+        Bedding bed = this.bedrock.bedding(x, y, z);
+        return bed != null && bed.sequence() != null
+            && this.shading.isCustomShadingBlock(bed.sequence(), state, oreCompatibleOnly);
+    }
+
+    private static double relativeHeight(Cell[] cells, int x, int z, int scale, double center) {
+        return ChunkFilterGrid.getPaddedCell(cells, x, z).height * scale - center;
+    }
+
+    private static void addCrevice(List<Crevice> crevices, double front, double left, double right, int surfaceY) {
+        // A groove has higher shoulders in the horizontal slice. Let an uneven shoulder
+        // shade the edge of the groove without turning the whole side of a ridge dark.
+        double lower = Math.min(left, right);
+        if (front > -3 || lower < front - 1) return;
+        double shoulder = Math.min(0, Math.min((left + right) * 0.5, lower + 3));
+        if (shoulder - front < 2) return;
+        double enclosure = Math.clamp((lower - front + 3) / 6, 0, 1);
+        crevices.add(new Crevice(surfaceY + front, surfaceY + shoulder, enclosure));
+    }
+
+    private record Crevice(double floor, double shoulder, double enclosure) {
+        double strength(int y) {
+            return this.enclosure * Math.clamp(Math.min(y - this.floor - 1, this.shoulder - y) / 3, 0, 1);
+        }
     }
 
     public final class Column {
         private final int x, z, surfaceY;
         private final int westY, eastY, northY, southY, lowestY;
         private final double slopeX, slopeZ, patch;
-        private final int westFoot, eastFoot, northFoot, southFoot;
+        private final List<Crevice> crevices;
+        private final double groundDist, faceHeight, roundness;
+        private final int groundY;
         private Bedding lastBed;
         private double bedX, bedZ, bedLength;
 
         Column(int x, int z, int surfaceY, double west, double east, double north, double south) {
+            this(x, z, surfaceY, west, east, north, south, List.of(), Double.POSITIVE_INFINITY, Integer.MIN_VALUE, 0, 0);
+        }
+
+        private Column(int x, int z, int surfaceY, double west, double east, double north, double south,
+                       List<Crevice> crevices, double groundDist, int groundY, double faceHeight, double roundness) {
             this.x = x;
             this.z = z;
             this.surfaceY = surfaceY;
@@ -44,49 +223,71 @@ public record OutcropDecoration(GeologySampler bedrock, long seed, Outcrops sett
             this.slopeX = (east - west) * 0.5;
             this.slopeZ = (south - north) * 0.5;
             this.patch = 0.5 + 0.5 * LayeredGeology.noise(seed + 2969, x / 24.0, z / 24.0);
-            this.westFoot = this.shelfFoot(this.westY, this.eastY);
-            this.eastFoot = this.shelfFoot(this.eastY, this.westY);
-            this.northFoot = this.shelfFoot(this.northY, this.southY);
-            this.southFoot = this.shelfFoot(this.southY, this.northY);
+            this.crevices = crevices;
+            this.groundDist = groundDist;
+            this.groundY = groundY;
+            this.faceHeight = faceHeight;
+            this.roundness = roundness;
         }
 
         public BlockState decorate(int y, BlockState rock, boolean oreCompatibleOnly) {
+            BlockState material = this.weatherBedding(y, rock, oreCompatibleOnly);
+            if (shading == null || y > this.surfaceY || (y < this.surfaceY && y <= this.lowestY)
+                || material.is(Blocks.GRAVEL) || material.is(Blocks.PACKED_MUD)) return material;
+            double creviceStrength = y <= this.lowestY ? 0 : this.paintedCrevice(y);
+            if (y > this.lowestY) {
+                for (Crevice crevice : this.crevices) {
+                    creviceStrength = Math.max(creviceStrength, crevice.strength(y));
+                }
+            }
+            double baseStrength = Double.isFinite(this.groundDist)
+                ? baseContactStrength(this.groundDist, y - this.groundY, this.faceHeight, this.roundness) : 0;
+            double shade = 0;
+            if (creviceStrength > 0) {
+                // Taper and break up long runs in world coordinates, independently of the bed contacts.
+                double continuity = 0.76 + 0.38 * LayeredGeology.noise(seed + 3019, (this.x + 0.63 * this.z) / 11, y / 8.0);
+                shade = creviceStrength * continuity;
+            }
+            if (baseStrength > 0) {
+                double softContinuity = 0.92 + 0.08 * LayeredGeology.noise(seed + 3083, (this.x - 0.51 * this.z) / 13, y / 7.0);
+                shade = Math.max(shade, baseStrength * softContinuity);
+            }
+            if (shade < 0.84 - 0.62 * settings.creviceShading()) return material;
+            Bedding bed = bedrock.bedding(this.x, y, this.z);
+            return bed == null || bed.sequence() == null ? material
+                : shading.shade(material, bed.sequence(), Math.min(1, shade) * settings.creviceShading(), oreCompatibleOnly);
+        }
+
+        private double paintedCrevice(int y) {
+            // Include the tread when a cliff is made of short steps. An isolated one-block
+            // lip on level ground has too little surrounding slope to qualify.
+            if (this.surfaceY - this.lowestY == 1 && this.slopeX * this.slopeX + this.slopeZ * this.slopeZ < 1) return 0;
+            // A single world-space contour keeps the streak continuous as the face turns.
+            double ridge = Math.abs(LayeredGeology.noise(seed + 3061, (this.x + 0.12 * y) / 10, (this.z - 0.15 * y) / 10));
+            double width = 0.04 + 0.09 * settings.creviceShading();
+            double line = Math.clamp(1 - ridge / width, 0, 1);
+            double exposure = Math.min(1, (y - this.lowestY + 1) / 3.0);
+            return 0.90 * line * exposure;
+        }
+
+        private BlockState weatherBedding(int y, BlockState rock, boolean oreCompatibleOnly) {
+            if (settings.weathering() == 0 || this.patch <= 1 - settings.weathering()) return rock;
             boolean top = y == this.surfaceY;
-            if (y > this.surfaceY || (!top && y <= this.lowestY) || rock.is(Blocks.GRAVEL) || rock.is(Blocks.PACKED_MUD)) {
+            if (y > this.surfaceY || (!top && y <= this.lowestY) || rock.is(Blocks.GRAVEL)
+                || rock.is(Blocks.PACKED_MUD) || rock.is(Blocks.SANDSTONE) || rock.is(Blocks.RED_SANDSTONE)) {
                 return rock;
             }
-            boolean sandstone = rock.is(Blocks.SANDSTONE) || rock.is(Blocks.RED_SANDSTONE);
-            boolean crossBed = sandstone && !oreCompatibleOnly && settings.crossBedding() > 0;
-            boolean weathering = settings.weathering() > 0 && this.patch > 1 - settings.weathering();
-            boolean ledgeX = settings.partings() > 0 && (this.nearLedge(y, this.westFoot) || this.nearLedge(y, this.eastFoot));
-            boolean ledgeZ = settings.partings() > 0 && (this.nearLedge(y, this.northFoot) || this.nearLedge(y, this.southFoot));
-            boolean ledge = ledgeX || ledgeZ;
-            if (!crossBed && !weathering && !ledge) return rock;
 
             Bedding bed = bedrock.bedding(this.x, y, this.z);
             if (bed == null) return rock;
-            if (crossBed && this.isLamina(y, bed)) {
-                return rock.is(Blocks.RED_SANDSTONE) ? Blocks.ORANGE_TERRACOTTA.defaultBlockState()
-                    : Blocks.YELLOW_TERRACOTTA.defaultBlockState();
-            }
-            boolean basalContact = ledge && this.isBasalParting(y, bed);
-            if (sandstone || (!weathering && !basalContact)) return rock;
-
             this.matchBedNormal(bed);
             if (this.bedLength == 0) return rock;
-            BlockState material = rock;
-            if (basalContact && (ledgeX && Math.abs(this.bedX) <= 0.8 * this.bedLength
-                || ledgeZ && Math.abs(this.bedZ) <= 0.8 * this.bedLength)) {
-                material = partingMaterial(rock, oreCompatibleOnly);
-            } else if (weathering) {
-                // A dip slope is a staircase at block scale. Use its slope for the treads and short risers.
-                boolean useSlope = top || this.surfaceY - this.lowestY <= 3;
-                double alignment = this.beddingAlignment(y, useSlope);
-                double alignmentWeight = Math.clamp((alignment - 0.8) / 0.17, 0, 1);
-                if (this.patch > 1 - settings.weathering() * alignmentWeight) {
-                    material = weathered(rock, oreCompatibleOnly);
-                }
-            }
+            // A dip slope is a staircase at block scale. Use its slope for the treads and short risers.
+            boolean useSlope = top || this.surfaceY - this.lowestY <= 3;
+            double alignment = this.beddingAlignment(y, useSlope);
+            double alignmentWeight = Math.clamp((alignment - 0.8) / 0.17, 0, 1);
+            if (this.patch <= 1 - settings.weathering() * alignmentWeight) return rock;
+            BlockState material = weathered(rock, oreCompatibleOnly);
             return oreCompatibleOnly && !material.is(BlockTags.STONE_ORE_REPLACEABLES) ? rock : material;
         }
 
@@ -120,56 +321,6 @@ public record OutcropDecoration(GeologySampler bedrock, long seed, Outcrops sett
             }
         }
 
-        private boolean isLamina(int y, Bedding bed) {
-            double height = y - bed.lowerY();
-            if (height < 0.6 || bed.upperY() - y <= 0.6) return false;
-            double orientation = LayeredGeology.noise(seed + 2971, bed.band() / 8.0, bed.index() + 8.0 * bed.domain());
-            double phase = (this.x * Math.cos(orientation * Math.PI) + this.z * Math.sin(orientation * Math.PI)) / 18.0;
-            double foreset = (phase - Math.floor(phase)) * 5;
-            double stripe = (height - foreset) / 3.0;
-            return stripe - Math.floor(stripe) < settings.crossBedding() * 0.32;
-        }
-
-        private boolean isBasalParting(int y, Bedding bed) {
-            // The lower and upper groups of four beds each have a basal contact.
-            double strength = switch (bed.index()) {
-                case 0 -> settings.partings();
-                case 4 -> Math.max(0, 2 * settings.partings() - 1);
-                default -> 0;
-            };
-            if (strength == 0) return false;
-            double thickness = bed.upperY() - bed.lowerY();
-            double width = Math.min(1 + strength, Math.max(1, thickness * 0.75));
-            double aboveContact = y - bed.lowerY();
-            if (aboveContact < 0 || aboveContact >= width) return false;
-            double continuity = 0.5 + 0.5 * LayeredGeology.noise(seed + 3001 + bed.band(), this.x / 64.0, this.z / 64.0);
-            return continuity >= 1 - strength;
-        }
-
-        private int shelfFoot(int lowerY, int shelfY) {
-            // The uphill tread can slope, but it must be shallower than the exposed face.
-            int drop = this.surfaceY - lowerY;
-            int rise = shelfY - this.surfaceY;
-            return drop >= 3 && rise >= -2 && rise <= Math.max(1, drop * 0.8) ? lowerY : Integer.MAX_VALUE;
-        }
-
-        private boolean nearLedge(int y, int foot) {
-            return y > foot && y - foot <= 4 + 14 * settings.partings();
-        }
-    }
-
-    private static BlockState partingMaterial(BlockState rock, boolean oreCompatibleOnly) {
-        if (rock.is(Blocks.STONE)) return (oreCompatibleOnly ? Blocks.ANDESITE : Blocks.TUFF).defaultBlockState();
-        if (rock.is(Blocks.TUFF)) return Blocks.ANDESITE.defaultBlockState();
-        if (rock.is(Blocks.ANDESITE)) return Blocks.STONE.defaultBlockState();
-        if (oreCompatibleOnly) return rock;
-        if (rock.is(Blocks.GRANITE)) return Blocks.DRIPSTONE_BLOCK.defaultBlockState();
-        if (rock.is(Blocks.DRIPSTONE_BLOCK)) return Blocks.GRANITE.defaultBlockState();
-        if (rock.is(Blocks.DIORITE)) return Blocks.CALCITE.defaultBlockState();
-        if (rock.is(Blocks.CALCITE)) return Blocks.DIORITE.defaultBlockState();
-        if (rock.is(Blocks.BASALT) || rock.is(Blocks.BLACKSTONE)) return Blocks.DEEPSLATE.defaultBlockState();
-        if (rock.is(Blocks.DEEPSLATE)) return Blocks.BASALT.defaultBlockState();
-        return rock;
     }
 
     private static BlockState weathered(BlockState rock, boolean oreCompatibleOnly) {

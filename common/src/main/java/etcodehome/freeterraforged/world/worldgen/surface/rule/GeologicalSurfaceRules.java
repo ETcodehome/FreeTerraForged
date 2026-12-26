@@ -83,9 +83,7 @@ public final class GeologicalSurfaceRules {
                 }
                 int depth = this.surfaceY - y;
                 if (this.badlands && !oreCompatibleOnly && depth >= 0 && depth < mesaDepth) {
-                    BlockState mesa = mesaMaterial(generator.surfaceGeology.sample(x, y, z).type());
-                    // Mesa outcrop details apply only to its sandstone. Terracotta bands keep their color.
-                    return this.outcrop != null && mesa.is(Blocks.RED_SANDSTONE) ? this.outcrop.decorate(y, mesa, false) : mesa;
+                    return mesaMaterial(generator.surfaceGeology.sample(x, y, z).type());
                 }
                 BlockState material = materialFor(generator.surfaceGeology.sample(x, y, z, this.column,
                     generator.levels.terrainScaleFactor), oreCompatibleOnly);
@@ -194,7 +192,9 @@ public final class GeologicalSurfaceRules {
             && (state.is(Blocks.BLACKSTONE) || state.is(Blocks.BASALT) || state.is(Blocks.SMOOTH_BASALT)
                 || state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.PACKED_MUD)
                 || state.is(Blocks.POLISHED_DEEPSLATE) || state.is(Blocks.POLISHED_BLACKSTONE)
-                || state.is(Blocks.SMOOTH_QUARTZ) || usesPaletteBlock(state, settings))) {
+                || state.is(Blocks.SMOOTH_QUARTZ)
+                || (state.is(Blocks.COAL_BLOCK) && settings.geology.decoration().outcrops().creviceShading() > 0)
+                || usesPaletteBlock(state, settings))) {
             return Blocks.STONE.defaultBlockState();
         }
         return state;
@@ -203,8 +203,9 @@ public final class GeologicalSurfaceRules {
     private static boolean usesPaletteBlock(BlockState state, MiscellaneousSettings settings) {
         if (settings.geology.regionalPalettes().isEmpty()) return false;
         var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        return settings.geology.regionalPalettes().values().stream().anyMatch(palette -> palette.contains(id))
-            && RegionalPalette.resolve(id) != null;
+        return settings.geology.regionalPalettes().values().stream().anyMatch(palette -> palette.contains(id)
+            && (RegionalPalette.resolve(id) != null
+                || (palette.shading().contains(id) && RegionalPalette.resolve(id, RegionalPalette.Role.SHADING) != null)));
     }
 
 }

@@ -316,9 +316,7 @@ public final class EffectivePresetSnapshot {
 		igneous.addProperty("plutons", igneousSettings.plutons());
 		igneous.addProperty("diapirs", igneousSettings.diapirs());
 		igneous.addProperty("sills", igneousSettings.sills());
-		igneous.addProperty("xenoliths", igneousSettings.xenoliths());
 		igneous.addProperty("regionalHistory", igneousSettings.regionalHistory());
-		igneous.addProperty("volcanicSystems", igneousSettings.volcanicSystems());
 		geology.add("igneous", igneous);
 		var layerSettings = settings.geology.layers();
 		JsonObject layers = new JsonObject();
@@ -337,8 +335,7 @@ public final class EffectivePresetSnapshot {
 		var outcropSettings = decorationSettings.outcrops();
 		JsonObject outcrops = new JsonObject();
 		outcrops.addProperty("weathering", outcropSettings.weathering());
-		outcrops.addProperty("partings", outcropSettings.partings());
-		outcrops.addProperty("crossBedding", outcropSettings.crossBedding());
+		outcrops.addProperty("creviceShading", outcropSettings.creviceShading());
 		decoration.add("outcrops", outcrops);
 		geology.add("decoration", decoration);
 		geology.add("regionalPalettes", GeologySettings.REGIONAL_PALETTES_CODEC

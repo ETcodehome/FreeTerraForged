@@ -6,8 +6,6 @@ import etcodehome.freeterraforged.concurrent.pool.ThreadLocalPool;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
-import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator.Vent;
-import org.jetbrains.annotations.Nullable;
 
 public class Cell {
     private static final Cell DEFAULTS = new Cell();
@@ -50,7 +48,6 @@ public class Cell {
     public float terrainRegionEdge;
     public float terrainRegionCenterX;
     public float terrainRegionCenterZ;
-    public @Nullable Vent volcanicVent;
     public float biomeRegionId;
     public float biomeRegionEdge;
     public float biomeRegionCenterX;
@@ -101,7 +98,6 @@ public class Cell {
         this.terrainRegionEdge = other.terrainRegionEdge;
         this.terrainRegionCenterX = other.terrainRegionCenterX;
         this.terrainRegionCenterZ = other.terrainRegionCenterZ;
-        this.volcanicVent = other.volcanicVent;
         this.biomeRegionId = other.biomeRegionId;
         this.biomeRegionEdge = other.biomeRegionEdge;
         this.biomeRegionCenterX = other.biomeRegionCenterX;

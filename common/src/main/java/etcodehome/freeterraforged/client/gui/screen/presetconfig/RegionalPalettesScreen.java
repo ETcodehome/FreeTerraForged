@@ -68,7 +68,7 @@ final class RegionalPalettesScreen extends Screen {
         }
 
         this.editorY = 80;
-        this.rowHeight = this.height < 218 ? 24 : 30;
+        this.rowHeight = this.height < 236 ? 25 : 30;
         int editorWidth = contentWidth / 2;
         int addWidth = 46;
         var fields = this.inputs.computeIfAbsent(this.sequence, ignored -> new EnumMap<>(Role.class));
@@ -76,12 +76,15 @@ final class RegionalPalettesScreen extends Screen {
             int row = this.editorY + role.ordinal() * this.rowHeight + 9;
             var field = new EditBox(this.font, this.contentX, row, editorWidth - addWidth - 4, 15, roleLabel(role));
             field.setMaxLength(4096);
+            if (role == Role.SHADING) {
+                field.setHint(label("shadingHint"));
+            }
             field.setValue(fields.computeIfAbsent(role, this::currentText));
             field.setResponder(text -> this.updateRole(role, field, text));
-            this.markField(field, this.errors.getOrDefault(this.sequence, EnumSet.noneOf(Role.class)).contains(role));
+            this.markField(field, role, this.errors.getOrDefault(this.sequence, EnumSet.noneOf(Role.class)).contains(role));
             this.addRenderableWidget(field);
             this.addRenderableWidget(Button.builder(label("add"), button -> this.minecraft.setScreen(
-                new PaletteBlockPicker(this, id -> this.append(role, id))))
+                new PaletteBlockPicker(this, role, id -> this.append(role, id))))
                 .bounds(this.contentX + editorWidth - addWidth, row, addWidth, 15).build());
         }
         this.previewX = this.contentX + editorWidth + 10;
@@ -154,7 +157,7 @@ final class RegionalPalettesScreen extends Screen {
         if (!text.isBlank()) {
             for (String name : text.trim().split("[,\\s]+")) {
                 var id = ResourceLocation.tryParse(name);
-                if (id == null || RegionalPalette.resolve(id) == null) {
+                if (id == null || RegionalPalette.resolve(id, role) == null) {
                     invalid.add(role);
                     break;
                 }
@@ -164,7 +167,7 @@ final class RegionalPalettesScreen extends Screen {
         if (!invalid.contains(role)) {
             this.savePalette(this.currentPalette().with(role, blocks.equals(this.defaultBlocks(role)) ? List.of() : blocks));
         }
-        if (field != null) this.markField(field, invalid.contains(role));
+        if (field != null) this.markField(field, role, invalid.contains(role));
         this.updateDone();
     }
 
@@ -173,9 +176,10 @@ final class RegionalPalettesScreen extends Screen {
         settings.geology = settings.geology.withRegionalPalette(this.sequence, palette);
     }
 
-    private void markField(EditBox field, boolean invalid) {
+    private void markField(EditBox field, Role role, boolean invalid) {
         field.setTextColor(invalid ? 0xFF7777 : 0xE0E0E0);
-        field.setTooltip(invalid ? Tooltip.create(label("invalid")) : Tooltip.create(label("input")));
+        field.setTooltip(invalid ? Tooltip.create(label("invalid"))
+            : Tooltip.create(label(role == Role.SHADING ? "shadingInput" : "input")));
     }
 
     private void updateDone() {

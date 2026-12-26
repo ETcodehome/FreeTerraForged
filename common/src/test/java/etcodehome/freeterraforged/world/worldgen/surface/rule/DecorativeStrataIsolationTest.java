@@ -1,7 +1,6 @@
 package etcodehome.freeterraforged.world.worldgen.surface.rule;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.serialization.Lifecycle;
@@ -14,8 +13,6 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
-import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
-import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator.Vent;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.geology.RockType;
 import etcodehome.freeterraforged.world.worldgen.geology.StructuredGeology;
@@ -57,7 +54,7 @@ class DecorativeStrataIsolationTest {
     void igneousBodiesReachExposedElevationsInLowAndHighTerrain() {
         var preset = Presets.makeFTFDefault();
         var settings = preset.miscellaneous();
-        var igneous = new Igneous(true, true, true, true);
+        var igneous = new Igneous(true, true, true, false);
         var geology = settings.geology.withIgneous(igneous);
         try (var context = context(preset)) {
             int seaLevel = context.levels.waterLevel;
@@ -104,7 +101,7 @@ class DecorativeStrataIsolationTest {
         var settings = decorated.miscellaneous().geology;
         decorated.miscellaneous().geology = settings.withFaultThrow(96)
             .withLayers(settings.layers().withBedThicknessScale(1.5F))
-            .withDecoration(new Decoration(1, 1, 1, 24, new Outcrops(1, 1, 1)))
+            .withDecoration(new Decoration(1, 1, 1, 24, new Outcrops(1, 1)))
             .withIgneous(new Igneous(true, true, true, true));
 
         try (var normal = context(baseline); var strata = context(decorated)) {
@@ -128,48 +125,6 @@ class DecorativeStrataIsolationTest {
                 }
             }
             assertTrue(eroded > 100, "The sampled terrain should include active baseline erosion");
-        }
-    }
-
-    @Test
-    void connectedVolcanoHasAChamberFeederAndTwoAshBedsInWorldGeneration() {
-        var preset = Presets.makeFTFDefault();
-        var settings = preset.miscellaneous();
-        settings.strataDecorator = true;
-        settings.structuredStrata = true;
-        settings.geology = settings.geology.withIgneous(settings.geology.igneous().withVolcanicSystems(true));
-        preset.terrain().volcano.weight = 10;
-        try (var context = context(preset)) {
-            var cell = new Cell();
-            var center = new Cell();
-            Vent vent = null;
-            for (int z = -6000; z <= 6000 && vent == null; z += 96) {
-                for (int x = -6000; x <= 6000 && vent == null; x += 96) {
-                    context.heightmap.applyTerrain(cell.reset(), x, z);
-                    Vent candidate = cell.volcanicVent;
-                    if (candidate == null) continue;
-                    context.heightmap.applyTerrain(center.reset(), candidate.x(), candidate.z());
-                    if (candidate.equals(center.volcanicVent) && center.terrain == TerrainType.VOLCANO_PIPE
-                        && center.height > context.levels.water) vent = candidate;
-                }
-            }
-            assertNotNull(vent, "Expected a volcanic terrain region with a vent above sea level");
-            var geology = StructuredGeology.create(42, settings.strataRegionSize, context.levels.waterLevel,
-                settings.geologicalTilt, settings.geologicalFolding, settings.geology, context.heightmap);
-            int chamberLevel = Math.max(-context.levels.worldDepth + 12, context.levels.waterLevel - 46);
-            int summit = context.levels.scale(center.height);
-            assertEquals(Formation.VOLCANIC_CHAMBER, geology.formationAt(vent.x(), chamberLevel - 2, vent.z()));
-            for (int y = chamberLevel; y <= summit; y++) {
-                assertEquals(Formation.VOLCANIC_FEEDER, geology.formationAt(vent.x(), y, vent.z()));
-                assertEquals(RockType.BASALT, context.surfaceGeology.sample(vent.x(), y, vent.z()).type());
-            }
-            int flank = vent.x() + (int) (vent.radius() * 0.28);
-            context.heightmap.applyTerrain(cell.reset(), flank, vent.z());
-            double flankSurface = (double) cell.height * context.levels.terrainScaleFactor;
-            assertEquals(Formation.ASH_FALL, geology.formationAt(flank, flankSurface - 18, vent.z()));
-            assertEquals(Formation.ASH_FALL, geology.formationAt(flank, flankSurface - 6, vent.z()));
-            assertEquals(RockType.TUFF, context.surfaceGeology.sample(flank, flankSurface - 18, vent.z()).type());
-            assertEquals(RockType.PALE_TUFF, context.surfaceGeology.sample(flank, flankSurface - 6, vent.z()).type());
         }
     }
 

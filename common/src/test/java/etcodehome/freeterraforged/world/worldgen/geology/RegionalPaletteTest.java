@@ -28,7 +28,9 @@ class RegionalPaletteTest {
     private static final RegionalPalette PALETTE = new RegionalPalette(
         List.of(id("obsidian"), id("purpur_block")),
         List.of(id("moss_block"), id("bricks")),
-        List.of(id("copper_block"), id("gold_block")));
+        List.of(id("copper_block"), id("gold_block")),
+        List.of(id("deepslate"), id("blackstone")),
+        RegionalPalette.DEFAULT_WEIGHT);
 
     @BeforeAll
     static void bootstrap() {
@@ -58,6 +60,9 @@ class RegionalPaletteTest {
         var old = JsonParser.parseString("{\"primary\":[\"minecraft:obsidian\"]}");
         var palette = RegionalPalette.CODEC.parse(JsonOps.INSTANCE, old).getOrThrow();
         assertEquals(1, palette.weight());
+        assertTrue(palette.shading().isEmpty());
+        assertTrue(PALETTE.contains(id("deepslate")));
+        assertEquals(List.of(id("coal_block")), palette.with(RegionalPalette.Role.SHADING, List.of(id("coal_block"))).shading());
         assertEquals(7, palette.withWeight(7).with(RegionalPalette.Role.PRIMARY, List.of()).weight());
         for (String input : List.of("{\"red_beds\":{\"weight\": -1}}", "{\"red_beds\":{\"weight\": 101}}",
             """
@@ -114,6 +119,7 @@ class RegionalPaletteTest {
         for (int x = -2000; x <= 2000; x += 83) {
             for (int y = -100; y < 200; y += 13) {
                 assertEquals(preview.sample(x, y, -144), generation.sample(x, y, -144));
+                assertSame(SEQUENCE, generation.bedding(x, y, -144).sequence());
             }
         }
     }
@@ -157,6 +163,10 @@ class RegionalPaletteTest {
         assertNull(RegionalPalette.resolve(id("bedrock")));
         assertNull(RegionalPalette.resolve(id("water")));
         assertNull(RegionalPalette.resolve(id("chest")));
+        assertNull(RegionalPalette.resolve(id("mud")));
+        assertEquals(Blocks.MUD.defaultBlockState(), RegionalPalette.resolve(id("mud"), RegionalPalette.Role.SHADING));
+        assertNull(RegionalPalette.resolve(id("oak_slab"), RegionalPalette.Role.SHADING));
+        assertNull(RegionalPalette.resolve(id("powder_snow"), RegionalPalette.Role.SHADING));
         assertNull(RegionalPalette.resolve(ResourceLocation.fromNamespaceAndPath("missing_mod", "stone")));
         var settings = GeologySettings.DEFAULT.withRegionalPalette(SEQUENCE,
             RegionalPalette.DEFAULT.with(RegionalPalette.Role.PRIMARY, List.of(id("air"))));

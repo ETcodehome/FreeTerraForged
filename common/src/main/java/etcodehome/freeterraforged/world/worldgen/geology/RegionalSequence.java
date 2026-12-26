@@ -165,12 +165,15 @@ public enum RegionalSequence implements StringRepresentable {
     }
 
     public List<RockType> defaultRocks(Role role) {
+        if (role == Role.SHADING) return List.of();
         if (role == Role.PRIMARY) return List.of(this.primaryRock());
-        if (role == Role.CONTRAST) return List.of(this.marker);
         var rocks = new LinkedHashSet<RockType>();
         rocks.addAll(List.of(this.primary.beds));
         rocks.addAll(List.of(this.alternate.beds));
+        // A contrast seam in a bed of the marker rock uses the lens material.
+        if (role == Role.CONTRAST) return rocks.contains(this.marker) ? List.of(this.marker, this.lens) : List.of(this.marker);
         rocks.remove(this.primaryRock());
+        rocks.add(this.lens);
         return List.copyOf(rocks);
     }
 
