@@ -162,6 +162,10 @@ public class DecorateSnowFeature extends Feature<Config> {
 		}
 	}
 
+    public static boolean shouldErodeSnow(ScreeFeature.Config erodeConfig, float steepness) {
+        return snowErosion(erodeConfig, steepness);
+    }
+
     static boolean snowErosion(ScreeFeature.Config erodeConfig, float steepness) {
         return steepness > erodeConfig.rockSteepness() || steepness > erodeConfig.dirtSteepness();
     }
@@ -178,6 +182,10 @@ public class DecorateSnowFeature extends Feature<Config> {
         }
     }
     
+    public static int computeSnowLevel(Cell cell, Levels levels, int groundY) {
+        return getSnowLevel(cell, levels, groundY);
+    }
+
     static int getSnowLevel(Cell cell, Levels levels, int groundY) {
         float continuousHeight = cell.height / levels.unit;
         float depth = continuousHeight - groundY;
@@ -240,6 +248,10 @@ public class DecorateSnowFeature extends Feature<Config> {
                 chunk.setBlockState(pos1, Blocks.DIRT.defaultBlockState(), false);
             }
         }
+    }
+
+    public static BlockState snowStateForLevel(int level) {
+        return getState(level);
     }
 
     private static BlockState getState(int level) {

@@ -33,6 +33,11 @@ record TreePlacement(boolean allowSnow) implements TemplatePlacement<TreeContext
     }
 
     @Override
+    public boolean isTreePlacement() {
+        return true;
+    }
+
+    @Override
     public boolean shouldPlaceDirtUnderTrunk(LevelAccessor world, BlockPos pos) {
         return this.allowSnow && BlockUtils.isSnowGround(world, pos.below());
     }

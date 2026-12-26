@@ -11,17 +11,17 @@ import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 import etcodehome.freeterraforged.world.worldgen.feature.placement.FTFPlacementModifiers;
+import etcodehome.freeterraforged.world.worldgen.lod.LodFeatureStageAccess;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.WorldGenLevel;
-import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
+import org.jetbrains.annotations.Nullable;
 
 public class FastPoissonModifier extends PlacementModifier {
 	public static final MapCodec<FastPoissonModifier> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
@@ -59,27 +59,58 @@ public class FastPoissonModifier extends PlacementModifier {
 	@Override
 	public Stream<BlockPos> getPositions(PlacementContext ctx, RandomSource random, BlockPos pos) {
 		WorldGenLevel level = ctx.getLevel();
-		ChunkAccess chunk = ctx.getLevel().getChunk(pos);
 		long levelSeed = level.getSeed();
 		int seed = (int) levelSeed + 234523;
-		ChunkPos chunkPos = chunk.getPos();
-		int chunkX = chunkPos.x;
-		int chunkZ = chunkPos.z;
-		RandomState randomState = level.getLevel().getChunkSource().randomState();
-		if (this.biomeFade > BiomeVariance.MIN_FADE
-			&& (Object) randomState instanceof FTFRandomState rtfRandomState) {
-			GeneratorContext generatorContext = rtfRandomState.generatorContext();
+		int chunkX = pos.getX() >> 4;
+		int chunkZ = pos.getZ() >> 4;
+		WorldLookup lookup = null;
+		if (this.biomeFade > BiomeVariance.MIN_FADE) {
+			GeneratorContext generatorContext = null;
+			if (level instanceof LodFeatureStageAccess lodStage) {
+				generatorContext = lodStage.lodGeneratorContext();
+			} else {
+				RandomState randomState = level.getLevel().getChunkSource().randomState();
+				if ((Object) randomState instanceof FTFRandomState rtfRandomState) {
+					generatorContext = rtfRandomState.generatorContext();
+				}
+			}
 			if (generatorContext != null) {
-				return this.getPositions(
-					seed,
-					levelSeed,
-					chunkX,
-					chunkZ,
-					generatorContext.lookup
-				);
+				lookup = generatorContext.lookup;
 			}
 		}
-		return this.getPositions(seed, levelSeed, chunkX, chunkZ, null);
+		return this.getPositions(seed, levelSeed, chunkX, chunkZ, lookup);
+	}
+
+	public <Ctx> void visitChunk(
+		long levelSeed,
+		int chunkX,
+		int chunkZ,
+		@Nullable WorldLookup lookup,
+		Ctx ctx,
+		FastPoisson.Visitor<Ctx> visitor
+	) {
+		int seed = (int) levelSeed + 234523;
+		WorldLookup effectiveLookup = this.biomeFade > BiomeVariance.MIN_FADE ? lookup : null;
+		FastPoisson poisson = FastPoisson.LOCAL_POISSON.get();
+		DensityNoise density = this.getDensityNoise(seed, effectiveLookup);
+		FastPoissonContext poissonConfig = new FastPoissonContext(this.radius, this.jitter, this.scale, density);
+		poisson.visit(seed, chunkX, chunkZ, new Random(levelSeed), poissonConfig, ctx, visitor);
+	}
+
+	public float estimatePerChunk() {
+		int[] count = {0};
+		long sampleSeed = 42L;
+		int seed = (int) sampleSeed + 234523;
+		FastPoisson poisson = FastPoisson.LOCAL_POISSON.get();
+		DensityNoise density = this.getDensityNoise(seed, null);
+		FastPoissonContext poissonConfig = new FastPoissonContext(this.radius, this.jitter, this.scale, density);
+		int chunks = 16;
+		for (int cz = 0; cz < 4; cz++) {
+			for (int cx = 0; cx < 4; cx++) {
+				poisson.visit(seed, cx * 7, cz * 7, new Random(sampleSeed), poissonConfig, count, (x, z, c) -> c[0]++);
+			}
+		}
+		return count[0] / (float) chunks;
 	}
 
 	@Override

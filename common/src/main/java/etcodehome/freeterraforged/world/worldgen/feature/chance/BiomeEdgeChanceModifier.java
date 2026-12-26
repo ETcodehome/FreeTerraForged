@@ -6,6 +6,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.lod.LodFeatureStageAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import org.jetbrains.annotations.Nullable;
@@ -33,8 +34,13 @@ class BiomeEdgeChanceModifier extends RangeChanceModifier {
 		}
 		BlockPos pos = placeCtx.origin();
 		@Nullable
-        GeneratorContext generatorContext;
-		if((Object) placeCtx.level().getLevel().getChunkSource().randomState() instanceof FTFRandomState ftfRandomState && (generatorContext = ftfRandomState.generatorContext()) != null) {
+		GeneratorContext generatorContext = null;
+		if (placeCtx.level() instanceof LodFeatureStageAccess lodStage) {
+			generatorContext = lodStage.lodGeneratorContext();
+		} else if ((Object) placeCtx.level().getLevel().getChunkSource().randomState() instanceof FTFRandomState ftfRandomState) {
+			generatorContext = ftfRandomState.generatorContext();
+		}
+		if (generatorContext != null) {
 			int x = pos.getX();
 			int z = pos.getZ();
 			Cell cell = new Cell();

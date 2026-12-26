@@ -28,21 +28,27 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import etcodehome.freeterraforged.world.worldgen.feature.template.placement.TemplatePlacement;
+import etcodehome.freeterraforged.world.worldgen.lod.LodFeatureStageAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.*;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import org.jetbrains.annotations.Nullable;
 import etcodehome.freeterraforged.world.worldgen.feature.template.StructureUtils;
 import etcodehome.freeterraforged.world.worldgen.feature.template.buffer.BufferIterator;
 import etcodehome.freeterraforged.world.worldgen.feature.template.buffer.PasteBuffer;
@@ -63,8 +69,12 @@ public class FeatureTemplate {
     private static final ThreadLocal<TemplateBuffer> TEMPLATE_BUFFER = ThreadLocal.withInitial(TemplateBuffer::new);
     private static final ThreadLocal<TemplateRegion> TEMPLATE_REGION = ThreadLocal.withInitial(TemplateRegion::new);
 
+    public record CanopyMetrics(float height, float crownRadius, float crownHeight, BlockState leaves) {
+    }
+
     private final BakedTemplate template;
     private final BakedDimensions dimensions;
+    private final @Nullable CanopyMetrics canopyMetrics;
 
     public FeatureTemplate(List<BlockInfo> blocks) {
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
@@ -85,6 +95,66 @@ public class FeatureTemplate {
         Dimensions dimensions = new Dimensions(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ));
         this.template = new BakedTemplate(blockArray);
         this.dimensions = new BakedDimensions(dimensions);
+        this.canopyMetrics = computeCanopyMetrics(blockArray, maxY);
+    }
+
+    public @Nullable CanopyMetrics canopyMetrics() {
+        return this.canopyMetrics;
+    }
+
+    private static @Nullable CanopyMetrics computeCanopyMetrics(BlockInfo[] blocks, int maxY) {
+        CanopyMetrics leaves = computeCanopyMetrics(blocks, maxY, true);
+        return leaves != null ? leaves : computeCanopyMetrics(blocks, maxY, false);
+    }
+
+    private static @Nullable CanopyMetrics computeCanopyMetrics(BlockInfo[] blocks, int maxY, boolean leavesOnly) {
+        int cMinX = Integer.MAX_VALUE, cMinY = Integer.MAX_VALUE, cMinZ = Integer.MAX_VALUE;
+        int cMaxX = Integer.MIN_VALUE, cMaxY = Integer.MIN_VALUE, cMaxZ = Integer.MIN_VALUE;
+        Map<BlockState, Integer> counts = null;
+        BlockState dominant = null;
+        int dominantCount = 0;
+        for (BlockInfo block : blocks) {
+            BlockState state = block.state();
+            boolean match = leavesOnly
+                    ? (state.getBlock() instanceof LeavesBlock || state.is(BlockTags.LEAVES))
+                    : isFallbackCanopyBlock(state);
+            if (!match) {
+                continue;
+            }
+            BlockPos p = block.pos();
+            cMinX = Math.min(cMinX, p.getX());
+            cMinY = Math.min(cMinY, p.getY());
+            cMinZ = Math.min(cMinZ, p.getZ());
+            cMaxX = Math.max(cMaxX, p.getX());
+            cMaxY = Math.max(cMaxY, p.getY());
+            cMaxZ = Math.max(cMaxZ, p.getZ());
+            if (counts == null) {
+                counts = new HashMap<>(4);
+            }
+            int next = counts.getOrDefault(state, 0) + 1;
+            counts.put(state, next);
+            if (next > dominantCount) {
+                dominantCount = next;
+                dominant = state;
+            }
+        }
+        if (dominant == null) {
+            return null;
+        }
+        float height = Math.max(2.0F, Math.max(maxY, cMaxY) + 1.0F);
+        float crownHeight = Math.max(2.0F, (cMaxY - cMinY) + 1.0F);
+        float spanX = (cMaxX - cMinX) + 1.0F;
+        float spanZ = (cMaxZ - cMinZ) + 1.0F;
+        float crownRadius = Math.max(1.0F, (spanX + spanZ) * 0.25F);
+        return new CanopyMetrics(height, crownRadius, Math.min(crownHeight, height), dominant);
+    }
+
+    private static boolean isFallbackCanopyBlock(BlockState state) {
+        return state.is(Blocks.RED_MUSHROOM_BLOCK)
+                || state.is(Blocks.BROWN_MUSHROOM_BLOCK)
+                || state.is(Blocks.NETHER_WART_BLOCK)
+                || state.is(Blocks.WARPED_WART_BLOCK)
+                || state.is(Blocks.SHROOMLIGHT);
     }
 
     private static <T extends TemplateContext> BlockSetter setter(LevelAccessor world, T ctx) {
@@ -97,7 +167,7 @@ public class FeatureTemplate {
     public <T extends TemplateContext> boolean pasteWorldGen(LevelAccessor world, T ctx, BlockPos origin, Mirror mirror, Rotation rotation, TemplatePlacement<T> placement, PasteConfig config) {
         if (config.checkBounds()) {
             ChunkAccess chunk = world.getChunk(origin);
-            if (StructureUtils.hasOvergroundStructure(world.holderLookup(Registries.STRUCTURE), chunk)) {
+            if (chunk != null && StructureUtils.hasOvergroundStructure(world.holderLookup(Registries.STRUCTURE), chunk)) {
                 return pasteChecked(world, ctx, origin, mirror, rotation, placement, config);
             }
         }
@@ -132,9 +202,11 @@ public class FeatureTemplate {
                     continue;
                 }
 
-                // don't replace existing solids
+                // don't replace existing solids (except upper-canopy leaves overriding 1-block trunks in coarse LOD voxels)
                 if (!config.replaceSolid() && !placement.canReplaceAt(world, pos1)) {
-                    continue;
+                    if (!(world instanceof LodFeatureStageAccess lodStage && lodStage.lodCanCoarseLeafOverwrite(pos1, block.state()))) {
+                        continue;
+                    }
                 }
 
                 // generate a base going downwards if necessary

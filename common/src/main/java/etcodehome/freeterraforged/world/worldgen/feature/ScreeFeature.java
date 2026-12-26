@@ -137,22 +137,15 @@ public class ScreeFeature extends Feature<Config> {
         return Noises.mul(noise, levels.scale(16));
     }
 
-    private static void erodeDesert(Noise variance, Levels levels, ChunkAccess chunk, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY) {
+    public static @Nullable BlockState resolveDesertErosionMaterial(Noise variance, Levels levels, Cell cell, int x, int z) {
         float min = levels.ground(10);
         float threshold = levels.ground(40);
-
-        if (cell.gradient < 0.15F) {
-            return;
+        if (cell.gradient < 0.15F || cell.height < min) {
+            return null;
         }
-
-        if (cell.height < min) {
-            return;
-        }
-
-        float value = cell.height + variance.compute(pos.getX(), pos.getZ(), 0);
+        float value = cell.height + variance.compute(x, z, 0);
         if (cell.gradient > 0.3F || value > threshold) {
             BlockState state = Blocks.SMOOTH_SANDSTONE.defaultBlockState();
-
             if (value > threshold) {
                 if (cell.gradient > 0.975) {
                     state = Blocks.TERRACOTTA.defaultBlockState();
@@ -164,7 +157,14 @@ public class ScreeFeature extends Feature<Config> {
                     state = Blocks.TERRACOTTA.defaultBlockState();
                 }
             }
+            return state;
+        }
+        return null;
+    }
 
+    private static void erodeDesert(Noise variance, Levels levels, ChunkAccess chunk, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY) {
+        BlockState state = resolveDesertErosionMaterial(variance, levels, cell, pos.getX(), pos.getZ());
+        if (state != null) {
             for (int dy = 0; dy < 4; dy++) {
                 chunk.setBlockState(pos.setY(surfaceY - dy), state, false);
             }
@@ -214,20 +214,29 @@ public class ScreeFeature extends Feature<Config> {
         }
     }
 
-    private static void placeScree(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, ChunkAccess chunk, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY) {
-        int x = pos.getX();
-        int z = pos.getZ();
+    public static @Nullable BlockState resolveScreeMaterial(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, Cell cell, int x, int z) {
         float steepness = cell.gradient + rand.compute(x, z, 1) * config.slopeModifier();
         if (steepness < config.screeSteepness()) {
-            return;
+            return null;
         }
 
         float sediment = cell.sediment * SEDIMENT_NOISE;
         float noise = rand.compute(x, z, 2) * SEDIMENT_NOISE;
         if (sediment + noise > SCREE_VALUE) {
-            BlockState chosenScree = sampleMaterial(SCREE_MATERIALS, x, z, clusterNoise, warpX, warpZ, rand, 3, Blocks.GRAVEL.defaultBlockState());
+            return sampleMaterial(SCREE_MATERIALS, x, z, clusterNoise, warpX, warpZ, rand, 3, Blocks.GRAVEL.defaultBlockState());
+        }
+        return null;
+    }
+
+    private static void placeScree(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, ChunkAccess chunk, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY) {
+        BlockState chosenScree = resolveScreeMaterial(config, rand, clusterNoise, warpX, warpZ, cell, pos.getX(), pos.getZ());
+        if (chosenScree != null) {
             ColumnDecorator.fillDownSolid(chunk, pos, surfaceY, surfaceY - 2, chosenScree);
         }
+    }
+
+    public static BlockState resolveSurfaceMaterial(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, Cell cell, BlockPos.MutableBlockPos pos, BlockState top, BlockState middle) {
+        return resolveMaterial(config, rand, clusterNoise, warpX, warpZ, cell, pos, top, middle);
     }
 
     static BlockState resolveMaterial(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, Cell cell, BlockPos.MutableBlockPos pos, BlockState top, BlockState middle) {

@@ -13,7 +13,7 @@ import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
 
-class LegacyCountExtraModifier extends PlacementModifier {
+public class LegacyCountExtraModifier extends PlacementModifier {
 	public static final MapCodec<LegacyCountExtraModifier> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
 		Codec.INT.fieldOf("count").forGetter((p) -> p.count),
 		Codec.FLOAT.fieldOf("extra_chance").forGetter((p) -> p.extraChance),
@@ -36,6 +36,10 @@ class LegacyCountExtraModifier extends PlacementModifier {
 	      return IntStream.range(0, i).mapToObj((o) -> {
 	         return pos;
 	      });
+	}
+
+	public float expectedCount() {
+		return this.count + this.extraChance * this.extraCount;
 	}
 
 	@Override

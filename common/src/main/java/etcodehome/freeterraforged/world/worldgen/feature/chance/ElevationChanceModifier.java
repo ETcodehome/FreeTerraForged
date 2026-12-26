@@ -8,6 +8,7 @@ import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.lod.LodFeatureStageAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -38,9 +39,13 @@ class ElevationChanceModifier extends RangeChanceModifier {
 		}
 		BlockPos pos = placeCtx.origin();
 		@Nullable
-		GeneratorContext generatorContext;
-		if ((Object) placeCtx.level().getLevel().getChunkSource().randomState() instanceof FTFRandomState ftfRandomState
-				&& (generatorContext = ftfRandomState.generatorContext()) != null) {
+		GeneratorContext generatorContext = null;
+		if (placeCtx.level() instanceof LodFeatureStageAccess lodStage) {
+			generatorContext = lodStage.lodGeneratorContext();
+		} else if ((Object) placeCtx.level().getLevel().getChunkSource().randomState() instanceof FTFRandomState ftfRandomState) {
+			generatorContext = ftfRandomState.generatorContext();
+		}
+		if (generatorContext != null) {
 			float elevation = resolveElevation(generatorContext, placeCtx.level(), pos);
 			if (chanceCtx != null) {
 				chanceCtx.cachedElevation = elevation;

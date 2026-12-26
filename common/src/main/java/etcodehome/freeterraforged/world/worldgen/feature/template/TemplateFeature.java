@@ -15,7 +15,9 @@ import etcodehome.freeterraforged.world.worldgen.feature.template.paste.PasteTyp
 import etcodehome.freeterraforged.world.worldgen.feature.template.placement.TemplatePlacement;
 import etcodehome.freeterraforged.world.worldgen.feature.template.template.Dimensions;
 import etcodehome.freeterraforged.world.worldgen.feature.template.template.FeatureTemplate;
+import etcodehome.freeterraforged.world.worldgen.feature.template.template.FeatureTemplateManager;
 import etcodehome.freeterraforged.world.worldgen.feature.template.template.TemplateContext;
+import etcodehome.freeterraforged.world.worldgen.lod.LodFeatureStageAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -56,20 +58,38 @@ public class TemplateFeature extends Feature<Config<?>> {
             return false;
         }
         
-        if(world.getServer() instanceof FTFMinecraftServer ftfMinecraftServer) {
-	        ResourceLocation templateName = nextTemplate(config.templates, rand);
-
-			// safely load features and fail verbosely otherwise
-	        FeatureTemplate template = ftfMinecraftServer.getFeatureTemplateManager().load(templateName);
-			if (template == null) {
-				FTFCommon.LOGGER.error("Template failed to load: " + templateName);
-				return false;
-			}
-
-	        return pasteTemplate(world, rand, pos, mirror, rotation, template, config, pasteType, modified);
+        FeatureTemplateManager templateManager = null;
+        if (world instanceof LodFeatureStageAccess lodStage) {
+            templateManager = lodStage.lodTemplateManager();
+            if (templateManager == null) {
+                return false;
+            }
+        } else if (world.getServer() instanceof FTFMinecraftServer ftfMinecraftServer) {
+            templateManager = ftfMinecraftServer.getFeatureTemplateManager();
         } else {
-        	throw new IllegalStateException();
+            throw new IllegalStateException();
         }
+
+        ResourceLocation templateName = nextTemplate(config.templates, rand);
+
+        // safely load features and fail verbosely otherwise
+        FeatureTemplate template = templateManager.load(templateName);
+        if (template == null) {
+            FTFCommon.LOGGER.error("Template failed to load: " + templateName);
+            return false;
+        }
+
+        if (world instanceof LodFeatureStageAccess lodStage) {
+            if (!lodStage.lodBeginTreeAt(pos)) {
+                return false;
+            }
+            try {
+                return pasteTemplate(world, rand, pos, mirror, rotation, template, config, pasteType, modified);
+            } finally {
+                lodStage.lodEndTree();
+            }
+        }
+        return pasteTemplate(world, rand, pos, mirror, rotation, template, config, pasteType, modified);
     }
 
     public static <T extends TemplateContext> boolean pasteTemplate(

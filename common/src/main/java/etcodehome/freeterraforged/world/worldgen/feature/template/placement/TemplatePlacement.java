@@ -18,6 +18,10 @@ public interface TemplatePlacement<T extends TemplateContext> {
 
     boolean canReplaceAt(LevelAccessor world, BlockPos pos);
 
+    default boolean isTreePlacement() {
+        return false;
+    }
+
     default boolean shouldPlaceDirtUnderTrunk(LevelAccessor world, BlockPos pos) {
         return false;
     }
