@@ -5,6 +5,8 @@ import java.util.List;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.MiscellaneousSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.world.worldgen.feature.placement.FTFPlacementModifiers;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.worldgen.BootstrapContext;
@@ -17,8 +19,10 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.Heightmap.Types;
+import net.minecraft.world.level.levelgen.blockpredicates.BlockPredicate;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.placement.BiomeFilter;
+import net.minecraft.world.level.levelgen.placement.BlockPredicateFilter;
 import net.minecraft.world.level.levelgen.placement.CountPlacement;
 import net.minecraft.world.level.levelgen.placement.HeightmapPlacement;
 import net.minecraft.world.level.levelgen.placement.InSquarePlacement;
@@ -49,6 +53,8 @@ public class PresetPlacedFeatures {
 	public static final ResourceKey<PlacedFeature> PINE = createKey("pine");
 	public static final ResourceKey<PlacedFeature> SPRUCE_SMALL = createKey("spruce/small");
 	public static final ResourceKey<PlacedFeature> SPRUCE_LARGE = createKey("spruce/large");
+	public static final ResourceKey<PlacedFeature> SPRUCE_SMALL_ON_SNOW = createKey("spruce/small_on_snow");
+	public static final ResourceKey<PlacedFeature> SPRUCE_LARGE_ON_SNOW = createKey("spruce/large_on_snow");
 	public static final ResourceKey<PlacedFeature> REDWOOD_LARGE = createKey("redwood/large");
 	public static final ResourceKey<PlacedFeature> REDWOOD_HUGE = createKey("redwood/huge");
 	public static final ResourceKey<PlacedFeature> JUNGLE_SMALL = createKey("jungle/small");
@@ -75,6 +81,7 @@ public class PresetPlacedFeatures {
 	public static final ResourceKey<PlacedFeature> SWAMP_TREES = createKey("swamp_trees");
 	public static final ResourceKey<PlacedFeature> MEADOW_TREES = createKey("meadow_trees");
 	public static final ResourceKey<PlacedFeature> FIR_TREES = createKey("fir_trees");
+	public static final ResourceKey<PlacedFeature> GROVE_FIR_TREES = createKey("grove_fir_trees");
 	public static final ResourceKey<PlacedFeature> WINDSWEPT_HILLS_FIR_TREES = createKey("windswept_hills_fir_trees");
 	public static final ResourceKey<PlacedFeature> PINE_TREES = createKey("pine_trees");
 	public static final ResourceKey<PlacedFeature> SPRUCE_TREES = createKey("spruce_trees");
@@ -144,6 +151,8 @@ public class PresetPlacedFeatures {
             PlacementUtils.register(ctx, PINE, features.getOrThrow(PresetConfiguredFeatures.PINE), PlacementUtils.filteredByBlockSurvival(Blocks.SPRUCE_SAPLING));
             PlacementUtils.register(ctx, SPRUCE_SMALL, features.getOrThrow(PresetConfiguredFeatures.SPRUCE_SMALL), PlacementUtils.filteredByBlockSurvival(Blocks.SPRUCE_SAPLING));
             PlacementUtils.register(ctx, SPRUCE_LARGE, features.getOrThrow(PresetConfiguredFeatures.SPRUCE_LARGE), PlacementUtils.filteredByBlockSurvival(Blocks.SPRUCE_SAPLING));
+            PlacementUtils.register(ctx, SPRUCE_SMALL_ON_SNOW, features.getOrThrow(PresetConfiguredFeatures.SPRUCE_SMALL_ON_SNOW), groveSpruceSurvivalFilter());
+            PlacementUtils.register(ctx, SPRUCE_LARGE_ON_SNOW, features.getOrThrow(PresetConfiguredFeatures.SPRUCE_LARGE_ON_SNOW), groveSpruceSurvivalFilter());
             PlacementUtils.register(ctx, REDWOOD_LARGE, features.getOrThrow(PresetConfiguredFeatures.REDWOOD_LARGE), PlacementUtils.filteredByBlockSurvival(Blocks.SPRUCE_SAPLING));
             PlacementUtils.register(ctx, REDWOOD_HUGE, features.getOrThrow(PresetConfiguredFeatures.REDWOOD_HUGE), PlacementUtils.filteredByBlockSurvival(Blocks.SPRUCE_SAPLING));
             PlacementUtils.register(ctx, JUNGLE_SMALL, features.getOrThrow(PresetConfiguredFeatures.JUNGLE_SMALL), PlacementUtils.filteredByBlockSurvival(Blocks.JUNGLE_SAPLING));
@@ -170,6 +179,7 @@ public class PresetPlacedFeatures {
 	PlacementUtils.register(ctx, SWAMP_TREES, features.getOrThrow(PresetConfiguredFeatures.SWAMP_TREES), InSquarePlacement.spread(), PlacementUtils.HEIGHTMAP, FTFPlacementModifiers.countExtraPlacement(5, 0.25F, 1), BiomeFilter.biome());
 	PlacementUtils.register(ctx, MEADOW_TREES, features.getOrThrow(PresetConfiguredFeatures.OAK_SMALL), RarityFilter.onAverageOnceEvery(30), HeightmapPlacement.onHeightmap(Types.WORLD_SURFACE), BiomeFilter.biome());
 	PlacementUtils.register(ctx, FIR_TREES, features.getOrThrow(PresetConfiguredFeatures.FIR_TREES), FTFPlacementModifiers.poisson(4, 0.25F, 0.3F, 300, 0.6F), HeightmapPlacement.onHeightmap(Types.WORLD_SURFACE), BiomeFilter.biome());
+	PlacementUtils.register(ctx, GROVE_FIR_TREES, features.getOrThrow(PresetConfiguredFeatures.GROVE_FIR_TREES), FTFPlacementModifiers.poisson(4, 0.25F, 0.3F, 300, 0.6F), HeightmapPlacement.onHeightmap(Types.WORLD_SURFACE), BiomeFilter.biome());
 	PlacementUtils.register(ctx, WINDSWEPT_HILLS_FIR_TREES, features.getOrThrow(PresetConfiguredFeatures.FIR_TREES), RarityFilter.onAverageOnceEvery(30), HeightmapPlacement.onHeightmap(Types.WORLD_SURFACE), BiomeFilter.biome());
 	PlacementUtils.register(ctx, PINE_TREES, features.getOrThrow(PresetConfiguredFeatures.PINE), FTFPlacementModifiers.poisson(7, 0.25F, 0.25F, 250, 0.7F), HeightmapPlacement.onHeightmap(Types.WORLD_SURFACE), BiomeFilter.biome());
 	PlacementUtils.register(ctx, SPRUCE_TREES, features.getOrThrow(PresetConfiguredFeatures.PINE), FTFPlacementModifiers.poisson(7, 0.3F, 0.25F, 250, 0.75F), HeightmapPlacement.onHeightmap(Types.WORLD_SURFACE), BiomeFilter.biome());
@@ -182,6 +192,13 @@ public class PresetPlacedFeatures {
 //        	PlacementUtils.register(ctx, VegetationPlacements.TREES_WINDSWEPT_SAVANNA, features.getOrThrow(VegetationFeatures.TREES_SAVANNA), FTFPlacementModifiers.disabled());
         }
 	}
+
+    public static PlacementModifier groveSpruceSurvivalFilter() {
+        return BlockPredicateFilter.forPredicate(BlockPredicate.anyOf(
+            BlockPredicate.wouldSurvive(Blocks.SPRUCE_SAPLING.defaultBlockState(), BlockPos.ZERO),
+            BlockPredicate.matchesBlocks(Direction.DOWN.getNormal(), Blocks.SNOW_BLOCK, Blocks.POWDER_SNOW)
+        ));
+    }
 
     public static List<PlacementModifier> worldSurfaceSquaredWithCount(int i) {
         return List.of(CountPlacement.of(i), InSquarePlacement.spread(), PlacementUtils.HEIGHTMAP_WORLD_SURFACE, BiomeFilter.biome());

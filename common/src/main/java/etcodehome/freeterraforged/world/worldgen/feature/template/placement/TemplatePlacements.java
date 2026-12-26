@@ -16,7 +16,11 @@ public class TemplatePlacements {
 	}	
 	
 	public static TreePlacement tree() {
-		return new TreePlacement();
+		return new TreePlacement(false);
+	}
+
+	public static TreePlacement treeOnSnow() {
+		return new TreePlacement(true);
 	}
 	
 	private static void register(String name, MapCodec<? extends TemplatePlacement<?>> placement) {

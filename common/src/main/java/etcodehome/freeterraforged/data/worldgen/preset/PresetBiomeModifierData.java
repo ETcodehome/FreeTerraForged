@@ -114,7 +114,7 @@ public class PresetBiomeModifierData {
 					VegetationPlacements.TREES_MEADOW, PresetPlacedFeatures.MEADOW_TREES
 			)));
 			ctx.register(REPLACE_FIR_TREES, BiomeModifiers.replace(GenerationStep.Decoration.VEGETAL_DECORATION, firForests, Map.of(
-					VegetationPlacements.TREES_GROVE, PresetPlacedFeatures.FIR_TREES,
+					VegetationPlacements.TREES_GROVE, PresetPlacedFeatures.GROVE_FIR_TREES,
 					VegetationPlacements.TREES_WINDSWEPT_FOREST, PresetPlacedFeatures.FIR_TREES
 			)));
 			ctx.register(REPLACE_WINDSWEPT_HILLS_FIR_TREES, BiomeModifiers.replace(GenerationStep.Decoration.VEGETAL_DECORATION, windsweptHills, Map.of(

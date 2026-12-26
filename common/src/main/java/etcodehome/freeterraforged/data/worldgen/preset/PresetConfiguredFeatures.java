@@ -71,6 +71,8 @@ public class PresetConfiguredFeatures {
 	public static final ResourceKey<ConfiguredFeature<?, ?>> PINE = createKey("pine");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> SPRUCE_SMALL = createKey("spruce/small");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> SPRUCE_LARGE = createKey("spruce/large");
+	public static final ResourceKey<ConfiguredFeature<?, ?>> SPRUCE_SMALL_ON_SNOW = createKey("spruce/small_on_snow");
+	public static final ResourceKey<ConfiguredFeature<?, ?>> SPRUCE_LARGE_ON_SNOW = createKey("spruce/large_on_snow");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> REDWOOD_LARGE = createKey("redwood/large");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> REDWOOD_HUGE = createKey("redwood/huge");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> JUNGLE_SMALL = createKey("jungle/small");
@@ -96,6 +98,7 @@ public class PresetConfiguredFeatures {
 	public static final ResourceKey<ConfiguredFeature<?, ?>> WOODED_BADLANDS_TREES = createKey("wooded_badlands_trees");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> SWAMP_TREES = createKey("swamp_trees");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> FIR_TREES = createKey("fir_trees");
+	public static final ResourceKey<ConfiguredFeature<?, ?>> GROVE_FIR_TREES = createKey("grove_fir_trees");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> SPRUCE_TREES = createKey("spruce_trees");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> SPRUCE_TUNDRA_TREES = createKey("spruce_tundra_trees");
 	public static final ResourceKey<ConfiguredFeature<?, ?>> REDWOOD_TREES = createKey("redwood_trees");
@@ -150,6 +153,8 @@ public class PresetConfiguredFeatures {
 			Holder<PlacedFeature> willowLarge = placedFeatures.getOrThrow(PresetPlacedFeatures.WILLOW_LARGE);
 			Holder<PlacedFeature> spruceSmall = placedFeatures.getOrThrow(PresetPlacedFeatures.SPRUCE_SMALL);
 			Holder<PlacedFeature> spruceLarge = placedFeatures.getOrThrow(PresetPlacedFeatures.SPRUCE_LARGE);
+			Holder<PlacedFeature> spruceSmallOnSnow = placedFeatures.getOrThrow(PresetPlacedFeatures.SPRUCE_SMALL_ON_SNOW);
+			Holder<PlacedFeature> spruceLargeOnSnow = placedFeatures.getOrThrow(PresetPlacedFeatures.SPRUCE_LARGE_ON_SNOW);
 			Holder<PlacedFeature> redwoodLarge = placedFeatures.getOrThrow(PresetPlacedFeatures.REDWOOD_LARGE);
 			Holder<PlacedFeature> redwoodHuge = placedFeatures.getOrThrow(PresetPlacedFeatures.REDWOOD_HUGE);
 			Holder<PlacedFeature> jungleSmall = placedFeatures.getOrThrow(PresetPlacedFeatures.JUNGLE_SMALL);
@@ -175,6 +180,8 @@ public class PresetConfiguredFeatures {
 			FeatureUtils.register(ctx, PINE, FTFFeatures.TEMPLATE, makeTree(PresetTemplatePaths.PINE));
 			FeatureUtils.register(ctx, SPRUCE_SMALL, FTFFeatures.TEMPLATE, makeTree(PresetTemplatePaths.SPRUCE_SMALL));
 			FeatureUtils.register(ctx, SPRUCE_LARGE, FTFFeatures.TEMPLATE, makeTree(PresetTemplatePaths.SPRUCE_LARGE));
+			FeatureUtils.register(ctx, SPRUCE_SMALL_ON_SNOW, FTFFeatures.TEMPLATE, makeTreeOnSnow(PresetTemplatePaths.SPRUCE_SMALL));
+			FeatureUtils.register(ctx, SPRUCE_LARGE_ON_SNOW, FTFFeatures.TEMPLATE, makeTreeOnSnow(PresetTemplatePaths.SPRUCE_LARGE));
 			FeatureUtils.register(ctx, REDWOOD_LARGE, FTFFeatures.TEMPLATE, makeTree(PresetTemplatePaths.REDWOOD_LARGE));
 			FeatureUtils.register(ctx, REDWOOD_HUGE, FTFFeatures.TEMPLATE, makeTree(PresetTemplatePaths.REDWOOD_HUGE));
 			FeatureUtils.register(ctx, JUNGLE_SMALL, FTFFeatures.TEMPLATE, makeTree(PresetTemplatePaths.JUNGLE_SMALL));
@@ -201,12 +208,7 @@ public class PresetConfiguredFeatures {
 				makeWeighted(0.2F, oakForest), 
 				makeWeighted(0.2F, oakLarge)
 			)));
-			FeatureUtils.register(ctx, BIRCH_TREES, FTFFeatures.CHANCE, makeChance(
-				makeChanceEntry(birchLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F), FTFChanceModifiers.biomeEdge(0.1F, 0.3F)),
-				makeChanceEntry(birchForest, 0.2F, FTFChanceModifiers.elevation(0.3F, 0.0F), FTFChanceModifiers.biomeEdge(0.05F, 0.2F)),
-				makeChanceEntry(birchSmall, 0.1F, FTFChanceModifiers.biomeEdge(0.25F, 0.0F)),
-				makeChanceEntry(birchSmall, 0.1F, FTFChanceModifiers.elevation(0.25F, 0.65F))
-			));
+			FeatureUtils.register(ctx, BIRCH_TREES, FTFFeatures.CHANCE, createBirchTreesConfig(birchLarge, birchForest, birchSmall));
 			FeatureUtils.register(ctx, DARK_FOREST_TREES, Feature.RANDOM_SELECTOR, makeRandom(darkOakLarge, List.of(
 				makeWeighted(0.025F, hugeBrownMushroom),
 				makeWeighted(0.05F, hugeRedMushroom),
@@ -231,16 +233,9 @@ public class PresetConfiguredFeatures {
 				makeWeighted(0.2F, willowSmall), 
 				makeWeighted(0.35F, willowLarge)
 			)));
-			FeatureUtils.register(ctx, FIR_TREES, FTFFeatures.CHANCE, makeChance(
-				makeChanceEntry(spruceSmall, 0.1F, FTFChanceModifiers.elevation(0.55F, 0.2F)),
-				makeChanceEntry(spruceLarge, 0.25F, FTFChanceModifiers.elevation(0.3F, 0.0F))
-			));
-			FeatureUtils.register(ctx, REDWOOD_TREES, FTFFeatures.CHANCE, makeChance(
-				makeChanceEntry(redwoodHuge, 0.4F, FTFChanceModifiers.elevation(0.15F, 0.0F), FTFChanceModifiers.biomeEdge(0.1F, 0.3F)),
-				makeChanceEntry(redwoodLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F), FTFChanceModifiers.biomeEdge(0.05F, 0.25F)),
-				makeChanceEntry(spruceLarge, 0.4F, FTFChanceModifiers.elevation(0.35F, 0.15F)),
-				makeChanceEntry(spruceSmall, 0.2F, FTFChanceModifiers.elevation(0.5F, 0.2F))
-			));
+			FeatureUtils.register(ctx, FIR_TREES, FTFFeatures.CHANCE, createFirTreesConfig(spruceSmall, spruceLarge));
+			FeatureUtils.register(ctx, GROVE_FIR_TREES, FTFFeatures.CHANCE, createFirTreesConfig(spruceSmallOnSnow, spruceLargeOnSnow));
+			FeatureUtils.register(ctx, REDWOOD_TREES, FTFFeatures.CHANCE, createRedwoodTreesConfig(redwoodHuge, redwoodLarge, spruceLarge, spruceSmall));
 			FeatureUtils.register(ctx, JUNGLE_TREES, Feature.RANDOM_SELECTOR, makeRandom(jungleSmall, List.of(
 				makeWeighted(0.2F, jungleSmall), 
 				makeWeighted(0.3F, jungleLarge),
@@ -293,9 +288,56 @@ public class PresetConfiguredFeatures {
 	private static TemplateFeature.Config<?> makeTree(List<ResourceLocation> templates, List<TemplateDecorator<TreeContext>> decorators, int baseExtension) {
 		return new TemplateFeature.Config<>(templates, TemplatePlacements.tree(), new PasteConfig(baseExtension, false, true, false, false), new DecoratorConfig<>(decorators, ImmutableMap.of()));
 	}
+
+	private static TemplateFeature.Config<?> makeTreeOnSnow(List<ResourceLocation> templates) {
+		return new TemplateFeature.Config<>(templates, TemplatePlacements.treeOnSnow(), new PasteConfig(3, false, true, false, false), new DecoratorConfig<>(ImmutableList.of(), ImmutableMap.of()));
+	}
+
+	public static ChanceFeature.Config createBirchTreesConfig(
+		Holder<PlacedFeature> birchLarge,
+		Holder<PlacedFeature> birchForest,
+		Holder<PlacedFeature> birchSmall
+	) {
+		return makeChance(
+			makeChanceEntry(birchLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F), FTFChanceModifiers.biomeEdge(0.1F, 0.3F)),
+			makeChanceEntry(birchForest, 0.2F, FTFChanceModifiers.elevation(0.3F, 0.0F), FTFChanceModifiers.biomeEdge(0.05F, 0.2F)),
+			makeChanceEntry(birchSmall, 0.1F, FTFChanceModifiers.biomeEdge(0.25F, 0.0F)),
+			makeChanceEntry(birchSmall, 0.1F, FTFChanceModifiers.elevation(0.25F, 0.65F))
+		);
+	}
+
+	public static ChanceFeature.Config createFirTreesConfig(
+		Holder<PlacedFeature> spruceSmall,
+		Holder<PlacedFeature> spruceLarge
+	) {
+		return makeChanceWithModifiers(
+			List.of(FTFChanceModifiers.elevation(0.55F, 0.40F)),
+			makeChanceEntry(spruceSmall, 0.1F, FTFChanceModifiers.elevation(0.55F, 0.2F)),
+			makeChanceEntry(spruceLarge, 0.25F, FTFChanceModifiers.elevation(0.3F, 0.0F))
+		);
+	}
+
+	public static ChanceFeature.Config createRedwoodTreesConfig(
+		Holder<PlacedFeature> redwoodHuge,
+		Holder<PlacedFeature> redwoodLarge,
+		Holder<PlacedFeature> spruceLarge,
+		Holder<PlacedFeature> spruceSmall
+	) {
+		return makeChanceWithModifiers(
+			List.of(FTFChanceModifiers.elevation(0.50F, 0.35F)),
+			makeChanceEntry(redwoodHuge, 0.4F, FTFChanceModifiers.elevation(0.15F, 0.0F), FTFChanceModifiers.biomeEdge(0.1F, 0.3F)),
+			makeChanceEntry(redwoodLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F), FTFChanceModifiers.biomeEdge(0.05F, 0.25F)),
+			makeChanceEntry(spruceLarge, 0.4F, FTFChanceModifiers.elevation(0.35F, 0.15F)),
+			makeChanceEntry(spruceSmall, 0.2F, FTFChanceModifiers.elevation(0.5F, 0.2F))
+		);
+	}
 	
 	private static ChanceFeature.Config makeChance(ChanceFeature.Entry... entries) {
 		return new ChanceFeature.Config(ImmutableList.copyOf(entries));
+	}
+
+	private static ChanceFeature.Config makeChanceWithModifiers(List<ChanceModifier> modifiers, ChanceFeature.Entry... entries) {
+		return new ChanceFeature.Config(ImmutableList.copyOf(entries), ImmutableList.copyOf(modifiers));
 	}
 
 	private static ChanceFeature.Entry makeChanceEntry(Holder<PlacedFeature> feature, float chance, ChanceModifier... modifiers) {
