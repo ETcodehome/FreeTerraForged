@@ -1194,7 +1194,8 @@ public final class VoronoiHydrologySolver {
 
         tDeltaStart = System.nanoTime();
         deltaRes = DeltaSynthesizer.synthesize(
-                heightmap, mesh, isOcean, reachList, settings, levels, streamHeadQ, seed);
+                heightmap, mesh, isOcean, reachList, settings, levels, streamHeadQ, seed,
+                enforceOwnerCluster, ownerClusterKey);
         tDeltaEnd = System.nanoTime();
 
         tFpStart = System.nanoTime();
