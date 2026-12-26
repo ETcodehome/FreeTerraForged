@@ -110,7 +110,10 @@ public final class WorldgenBenchmarkRunner {
         boolean shutdownOnComplete
     ) {
         if (activeBenchmark != null) {
-            source.sendFailure(Component.literal("[FTF-Perf] A benchmark is already in progress."));
+            source.sendFailure(Component.translatableWithFallback(
+                "freeterraforged.commands.benchmark.already_running",
+                "[FTF-Perf] A benchmark is already in progress."
+            ));
             return false;
         }
         int clampedRadius = Math.max(1, Math.min(radius, 32));
@@ -143,10 +146,11 @@ public final class WorldgenBenchmarkRunner {
             );
             int safeY = Math.max(level.getSeaLevel() + 2, Math.min(315, surfaceY + 3));
             player.teleportTo(level, blockX + 0.5D, safeY, blockZ + 0.5D, player.getYRot(), player.getXRot());
-            source.sendSystemMessage(Component.literal(String.format(
-                "[FTF-Perf] Teleported to (%d, %d, %d) [%s] for fresh chunk generation.",
+            source.sendSystemMessage(Component.translatableWithFallback(
+                "freeterraforged.commands.benchmark.teleported",
+                "[FTF-Perf] Teleported to (%s, %s, %s) [%s] for fresh chunk generation.",
                 blockX, safeY, blockZ, terrainInfo
-            )));
+            ));
         }
 
         int centerChunkX = SectionPosToChunk(blockX);
@@ -158,7 +162,11 @@ public final class WorldgenBenchmarkRunner {
             "[FTF-Perf] Starting benchmark: seed=%d, radius=%d (%dx%d = %d FULL chunks) at block (%d, %d) [chunk (%d, %d), %s]...",
             worldSeed, clampedRadius, diameter, diameter, totalChunks, blockX, blockZ, centerChunkX, centerChunkZ, terrainInfo
         );
-        source.sendSystemMessage(Component.literal(startMsg));
+        source.sendSystemMessage(Component.translatableWithFallback(
+            "freeterraforged.commands.benchmark.started",
+            "[FTF-Perf] Starting benchmark: seed=%s, radius=%s (%sx%s = %s FULL chunks) at block (%s, %s) [chunk (%s, %s), %s]...",
+            worldSeed, clampedRadius, diameter, diameter, totalChunks, blockX, blockZ, centerChunkX, centerChunkZ, terrainInfo
+        ));
         FTFCommon.LOGGER.info(startMsg);
 
         ServerChunkCache chunkSource = level.getChunkSource();
@@ -252,7 +260,15 @@ public final class WorldgenBenchmarkRunner {
                     "[FTF-Perf] Benchmark progress: %d / %d FULL chunks (%.1f%%) in %.2f s (%.2f chunks/s)",
                     completed, total, pct, elapsedSec, cps
                 );
-                current.source.sendSystemMessage(Component.literal(progressMsg));
+                current.source.sendSystemMessage(Component.translatableWithFallback(
+                    "freeterraforged.commands.benchmark.progress",
+                    "[FTF-Perf] Benchmark progress: %s / %s FULL chunks (%s%%) in %s s (%s chunks/s)",
+                    completed,
+                    total,
+                    String.format(java.util.Locale.ROOT, "%.1f", pct),
+                    String.format(java.util.Locale.ROOT, "%.2f", elapsedSec),
+                    String.format(java.util.Locale.ROOT, "%.2f", cps)
+                ));
                 FTFCommon.LOGGER.info(progressMsg);
             }
             return;
@@ -297,10 +313,17 @@ public final class WorldgenBenchmarkRunner {
                     .withColor(ChatFormatting.AQUA)
                     .withUnderlined(true)
                     .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, absPath))
-                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Click to open report file")))
+                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.translatableWithFallback(
+                        "freeterraforged.commands.benchmark.open_report",
+                        "Click to open report file"
+                    )))
                 );
             current.source.sendSystemMessage(
-                Component.literal("[FTF-Perf] Full Report: ").withStyle(ChatFormatting.GREEN).append(linkComponent)
+                Component.translatableWithFallback(
+                    "freeterraforged.commands.benchmark.full_report",
+                    "[FTF-Perf] Full Report: %s",
+                    linkComponent
+                ).withStyle(ChatFormatting.GREEN)
             );
         }
 

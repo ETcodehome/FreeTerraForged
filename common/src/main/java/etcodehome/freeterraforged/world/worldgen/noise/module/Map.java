@@ -23,6 +23,34 @@ record Map(Noise alpha, Noise from, Noise to) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		float alphaMin = this.alpha.minValue();
+		float alphaRange = this.alpha.maxValue() - alphaMin;
+		this.alpha.computeBatch(xs, zs, out, count, seed);
+		if (this.from instanceof Constant cFrom && this.to instanceof Constant cTo) {
+			float min = cFrom.value();
+			float span = cTo.value() - min;
+			for (int i = 0; i < count; i++) {
+				float a = (out[i] - alphaMin) / alphaRange;
+				out[i] = min + a * span;
+			}
+			return;
+		}
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] minArr = scratch.alloc(count);
+		float[] maxArr = scratch.alloc(count);
+		this.from.computeBatch(xs, zs, minArr, count, seed);
+		this.to.computeBatch(xs, zs, maxArr, count, seed);
+		for (int i = 0; i < count; i++) {
+			float a = (out[i] - alphaMin) / alphaRange;
+			float min = minArr[i];
+			out[i] = min + a * (maxArr[i] - min);
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return this.from.minValue();
 	}

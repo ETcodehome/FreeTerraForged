@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.runtime;
 
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,11 +9,13 @@ import java.util.Set;
 
 import etcodehome.freeterraforged.world.worldgen.feature.ScreeFeature;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.FeatureSorter;
@@ -58,10 +61,21 @@ public record SurfaceColumnPlan(
 		var roots = new java.util.ArrayList<Root>();
 		if (!eligible.isEmpty()) {
 			var schedule = steps.get(RAW);
-			for (int i = 0; i < schedule.features().size(); i++) {
-				PlacedFeature feature = schedule.features().get(i);
-				if (eligible.contains(feature)) roots.add(new Root(feature, i));
+			List<PlacedFeature> features = schedule.features();
+			Set<PlacedFeature> seen = identitySet();
+			for (int i = 0; i < features.size(); i++) {
+				PlacedFeature feature = features.get(i);
+				if (eligible.contains(feature) && seen.add(feature)) {
+					int mappedIndex = schedule.indexMapping().applyAsInt(feature);
+					int originalIndex = (mappedIndex >= 0
+						&& mappedIndex < features.size()
+						&& features.get(mappedIndex) == feature)
+						? mappedIndex
+						: i;
+					roots.add(new Root(feature, originalIndex));
+				}
 			}
+			roots.sort(Comparator.comparingInt(Root::originalIndex));
 		}
 		var byBiome = new java.util.LinkedHashMap<ResourceKey<Biome>, Set<PlacedFeature>>();
 		var late = new java.util.LinkedHashMap<ResourceKey<Biome>, BiomeGenerationSettings>();
@@ -99,12 +113,24 @@ public record SurfaceColumnPlan(
 		for (Holder<Biome> biome : biomes) selected.addAll(this.byBiome.getOrDefault(biome.unwrapKey().orElse(null), Set.of()));
 		if (selected.isEmpty()) return;
 		var origin = SectionPos.of(chunk.getPos(), region.getMinSection()).origin();
+		this.applySelected(region, generator, origin, region.getSeed(), selected);
+	}
+
+	void applySelected(
+		WorldGenLevel level,
+		ChunkGenerator generator,
+		BlockPos origin,
+		long worldSeed,
+		Set<PlacedFeature> selected
+	) {
+		if (selected.isEmpty() || this.roots.isEmpty()) return;
 		var random = new WorldgenRandom(new XoroshiroRandomSource(0));
-		long decorationSeed = random.setDecorationSeed(region.getSeed(), origin.getX(), origin.getZ());
+		long decorationSeed = random.setDecorationSeed(worldSeed, origin.getX(), origin.getZ());
 		for (Root root : this.roots) {
-			if (selected.contains(root.feature)) {
+			if (selected.remove(root.feature)) {
 				random.setFeatureSeed(decorationSeed, root.originalIndex, RAW);
-				root.feature.placeWithBiomeCheck(region, generator, random, origin);
+				root.feature.placeWithBiomeCheck(level, generator, random, origin);
+				if (selected.isEmpty()) break;
 			}
 		}
 	}

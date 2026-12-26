@@ -27,6 +27,19 @@ record Boost(Noise input, int iterations) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.input.computeBatch(xs, zs, out, count, seed);
+		int iters = this.iterations;
+		for (int i = 0; i < count; i++) {
+			float v = out[i];
+			for (int k = 0; k < iters; k++) {
+				v = NoiseUtil.pow(v, 1.0F - v);
+			}
+			out[i] = v;
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}

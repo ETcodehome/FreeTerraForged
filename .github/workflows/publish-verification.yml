@@ -182,7 +182,8 @@ jobs:
               'presetValidation.undergroundBiomeBanding',
               'presetValidation.biomeReplacementValidation',
               'presetValidation.worldgenMemoryLeak',
-              'presetValidation.snowCoverCompatibility'
+              'presetValidation.snowCoverCompatibility',
+              'presetValidation.noFloatingRivers'
             ];
 
             const detailedReports = [];

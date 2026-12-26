@@ -15,7 +15,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.tags.TagKey;
 
-import etcodehome.freeterraforged.data.worldgen.compat.terrablender.TBNoiseRouterData;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetBiomeModifierData;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetConfiguredFeatures;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetDimensionTypes;
@@ -98,10 +97,7 @@ public record Preset(WorldSettings world, SurfaceSettings surface, CaveSettings 
 		this.addPatch(builder, Registries.CONFIGURED_FEATURE, PresetConfiguredFeatures::bootstrap);
 		this.addPatch(builder, Registries.PLACED_FEATURE, PresetPlacedFeatures::bootstrap);
 		this.addPatch(builder, Registries.DIMENSION_TYPE, PresetDimensionTypes::bootstrap);
-		this.addPatch(builder, Registries.DENSITY_FUNCTION, (preset, ctx) -> {
-			PresetNoiseRouterData.bootstrap(preset, ctx);
-			TBNoiseRouterData.bootstrap(ctx);
-		});
+		this.addPatch(builder, Registries.DENSITY_FUNCTION, PresetNoiseRouterData::bootstrap);
 		this.addPatch(builder, Registries.NOISE_SETTINGS, PresetNoiseGeneratorSettings::bootstrap);
 		this.addPatch(builder, Registries.WORLD_PRESET, PresetWorldPresets::bootstrap);
 

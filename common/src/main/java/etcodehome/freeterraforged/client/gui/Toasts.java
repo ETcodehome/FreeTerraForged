@@ -4,7 +4,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId;
 import net.minecraft.network.chat.Component;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 
 public final class Toasts {
 
@@ -23,7 +22,7 @@ public final class Toasts {
 			if(message != null) {
 				messageComponent = Component.literal(message);
 			} else {
-				messageComponent = Component.translatable(FTFTranslationKeys.NO_ERROR_MESSAGE);
+				messageComponent = Component.translatable("freeterraforged.error.noMessage");
 			}
 			
 			notify(errorMessage, messageComponent, SystemToastId.PACK_LOAD_FAILURE);

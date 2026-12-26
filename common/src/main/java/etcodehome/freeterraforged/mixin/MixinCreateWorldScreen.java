@@ -18,11 +18,13 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -32,8 +34,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.data.DefaultPresetArchive;
+import etcodehome.freeterraforged.client.gui.screen.presetconfig.RecreatedWorldSession;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
@@ -42,7 +46,7 @@ import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerat
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenDimensionInputs;
 
 @Mixin(CreateWorldScreen.class)
-public abstract class MixinCreateWorldScreen {
+public abstract class MixinCreateWorldScreen implements RecreatedWorldSession {
 	@Shadow
 	@Final
 	WorldCreationUiState uiState;
@@ -71,6 +75,47 @@ public abstract class MixinCreateWorldScreen {
 
 	@Unique
 	private boolean freeterraforged$pendingCreateOnReload;
+
+	@Unique
+	@Nullable
+	private String freeterraforged$recreatedWorldName;
+
+	@Unique
+	@Nullable
+	private Path freeterraforged$recreatedPresetPath;
+
+	@Override
+	public @Nullable String freeterraforged$getRecreatedWorldName() {
+		return this.freeterraforged$recreatedWorldName;
+	}
+
+	@Override
+	public @Nullable Path freeterraforged$getRecreatedPresetPath() {
+		return this.freeterraforged$recreatedPresetPath;
+	}
+
+	@Override
+	public void freeterraforged$setRecreatedPresetPath(@Nullable Path path) {
+		this.freeterraforged$recreatedPresetPath = path;
+	}
+
+	@Inject(method = "createFromExisting", at = @At("RETURN"))
+	private static void freeterraforged$captureRecreatedWorldState(
+		Minecraft minecraft,
+		Screen lastScreen,
+		LevelSettings levelSettings,
+		WorldCreationContext settings,
+		@Nullable Path tempDataPackDir,
+		CallbackInfoReturnable<CreateWorldScreen> callback
+	) {
+		CreateWorldScreen screen = callback.getReturnValue();
+		if (screen != null) {
+			MixinCreateWorldScreen mixin = (MixinCreateWorldScreen) (Object) screen;
+			mixin.freeterraforged$recreatedWorldName = levelSettings != null ? levelSettings.levelName() : null;
+			mixin.freeterraforged$recreatedPresetPath = null;
+			PresetManager.PM.cachedPreset = null;
+		}
+	}
 
 	// Vanilla maps every NoiseBasedChunkGenerator to NORMAL, so recognize FTF's generator explicitly.
 	@Redirect(
@@ -144,6 +189,7 @@ public abstract class MixinCreateWorldScreen {
 	@Inject(method = "onClose", at = @At("HEAD"))
 	private void freeterraforged$resetStateOnClose(CallbackInfo callback) {
 		this.freeterraforged$pendingCreateOnReload = false;
+		this.freeterraforged$recreatedPresetPath = null;
 	}
 
 	@Inject(method = "onCreate", at = @At("HEAD"), cancellable = true)
@@ -234,6 +280,9 @@ public abstract class MixinCreateWorldScreen {
 		allow = 1
 	)
 	private WorldDimensions freeterraforged$encodeSelectedInputsForReload(WorldDimensions dimensions) {
-		return WorldgenDimensionInputs.forReload(dimensions);
+		RegistryAccess registries = this.uiState != null && this.uiState.getSettings() != null
+			? this.uiState.getSettings().worldgenLoadContext()
+			: null;
+		return WorldgenDimensionInputs.forReload(dimensions, registries);
 	}
 }

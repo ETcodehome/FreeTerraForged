@@ -1,7 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.geology;
 
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings.RiverZone;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 
 /** Shallow alluvial cover follows the actual river zones, above unchanged regional bedrock. */
 public record RiverSubstrate(GeologySampler bedrock, long seed) implements GeologySampler {

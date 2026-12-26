@@ -17,6 +17,18 @@ public class BlockUtils {
         return TreeFeature.isDirt(world.getBlockState(pos));
     }
 
+    public static boolean isSnowGround(BlockState state) {
+        return state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.POWDER_SNOW);
+    }
+
+    public static boolean isSnowGround(LevelAccessor world, BlockPos pos) {
+        return isSnowGround(world.getBlockState(pos));
+    }
+
+    public static boolean isSoilOrSnow(LevelAccessor world, BlockPos pos) {
+        return isSoil(world, pos) || isSnowGround(world, pos);
+    }
+
     public static boolean isLeavesOrLogs(BlockState state) {
         return state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES);
     }

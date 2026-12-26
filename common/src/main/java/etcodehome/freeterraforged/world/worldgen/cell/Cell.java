@@ -3,7 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.cell;
 import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.concurrent.SimpleResource;
 import etcodehome.freeterraforged.concurrent.pool.ThreadLocalPool;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 
@@ -48,6 +48,9 @@ public class Cell {
     public float terrainRegionEdge;
     public float terrainRegionCenterX;
     public float terrainRegionCenterZ;
+    /// Packed 0x00RRGGBB preview color blended from all contributing Voronoi terrain regions
+    /// (and mountain-chain transitions), or -1 when unblended.
+    public int terrainRegionBlendRgb = -1;
     public float biomeRegionId;
     public float biomeRegionEdge;
     public float biomeRegionCenterX;
@@ -57,10 +60,17 @@ public class Cell {
     public float macroBiomeId;
     public float riverMask;
     public float riverWaterLevel = 0.0F;
+    /// Minimum normalized height floor for dry lake-rim cells so TerrainFilters (CliffRelaxation
+    /// and Phacelle Erosion) can freely relax cliffs above a lake without eroding the enclosing
+    /// shoreline rim below the lake's water surface (preventing floating lakes / gasket walls).
+    public float lakeRimFloor = 0.0F;
     public int continentX;
     public int continentZ;
-    public float globalContinentScale;
+    public float upliftVerticalScale;
     public boolean erosionMask;
+    /// True when a post-ceiling meta-region feature (e.g., stratovolcano) raised or claimed this
+    /// cell's height after {@code TerrainCeiling} ran, using its own build-limit headroom compression.
+    public boolean postCeilingHeight = false;
     public Terrain terrain;
     public float erosion;
     public float weirdness;
@@ -69,13 +79,25 @@ public class Cell {
     public float continentalness;
     // Terrain-selected erosion before rivers and climate apply biome-specific overrides.
     public float terrainErosion;
+    // Pre-uplift, pre-river local landform height above sea level in normalized terrainScaleFactor units
+    // (-1.0F when unset, e.g. synthetic cells). Keeps erosion 100% invariant to continental uplift and
+    // immune to river valley carving artifacts.
+    public float terrainProminence = -1.0F;
+    // Smooth [0..1] alluvial floodplain / braided-valley wetland affinity populated during river
+    // carving and consumed by ClimateModule to bias erosion (toward E6) and humidity (toward H3/H4)
+    // purely through terrain/climate parameters without hardcoding biome IDs.
+    public float alluvialWetland = 0.0F;
+    // Smooth [0..1] geothermal heat aura around active volcanic calderas, warming local climate
+    // temperature smoothly toward warm rocky/volcanic biomes and melting snow near the crater rim.
+    public float geothermalHeat = 0.0F;
     public float temperature;
     public float moisture;
 
-    public float beachNoise;
-    public RiverCarverSettings.RiverZone riverZone = RiverCarverSettings.RiverZone.None;
+    public RiverZone riverZone = RiverZone.None;
     public byte flowAngle;
     public boolean hasFlow;
+    /** Transient per-row slot index used during batched heightfield evaluation (not copied by copyFrom). */
+    public int batchIndex = -1;
 
     public Cell() {
         this.biomeRegionEdge = 1.0F;
@@ -98,6 +120,7 @@ public class Cell {
         this.terrainRegionEdge = other.terrainRegionEdge;
         this.terrainRegionCenterX = other.terrainRegionCenterX;
         this.terrainRegionCenterZ = other.terrainRegionCenterZ;
+        this.terrainRegionBlendRgb = other.terrainRegionBlendRgb;
         this.biomeRegionId = other.biomeRegionId;
         this.biomeRegionEdge = other.biomeRegionEdge;
         this.biomeRegionCenterX = other.biomeRegionCenterX;
@@ -109,21 +132,25 @@ public class Cell {
         this.continentX = other.continentX;
         this.continentZ = other.continentZ;
         this.erosionMask = other.erosionMask;
+        this.postCeilingHeight = other.postCeilingHeight;
         this.terrain = other.terrain;
         this.erosion = other.erosion;
         this.weirdness = other.weirdness;
         this.continentalness = other.continentalness;
         this.terrainErosion = other.terrainErosion;
+        this.terrainProminence = other.terrainProminence;
+        this.alluvialWetland = other.alluvialWetland;
+        this.geothermalHeat = other.geothermalHeat;
         this.temperature = other.temperature;
         this.moisture = other.moisture;
-        this.beachNoise = other.beachNoise;
         this.continentSizeModifier = other.continentSizeModifier;
         this.riverWaterLevel = other.riverWaterLevel;
+        this.lakeRimFloor = other.lakeRimFloor;
         this.riverZone = other.riverZone;
         this.waterTable = other.waterTable;
         this.flowAngle = other.flowAngle;
         this.hasFlow = other.hasFlow;
-        this.globalContinentScale = other.globalContinentScale;
+        this.upliftVerticalScale = other.upliftVerticalScale;
     }
 
     public Cell reset() {

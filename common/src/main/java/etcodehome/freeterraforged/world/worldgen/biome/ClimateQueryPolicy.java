@@ -3,6 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.biome;
 public enum ClimateQueryPolicy {
 	PASSTHROUGH(false, false),
 	WORLDGEN(true, true),
+	BIOME_LOCATE(true, false),
 	SURFACE_PREVIEW(false, false);
 
 	private final boolean undergroundBanding;

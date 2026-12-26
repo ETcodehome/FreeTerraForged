@@ -1,14 +1,12 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.util.Collection;
-import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.google.common.collect.ImmutableList;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.Toasts;
 import etcodehome.freeterraforged.client.gui.Tooltips;
 import etcodehome.freeterraforged.client.gui.widget.Label;
@@ -23,6 +21,7 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.StringRepresentable;
 
 final class PresetWidgets {
 
@@ -101,30 +100,22 @@ final class PresetWidgets {
 		);
 	}
 
-	public static <T extends Enum<T>> CycleButton<T> createCycle(T[] values, T initial, String text, CycleButton.OnValueChange<T> callback) {
-		return createCycle(ImmutableList.copyOf(values), initial, text, callback, T::name);
+	public static <T extends StringRepresentable> CycleButton<T> createCycle(T[] values, T initial, String text, CycleButton.OnValueChange<T> callback) {
+		return createCycle(ImmutableList.copyOf(values), initial, text, callback,
+				value -> Component.translatable(text + "." + value.getSerializedName()));
 	}
 
-	public static <T> CycleButton<T> createCycle(Collection<T> values, T initial, String text, CycleButton.OnValueChange<T> callback, Function<T, String> name) {
-		return createCycle(values, initial, Optional.of(text), callback, name);
-	}
-
-	public static <T> CycleButton<T> createCycle(Collection<T> values, T initial, Optional<String> text, CycleButton.OnValueChange<T> callback, Function<T, String> name) {
-		CycleButton.Builder<T> builder = CycleButton.<T>builder((e) -> {
-			return Component.literal(name.apply(e));
-		}).withInitialValue(initial).withValues(values);
-		if(text.isEmpty()) {
-			builder = builder.displayOnlyValue();
-		}
-		CycleButton<T> button = builder.create(-1, -1, -1, -1, text.map(Component::translatable).orElse(null), callback);
-		text.ifPresent((key) -> {
-			button.setTooltip(Tooltips.create(Tooltips.translationKey(key)));
-		});
+	public static <T> CycleButton<T> createCycle(Collection<T> values, T initial, String text, CycleButton.OnValueChange<T> callback, Function<T, Component> name) {
+		CycleButton<T> button = CycleButton.<T>builder(name)
+				.withInitialValue(initial)
+				.withValues(values)
+				.create(-1, -1, -1, -1, Component.translatable(text), callback);
+		button.setTooltip(Tooltips.create(Tooltips.translationKey(text)));
 		return button;
 	}
 
 	public static CycleButton<Boolean> createToggle(boolean initial, String text, CycleButton.OnValueChange<Boolean> callback) {
-		CycleButton<Boolean> button = CycleButton.booleanBuilder(Component.translatable(FTFTranslationKeys.GUI_BUTTON_TRUE), Component.translatable(FTFTranslationKeys.GUI_BUTTON_FALSE)).withInitialValue(initial).create(-1, -1, -1, -1, Component.translatable(text), callback);
+		CycleButton<Boolean> button = CycleButton.booleanBuilder(Component.translatable("freeterraforged.gui.button.true"), Component.translatable("freeterraforged.gui.button.false")).withInitialValue(initial).create(-1, -1, -1, -1, Component.translatable(text), callback);
 		button.setTooltip(Tooltips.create(Tooltips.translationKey(text)));
 		return button;
 	}
@@ -136,8 +127,8 @@ final class PresetWidgets {
 			Runnable onChange
 	) {
 		CycleButton<Boolean> button = CycleButton.booleanBuilder(
-						Component.translatable(FTFTranslationKeys.GUI_BUTTON_TRUE),
-						Component.translatable(FTFTranslationKeys.GUI_BUTTON_FALSE)
+						Component.translatable("freeterraforged.gui.button.true"),
+						Component.translatable("freeterraforged.gui.button.false")
 				)
 				.withInitialValue(initial)
 				.create(

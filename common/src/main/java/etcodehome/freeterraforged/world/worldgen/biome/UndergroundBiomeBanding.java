@@ -370,12 +370,7 @@ public final class UndergroundBiomeBanding {
 	}
 
 	public static void clearThreadCaches() {
-		UndergroundBiomeSurfaceProtection.clearThreadCaches();
-		BiomeSurfaceEnvelope.clearThreadCaches();
-		etcodehome.freeterraforged.world.worldgen.densityfunction.ClimateDepthFunction.clearThreadCaches();
-		etcodehome.freeterraforged.world.worldgen.cell.heightmap.FilteredChunkCache.clearThreadCaches();
-		etcodehome.freeterraforged.world.worldgen.cell.heightmap.RawChunkCache.clearThreadCaches();
-		Layout.clearRankThreadLocals();
+		etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches.clearCurrentThread();
 	}
 
 	private static final class Candidate<T> {
@@ -448,6 +443,8 @@ public final class UndergroundBiomeBanding {
 	public static final class Layout<T> {
 		private final Climate.ParameterList<T> original;
 		private final Climate.ParameterList<T> background;
+		private final DeterministicParameterIndex<T> originalIndex;
+		private final DeterministicParameterIndex<T> backgroundIndex;
 		private final StageCandidate<T>[] shallowCandidates;
 		private final StageCandidate<T>[] deepCandidates;
 		private final long selectionStart;
@@ -492,6 +489,10 @@ public final class UndergroundBiomeBanding {
 		) {
 			this.original = original;
 			this.background = background;
+			this.originalIndex = DeterministicParameterIndex.from(original);
+			this.backgroundIndex = background == original
+				? this.originalIndex
+				: DeterministicParameterIndex.from(background);
 			this.shallowCandidates = shallowCandidates;
 			this.deepCandidates = deepCandidates;
 			this.selectionStart = selectionStart;
@@ -555,6 +556,10 @@ public final class UndergroundBiomeBanding {
 			return this.selectionStart;
 		}
 
+		public long deepStart() {
+			return this.deepStart;
+		}
+
 		public long fullDensityStart() {
 			return this.fullDensityStart;
 		}
@@ -592,7 +597,107 @@ public final class UndergroundBiomeBanding {
 		}
 
 		public T backgroundValue(Climate.TargetPoint target) {
-			return this.background.findValue(target);
+			return this.backgroundIndex.findValue(target);
+		}
+
+		public float computeRegionRoll(int blockX, int blockZ) {
+			int hSize = Math.max(16, this.horizontalSize);
+			int cellX = Math.floorDiv(blockX, hSize);
+			int cellZ = Math.floorDiv(blockZ, hSize);
+			long covHash = hash2D(this.seed ^ OCCUPANCY_CELL_SALT, cellX, cellZ);
+			return (float) ((covHash >>> 11) * 0x1.0p-53);
+		}
+
+		public boolean alwaysReturnsBackgroundForColumn(int blockX, int blockZ, float regionRoll) {
+			if (this.selectionStart > 0L) {
+				return false;
+			}
+			int shallowCount = this.shallowCandidates != null ? this.shallowCandidates.length : 0;
+			int deepCount = this.deepCandidates != null ? this.deepCandidates.length : 0;
+			if (shallowCount == 0 && deepCount == 0) {
+				return true;
+			}
+			if (this.density <= 0.0F) {
+				return true;
+			}
+			if (shallowCount == 1 || deepCount == 1) {
+				return false;
+			}
+			return this.density < 1.0F && regionRoll >= this.density;
+		}
+
+		public boolean alwaysReturnsBackgroundForShallow(float regionRoll) {
+			if (this.selectionStart > 0L) {
+				return false;
+			}
+			int shallowCount = this.shallowCandidates != null ? this.shallowCandidates.length : 0;
+			if (shallowCount == 0) {
+				int deepCount = this.deepCandidates != null ? this.deepCandidates.length : 0;
+				if (deepCount == 0 || this.density <= 0.0F) {
+					return true;
+				}
+				return deepCount != 1 && this.density < 1.0F && regionRoll >= this.density;
+			}
+			if (this.density <= 0.0F) {
+				return true;
+			}
+			return shallowCount != 1 && this.density < 1.0F && regionRoll >= this.density;
+		}
+
+		/**
+		 * Fast variant of {@link #findValue} when {@code knownBackground} is already resolved
+		 * (valid whenever every non-cave entry has {@code depth == [0, 0]} and horizontal climate is fixed).
+		 * Returns {@code null} only if {@link #appliesAt(Climate.TargetPoint)} is false so caller can fall back.
+		 */
+		@org.jetbrains.annotations.Nullable
+		public T findValueWithKnownBackground(
+			Climate.TargetPoint target,
+			int quartX,
+			int quartY,
+			int quartZ,
+			float surfaceCoverageFactor,
+			float regionRoll,
+			T knownBackground
+		) {
+			if (!this.appliesAt(target)) {
+				return null;
+			}
+
+			StageCandidate<T>[] candidates = (target.depth() < this.deepStart && this.shallowCandidates != null && this.shallowCandidates.length > 0)
+				? this.shallowCandidates
+				: this.deepCandidates;
+			if (candidates == null || candidates.length == 0) {
+				candidates = this.shallowCandidates;
+			}
+			if (candidates == null || candidates.length == 0) {
+				return knownBackground;
+			}
+
+			float surfaceFactor = Math.min(
+				this.surfaceFactor(target.depth()),
+				Math.clamp(surfaceCoverageFactor, 0.0F, 1.0F)
+			);
+			float effectiveCoverage = this.density * surfaceFactor;
+			if (effectiveCoverage <= 0.0F) {
+				return knownBackground;
+			}
+
+			int candidateCount = candidates.length;
+			if (candidateCount == 1) {
+				return candidates[0].value();
+			}
+
+			if (effectiveCoverage < 1.0F && regionRoll >= effectiveCoverage) {
+				return knownBackground;
+			}
+
+			int blockX = QuartPos.toBlock(quartX);
+			int blockY = QuartPos.toBlock(quartY);
+			int blockZ = QuartPos.toBlock(quartZ);
+			int hSize = Math.max(16, this.horizontalSize);
+			int cellX = Math.floorDiv(blockX, hSize);
+			int cellZ = Math.floorDiv(blockZ, hSize);
+			return this.selectCandidateFromPool(candidates, candidateCount, target, cellX, cellZ, blockY);
 		}
 
 		public T findValue(Climate.TargetPoint target, int quartX, int quartY, int quartZ) {
@@ -621,7 +726,7 @@ public final class UndergroundBiomeBanding {
 			TargetSampler targetSampler
 		) {
 			if (!this.appliesAt(target)) {
-				return this.original.findValue(target);
+				return this.originalIndex.findValue(target);
 			}
 
 			StageCandidate<T>[] candidates = (target.depth() < this.deepStart && this.shallowCandidates != null && this.shallowCandidates.length > 0)
@@ -631,7 +736,7 @@ public final class UndergroundBiomeBanding {
 				candidates = this.shallowCandidates;
 			}
 			if (candidates == null || candidates.length == 0) {
-				return this.original.findValue(target);
+				return this.originalIndex.findValue(target);
 			}
 
 			// 1. Surface clearance protection: cave biomes must never project through the surface
@@ -641,7 +746,7 @@ public final class UndergroundBiomeBanding {
 			);
 			float effectiveCoverage = this.density * surfaceFactor;
 			if (effectiveCoverage <= 0.0F) {
-				return this.background.findValue(target);
+				return this.backgroundIndex.findValue(target);
 			}
 
 			int candidateCount = candidates.length;
@@ -662,10 +767,21 @@ public final class UndergroundBiomeBanding {
 				long covHash = hash2D(this.seed ^ OCCUPANCY_CELL_SALT, cellX, cellZ);
 				float regionRoll = (float) ((covHash >>> 11) * 0x1.0p-53);
 				if (regionRoll >= effectiveCoverage) {
-					return this.background.findValue(target);
+					return this.backgroundIndex.findValue(target);
 				}
 			}
 
+			return this.selectCandidateFromPool(candidates, candidateCount, target, cellX, cellZ, blockY);
+		}
+
+		private T selectCandidateFromPool(
+			StageCandidate<T>[] candidates,
+			int candidateCount,
+			Climate.TargetPoint target,
+			int cellX,
+			int cellZ,
+			int blockY
+		) {
 			// 3. Underground biome horizontal size in blocks as lateral frequency of cave biomes
 			long phaseHash = hash2D(this.seed ^ IDENTITY_CELL_SALT, cellX, cellZ);
 			int horizontalPhase = Math.floorMod((int) (phaseHash ^ (phaseHash >>> 32)), candidateCount);

@@ -2,7 +2,6 @@ package etcodehome.freeterraforged.data.worldgen.tags;
 
 import java.util.concurrent.CompletableFuture;
 
-import etcodehome.freeterraforged.data.worldgen.compat.terrablender.TBNoiseRouterData;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetNoiseRouterData;
 import etcodehome.freeterraforged.tags.FTFDensityFunctionTags;
 import net.minecraft.core.HolderLookup;
@@ -19,6 +18,6 @@ public class FTFDensityFunctionTagsProvider extends TagsProvider<DensityFunction
 
 	@Override
 	protected void addTags(HolderLookup.Provider provider) {
-		this.tag(FTFDensityFunctionTags.ADDITIONAL_NOISE_ROUTER_FUNCTIONS).add(PresetNoiseRouterData.GRADIENT, PresetNoiseRouterData.HEIGHT_EROSION, PresetNoiseRouterData.SEDIMENT, TBNoiseRouterData.UNIQUENESS);
+		this.tag(FTFDensityFunctionTags.ADDITIONAL_NOISE_ROUTER_FUNCTIONS).add(PresetNoiseRouterData.GRADIENT, PresetNoiseRouterData.HEIGHT_EROSION, PresetNoiseRouterData.SEDIMENT);
 	}
 }

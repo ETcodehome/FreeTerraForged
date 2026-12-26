@@ -23,6 +23,19 @@ public record LegacyTemperature(float frequency, int power) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		float freq = this.frequency;
+		int p = this.power;
+		for (int i = 0; i < count; i++) {
+			float sin = NoiseUtil.sin(zs[i] * freq);
+			sin = NoiseUtil.clamp(sin, -1.0F, 1.0F);
+			float value = NoiseUtil.pow(sin, p);
+			value = NoiseUtil.copySign(value, sin);
+			out[i] = NoiseUtil.map(value, -1.0F, 1.0F, 2.0F);
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}

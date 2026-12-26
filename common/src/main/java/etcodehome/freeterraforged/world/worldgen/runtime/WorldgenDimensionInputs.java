@@ -7,12 +7,17 @@ import java.util.Map;
 import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.WorldDimensions;
+import org.jetbrains.annotations.Nullable;
 
 public final class WorldgenDimensionInputs {
 	private WorldgenDimensionInputs() {
@@ -30,16 +35,54 @@ public final class WorldgenDimensionInputs {
 
 	// Imported biome holders may not exist after pack removal; strip them only for UI reload.
 	public static WorldDimensions forReload(WorldDimensions selected) {
+		return forReload(selected, null);
+	}
+
+	// Also normalize direct/inline overworld DimensionType and NoiseGeneratorSettings holders back
+	// to registry references so datapack reload resolves the updated preset's overworld definitions.
+	public static WorldDimensions forReload(WorldDimensions selected, @Nullable RegistryAccess registries) {
 		Map<ResourceKey<LevelStem>, LevelStem> dimensions = new LinkedHashMap<>(selected.dimensions());
 		boolean changed = false;
 		for (var entry : selected.dimensions().entrySet()) {
 			LevelStem stem = withoutDeclaration(entry.getValue());
+			if (registries != null && LevelStem.OVERWORLD.equals(entry.getKey())) {
+				stem = normalizeOverworldRegistryReferences(stem, registries);
+			}
 			if (stem != entry.getValue()) {
 				dimensions.put(entry.getKey(), stem);
 				changed = true;
 			}
 		}
 		return changed ? new WorldDimensions(Map.copyOf(dimensions)) : selected;
+	}
+
+	private static LevelStem normalizeOverworldRegistryReferences(LevelStem stem, RegistryAccess registries) {
+		if (!(stem.generator() instanceof TerraForgedChunkGenerator generator)) {
+			return stem;
+		}
+		Holder<DimensionType> type = stem.type();
+		Holder<NoiseGeneratorSettings> settings = generator.generatorSettings();
+		boolean typeNeedsRef = type.unwrapKey().isEmpty();
+		boolean settingsNeedsRef = settings.unwrapKey().isEmpty();
+		if (!typeNeedsRef && !settingsNeedsRef) {
+			return stem;
+		}
+		Holder<DimensionType> resolvedType = typeNeedsRef
+			? registries.lookup(Registries.DIMENSION_TYPE)
+				.flatMap(lookup -> lookup.get(BuiltinDimensionTypes.OVERWORLD))
+				.<Holder<DimensionType>>map(ref -> ref)
+				.orElse(type)
+			: type;
+		Holder<NoiseGeneratorSettings> resolvedSettings = settingsNeedsRef
+			? registries.lookup(Registries.NOISE_SETTINGS)
+				.flatMap(lookup -> lookup.get(NoiseGeneratorSettings.OVERWORLD))
+				.<Holder<NoiseGeneratorSettings>>map(ref -> ref)
+				.orElse(settings)
+			: settings;
+		if (resolvedType == type && resolvedSettings == settings) {
+			return stem;
+		}
+		return new LevelStem(resolvedType, generator.withGeneratorSettings(resolvedSettings));
 	}
 
 	private static LevelStem withoutDeclaration(LevelStem stem) {

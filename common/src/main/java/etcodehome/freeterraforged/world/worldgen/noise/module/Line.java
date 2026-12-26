@@ -90,47 +90,19 @@ public record Line(float x1, float z1, float x2, float z2, Noise radiusSq, Noise
 	}
 	
 	private float getDistanceSq(float x, float y) {
+        if (this.lengthSq <= 0.0F) {
+            return distSq(x, y, this.x1, this.z1);
+        }
         float t = (x - this.x1) * this.dx + (y - this.z1) * this.dz;
         float s = NoiseUtil.clamp(t / this.lengthSq, 0.0f, 1.0f);
         float ix = this.x1 + s * this.dx;
         float iy = this.z1 + s * this.dz;
         return distSq(x, y, ix, iy);
     }
-	
-	public static float distanceOnLine(float x, float y, float ax, float ay, float bx, float by) {
-        float dx = bx - ax;
-        float dy = by - ay;
-        float v = (x - ax) * dx + (y - ay) * dy;
-        return v / (dx * dx + dy * dy);
-    }
-	
+
 	public static float distSq(float x1, float y1, float x2, float y2) {
         float dx = x2 - x1;
         float dy = y2 - y1;
         return dx * dx + dy * dy;
-    }
-	
-    public static boolean intersect(float ax1, float ay1, float ax2, float ay2, float bx1, float by1, float bx2, float by2) {
-        return relativeCCW(ax1, ay1, ax2, ay2, bx1, by1) * relativeCCW(ax1, ay1, ax2, ay2, bx2, by2) <= 0 && relativeCCW(bx1, by1, bx2, by2, ax1, ay1) * relativeCCW(bx1, by1, bx2, by2, ax2, ay2) <= 0;
-    }
-    
-    private static int relativeCCW(float x1, float y1, float x2, float y2, float px, float py) {
-        x2 -= x1;
-        y2 -= y1;
-        px -= x1;
-        py -= y1;
-        double ccw = px * y2 - py * x2;
-        if (ccw == 0.0) {
-            ccw = px * x2 + py * y2;
-            if (ccw > 0.0) {
-                px -= x2;
-                py -= y2;
-                ccw = px * x2 + py * y2;
-                if (ccw < 0.0) {
-                    ccw = 0.0;
-                }
-            }
-        }
-        return (ccw < 0.0) ? -1 : ((ccw > 0.0) ? 1 : 0);
     }
 }

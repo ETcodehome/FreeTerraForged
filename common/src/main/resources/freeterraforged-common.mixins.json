@@ -7,6 +7,11 @@
   "mixins": [
     "MixinBeehiveDecorator",
     "BiomeSourceAccessor",
+    "BeardifierAccessor",
+    "CacheAllInCellAccessor",
+    "MixinPalettedContainer",
+    "MixinNoiseInterpolator",
+    "MixinNoiseBasedAquifer",
     "MixinNoiseChunk",
     "MixinRandomState",
     "MixinChunkMap",
@@ -25,6 +30,7 @@
     "MixinChunkAccess",
     "MixinLevel",
     "MixinLevelChunk",
+    "LevelChunkSectionAccessor",
     "MixinNoiseBasedChunkGenerator",
     "MixinPlanBackedBiomeDecoration",
     "MixinFloatyBoaty",
@@ -49,10 +55,14 @@
     "compat.MixinBiolithDimensionBiomePlacement",
     "MixinContext",
     "compat.MixinLithostitchedBiomeInjectorManager",
-    "compat.MixinLithostitchedEvent"
+    "compat.MixinLithostitchedEvent",
+    "compat.MixinTerraBlenderLevelUtils"
   ],
   "client": [
     "CreateWorldScreenAccessor",
+    "MixinGameRenderer",
+    "MixinGuiGraphicsCopyFeedback",
+    "MixinScreenCopyFeedback",
     "MixinCreateWorldScreen",
     "MixinCreateWorldScreenWorldTab",
     "MixinWorldCreationUiState",

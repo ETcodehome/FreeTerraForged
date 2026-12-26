@@ -3,7 +3,7 @@ package etcodehome.freeterraforged.world.worldgen.geology;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings.RiverZone;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 
 class RiverSubstrateTest {
     private final GeologySampler bedrock = (x, y, z) ->

@@ -40,6 +40,11 @@ public record Simplex2(float frequency, int octaves, float lacunarity, float gai
     }
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		Simplex.computeSimplexBatch(xs, zs, out, count, seed, this.frequency, this.octaves, this.lacunarity, this.gain, this.min, this.max, 99.83685F);
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}

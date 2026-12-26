@@ -55,6 +55,44 @@ public record Terrace(Noise input, Noise ramp, Noise cliff, Noise rampHeight, fl
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.input.computeBatch(xs, zs, out, count, seed);
+		Step[] st = this.steps;
+		int lastIdx = st.length - 1;
+		for (int i = 0; i < count; i++) {
+			float in = NoiseUtil.clamp(out[i], 0.0F, 0.999999F);
+			int index = NoiseUtil.floor(in * st.length);
+			Step step = st[index];
+			if (index == lastIdx || in < step.lowerBound) {
+				out[i] = step.value;
+				continue;
+			}
+			if (in > step.upperBound) {
+				out[i] = st[index + 1].value;
+				continue;
+			}
+			float x = xs[i];
+			float z = zs[i];
+			float ramp = 1.0F - this.ramp.compute(x, z, seed) * 0.5F;
+			float cliff = 1.0F - this.cliff.compute(x, z, seed) * 0.5F;
+			float alpha = (in - step.lowerBound) / (step.upperBound - step.lowerBound);
+			float value = step.value;
+			if (alpha > ramp) {
+				Step next2 = st[index + 1];
+				float rampAlpha = (alpha - ramp) / (1.0F - ramp);
+				float rh = this.rampHeight.compute(x, z, seed);
+				value += (next2.value - value) * rampAlpha * rh;
+			}
+			if (alpha > cliff) {
+				Step next2 = st[index + 1];
+				float cliffAlpha = (alpha - cliff) / (1.0F - cliff);
+				value = NoiseUtil.lerp(value, next2.value, cliffAlpha);
+			}
+			out[i] = value;
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}

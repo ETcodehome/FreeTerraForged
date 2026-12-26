@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RegionalPalette;
@@ -48,7 +47,7 @@ final class RegionalPalettesScreen extends Screen {
     }
 
     static Component label(String name) {
-        return Component.translatable(FTFTranslationKeys.resolve("gui.regionalPalettes." + name));
+        return Component.translatable("freeterraforged.gui.regionalPalettes." + name);
     }
 
     @Override

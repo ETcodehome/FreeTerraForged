@@ -18,6 +18,16 @@ record Invert(Noise input) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		float min = this.input.minValue();
+		float max = this.input.maxValue();
+		this.input.computeBatch(xs, zs, out, count, seed);
+		for (int i = 0; i < count; i++) {
+			out[i] = max - NoiseUtil.clamp(out[i], min, max);
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}

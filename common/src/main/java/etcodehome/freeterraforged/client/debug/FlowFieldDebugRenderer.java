@@ -18,23 +18,33 @@ import net.minecraft.world.phys.Vec3;
 
 public class FlowFieldDebugRenderer {
 
-    private static boolean ENABLED = false;
+    private static volatile boolean ENABLED = false;
     private static final int renderVectorRadius = 64;
     private static final int renderMagnitudeRadius = 8;
     private static final int maxDistSq = renderMagnitudeRadius * renderMagnitudeRadius;
     private static final int textColor = 0xFFFFFFFF;
     private static final float fontScale = 0.010f;
 
-    public static void render(PoseStack poseStack, Camera camera, MultiBufferSource.BufferSource bufferSource) {
+    public static boolean isEnabled() {
+        return ENABLED;
+    }
 
-        // Only render if the flag has been set in code.
-        // There is intentionally no runtime toggle.
+    public static void setEnabled(boolean enabled) {
+        ENABLED = enabled;
+    }
+
+    public static boolean toggle() {
+        ENABLED = !ENABLED;
+        return ENABLED;
+    }
+
+    public static void render(PoseStack poseStack, Camera camera, MultiBufferSource.BufferSource bufferSource) {
         if (!ENABLED) return;
 
         Minecraft mc = Minecraft.getInstance();
         Player player = mc.player;
         Level level = mc.level;
-        if (player == null || level == null) return;
+        if (player == null || level == null || !player.hasPermissions(2)) return;
         BlockPos playerPos = player.blockPosition();
 
         // perform rendering passes

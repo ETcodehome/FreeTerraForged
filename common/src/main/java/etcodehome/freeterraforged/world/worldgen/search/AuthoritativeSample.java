@@ -124,6 +124,9 @@ final class AuthoritativeSample implements AutoCloseable {
 			}
 			if (sampleClimate) {
 				context.heightmap.applyClimate(rawCell, blockX, blockZ, true);
+				if (!targetFilter.canMatchAfterClimate(rawCell)) {
+					return null;
+				}
 			}
 		} else {
 			context.heightmap.apply(rawCell.reset(), blockX, blockZ, sampleClimate);
@@ -134,6 +137,16 @@ final class AuthoritativeSample implements AutoCloseable {
 		if (rawEquivalent != null && rawEquivalent.test(rawCell)) {
 			return new AuthoritativeSample(context, blockX, blockZ, rawCell, true, null, true);
 		}
+		PointFilterGrid grid = PointFilterGrid.generate(blockX, blockZ, context, sampleClimate);
+		return new AuthoritativeSample(context, blockX, blockZ, grid.center(), false, grid, true);
+	}
+
+	static AuthoritativeSample openFiltered(
+		GeneratorContext context,
+		int blockX,
+		int blockZ,
+		boolean sampleClimate
+	) {
 		PointFilterGrid grid = PointFilterGrid.generate(blockX, blockZ, context, sampleClimate);
 		return new AuthoritativeSample(context, blockX, blockZ, grid.center(), false, grid, true);
 	}

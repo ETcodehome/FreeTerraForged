@@ -46,6 +46,7 @@ public final class LocateSearchExecutors {
 			task -> {
 				Thread thread = new Thread(task, prefix + threads.incrementAndGet());
 				thread.setDaemon(true);
+				thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2));
 				return thread;
 			}
 		);

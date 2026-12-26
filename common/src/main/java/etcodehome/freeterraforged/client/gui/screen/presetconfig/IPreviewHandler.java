@@ -16,7 +16,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
@@ -26,6 +25,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.PreviewGrid;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainCeiling;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 /**
@@ -50,7 +50,7 @@ public interface IPreviewHandler {
 
     PreviewState state();
 
-    PresetEditorPage page();
+    PreviewController page();
 
     /** Routes inherited widget calls through Minecraft's remapped type in production jars. */
     Button widget();
@@ -77,7 +77,7 @@ public interface IPreviewHandler {
     RasterParams captureRasterParams();
 
     /** Turns a generated tile into pixels. For 2D this is a flat top-down buffer; for 3D an isometric projection. */
-    int[] createRasterData(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, RasterParams params);
+    int[] createRasterData(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, boolean terrainCeilingEnabled, RasterParams params);
 
     /** Applies a freshly generated frame's raster data (only called when the frame has no failure). */
     void applyGeneratedFrame(FrameResult result);
@@ -170,16 +170,12 @@ public interface IPreviewHandler {
         state.isRunning = true;
         state.isDirty = false;
 
-        PresetEditorPage page = page();
-        WorldCreationContext settings;
+        PreviewController page = page();
         PreviewRequestKeyFactory.Input requestedInput;
         RenderMode mode;
         boolean biomePipeline;
         try {
-            settings = page.getScreen().getSettings();
-            requestedInput = page.getScreen().previewRequestKeys().capture(
-                    settings, page.preset.getPreset()
-            );
+            requestedInput = page.capturePreviewInput();
             mode = getRenderMode();
             biomePipeline = mode == RenderMode.BIOME;
         } catch (RuntimeException | LinkageError error) {
@@ -190,8 +186,9 @@ public interface IPreviewHandler {
             }
             return;
         }
-        long seed = settings.options().seed();
+        long seed = requestedInput.seed();
         int zoomLevel = getZoom();
+        int gridSize = page.previewGridSize();
         int localOffsetX = page.previewNavigationX();
         int localOffsetZ = page.previewNavigationZ();
         boolean localNavigated = page.previewNavigated();
@@ -202,48 +199,14 @@ public interface IPreviewHandler {
             PreparedContext.Lease lease = null;
             try {
 				cancellation.check();
-				BiomePreview.CacheKey requestedKey = page.getScreen().previewRequestKeys().create(
-					requestedInput, cancellation::isCancelled
+				lease = acquirePreparedContext(
+					page.previewRequestKeys(),
+					page.previewCache(),
+					page.previewRequests(),
+					requestedInput,
+					cancellation::isCancelled
 				);
-				page.previewCache().advance(requestedKey);
-				page.getScreen().previewRequests().advance(requestedKey);
-                lease = page.getScreen().previewRequests().acquire(
-					requestedKey,
-					cancellation::isCancelled,
-					poolCancelled -> {
-					if (poolCancelled.getAsBoolean()) {
-						throw new java.util.concurrent.CancellationException(
-							"Preview owner construction was superseded"
-						);
-					}
-					RegistryAccess.Frozen registries = requestedKey.registrySnapshot();
-					HolderLookup.Provider provider = requestedInput.preset().buildPreviewLookups(registries);
-                    HolderGetter<Preset> presets = provider.lookupOrThrow(FTFRegistries.PRESET);
-                    HolderGetter<Noise> noises = provider.lookupOrThrow(FTFRegistries.NOISE);
-                    Preset preparedPreset = presets.getOrThrow(Preset.KEY).value();
-                    PerformanceConfig config = PerformanceConfig.read(PerformanceConfig.DEFAULT_FILE_PATH)
-                            .resultOrPartial(FTFCommon.LOGGER::error)
-                            .orElseGet(PerformanceConfig::makeDefault);
-					GeneratorContext generatorContext = GeneratorContext.makeUncached(
-                            preparedPreset, noises, seed, FACTOR, 0, config.batchCount()
-                    );
-					try {
-						if (poolCancelled.getAsBoolean()) {
-							throw new java.util.concurrent.CancellationException(
-								"Preview owner construction was superseded"
-							);
-						}
-						return new PreparedContext(requestedKey, generatorContext, provider, preparedPreset);
-					} catch (RuntimeException | Error failure) {
-						try {
-							generatorContext.close();
-						} catch (RuntimeException | Error cleanupFailure) {
-							failure.addSuppressed(cleanupFailure);
-						}
-						throw failure;
-					}
-					}
-				);
+				BiomePreview.CacheKey requestedKey = lease.owner().cacheKey;
 				cancellation.check();
                 PreparedContext prepared = lease.owner();
                 BiomePreview biomePreview = null;
@@ -270,24 +233,30 @@ public interface IPreviewHandler {
 
                 int cx;
                 int cz;
-                if (properties.spawnType == SpawnType.CONTINENT_CENTER) {
+                if (localNavigated) {
+                    // Explicit navigation targets are exact. Continent-center spawning controls the
+                    // initial preview and spawn marker, but must not replace a searched coordinate.
+                    cx = localOffsetX;
+                    cz = localOffsetZ;
+                } else if (properties.spawnType == SpawnType.CONTINENT_CENTER) {
                     long nearestContinentCenter = generatorContext.lookup.getHeightmap().continent().getNearestCenter(
-                            localNavigated ? localOffsetX : 0,
-                            localNavigated ? localOffsetZ : 0
+                            0,
+                            0
                     );
                     cx = PosUtil.unpackLeft(nearestContinentCenter);
                     cz = PosUtil.unpackRight(nearestContinentCenter);
                 } else {
-                    cx = localNavigated ? localOffsetX : (properties.spawnType == SpawnType.USER_SELECTED ? properties.spawnX : 0);
-                    cz = localNavigated ? localOffsetZ : (properties.spawnType == SpawnType.USER_SELECTED ? properties.spawnZ : 0);
+                    cx = properties.spawnType == SpawnType.USER_SELECTED ? properties.spawnX : 0;
+                    cz = properties.spawnType == SpawnType.USER_SELECTED ? properties.spawnZ : 0;
                 }
 
                 PreviewComputationCache.GridKey gridKey = new PreviewComputationCache.GridKey(
-                        requestedKey, cx, cz, zoomLevel, SIZE, biomePipeline
+                        requestedKey, cx, cz, zoomLevel, gridSize, biomePipeline
                 );
+                boolean terrainCeilingEnabled = TerrainCeiling.isEnabled(preparedPreset);
                 return new PreGenContext(
                         generatorContext, biomePreview, cx, cz, zoomLevel, gridKey,
-                        properties, generatorContext.levels, biomeFailure, lease
+                        properties, generatorContext.levels, terrainCeilingEnabled, biomeFailure, lease
                 );
             } catch (RuntimeException | Error failure) {
                 if (lease != null) {
@@ -312,7 +281,7 @@ public interface IPreviewHandler {
                                 cacheCancelled -> PreviewGrid.generateZoomed(
                                         preGen.context.heightmap,
                                         preGen.context.filters,
-                                        preGen.cx, preGen.cz, preGen.zoomLevel, SIZE, cacheCancelled
+                                        preGen.cx, preGen.cz, preGen.zoomLevel, gridSize, cacheCancelled
                                 )
                         );
                 return gridFuture.thenApply(lease -> {
@@ -330,12 +299,13 @@ public interface IPreviewHandler {
                         }
                         int[] rasterData = failure == null
                                 ? createRasterData(
-                                        generatedTile, biomes, mode, preGen.levels, preGen.properties, params
+                                        generatedTile, biomes, mode, preGen.levels, preGen.properties,
+                                        preGen.terrainCeilingEnabled, params
                                 )
                                 : null;
                         return new FrameResult(
-                                lease, biomes, preGen.cx, preGen.cz,
-                                preGen.properties, preGen.levels,
+                                lease, preGen.lease.owner().acquire(), biomes, preGen.cx, preGen.cz,
+                                preGen.properties, preGen.levels, preGen.terrainCeilingEnabled,
                                 rasterData, params.width, params.height, failure
                         );
                     } catch (RuntimeException | Error throwable) {
@@ -430,12 +400,15 @@ public interface IPreviewHandler {
                     && !cancellation.isCancelled()
                     && mode == getRenderMode()) {
                 PreviewComputationCache.GridLease previousLease = state.gridLease;
+				PreparedContext.Lease previousContextLease = state.contextLease;
                 try {
                     state.gridLease = result.lease;
+					state.contextLease = result.contextLease;
                     state.grid = result.lease.grid();
                     state.biomes = result.biomes;
                     state.frameProperties = result.properties;
                     state.frameLevels = result.levels;
+                    state.frameTerrainCeilingEnabled = result.terrainCeilingEnabled;
                     state.generatedWithBiomePipeline = biomePipeline;
                     state.centerX = result.centerX;
                     state.centerZ = result.centerZ;
@@ -457,6 +430,7 @@ public interface IPreviewHandler {
                     }
                 } finally {
                     if (previousLease != null) previousLease.close();
+					if (previousContextLease != null) previousContextLease.close();
                 }
             }
 
@@ -486,6 +460,7 @@ public interface IPreviewHandler {
         RenderMode mode = getRenderMode();
         WorldSettings.Properties properties = state.frameProperties;
         Levels levels = state.frameLevels;
+        boolean terrainCeilingEnabled = state.frameTerrainCeilingEnabled;
         if (properties == null || levels == null) {
             retained.close();
             return;
@@ -494,7 +469,7 @@ public interface IPreviewHandler {
         BiomePreview.Sidecar sidecar = state.biomes;
         state.pendingRasterization = CompletableFuture.supplyAsync(() -> {
             cancellation.check();
-            return createRasterData(retained.grid(), sidecar, mode, levels, properties, params);
+            return createRasterData(retained.grid(), sidecar, mode, levels, properties, terrainCeilingEnabled, params);
         }, net.minecraft.Util.backgroundExecutor()).whenComplete((pixels, throwable) -> {
             Throwable completionFailure = throwable;
             try {
@@ -568,9 +543,19 @@ public interface IPreviewHandler {
 		} finally {
 			state.gridLease = null;
 			state.grid = null;
+			try {
+				if (state.contextLease != null) {
+					state.contextLease.close();
+				}
+			} catch (RuntimeException | Error contextFailure) {
+				failure = mergeFailure(failure, contextFailure);
+			} finally {
+				state.contextLease = null;
+			}
 			state.biomes = null;
 			state.frameProperties = null;
 			state.frameLevels = null;
+			state.frameTerrainCeilingEnabled = false;
 			state.previewFailure = null;
 			state.generatedWithBiomePipeline = false;
 		}
@@ -595,7 +580,7 @@ public interface IPreviewHandler {
 	}
 
     default float getLegendScale() {
-        int index = page().getScreen().minecraft.options.guiScale().get() - 1;
+        int index = Minecraft.getInstance().options.guiScale().get() - 1;
         if (index < 0 || index >= LEGEND_SCALES.length) {
             index = LEGEND_SCALES.length - 1;
         }
@@ -611,7 +596,8 @@ public interface IPreviewHandler {
         pose.scale(scale, scale, 1);
 
         Font renderer = Minecraft.getInstance().font;
-        float maxWidth = (widget().getWidth() - 4) / scale;
+        int visibleWidth = Math.min(widget().getWidth(), page().previewViewportWidth(widget().getWidth()));
+        float maxWidth = Math.max(1, visibleWidth - 4) / scale;
         int row = 0;
 
         for (int i = 0; i < labels.length && i < values.length; i++) {
@@ -621,7 +607,7 @@ public interface IPreviewHandler {
             String labelStr = label.getString();
             if (labelStr.endsWith(": ")) {
                 labelStr = labelStr.substring(0, labelStr.length() - 2);
-            } else if (labelStr.endsWith(":")) {
+            } else if (labelStr.endsWith(":") || labelStr.endsWith("：")) {
                 labelStr = labelStr.substring(0, labelStr.length() - 1);
             }
 
@@ -668,11 +654,15 @@ public interface IPreviewHandler {
 
     default String getSpawnCoords() {
         PreviewState state = state();
+        WorldSettings.Properties frameProps = state.frameProperties;
+        if (frameProps != null && frameProps.spawnType == SpawnType.CONTINENT_CENTER) {
+            return getSpawnCoords(frameProps.spawnX, frameProps.spawnZ);
+        }
         return getSpawnCoords(state.centerX, state.centerZ);
     }
 
     default String getSpawnCoords(int cx, int cz) {
-        WorldSettings.Properties props = page().preset.getPreset().world().properties;
+        WorldSettings.Properties props = page().preset().world().properties;
         if (props.spawnType == SpawnType.USER_SELECTED) {
             return "x" + props.spawnX + " z" + props.spawnZ;
         }
@@ -683,10 +673,7 @@ public interface IPreviewHandler {
     }
 
     static String getTerrainName(Cell cell) {
-        if (cell.terrain.isRiver()) {
-            return "river";
-        }
-        return cell.terrain.getName().toLowerCase();
+        return PreviewDetails.terrainName(cell.terrain.isRiver() ? "river" : cell.terrain.getName());
     }
 
     /** Shared right/middle-click handling. Returns true if the click was handled (caller should not fall through to super). */
@@ -699,8 +686,7 @@ public interface IPreviewHandler {
         if (button == 1) {
             if (updateLegend((int) mouseX, (int) mouseY) && !state.hoveredCoords.isEmpty()) {
                 playClickSound();
-                page().setPreviewNavigation(state.hoveredCoordX, state.hoveredCoordZ);
-                regenerate();
+                page().navigatePreviewPoint(state.hoveredCoordX, state.hoveredCoordZ);
                 return true;
             }
         }
@@ -748,20 +734,60 @@ public interface IPreviewHandler {
                 PreviewState state = self.state();
                 if (self.updateLegend((int) guiX, (int) guiY) && !state.hoveredCoords.isEmpty()) {
                     self.playClickSound();
-                    WorldSettings.Properties props = self.page().preset.getPreset().world().properties;
-                    props.spawnType = SpawnType.USER_SELECTED;
-                    props.spawnX = state.hoveredCoordX;
-                    props.spawnZ = state.hoveredCoordZ;
-
-                    if (self.page() instanceof WorldSettingsPage worldPage) {
-                        worldPage.spawnType.setValue(SpawnType.USER_SELECTED);
-                    }
-
-                    self.page().resetPreviewNavigation();
-                    self.page().regenerate();
+                    self.page().selectPreviewPoint(state.hoveredCoordX, state.hoveredCoordZ);
                 }
             }
         };
+    }
+
+    static PreparedContext.Lease acquirePreparedContext(
+        PreviewRequestKeyFactory keyFactory,
+        PreviewComputationCache cache,
+        PreviewRequestPool pool,
+        PreviewRequestKeyFactory.Input requestedInput,
+        java.util.function.BooleanSupplier cancelled
+    ) {
+        BiomePreview.CacheKey requestedKey = keyFactory.create(requestedInput, cancelled);
+        cache.advance(requestedKey);
+        pool.advance(requestedKey);
+        long seed = requestedInput.seed();
+        return pool.acquire(
+            requestedKey,
+            cancelled,
+            poolCancelled -> {
+                if (poolCancelled.getAsBoolean()) {
+                    throw new java.util.concurrent.CancellationException(
+                        "Preview owner construction was superseded"
+                    );
+                }
+                RegistryAccess.Frozen registries = requestedKey.registrySnapshot();
+                HolderLookup.Provider provider = requestedInput.preset().buildPreviewLookups(registries);
+                HolderGetter<Preset> presets = provider.lookupOrThrow(FTFRegistries.PRESET);
+                HolderGetter<Noise> noises = provider.lookupOrThrow(FTFRegistries.NOISE);
+                Preset preparedPreset = presets.getOrThrow(Preset.KEY).value();
+                PerformanceConfig config = PerformanceConfig.read(PerformanceConfig.DEFAULT_FILE_PATH)
+                    .resultOrPartial(FTFCommon.LOGGER::error)
+                    .orElseGet(PerformanceConfig::makeDefault);
+                GeneratorContext generatorContext = GeneratorContext.makeUncached(
+                    preparedPreset, noises, seed, FACTOR, 0, config.batchCount()
+                );
+                try {
+                    if (poolCancelled.getAsBoolean()) {
+                        throw new java.util.concurrent.CancellationException(
+                            "Preview owner construction was superseded"
+                        );
+                    }
+                    return new PreparedContext(requestedKey, generatorContext, provider, preparedPreset);
+                } catch (RuntimeException | Error failure) {
+                    try {
+                        generatorContext.close();
+                    } catch (RuntimeException | Error cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                    throw failure;
+                }
+            }
+        );
     }
 
     // ------------------------------------------------------------------
@@ -772,11 +798,17 @@ public interface IPreviewHandler {
         final int width;
         final int height;
         final double zoom;
+        final int border;
 
         RasterParams(int width, int height, double zoom) {
+            this(width, height, zoom, 0);
+        }
+
+        RasterParams(int width, int height, double zoom, int border) {
             this.width = width;
             this.height = height;
             this.zoom = zoom;
+            this.border = border;
         }
     }
 
@@ -789,6 +821,7 @@ public interface IPreviewHandler {
         final PreviewComputationCache.GridKey gridKey;
         final WorldSettings.Properties properties;
         final Levels levels;
+        final boolean terrainCeilingEnabled;
         final PreviewFailure biomeFailure;
         final PreparedContext.Lease lease;
 
@@ -801,6 +834,7 @@ public interface IPreviewHandler {
                 PreviewComputationCache.GridKey gridKey,
                 WorldSettings.Properties properties,
                 Levels levels,
+                boolean terrainCeilingEnabled,
                 PreviewFailure biomeFailure,
                 PreparedContext.Lease lease
         ) {
@@ -812,6 +846,7 @@ public interface IPreviewHandler {
             this.gridKey = gridKey;
             this.properties = properties;
             this.levels = levels;
+            this.terrainCeilingEnabled = terrainCeilingEnabled;
             this.biomeFailure = biomeFailure;
             this.lease = lease;
         }
@@ -956,12 +991,14 @@ public interface IPreviewHandler {
 
     final class FrameResult implements AutoCloseable {
         final PreviewComputationCache.GridLease lease;
+		final PreparedContext.Lease contextLease;
         final PreviewGrid grid;
         final BiomePreview.Sidecar biomes;
         final int centerX;
         final int centerZ;
         final WorldSettings.Properties properties;
         final Levels levels;
+        final boolean terrainCeilingEnabled;
         final int[] rasterPayload;
         final int rasterWidth;
         final int rasterHeight;
@@ -971,23 +1008,27 @@ public interface IPreviewHandler {
 
         FrameResult(
                 PreviewComputationCache.GridLease lease,
+				PreparedContext.Lease contextLease,
                 BiomePreview.Sidecar biomes,
                 int centerX,
                 int centerZ,
                 WorldSettings.Properties properties,
                 Levels levels,
+                boolean terrainCeilingEnabled,
                 int[] rasterPayload,
                 int rasterWidth,
                 int rasterHeight,
                 PreviewFailure failure
         ) {
             this.lease = lease;
+			this.contextLease = contextLease;
             this.grid = lease.grid();
             this.biomes = biomes;
             this.centerX = centerX;
             this.centerZ = centerZ;
             this.properties = properties;
             this.levels = levels;
+            this.terrainCeilingEnabled = terrainCeilingEnabled;
             this.rasterPayload = rasterPayload;
             this.rasterWidth = rasterWidth;
             this.rasterHeight = rasterHeight;
@@ -997,7 +1038,23 @@ public interface IPreviewHandler {
         @Override
         public void close() {
             if (this.closed.compareAndSet(false, true)) {
-                this.lease.close();
+				Throwable failure = null;
+				try {
+					this.lease.close();
+				} catch (RuntimeException | Error closeFailure) {
+					failure = closeFailure;
+				}
+				try {
+					this.contextLease.close();
+				} catch (RuntimeException | Error closeFailure) {
+					failure = mergeFailure(failure, closeFailure);
+				}
+				if (failure instanceof RuntimeException runtime) {
+					throw runtime;
+				}
+				if (failure instanceof Error error) {
+					throw error;
+				}
             }
         }
     }

@@ -3,7 +3,6 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 import java.util.Optional;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import net.minecraft.network.chat.Component;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.Page;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ErosionFilterSettings;
 
@@ -39,7 +38,7 @@ class ErosionFilterSettingsPage extends PresetEditorPage {
 		
 	@Override
 	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_FILTER_SETTINGS_TITLE);
+		return Component.translatable("freeterraforged.gui.filterSettings.title");
 	}
 
 	@Override

@@ -22,6 +22,7 @@ public final class SurfaceBiomeFilter<T> {
 	private final Predicate<T> undergroundTag;
 	private final T finalFallback;
 	private volatile Climate.ParameterList<T> materializedSurfaceParameters;
+	private volatile DeterministicParameterIndex<T> materializedSurfaceIndex;
 
 	private SurfaceBiomeFilter(
 		List<Pair<Climate.ParameterPoint, T>> surfaceEntries,
@@ -115,6 +116,23 @@ public final class SurfaceBiomeFilter<T> {
 		return Optional.of(parameters);
 	}
 
+	private Optional<DeterministicParameterIndex<T>> surfaceIndex() {
+		if (this.surfaceEntries.isEmpty()) {
+			return Optional.empty();
+		}
+		DeterministicParameterIndex<T> index = this.materializedSurfaceIndex;
+		if (index == null) {
+			synchronized (this) {
+				index = this.materializedSurfaceIndex;
+				if (index == null) {
+					index = DeterministicParameterIndex.from(this.surfaceEntries);
+					this.materializedSurfaceIndex = index;
+				}
+			}
+		}
+		return Optional.of(index);
+	}
+
 	public boolean isUnderground(T value) {
 		return value != null && (this.undergroundOnly.contains(value)
 			|| (!this.knownCandidates.contains(value) && this.undergroundTag.test(value)));
@@ -124,9 +142,9 @@ public final class SurfaceBiomeFilter<T> {
 		if (!this.isUnderground(selected)) {
 			return selected;
 		}
-		Optional<Climate.ParameterList<T>> parameters = this.surfaceParameters();
-		if (parameters.isPresent()) {
-			T fallback = parameters.orElseThrow().findValue(target);
+		Optional<DeterministicParameterIndex<T>> index = this.surfaceIndex();
+		if (index.isPresent()) {
+			T fallback = index.orElseThrow().findValue(target);
 			if (!this.isUnderground(fallback)) {
 				return fallback;
 			}

@@ -40,6 +40,115 @@ public record Simplex(float frequency, int octaves, float lacunarity, float gain
     }
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		computeSimplexBatch(xs, zs, out, count, seed, this.frequency, this.octaves, this.lacunarity, this.gain, this.min, this.max, 79.869484F);
+	}
+
+	static void computeSimplexBatch(float[] xs, float[] zs, float[] out, int count, int seed, float freq, int octs, float lac, float gain, float minV, float maxV, float scaler) {
+		float range = maxV - minV;
+		if (octs == 1) {
+			sampleRowSimplex(xs, zs, out, count, freq, seed, 1.0F, scaler, true);
+			for (int k = 0; k < count; k++) {
+				out[k] = NoiseUtil.map(out[k], minV, maxV, range);
+			}
+			return;
+		}
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] curX = scratch.alloc(count);
+		float[] curZ = scratch.alloc(count);
+		for (int k = 0; k < count; k++) {
+			curX[k] = xs[k] * freq;
+			curZ[k] = zs[k] * freq;
+		}
+		float amp = 1.0F;
+		for (int i = 0; i < octs; ++i) {
+			sampleRowSimplex(curX, curZ, out, count, 1.0F, seed + i, amp, scaler, i == 0);
+			if (i + 1 < octs) {
+				for (int k = 0; k < count; k++) {
+					curX[k] *= lac;
+					curZ[k] *= lac;
+				}
+			}
+			amp *= gain;
+		}
+		for (int k = 0; k < count; k++) {
+			out[k] = NoiseUtil.map(out[k], minV, maxV, range);
+		}
+		scratch.reset(mark);
+	}
+
+	static void sampleRowSimplex(float[] xs, float[] zs, float[] out, int count, float freq, int seed, float amp, float scaler, boolean overwrite) {
+		float[] gx = NoiseUtil.GRAD_2D_24_X;
+		float[] gy = NoiseUtil.GRAD_2D_24_Y;
+		boolean scaleCoord = freq != 1.0F;
+		for (int k = 0; k < count; k++) {
+			float x = scaleCoord ? xs[k] * freq : xs[k];
+			float y = scaleCoord ? zs[k] * freq : zs[k];
+			float t = (x + y) * 0.36602542F;
+			float xt = x + t;
+			float yt = y + t;
+			int i = xt >= 0.0F ? (int) xt : (int) xt - 1;
+			int j = yt >= 0.0F ? (int) yt : (int) yt - 1;
+			t = (i + j) * 0.21132487F;
+			float x2 = x - (i - t);
+			float y2 = y - (j - t);
+			int i2 = x2 > y2 ? 1 : 0;
+			int j2 = 1 - i2;
+			float x3 = x2 - i2 + 0.21132487F;
+			float y3 = y2 - j2 + 0.21132487F;
+			float x4 = x2 - 1.0F + 0.42264974F;
+			float y4 = y2 - 1.0F + 0.42264974F;
+
+			float n0;
+			t = 0.5F - x2 * x2 - y2 * y2;
+			if (t < 0.0F) {
+				n0 = 0.0F;
+			} else {
+				t *= t;
+				int h = seed ^ (1619 * i) ^ (31337 * j);
+				h = h * h * h * 60493;
+				h ^= h >> 13;
+				int idx = (int) ((h & 0x3FFFFF) * 1.3333334F) & 0x1F;
+				n0 = t * t * (x2 * gx[idx] + y2 * gy[idx]);
+			}
+
+			float n2;
+			t = 0.5F - x3 * x3 - y3 * y3;
+			if (t < 0.0F) {
+				n2 = 0.0F;
+			} else {
+				t *= t;
+				int h = seed ^ (1619 * (i + i2)) ^ (31337 * (j + j2));
+				h = h * h * h * 60493;
+				h ^= h >> 13;
+				int idx = (int) ((h & 0x3FFFFF) * 1.3333334F) & 0x1F;
+				n2 = t * t * (x3 * gx[idx] + y3 * gy[idx]);
+			}
+
+			float n3;
+			t = 0.5F - x4 * x4 - y4 * y4;
+			if (t < 0.0F) {
+				n3 = 0.0F;
+			} else {
+				t *= t;
+				int h = seed ^ (1619 * (i + 1)) ^ (31337 * (j + 1));
+				h = h * h * h * 60493;
+				h ^= h >> 13;
+				int idx = (int) ((h & 0x3FFFFF) * 1.3333334F) & 0x1F;
+				n3 = t * t * (x4 * gx[idx] + y4 * gy[idx]);
+			}
+
+			float val = (scaler * (n0 + n2 + n3)) * amp;
+			if (overwrite) {
+				out[k] = val;
+			} else {
+				out[k] += val;
+			}
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}

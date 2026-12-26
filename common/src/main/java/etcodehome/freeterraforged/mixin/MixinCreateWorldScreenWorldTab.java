@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.mixin;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.screen.presetconfig.PresetConfigScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -26,10 +25,6 @@ public abstract class MixinCreateWorldScreenWorldTab extends GridLayoutTab {
 	@Final
 	private EditBox seedEdit;
 
-	@Shadow
-	@Final
-	private Button customizeTypeButton;
-
 	@Unique
 	private boolean ftf$recreatingFtfWorld;
 	@Unique
@@ -44,7 +39,7 @@ public abstract class MixinCreateWorldScreenWorldTab extends GridLayoutTab {
 		this.ftf$recreatingFtfWorld = ((CreateWorldScreenAccessor) (Object) screen).freeterraforged$isRecreated()
 			&& this.ftf$isFtfWorldType(screen.getUiState().getWorldType());
 		this.ftf$strataSettingsButton = this.layout.addChild(Button.builder(
-			Component.translatable(FTFTranslationKeys.GUI_STRATA_SETTINGS_TITLE),
+			Component.translatable("freeterraforged.gui.strataSettings.title"),
 			button -> Minecraft.getInstance().setScreen(PresetConfigScreen.forStrata(screen))
 		).size(150, 20).build(), 3, 0, 1, 2, LayoutSettings::alignHorizontallyCenter);
 		this.ftf$syncFtfWorldControls(screen, screen.getUiState());
@@ -66,10 +61,7 @@ public abstract class MixinCreateWorldScreenWorldTab extends GridLayoutTab {
 		boolean editable = !((CreateWorldScreenAccessor) (Object) screen).freeterraforged$isRecreated();
 		this.ftf$strataSettingsButton.visible = ftfSelected && editable;
 		this.ftf$strataSettingsButton.active = this.ftf$strataSettingsButton.visible;
-		if (ftfSelected) {
-			this.customizeTypeButton.active = editable;
-		}
-		// Changing world types replaces selected dimensions, so keep a recreated FTF preset intact.
+		// Changing world types replaces selected dimensions, so keep a recreated FTF world on FTF.
 		if (this.ftf$recreatingFtfWorld) {
 			this.visitChildren(widget -> {
 				if (widget instanceof CycleButton<?> cycleButton

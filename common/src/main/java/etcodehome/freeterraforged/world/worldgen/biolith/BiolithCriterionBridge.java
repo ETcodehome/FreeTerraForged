@@ -244,17 +244,25 @@ final class BiolithCriterionBridge {
 				+ Mth.square(point.offset());
 			float comparable = Mth.sqrt((float) squared) / 10_000.0F;
 			if (replacement != null) {
-				if (replacement.minInclusive() <= 0.0F) {
-					if (replacement.maxInclusive() < 1.0F) {
-						comparable = Math.max(replacement.sample(), comparable);
+				float min = replacement.minInclusive();
+				float max = replacement.maxInclusive();
+				float width = max - min;
+				if (width > 1.0e-6F) {
+					float normalizedCenter;
+					if (min <= 0.0F) {
+						if (max < 1.0F) {
+							normalizedCenter = Mth.clamp((replacement.sample() - min) / width, 0.0F, 1.0F);
+							comparable = Math.max(normalizedCenter, comparable);
+						}
+					} else if (max >= 1.0F) {
+						normalizedCenter = Mth.clamp((max - replacement.sample()) / width, 0.0F, 1.0F);
+						comparable = Math.max(normalizedCenter, comparable);
+					} else {
+						float halfWidth = width * 0.5F;
+						float mid = (min + max) * 0.5F;
+						normalizedCenter = Mth.clamp(Math.abs(replacement.sample() - mid) / halfWidth, 0.0F, 1.0F);
+						comparable = Math.max(normalizedCenter, comparable);
 					}
-				} else if (replacement.maxInclusive() >= 1.0F) {
-					comparable = Math.max(1.0F - replacement.sample(), comparable);
-				} else {
-					comparable = Math.max(Math.abs(
-						replacement.sample()
-							- (replacement.minInclusive() + replacement.maxInclusive()) / 2.0F
-					), comparable);
 				}
 			}
 			return comparable;
@@ -270,24 +278,120 @@ final class BiolithCriterionBridge {
 				: (float) (second - ultimate.distance()) / (float) second;
 		}
 		if (replacement != null) {
-			if (replacement.minInclusive() <= 0.0F) {
-				if (replacement.maxInclusive() < 1.0F) {
-					comparable = Math.min(
-						replacement.maxInclusive() - replacement.sample(), comparable
-					);
+			float min = replacement.minInclusive();
+			float max = replacement.maxInclusive();
+			float width = max - min;
+			if (width > 1.0e-6F) {
+				float normalizedEdge;
+				if (min <= 0.0F) {
+					if (max < 1.0F) {
+						normalizedEdge = Mth.clamp((max - replacement.sample()) / width, 0.0F, 1.0F);
+						comparable = Math.min(normalizedEdge, comparable);
+					}
+				} else if (max >= 1.0F) {
+					normalizedEdge = Mth.clamp((replacement.sample() - min) / width, 0.0F, 1.0F);
+					comparable = Math.min(normalizedEdge, comparable);
+				} else {
+					float halfWidth = width * 0.5F;
+					float edgeDist = Math.min(replacement.sample() - min, max - replacement.sample());
+					normalizedEdge = Mth.clamp(edgeDist / halfWidth, 0.0F, 1.0F);
+					comparable = Math.min(normalizedEdge, comparable);
 				}
-			} else if (replacement.maxInclusive() >= 1.0F) {
-				comparable = Math.min(
-					replacement.sample() - replacement.minInclusive(), comparable
-				);
-			} else {
-				comparable = Math.min(Math.min(
-					replacement.sample() - replacement.minInclusive(),
-					replacement.maxInclusive() - replacement.sample()
-				), comparable);
 			}
 		}
 		return comparable;
+	}
+
+	static String formatSummary(Node node) {
+		if (node == null) {
+			return "";
+		}
+		String raw = formatNode(node);
+		if (raw.length() > 160) {
+			return raw.substring(0, 157) + "...";
+		}
+		return raw;
+	}
+
+	/**
+	 * Extracts conjunctive (top-level {@code AllOf}) direct climate value bounds from a Biolith criterion
+	 * so preset validation can immediately detect impossible/out-of-range climate constraints.
+	 */
+	static List<WorldgenPlans.ClimateAxisBound> extractRequiredClimateBounds(Node node) {
+		if (node == null) {
+			return List.of();
+		}
+		List<WorldgenPlans.ClimateAxisBound> bounds = new java.util.ArrayList<>();
+		collectConjunctiveClimateBounds(node, bounds);
+		return List.copyOf(bounds);
+	}
+
+	private static void collectConjunctiveClimateBounds(Node node, List<WorldgenPlans.ClimateAxisBound> out) {
+		if (node instanceof AllOf allOf) {
+			for (Node child : allOf.criteria()) {
+				collectConjunctiveClimateBounds(child, out);
+			}
+		} else if (node instanceof Numeric numeric && numeric.kind() == NumericKind.VALUE) {
+			int axisIndex = switch (numeric.target()) {
+				case TEMPERATURE -> 0;
+				case HUMIDITY -> 1;
+				case CONTINENTALNESS -> 2;
+				case EROSION -> 3;
+				case DEPTH -> 4;
+				case WEIRDNESS -> 5;
+				case PEAKS_VALLEYS, DEPTH_OCEAN -> -1;
+			};
+			if (axisIndex >= 0 && (Float.isFinite(numeric.min()) || Float.isFinite(numeric.max()))) {
+				out.add(new WorldgenPlans.ClimateAxisBound(axisIndex, numeric.min(), numeric.max()));
+			}
+		}
+	}
+
+	private static String formatNode(Node node) {
+		return switch (node) {
+			case Not value -> "not(" + formatNode(value.criterion()) + ")";
+			case AllOf value -> value.criteria().stream()
+				.map(BiolithCriterionBridge::formatNode)
+				.collect(java.util.stream.Collectors.joining(" & "));
+			case AnyOf value -> "(" + value.criteria().stream()
+				.map(BiolithCriterionBridge::formatNode)
+				.collect(java.util.stream.Collectors.joining(" | ")) + ")";
+			case Numeric value -> {
+				String param = value.target().name().toLowerCase(java.util.Locale.ROOT);
+				String label = value.kind() == NumericKind.DEVIATION ? "dev(" + param + ")" : param;
+				yield label + " " + formatRange(value.min(), value.max());
+			}
+			case Ratio value -> "ratio(" + value.target().name().toLowerCase(java.util.Locale.ROOT) + ") "
+				+ formatRange(value.min(), value.max());
+			case Original value -> "original(" + formatTarget(value.target()) + ")";
+			case Neighbor value -> "neighbor(" + formatTarget(value.target()) + ")";
+			case Alternate value -> "alt(" + value.alternate().location() + " in " + formatTarget(value.target()) + ")";
+		};
+	}
+
+	private static String formatRange(float min, float max) {
+		boolean hasMin = Float.isFinite(min);
+		boolean hasMax = Float.isFinite(max);
+		if (hasMin && hasMax) {
+			return String.format(java.util.Locale.ROOT, "[%.2f..%.2f]", min, max);
+		}
+		if (hasMin) {
+			return String.format(java.util.Locale.ROOT, ">= %.2f", min);
+		}
+		if (hasMax) {
+			return String.format(java.util.Locale.ROOT, "<= %.2f", max);
+		}
+		return "any";
+	}
+
+	private static String formatTarget(BiomeTarget target) {
+		if (target.biome().isPresent()) {
+			return target.biome().orElseThrow().location().toString();
+		}
+		if (target.tag().isPresent()) {
+			return "#" + target.tag().orElseThrow().location();
+		}
+		return "?";
 	}
 
 	private static Climate.Parameter parameter(

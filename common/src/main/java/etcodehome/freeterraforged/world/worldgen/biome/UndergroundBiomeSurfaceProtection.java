@@ -8,6 +8,7 @@ import net.minecraft.world.level.levelgen.NoiseRouterData;
 
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 
 public final class UndergroundBiomeSurfaceProtection {
 	public static final int HARD_SHELL_BLOCKS = QuartPos.SIZE;
@@ -74,13 +75,20 @@ public final class UndergroundBiomeSurfaceProtection {
 		if ((Object) sampler instanceof FTFClimateSampler ftfSampler) {
 			GeneratorContext context = ftfSampler.climateQuerySemantics().surfaceContext();
 			if (context != null) {
-				int minimumSurfaceY = context.biomeSurfaceEnvelope.minimumSurfaceY(context, quartX, quartZ);
-				float envelopeClearance = minimumSurfaceY - QuartPos.toBlock(quartY)
-					- BiomeSurfaceEnvelope.MAX_VERTICAL_OFFSET;
-				if (envelopeClearance <= EXTRA_SAFETY_MARGIN_BLOCKS + REQUIRED_CLEARANCE_BLOCKS) {
+				int blockY = QuartPos.toBlock(quartY);
+				// Fast O(1) surface-shell reject: minimumSurfaceY is <= the local column's surfaceY,
+				// so when the local column itself is already within the hard clearance shell (surface
+				// and top ~29 blocks), coverage is guaranteed 0.0F without sampling 4 envelope corners.
+				Cell localCell = CellSampler.getCachedOrLookup(
+					context.lookup, QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ), false
+				);
+				int localSurfaceY = Math.min(context.levels.worldHeight - 1, context.levels.scale(localCell.height));
+				if (localSurfaceY - blockY - BiomeSurfaceEnvelope.MAX_VERTICAL_OFFSET
+					<= EXTRA_SAFETY_MARGIN_BLOCKS + REQUIRED_CLEARANCE_BLOCKS) {
 					return 0.0F;
 				}
-				return coverageFactor(envelopeClearance - EXTRA_SAFETY_MARGIN_BLOCKS);
+				int minimumSurfaceY = context.biomeSurfaceEnvelope.minimumSurfaceY(context, quartX, quartZ);
+				return coverageFactorForKnownEnvelope(minimumSurfaceY, blockY);
 			}
 		}
 
@@ -89,6 +97,19 @@ public final class UndergroundBiomeSurfaceProtection {
 			return 0.0F;
 		}
 		return coverageFactor(localClearance - EXTRA_SAFETY_MARGIN_BLOCKS);
+	}
+
+	public static int coverageZeroThresholdY(int clampedLocalSurfaceY, int minimumSurfaceY) {
+		return Math.min(clampedLocalSurfaceY, minimumSurfaceY)
+				- (BiomeSurfaceEnvelope.MAX_VERTICAL_OFFSET + (int) EXTRA_SAFETY_MARGIN_BLOCKS + REQUIRED_CLEARANCE_BLOCKS);
+	}
+
+	public static float coverageFactorForKnownEnvelope(int minimumSurfaceY, int blockY) {
+		float envelopeClearance = minimumSurfaceY - blockY - BiomeSurfaceEnvelope.MAX_VERTICAL_OFFSET;
+		if (envelopeClearance <= EXTRA_SAFETY_MARGIN_BLOCKS + REQUIRED_CLEARANCE_BLOCKS) {
+			return 0.0F;
+		}
+		return coverageFactor(envelopeClearance - EXTRA_SAFETY_MARGIN_BLOCKS);
 	}
 
 	static float coverageFactor(float minimumSurfaceClearanceBlocks) {

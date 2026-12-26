@@ -23,10 +23,14 @@ public class Slider extends AbstractSliderButton {
 		this.min = min;
 		this.max = max;
 		this.callback = callback;
-		this.setValue(this.getSliderValue(initialValue));
+		this.setNormalizedValue(this.getSliderValue(initialValue));
 	}
 
-	public void setValue(double value) {
+	// Do NOT rename this method to setValue(double): AbstractSliderButton#setValue(double) is private
+	// in vanilla, and mods that widen it via AccessTransformer/AccessWidener (e.g., Epic Fight) cause
+	// a Slider#setValue(double) method to silently override it in the JVM vtable, bypassing applyValue()
+	// on user clicks/drags/key presses so slider edits never update or save the preset.
+	public void setNormalizedValue(double value) {
 		this.value = Double.isNaN(value) ? 0.0 : Mth.clamp(value, 0.0, 1.0);
 		this.updateMessage();
 	}
@@ -47,7 +51,7 @@ public class Slider extends AbstractSliderButton {
 		double current = this.getLerpedValue();
 		this.min = min;
 		this.max = max;
-		this.setValue(this.getSliderValue((float) current));
+		this.setNormalizedValue(this.getSliderValue((float) current));
 	}
 
 	public double getSliderValue(float value) {
@@ -73,7 +77,7 @@ public class Slider extends AbstractSliderButton {
 	@Override
 	public void applyValue() {
 		if (this.callback != null) {
-			this.setValue(this.callback.apply(this, this.value));
+			this.setNormalizedValue(this.callback.apply(this, this.value));
 		}
 	}
 

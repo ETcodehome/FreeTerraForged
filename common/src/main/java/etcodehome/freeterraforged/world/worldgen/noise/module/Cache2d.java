@@ -1,5 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.noise.module;
 
+import java.util.Arrays;
+
 import com.mojang.serialization.MapCodec;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
@@ -15,6 +17,11 @@ public record Cache2d(Noise noise, ThreadLocal<Cached> cache) implements Noise {
 	@Override
 	public float compute(float x, float z, int seed) {
 		return this.cache.get().compute(x, z, seed);
+	}
+
+	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.cache.get().computeBatch(xs, zs, out, count, seed);
 	}
 
 	@Override
@@ -46,6 +53,12 @@ public record Cache2d(Noise noise, ThreadLocal<Cached> cache) implements Noise {
 		public Noise noise;
 		public long lastPos = Long.MIN_VALUE;
 		public float value;
+
+		private int batchCount = -1;
+		private int batchSeed;
+		private float[] batchXs = new float[0];
+		private float[] batchZs = new float[0];
+		private float[] batchOut = new float[0];
 		
 		public Cached(Noise noise) {
 			this.noise = noise;
@@ -59,6 +72,33 @@ public record Cache2d(Noise noise, ThreadLocal<Cached> cache) implements Noise {
 				this.lastPos = newPos;
 			}
 			return this.value;
+		}
+
+		@Override
+		public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+			if (count <= 0) {
+				return;
+			}
+			if (this.batchCount == count && this.batchSeed == seed
+					&& Arrays.equals(xs, 0, count, this.batchXs, 0, count)
+					&& Arrays.equals(zs, 0, count, this.batchZs, 0, count)) {
+				System.arraycopy(this.batchOut, 0, out, 0, count);
+				return;
+			}
+			this.noise.computeBatch(xs, zs, out, count, seed);
+			if (this.batchXs.length < count) {
+				int cap = Math.max(count, 128);
+				this.batchXs = new float[cap];
+				this.batchZs = new float[cap];
+				this.batchOut = new float[cap];
+			}
+			System.arraycopy(xs, 0, this.batchXs, 0, count);
+			System.arraycopy(zs, 0, this.batchZs, 0, count);
+			System.arraycopy(out, 0, this.batchOut, 0, count);
+			this.batchCount = count;
+			this.batchSeed = seed;
+			this.lastPos = PosUtil.packf(xs[count - 1], zs[count - 1]);
+			this.value = out[count - 1];
 		}
 
 		@Override

@@ -36,6 +36,49 @@ public record Cubic(float frequency, int octaves, float lacunarity, float gain, 
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		float freq = this.frequency;
+		float minV = this.minValue;
+		float maxV = this.maxValue;
+		float range = maxV - minV;
+		if (this.octaves == 1) {
+			for (int k = 0; k < count; k++) {
+				out[k] = NoiseUtil.map(sample(xs[k] * freq, zs[k] * freq, seed), minV, maxV, range);
+			}
+			return;
+		}
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] curX = scratch.alloc(count);
+		float[] curZ = scratch.alloc(count);
+		for (int k = 0; k < count; k++) {
+			float cx = xs[k] * freq;
+			float cz = zs[k] * freq;
+			curX[k] = cx;
+			curZ[k] = cz;
+			out[k] = sample(cx, cz, seed);
+		}
+		float amp = 1.0F;
+		float lac = this.lacunarity;
+		float g = this.gain;
+		for (int i = 1; i < this.octaves; i++) {
+			amp *= g;
+			int octSeed = seed + i;
+			for (int k = 0; k < count; k++) {
+				float cx = curX[k] * lac;
+				float cz = curZ[k] * lac;
+				curX[k] = cx;
+				curZ[k] = cz;
+				out[k] += sample(cx, cz, octSeed) * amp;
+			}
+		}
+		for (int k = 0; k < count; k++) {
+			out[k] = NoiseUtil.map(out[k], minV, maxV, range);
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public Noise mapAll(Visitor visitor) {
 		return visitor.apply(this);
 	}

@@ -21,6 +21,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import org.jetbrains.annotations.Nullable;
 
 public class GeneratorContext implements AutoCloseable {
+    private final WorldgenThreadCaches.Generation cacheGeneration = WorldgenThreadCaches.newGeneration();
     public final etcodehome.freeterraforged.world.worldgen.biome.BiomeSurfaceEnvelope biomeSurfaceEnvelope =
         new etcodehome.freeterraforged.world.worldgen.biome.BiomeSurfaceEnvelope();
     public Seed seed;
@@ -67,6 +68,14 @@ public class GeneratorContext implements AutoCloseable {
         return this.heightmap;
     }
 
+    public long cacheGenerationId() {
+        return this.cacheGeneration.id();
+    }
+
+    public void invalidateThreadCaches() {
+        this.cacheGeneration.invalidate();
+    }
+
     public static GeneratorContext make(Preset preset, HolderGetter<Noise> noiseLookup, long seed) {
         return new GeneratorContext(preset, noiseLookup, seed);
     }
@@ -81,12 +90,16 @@ public class GeneratorContext implements AutoCloseable {
 
 	@Override
 	public void close() {
+		this.cacheGeneration.invalidate();
 		this.biomeSurfaceEnvelope.clear();
 		if (this.filteredChunkCache != null) {
 			this.filteredChunkCache.clear();
 		}
 		if (this.rawChunkCache != null) {
 			this.rawChunkCache.clear();
+		}
+		if (this.lookup != null) {
+			this.lookup.invalidateCaches();
 		}
 		this.heightmap.close();
 	}

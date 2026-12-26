@@ -21,8 +21,8 @@ public abstract class RangeChanceModifier implements ChanceModifier {
     }
 
     private float apply(float value) {
-    	float max = this.exclusive ? 0 : 1;;
-    	float range = Math.abs(max - this.from);
+    	float max = this.exclusive ? 0 : 1;
+    	float range = Math.abs(this.to - this.from);
         if (this.from < this.to) {
             if (value <= this.from) {
                 return 0F;

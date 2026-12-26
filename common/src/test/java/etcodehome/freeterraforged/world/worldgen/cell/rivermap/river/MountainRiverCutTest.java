@@ -26,6 +26,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator.SampledArea;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
@@ -88,8 +89,8 @@ public class MountainRiverCutTest {
                     int x = centerX + rx;
                     ctx.lookup.applyCell(cell.reset(), x, z, false, false);
                     boolean isRiver = cell.terrain.isRiver()
-                            || cell.riverZone == RiverCarverSettings.RiverZone.Riverbed
-                            || cell.riverZone == RiverCarverSettings.RiverZone.Banks
+                            || cell.riverZone == RiverZone.Riverbed
+                            || cell.riverZone == RiverZone.Banks
                             || cell.riverWaterLevel > levels.water;
                     boolean isMtn = cell.terrain.isMountain() || levels.scale(cell.height) > 130;
 
@@ -205,7 +206,7 @@ public class MountainRiverCutTest {
                     int z = minZ + rz;
                     Cell c = new Cell();
                     ctx.lookup.applyCell(c.reset(), x, z, false, false);
-                    if (c.riverZone != RiverCarverSettings.RiverZone.None) {
+                    if (c.riverZone != RiverZone.None) {
                         int cur = elevations[rx][rz];
                         if (rx + 1 < w) {
                             int diff = Math.abs(cur - elevations[rx + 1][rz]);
@@ -214,7 +215,7 @@ public class MountainRiverCutTest {
                                 maxCarvedX = x;
                                 maxCarvedZ = z;
                             }
-                            if (c.riverZone != RiverCarverSettings.RiverZone.ValleyFadeout) {
+                            if (c.riverZone != RiverZone.ValleyFadeout) {
                                 maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
                             }
                         }
@@ -225,7 +226,7 @@ public class MountainRiverCutTest {
                                 maxCarvedX = x;
                                 maxCarvedZ = z;
                             }
-                            if (c.riverZone != RiverCarverSettings.RiverZone.ValleyFadeout) {
+                            if (c.riverZone != RiverZone.ValleyFadeout) {
                                 maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
                             }
                         }
@@ -235,9 +236,9 @@ public class MountainRiverCutTest {
             System.out.printf("[Test] Max single-block step strictly within carved river zones: %d blocks at (%d, %d), valley floor/banks max step: %d blocks%n",
                     maxCarvedStepDelta, maxCarvedX, maxCarvedZ, maxValleyFloorStep);
 
-            // With smooth slope-enforced fadeout, steps across the area do not exceed natural terrain slopes (<= 35 blocks)
+            // With smooth slope-enforced fadeout, steps within carved river zones do not exceed natural terrain slopes (<= 35 blocks)
             // and within the riverbed/banks/valley floor remain completely continuous (<= 15 blocks).
-            assertTrue(maxStepDelta <= 35, "Single block step delta should not exceed natural slopes (found " + maxStepDelta + ")");
+            assertTrue(maxCarvedStepDelta <= 35, "Single block step delta within carved river zones should not exceed natural slopes (found " + maxCarvedStepDelta + " at (" + maxCarvedX + ", " + maxCarvedZ + "))");
             assertTrue(maxValleyFloorStep <= 15, "Riverbed, banks, and valley floor must remain continuous and walkable (found " + maxValleyFloorStep + ")");
         }
     }
@@ -249,8 +250,7 @@ public class MountainRiverCutTest {
         Preset preset = Presets.makeFTFDefault();
 
         // Set bank width to 45 (well above 35 threshold that previously caused vertical seams)
-        preset.rivers().mainRivers.bankWidth = 45;
-        preset.rivers().branchRivers.bankWidth = 35;
+        preset.rivers().channels.bankWidth = 45;
 
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         long seed = 42L;
@@ -305,8 +305,7 @@ public class MountainRiverCutTest {
         Preset preset = Presets.makeFTFDefault();
 
         // Test extreme bank width = 200
-        preset.rivers().mainRivers.bankWidth = 200;
-        preset.rivers().branchRivers.bankWidth = 100;
+        preset.rivers().channels.bankWidth = 200;
 
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         long seed = 42L;

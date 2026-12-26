@@ -5,8 +5,13 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import org.jetbrains.annotations.Nullable;
 
@@ -28,17 +33,49 @@ class ElevationChanceModifier extends RangeChanceModifier {
 
 	@Override
 	protected float getValue(ChanceContext chanceCtx, FeaturePlaceContext<?> placeCtx) {
+		if (chanceCtx != null && !Float.isNaN(chanceCtx.cachedElevation)) {
+			return chanceCtx.cachedElevation;
+		}
 		BlockPos pos = placeCtx.origin();
 		@Nullable
-        GeneratorContext generatorContext;
-		if((Object) placeCtx.level().getLevel().getChunkSource().randomState() instanceof FTFRandomState ftfRandomState && (generatorContext = ftfRandomState.generatorContext()) != null) {
-			int x = pos.getX();
-			int z = pos.getZ();
-			Cell cell = new Cell();
-			generatorContext.lookup.applyCell(cell, x, z, false, false);
-			return generatorContext.heightmap.levels().elevation(cell.height);
+		GeneratorContext generatorContext;
+		if ((Object) placeCtx.level().getLevel().getChunkSource().randomState() instanceof FTFRandomState ftfRandomState
+				&& (generatorContext = ftfRandomState.generatorContext()) != null) {
+			float elevation = resolveElevation(generatorContext, placeCtx.level(), pos);
+			if (chanceCtx != null) {
+				chanceCtx.cachedElevation = elevation;
+			}
+			return elevation;
 		} else {
 			throw new UnsupportedOperationException();
 		}
+	}
+
+	static float resolveElevation(GeneratorContext generatorContext, @Nullable LevelAccessor level, BlockPos pos) {
+		int x = pos.getX();
+		int z = pos.getZ();
+		float cellHeight = Float.NaN;
+		if (level != null) {
+			ChunkAccess chunk = level.getChunk(x >> 4, z >> 4, ChunkStatus.EMPTY, false);
+			if (chunk instanceof IChunkCellsHolder holder) {
+				Cell[] cells = holder.freeterraforged$getChunkCells();
+				if (cells != null) {
+					cellHeight = cells[(z & 15) * 16 + (x & 15)].height;
+				}
+			}
+		}
+		if (Float.isNaN(cellHeight)) {
+			Cell cell = new Cell();
+			generatorContext.lookup.applyCell(cell, x, z, false, false);
+			cellHeight = cell.height;
+		}
+		return computeElevation(generatorContext.heightmap.levels(), cellHeight);
+	}
+
+	static float computeElevation(Levels levels, float cellHeight) {
+		if (levels.worldHeight <= levels.waterLevel) {
+			return 0.0F;
+		}
+		return Math.max(0.0F, levels.getNormalizedInlandElevation(cellHeight));
 	}
 }

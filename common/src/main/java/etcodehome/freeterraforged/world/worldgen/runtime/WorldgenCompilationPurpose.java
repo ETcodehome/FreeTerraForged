@@ -12,6 +12,18 @@ public enum WorldgenCompilationPurpose {
 		WorldgenFacet.SPATIAL_OWNERSHIP,
 		WorldgenFacet.SAMPLER_DECORATION,
 		WorldgenFacet.BIOME_REPLACEMENT
+	)),
+	/**
+	 * Lightweight 6-facet biome compilation with full 3D worldgen underground banding and
+	 * coastal quart semantics, used by preview/menu biome locate and preset validation.
+	 */
+	BIOME_LOCATE(EnumSet.of(
+		WorldgenFacet.BIOME_COMPOSITION,
+		WorldgenFacet.PROVIDER_SELECTION,
+		WorldgenFacet.SELECTION_DECORATION,
+		WorldgenFacet.SPATIAL_OWNERSHIP,
+		WorldgenFacet.SAMPLER_DECORATION,
+		WorldgenFacet.BIOME_REPLACEMENT
 	));
 
 	private final Set<WorldgenFacet> facets;

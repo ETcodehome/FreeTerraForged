@@ -59,6 +59,7 @@ public final class BiomePlacementPlan {
 		));
 		plan.selectionDecoration().possibleOutputs()
 			.forEach(biome -> roleSet(source, biome).add(Role.UNKNOWN));
+		plan.providerSelection().deferredPlaceholder().ifPresent(source::remove);
 
 		BiomeReplacementPlan replacement = plan.biomeReplacement().plan();
 		Map<Holder<Biome>, EnumSet<Role>> transformed = new IdentityHashMap<>();

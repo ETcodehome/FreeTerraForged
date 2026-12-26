@@ -190,14 +190,21 @@ public final class LocateTerrainCommand {
 		if (terrainActive) {
 			active.future.cancel(true);
 		}
-		String targets = terrainActive && biome != null
-			? active.terrainName + " and " + biome
-			: terrainActive ? active.terrainName : biome;
-		source.sendSuccess(() -> Component.translatableWithFallback(
-			KEY + "cancelled",
-			"Stopped the locate search for %s.",
-			targets
-		), false);
+		if (terrainActive && biome != null) {
+			source.sendSuccess(() -> Component.translatableWithFallback(
+				KEY + "cancelled_both",
+				"Stopped the locate searches for %s and %s.",
+				active.terrainName,
+				biome
+			), false);
+		} else {
+			String target = terrainActive ? active.terrainName : biome;
+			source.sendSuccess(() -> Component.translatableWithFallback(
+				KEY + "cancelled",
+				"Stopped the locate search for %s.",
+				target
+			), false);
+		}
 		return Command.SINGLE_SUCCESS;
 	}
 
@@ -334,7 +341,9 @@ public final class LocateTerrainCommand {
 		if (match == null) {
 			source.sendFailure(result.timedOut()
 				? Component.translatableWithFallback(
-					KEY + "timed_out", "Could not find terrain %s within %s seconds.", name,
+					KEY + "timed_out",
+					"Could not find terrain %s within %s seconds.",
+					name,
 					timeoutSeconds
 				)
 				: Component.translatableWithFallback(
@@ -354,7 +363,9 @@ public final class LocateTerrainCommand {
 				.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, tpCommand))
 				.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.translatable("chat.coordinates.tooltip"))));
 		source.sendSuccess(() -> Component.translatableWithFallback(
-			KEY + "success", "Found %s terrain at %s (%s blocks away).", name, coordinates, distance
+			KEY + "success",
+			"Found %s terrain at %s (%s blocks away).",
+			name, coordinates, distance
 		), false);
 	}
 

@@ -49,6 +49,52 @@ record SimplexRidge(float frequency, int octaves, float lacunarity, float gain, 
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] curX = scratch.alloc(count);
+		float[] curZ = scratch.alloc(count);
+		float[] sig = scratch.alloc(count);
+		float[] wArr = scratch.alloc(count);
+		float freq = this.frequency;
+		for (int k = 0; k < count; k++) {
+			curX[k] = xs[k] * freq;
+			curZ[k] = zs[k] * freq;
+			wArr[k] = 1.0F;
+			out[k] = 0.0F;
+		}
+		float amp = 2.0F;
+		float lac = this.lacunarity;
+		float g = this.gain;
+		int octs = this.octaves;
+		for (int octave = 0; octave < octs; ++octave) {
+			Simplex.sampleRowSimplex(curX, curZ, sig, count, 1.0F, seed + octave, 1.0F, 99.83685F, true);
+			float sw = this.spectralWeights[octave];
+			boolean hasNext = octave + 1 < octs;
+			for (int k = 0; k < count; k++) {
+				float signal = 1.0F - Math.abs(sig[k]);
+				signal *= signal;
+				signal *= wArr[k];
+				float nw = signal * amp;
+				wArr[k] = nw < 0.0F ? 0.0F : (nw > 1.0F ? 1.0F : nw);
+				out[k] += signal * sw;
+				if (hasNext) {
+					curX[k] *= lac;
+					curZ[k] *= lac;
+				}
+			}
+			amp *= g;
+		}
+		float minV = this.min;
+		float maxV = this.max;
+		float range = Math.abs(maxV - minV);
+		for (int k = 0; k < count; k++) {
+			out[k] = NoiseUtil.map(out[k], minV, maxV, range);
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return 0.0F;
 	}

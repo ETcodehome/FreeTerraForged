@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.Tooltips;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.Page;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.SaveResult;
@@ -56,74 +55,74 @@ final class StrataSettingsPage extends PresetEditorPage {
         int width = this.screen.width - x - 10;
         int top = this.left.getY() + 4;
 
-        this.addToggle(settings.strataDecorator, FTFTranslationKeys.GUI_BUTTON_STRATA_DECORATOR,
+        this.addToggle(settings.strataDecorator, "freeterraforged.gui.button.strataDecorator",
             value -> settings.strataDecorator = value);
-        this.addToggle(settings.structuredStrata, FTFTranslationKeys.GUI_BUTTON_STRUCTURED_STRATA,
+        this.addToggle(settings.structuredStrata, "freeterraforged.gui.button.structuredStrata",
             value -> settings.structuredStrata = value);
-        this.addToggle(settings.oreCompatibleStoneOnly, FTFTranslationKeys.GUI_BUTTON_ORE_COMPATIBLE_STONE_ONLY,
+        this.addToggle(settings.oreCompatibleStoneOnly, "freeterraforged.gui.button.oreCompatibleStoneOnly",
             value -> settings.oreCompatibleStoneOnly = value);
         this.left.addWidget(Button.builder(RegionalPalettesScreen.label("title"), button -> {
             this.closePreview();
             Minecraft.getInstance().setScreen(new RegionalPalettesScreen(this.screen, preset,
                 this.screen.getSettings().options().seed(), geology -> settings.geology = geology));
         }).size(150, 20).build());
-        this.addSlider(decoration.cliffAccents(), 0, 1, FTFTranslationKeys.GUI_SLIDER_CLIFF_ACCENTS, value ->
+        this.addSlider(decoration.cliffAccents(), 0, 1, "freeterraforged.gui.slider.cliffAccents", value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withCliffAccents(value)));
-        this.addSlider(decoration.regionalBeds(), 0, 1, FTFTranslationKeys.GUI_SLIDER_REGIONAL_BEDS, value ->
+        this.addSlider(decoration.regionalBeds(), 0, 1, "freeterraforged.gui.slider.regionalBeds", value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withRegionalBeds(value)));
-        this.addSlider(decoration.terrainPalettes(), 0, 1, FTFTranslationKeys.GUI_SLIDER_TERRAIN_PALETTES, value ->
+        this.addSlider(decoration.terrainPalettes(), 0, 1, "freeterraforged.gui.slider.terrainPalettes", value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withTerrainPalettes(value)));
         this.left.addWidget(PresetWidgets.createIntSlider(decoration.mesaDepth(), 0, Decoration.MAX_MESA_DEPTH,
-            FTFTranslationKeys.GUI_SLIDER_MESA_DEPTH, (slider, value) -> {
+            "freeterraforged.gui.slider.mesaDepth", (slider, value) -> {
                 settings.geology = settings.geology.withDecoration(settings.geology.decoration().withMesaDepth((int) slider.scaleValue(value)));
                 this.regenerate();
                 return value;
             }));
-        this.addSlider(outcrops.weathering(), 0, 1, FTFTranslationKeys.GUI_SLIDER_BEDDING_WEATHERING, value ->
+        this.addSlider(outcrops.weathering(), 0, 1, "freeterraforged.gui.slider.beddingWeathering", value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withOutcrops(
                 settings.geology.decoration().outcrops().withWeathering(value))));
-        this.addSlider(outcrops.creviceShading(), 0, 1, FTFTranslationKeys.GUI_SLIDER_CREVICE_SHADING, value ->
+        this.addSlider(outcrops.creviceShading(), 0, 1, "freeterraforged.gui.slider.creviceShading", value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withOutcrops(
                 settings.geology.decoration().outcrops().withCreviceShading(value))));
         this.left.addWidget(PresetWidgets.createIntSlider(settings.strataRegionSize, 50, 1000,
-            FTFTranslationKeys.GUI_SLIDER_STRATA_REGION_SIZE, (slider, value) -> {
+            "freeterraforged.gui.slider.strataRegionSize", (slider, value) -> {
                 settings.strataRegionSize = (int) slider.scaleValue(value);
                 this.regenerate();
                 return value;
             }));
-        this.addSlider(settings.geologicalTilt, 0, 1, FTFTranslationKeys.GUI_SLIDER_GEOLOGICAL_TILT,
+        this.addSlider(settings.geologicalTilt, 0, 1, "freeterraforged.gui.slider.geologicalTilt",
             value -> settings.geologicalTilt = value);
-        this.addSlider(settings.geologicalFolding, 0, 2, FTFTranslationKeys.GUI_SLIDER_GEOLOGICAL_FOLDING,
+        this.addSlider(settings.geologicalFolding, 0, 2, "freeterraforged.gui.slider.geologicalFolding",
             value -> settings.geologicalFolding = value);
-        this.addSlider(settings.geology.faultThrow(), 0, 96, FTFTranslationKeys.GUI_SLIDER_FAULT_THROW,
+        this.addSlider(settings.geology.faultThrow(), 0, 96, "freeterraforged.gui.slider.faultThrow",
             value -> settings.geology = settings.geology.withFaultThrow(value));
-        this.addToggle(settings.geology.intrusions(), FTFTranslationKeys.GUI_BUTTON_GEOLOGICAL_INTRUSIONS,
+        this.addToggle(settings.geology.intrusions(), "freeterraforged.gui.button.geologicalIntrusions",
             value -> settings.geology = settings.geology.withIntrusions(value));
-        this.addToggle(igneous.plutons(), FTFTranslationKeys.GUI_BUTTON_PLUTONS,
+        this.addToggle(igneous.plutons(), "freeterraforged.gui.button.plutons",
             value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withPlutons(value)));
-        this.addToggle(igneous.diapirs(), FTFTranslationKeys.GUI_BUTTON_DIAPIRS,
+        this.addToggle(igneous.diapirs(), "freeterraforged.gui.button.diapirs",
             value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withDiapirs(value)));
-        this.addToggle(igneous.sills(), FTFTranslationKeys.GUI_BUTTON_SILLS,
+        this.addToggle(igneous.sills(), "freeterraforged.gui.button.sills",
             value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withSills(value)));
-        this.addToggle(igneous.regionalHistory(), FTFTranslationKeys.GUI_BUTTON_REGIONAL_HISTORY,
+        this.addToggle(igneous.regionalHistory(), "freeterraforged.gui.button.regional_history",
             value -> settings.geology = settings.geology.withIgneous(settings.geology.igneous().withRegionalHistory(value)));
-        this.addToggle(settings.geology.unconformities(), FTFTranslationKeys.GUI_BUTTON_UNCONFORMITIES,
+        this.addToggle(settings.geology.unconformities(), "freeterraforged.gui.button.unconformities",
             value -> settings.geology = settings.geology.withUnconformities(value));
         this.addSlider(layers.bedThicknessScale(), Layers.MIN_BED_SCALE, Layers.MAX_BED_SCALE,
-            FTFTranslationKeys.GUI_SLIDER_BED_THICKNESS, value ->
+            "freeterraforged.gui.slider.bedThickness", value ->
                 settings.geology = settings.geology.withLayers(settings.geology.layers().withBedThicknessScale(value)));
-        this.addSlider(layers.contrastFrequency(), 0, 1, FTFTranslationKeys.GUI_SLIDER_CONTRAST_FREQUENCY, value ->
+        this.addSlider(layers.contrastFrequency(), 0, 1, "freeterraforged.gui.slider.contrastFrequency", value ->
             settings.geology = settings.geology.withLayers(settings.geology.layers().withContrastFrequency(value)));
         this.addSlider(layers.contrastThickness(), 0, Layers.MAX_CONTRAST_THICKNESS,
-            FTFTranslationKeys.GUI_SLIDER_CONTRAST_THICKNESS, value ->
+            "freeterraforged.gui.slider.contrastThickness", value ->
                 settings.geology = settings.geology.withLayers(settings.geology.layers().withContrastThickness(value)));
         this.addSlider(layers.gravelThickness(), 0, Layers.MAX_GRAVEL_THICKNESS,
-            FTFTranslationKeys.GUI_SLIDER_GRAVEL_THICKNESS, value ->
+            "freeterraforged.gui.slider.gravelThickness", value ->
                 settings.geology = settings.geology.withLayers(settings.geology.layers().withGravelThickness(value)));
-        this.addSlider(layers.lensThickness(), 0, Layers.MAX_LENS_THICKNESS, FTFTranslationKeys.GUI_SLIDER_LENS_THICKNESS,
+        this.addSlider(layers.lensThickness(), 0, Layers.MAX_LENS_THICKNESS, "freeterraforged.gui.slider.lensThickness",
             value -> settings.geology = settings.geology.withLayers(settings.geology.layers().withLensThickness(value)));
 
-        var spanSlider = PresetWidgets.createIntSlider(this.span, 64, 2048, FTFTranslationKeys.GUI_SLIDER_STRATA_PREVIEW_SPAN,
+        var spanSlider = PresetWidgets.createIntSlider(this.span, 64, 2048, "freeterraforged.gui.slider.strataPreviewSpan",
             (slider, value) -> {
                 this.span = (int) slider.scaleValue(value);
                 return value;
@@ -134,7 +133,7 @@ final class StrataSettingsPage extends PresetEditorPage {
             this.centerY = Math.clamp(world.seaLevel + 40, -world.worldDepth, world.worldHeight - 1);
         }
         var elevationSlider = PresetWidgets.createIntSlider(this.centerY, -world.worldDepth, world.worldHeight - 1,
-            FTFTranslationKeys.GUI_SLIDER_STRATA_PREVIEW_Y, (slider, value) -> {
+            "freeterraforged.gui.slider.strataPreviewY", (slider, value) -> {
                 this.centerY = (int) slider.scaleValue(value);
                 return value;
             });
@@ -145,17 +144,17 @@ final class StrataSettingsPage extends PresetEditorPage {
         this.preview = new StrataPreview(preset, this.screen.getSettings().options().seed(),
             () -> this.span, () -> this.centerY, () -> this.slice, x, previewY, width, height);
         this.screen.addWidgetToScreen(this.preview);
-        this.screen.addWidgetToScreen(Button.builder(Component.translatable(FTFTranslationKeys.GUI_BUTTON_NEXT_STRATA_SLICE),
+        this.screen.addWidgetToScreen(Button.builder(Component.translatable("freeterraforged.gui.button.nextStrataSlice"),
             button -> {
                 this.slice = StrataPreview.nextSlice(this.slice, settings.geology);
                 var focus = this.preview.focusForSlice(this.slice);
                 if (focus != null) {
                     this.span = StrataPreview.IMAGE_WIDTH;
                     this.centerY = focus.y();
-                    spanSlider.setValue(spanSlider.getSliderValue(this.span));
-                    elevationSlider.setValue(elevationSlider.getSliderValue(this.centerY));
+                    spanSlider.setNormalizedValue(spanSlider.getSliderValue(this.span));
+                    elevationSlider.setNormalizedValue(elevationSlider.getSliderValue(this.centerY));
                 }
-            }).bounds(x, top, width, 20).tooltip(Tooltips.create(FTFTranslationKeys.GUI_BUTTON_NEXT_STRATA_SLICE)).build());
+            }).bounds(x, top, width, 20).tooltip(Tooltips.create("freeterraforged.gui.button.nextStrataSlice")).build());
     }
 
     private void placePreviewSlider(Slider slider, int x, int y, int width) {
@@ -196,7 +195,7 @@ final class StrataSettingsPage extends PresetEditorPage {
 
     @Override
     public Component title() {
-        return Component.translatable(FTFTranslationKeys.GUI_STRATA_SETTINGS_TITLE);
+        return Component.translatable("freeterraforged.gui.strataSettings.title");
     }
 
     @Override

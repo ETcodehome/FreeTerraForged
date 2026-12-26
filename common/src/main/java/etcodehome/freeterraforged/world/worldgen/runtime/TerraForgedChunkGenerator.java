@@ -15,6 +15,8 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import net.minecraft.core.Holder;
@@ -69,6 +71,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 	private WorldgenProviderCatalog providerCatalog;
 	private volatile WorldgenRuntimeBinding runtime;
 	private volatile FTFRandomState randomState;
+	private volatile SurfaceRules.RuleSource[] optimizedSurfaceRulePair;
 	private final ThreadLocal<BiomeDecorationPlan> activeBiomeDecoration = new ThreadLocal<>();
 	private final ThreadLocal<WorldgenPlans.Structures> activeStructures = new ThreadLocal<>();
 	private static final ThreadLocal<Cell> SCRATCH_CELL = ThreadLocal.withInitial(Cell::new);
@@ -160,6 +163,14 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 	TerraForgedChunkGenerator withoutDimensionBiomeSource() {
 		return this.dimensionBiomeSource.isEmpty() ? this
 				: new TerraForgedChunkGenerator(this.selectedBiomeSource, this.generatorSettings());
+	}
+
+	TerraForgedChunkGenerator withGeneratorSettings(Holder<NoiseGeneratorSettings> settings) {
+		Objects.requireNonNull(settings, "settings");
+		if (this.generatorSettings() == settings && this.dimensionBiomeSource.isEmpty()) {
+			return this;
+		}
+		return new TerraForgedChunkGenerator(this.selectedBiomeSource, settings);
 	}
 
 	public Optional<BiomeSourcePlanInput> acquisitionBiomePlanInput() {
@@ -413,8 +424,42 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		// Fast cache-aware sampling via CellSampler (hits 2D thread cache, FilteredChunkCache, or RawChunkCache)
 		Cell cell = CellSampler.getCachedOrLookup(ctx.lookup, x, z, false);
 
-		// Convert normalized height (0.0F - 1.0F) to world Y block coordinate
-		return ctx.levels.scale(cell.height);
+		return resolveBaseHeight(cell, ctx.levels, type, this.generatorSettings().value());
+	}
+
+	static int resolveBaseHeight(
+			Cell cell,
+			Levels levels,
+			Heightmap.Types type,
+			NoiseGeneratorSettings settings
+	) {
+		// Convert normalized height (0.0F - 1.0F) to world Y block coordinate (first free block above solid terrain)
+		int terrainY = levels.scale(cell.height);
+		if (!type.isOpaque().test(settings.defaultFluid())) {
+			return terrainY;
+		}
+
+		// Match vanilla NoiseBasedChunkGenerator: heightmaps that count defaultFluid (e.g. WORLD_SURFACE_WG,
+		// WORLD_SURFACE, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES) stop at the water surface (seaLevel - 1)
+		// and return the first free block above it (seaLevel).
+		int surfaceY = Math.max(terrainY, settings.seaLevel());
+		if (cell.terrain != null
+				&& (cell.terrain.isWetland()
+					|| ((cell.terrain.isRiver() || cell.terrain.isLake()) && cell.riverWaterLevel > 0.0F))) {
+			float waterNorm = cell.riverWaterLevel > 0.0F
+					? cell.riverWaterLevel
+					: ContinentalHydrology.getComplexWaterHeight(
+							cell.waterTable,
+							cell.upliftVerticalScale,
+							cell.continentSizeModifier,
+							levels
+					) + levels.water;
+			int waterY = Math.max(levels.scale(levels.water), levels.scale(waterNorm));
+			if (waterY > terrainY) {
+				surfaceY = Math.max(surfaceY, waterY + 1);
+			}
+		}
+		return surfaceY;
 	}
 
 	public Holder<Biome> resolveBiome(int quartX, int quartY, int quartZ, Climate.Sampler sampler) {
@@ -433,6 +478,18 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 				ts.resolveBiomeNanos += (System.nanoTime() - t0);
 			}
 		}
+	}
+
+	@org.jetbrains.annotations.Nullable
+	public WorldgenBiomeSelection.ColumnResolver createBiomeColumnResolver(
+			Climate.Sampler sampler,
+			RandomState randomState
+	) {
+		WorldgenRuntimeBinding binding = this.runtime;
+		if (binding == null) {
+			return null;
+		}
+		return binding.current().biomeSelection().createColumnResolver(sampler, randomState);
 	}
 
 	public Holder<Biome> resolveBiomeInCell(
@@ -553,6 +610,14 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		NoiseChunk noiseChunk = chunk.getOrCreateNoiseChunk(
 				value -> this.createNoiseChunk(value, structureManager, blender, randomState)
 		);
+		SurfaceRules.RuleSource optimizedRule;
+		SurfaceRules.RuleSource[] cachedPair = this.optimizedSurfaceRulePair;
+		if (cachedPair != null && cachedPair[0] == surfaceRule) {
+			optimizedRule = cachedPair[1];
+		} else {
+			optimizedRule = etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(surfaceRule);
+			this.optimizedSurfaceRulePair = new SurfaceRules.RuleSource[] { surfaceRule, optimizedRule };
+		}
 		randomState.surfaceSystem().buildSurface(
 				randomState,
 				biomeManager,
@@ -561,7 +626,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 				context,
 				chunk,
 				noiseChunk,
-				etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(surfaceRule)
+				optimizedRule
 		);
 	}
 
@@ -792,6 +857,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		FTFRandomState closingRandomState = this.randomState;
 		this.runtime = null;
 		this.randomState = null;
+		this.optimizedSurfaceRulePair = null;
 		this.providerCatalog = null;
 		this.preServerFailures.set(Map.of());
 		this.activeBiomeDecoration.remove();

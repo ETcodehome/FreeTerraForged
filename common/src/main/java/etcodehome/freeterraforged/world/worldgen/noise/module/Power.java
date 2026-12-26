@@ -18,6 +18,15 @@ record Power(Noise input, float power) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.input.computeBatch(xs, zs, out, count, seed);
+		float p = this.power;
+		for (int i = 0; i < count; i++) {
+			out[i] = NoiseUtil.pow(out[i], p);
+		}
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}

@@ -21,13 +21,24 @@ public record BiomeSearchResolution(int horizontalStep, int verticalStep) {
 		BiomePlacementPlan.SearchScales scales,
 		BiomePlacementPlan.TargetRoles roles
 	) {
+		return derive(scales, roles, QUART);
+	}
+
+	public static BiomeSearchResolution derive(
+		BiomePlacementPlan.SearchScales scales,
+		BiomePlacementPlan.TargetRoles roles,
+		int minBiomeAreaBlocks
+	) {
+		int minAreaQuarts = Math.max(1, (minBiomeAreaBlocks + QUART - 1) / QUART);
+		int minAreaStep = minAreaQuarts * QUART;
 		int horizontal = Integer.MAX_VALUE;
 		if (roles.searchesSurface()) {
+			int surfaceStep = fromScale(scales.surfaceBiomeSize(), MAX_SURFACE_HORIZONTAL_STEP);
 			horizontal = Math.min(
 				horizontal,
 				roles.thinSurface()
-					? QUART
-					: fromScale(scales.surfaceBiomeSize(), MAX_SURFACE_HORIZONTAL_STEP)
+					? Math.min(surfaceStep, minAreaStep)
+					: surfaceStep
 			);
 		}
 		if (roles.searchesUnderground()) {

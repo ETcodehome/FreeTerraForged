@@ -33,4 +33,16 @@ public class IslandBlender implements CellPopulator {
         
         this.archipelago.apply(cell, x, z);
     }
+
+    @Override
+    public void applyBatch(Cell[] cells, float[] xs, float[] zs, int count) {
+        this.baseTerrain.applyBatch(cells, xs, zs, count);
+        for (int i = 0; i < count; i++) {
+            Cell cell = cells[i];
+            if (cell.terrain != null && cell.terrain.isOverground() && !cell.terrain.isCoast()) {
+                continue;
+            }
+            this.archipelago.apply(cell, xs[i], zs[i]);
+        }
+    }
 }

@@ -56,16 +56,37 @@ public final class ParallelFirstSearch {
 		int parallelism,
 		long timeoutSeconds
 	) {
+		if (timeoutSeconds < 1L) {
+			throw new IllegalArgumentException("timeoutSeconds must be positive");
+		}
+		return findFirstWithTimeoutMillis(
+			originX,
+			originZ,
+			evaluators,
+			executor,
+			parallelism,
+			TimeUnit.SECONDS.toMillis(timeoutSeconds)
+		);
+	}
+
+	public static <M> CompletableFuture<Result<M>> findFirstWithTimeoutMillis(
+		int originX,
+		int originZ,
+		Supplier<TileEvaluator<M>> evaluators,
+		Executor executor,
+		int parallelism,
+		long timeoutMillis
+	) {
 		Objects.requireNonNull(evaluators, "evaluators");
 		Objects.requireNonNull(executor, "executor");
 		if (parallelism < 1) {
 			throw new IllegalArgumentException("parallelism must be positive");
 		}
-		if (timeoutSeconds < 1L) {
-			throw new IllegalArgumentException("timeoutSeconds must be positive");
+		if (timeoutMillis < 1L) {
+			throw new IllegalArgumentException("timeoutMillis must be positive");
 		}
 		Search<M> search = new Search<>(
-			originX, originZ, evaluators, executor, parallelism, timeoutSeconds
+			originX, originZ, evaluators, executor, parallelism, timeoutMillis
 		);
 		search.start();
 		return search.future();
@@ -181,7 +202,7 @@ public final class ParallelFirstSearch {
 		private final Supplier<TileEvaluator<M>> evaluators;
 		private final Executor executor;
 		private final int parallelism;
-		private final long timeoutSeconds;
+		private final long timeoutMillis;
 		private final long startedNanos;
 		private final long timeoutNanos;
 		private final AtomicBoolean stopped = new AtomicBoolean();
@@ -196,7 +217,7 @@ public final class ParallelFirstSearch {
 			Supplier<TileEvaluator<M>> evaluators,
 			Executor executor,
 			int parallelism,
-			long timeoutSeconds
+			long timeoutMillis
 		) {
 			this.centerTileX = Math.floorDiv(originX, TILE_BLOCKS);
 			this.centerTileZ = Math.floorDiv(originZ, TILE_BLOCKS);
@@ -209,9 +230,9 @@ public final class ParallelFirstSearch {
 			this.evaluators = evaluators;
 			this.executor = executor;
 			this.parallelism = parallelism;
-			this.timeoutSeconds = timeoutSeconds;
+			this.timeoutMillis = timeoutMillis;
 			this.startedNanos = System.nanoTime();
-			this.timeoutNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds);
+			this.timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
 			this.result = new CancellableFuture<>(this::cancel);
 		}
 
@@ -222,8 +243,8 @@ public final class ParallelFirstSearch {
 		void start() {
 			this.timeout = LocateSearchExecutors.timer().schedule(
 				this::finishTimeout,
-				this.timeoutSeconds,
-				TimeUnit.SECONDS
+				this.timeoutMillis,
+				TimeUnit.MILLISECONDS
 			);
 			this.searchRing(0);
 		}

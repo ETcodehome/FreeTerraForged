@@ -96,6 +96,7 @@ final class AuthoritativeTileSearch {
 		}
 
 		AuthoritativeRegion[] lazyRegion = new AuthoritativeRegion[1];
+		int[] pointFiltered = new int[1];
 		try {
 			return tile.findFirst(
 				latticeOriginX,
@@ -122,6 +123,9 @@ final class AuthoritativeTileSearch {
 						}
 						if (sampleClimate) {
 							context.heightmap.applyClimate(rawCell, blockX, blockZ, true);
+							if (!targetFilter.canMatchAfterClimate(rawCell)) {
+								return null;
+							}
 						}
 					} else {
 						context.heightmap.apply(rawCell.reset(), blockX, blockZ, sampleClimate);
@@ -132,6 +136,14 @@ final class AuthoritativeTileSearch {
 					if (rawEquivalent != null && rawEquivalent.test(rawCell)) {
 						try (AuthoritativeSample sample = AuthoritativeSample.wrapResolved(
 							context, blockX, blockZ, rawCell, true
+						)) {
+							return evaluator.test(sample.cell(), blockX, blockZ);
+						}
+					}
+					if (pointFiltered[0] < MAX_POINT_SAMPLES) {
+						pointFiltered[0]++;
+						try (AuthoritativeSample sample = AuthoritativeSample.openFiltered(
+							context, blockX, blockZ, sampleClimate
 						)) {
 							return evaluator.test(sample.cell(), blockX, blockZ);
 						}

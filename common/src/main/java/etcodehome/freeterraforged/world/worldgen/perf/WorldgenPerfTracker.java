@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyPerfMetrics;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 
 /**
@@ -65,7 +66,6 @@ public final class WorldgenPerfTracker {
 		public long filterCliff2Nanos;
 		public long filterBeachNanos;
 		public long filterSteepnessNanos; // cell.gradient
-		public long filterCeilingNanos;
 
 		// Heightmap.apply internal breakdown
 		public boolean insideGridInit;
@@ -86,12 +86,36 @@ public final class WorldgenPerfTracker {
 		public long strataBaseCalls;
 		public long doFillCellsTotal;
 		public long doFillCellsSkipped;
+		public long doFillSolidCellsTotal;
+		public long doFillSolidCellsFastFilled;
+		public long doFillSliceNanos;
+		public long doFillSolidFillNanos;
+		public long doFillNormalCellNanos;
+		public long doFillSelectYzNanos;
+		public long doFillPrelimSurfaceNanos;
+		public long doFillPrelimSurfaceCalls;
+		public long doFillNormalSkyAirCells;
+		public long doFillNormalSkyAirNanos;
+		public long doFillNormalSurfaceCells;
+		public long doFillNormalSurfaceNanos;
+		public long doFillNormalSolidOreCells;
+		public long doFillNormalSolidOreNanos;
+		public long doFillNormalCaveCells;
+		public long doFillNormalCaveNanos;
+		public long doFillDirectEvalCells;
+		public long doFillDirectPromotedSolidCells;
+		public long doFillDirectDensityNanos;
+		public long doFillDirectAquiferNanos;
+		public long doFillDryAirCellsSkipped;
+		public long doFillDryCaveCellsBypassed;
 
 		// RawChunkCache & FilteredChunkCache
 		public long rawChunkCacheHits;
 		public long rawChunkCacheMisses;
 		public long filteredChunkCacheHits;
 		public long filteredChunkCacheMisses;
+		public long filteredChunkWaitCount;
+		public long filteredChunkWaitNanos;
 
 		// Standalone applyCell (outside RegionFilterGrid.init)
 		public long standaloneApplyCellCount;
@@ -100,6 +124,11 @@ public final class WorldgenPerfTracker {
 		public final long[] callerNanos = new long[ApplyCellCaller.values().length];
 
 		// Biome sampling & resolution
+		public long biomesNoiseChunkNanos;
+		public long biomesFlowFieldNanos;
+		public long biomesColumnInitNanos;
+		public long biomesSectionFillNanos;
+		public long biomesColumnInitCount;
 		public long applyBiomeRegionCount;
 		public long applyBiomeRegionNanos;
 		public long resolveBiomeCount;
@@ -136,7 +165,6 @@ public final class WorldgenPerfTracker {
 			this.filterCliff2Nanos = 0L;
 			this.filterBeachNanos = 0L;
 			this.filterSteepnessNanos = 0L;
-			this.filterCeilingNanos = 0L;
 			this.insideGridInit = false;
 			this.currentCaller = ApplyCellCaller.OTHER;
 			this.heightmapApplyCount = 0L;
@@ -153,14 +181,43 @@ public final class WorldgenPerfTracker {
 			this.strataBaseCalls = 0L;
 			this.doFillCellsTotal = 0L;
 			this.doFillCellsSkipped = 0L;
+			this.doFillSolidCellsTotal = 0L;
+			this.doFillSolidCellsFastFilled = 0L;
+			this.doFillSliceNanos = 0L;
+			this.doFillSolidFillNanos = 0L;
+			this.doFillNormalCellNanos = 0L;
+			this.doFillSelectYzNanos = 0L;
+			this.doFillPrelimSurfaceNanos = 0L;
+			this.doFillPrelimSurfaceCalls = 0L;
+			this.doFillNormalSkyAirCells = 0L;
+			this.doFillNormalSkyAirNanos = 0L;
+			this.doFillNormalSurfaceCells = 0L;
+			this.doFillNormalSurfaceNanos = 0L;
+			this.doFillNormalSolidOreCells = 0L;
+			this.doFillNormalSolidOreNanos = 0L;
+			this.doFillNormalCaveCells = 0L;
+			this.doFillNormalCaveNanos = 0L;
+			this.doFillDirectEvalCells = 0L;
+			this.doFillDirectPromotedSolidCells = 0L;
+			this.doFillDirectDensityNanos = 0L;
+			this.doFillDirectAquiferNanos = 0L;
+			this.doFillDryAirCellsSkipped = 0L;
+			this.doFillDryCaveCellsBypassed = 0L;
 			this.rawChunkCacheHits = 0L;
 			this.rawChunkCacheMisses = 0L;
 			this.filteredChunkCacheHits = 0L;
 			this.filteredChunkCacheMisses = 0L;
+			this.filteredChunkWaitCount = 0L;
+			this.filteredChunkWaitNanos = 0L;
 			this.standaloneApplyCellCount = 0L;
 			this.standaloneApplyCellNanos = 0L;
 			Arrays.fill(this.callerCounts, 0L);
 			Arrays.fill(this.callerNanos, 0L);
+			this.biomesNoiseChunkNanos = 0L;
+			this.biomesFlowFieldNanos = 0L;
+			this.biomesColumnInitNanos = 0L;
+			this.biomesSectionFillNanos = 0L;
+			this.biomesColumnInitCount = 0L;
 			this.applyBiomeRegionCount = 0L;
 			this.applyBiomeRegionNanos = 0L;
 			this.resolveBiomeCount = 0L;
@@ -249,6 +306,7 @@ public final class WorldgenPerfTracker {
 		for (ThreadStats s : ALL_STATS) {
 			s.reset();
 		}
+		HydrologyPerfMetrics.reset();
 		CHUNK_TIMINGS.clear();
 		activeContextLabel = contextLabel != null ? contextLabel : "manual";
 		startWallNanos = System.nanoTime();
@@ -293,6 +351,7 @@ public final class WorldgenPerfTracker {
 		for (ThreadStats s : ALL_STATS) {
 			s.reset();
 		}
+		HydrologyPerfMetrics.reset();
 		CHUNK_TIMINGS.clear();
 		startWallNanos = 0L;
 		stopWallNanos = 0L;
@@ -340,23 +399,50 @@ public final class WorldgenPerfTracker {
 		double chunksPerSec = effectiveChunks / wallSec;
 		double wallMsPerChunk = (wallNanos / 1_000_000.0) / effectiveChunks;
 
+		long[] totalStageNanos = new long[Stage.values().length];
+		long[] totalStageCounts = new long[Stage.values().length];
 		long surfaceRulesNanos = 0;
-		long totalSurfaceCount = 0;
 		long gridGenerateCount = 0;
 		long gridGenerateNanos = 0;
 		long filterErosionNanos = 0;
 		for (ThreadStats s : ALL_STATS) {
+			for (int i = 0; i < Stage.values().length; i++) {
+				totalStageNanos[i] += s.stageNanos[i];
+				totalStageCounts[i] += s.stageCounts[i];
+			}
 			surfaceRulesNanos += s.surfaceRulesNanos;
-			totalSurfaceCount += s.stageCounts[Stage.SURFACE.ordinal()];
 			gridGenerateCount += s.gridGenerateCount;
 			gridGenerateNanos += s.gridGenerateNanos;
 			filterErosionNanos += s.filterErosionNanos;
 		}
+		long totalSurfaceCount = totalStageCounts[Stage.SURFACE.ordinal()];
+		long totalStageWorkNanos = 0L;
+		double steadyStateCpuMsPerChunk = 0.0;
+		for (int i = 0; i < Stage.values().length; i++) {
+			totalStageWorkNanos += totalStageNanos[i];
+			if (totalStageCounts[i] > 0) {
+				steadyStateCpuMsPerChunk += (totalStageNanos[i] / 1_000_000.0) / totalStageCounts[i];
+			}
+		}
+		double totalStageWorkMs = totalStageWorkNanos / 1_000_000.0;
+		double effectiveParallelism = totalStageWorkNanos / (double) wallNanos;
+		double steadyStateChunksPerSec = steadyStateCpuMsPerChunk > 0.0
+			? (effectiveParallelism * 1000.0) / steadyStateCpuMsPerChunk
+			: chunksPerSec;
+		double steadyStateWallMsPerChunk = steadyStateChunksPerSec > 0.0
+			? 1000.0 / steadyStateChunksPerSec
+			: wallMsPerChunk;
+		double borderOverheadPct = totalStageWorkMs > 0.0 && steadyStateCpuMsPerChunk > 0.0
+			? Math.max(0.0, (1.0 - (effectiveChunks * steadyStateCpuMsPerChunk) / totalStageWorkMs) * 100.0)
+			: 0.0;
 
 		List<String> highlights = new ArrayList<>();
 		highlights.add(String.format(Locale.ROOT,
-			"[FTF-Perf] Benchmark Complete: %d FULL chunks in %.2f s (%.2f chunks/s | %.2f ms/chunk wall)",
-			effectiveChunks, wallSec, chunksPerSec, wallMsPerChunk));
+			"[FTF-Perf] Benchmark Complete: %d FULL chunks in %.2f s",
+			effectiveChunks, wallSec));
+		highlights.add(String.format(Locale.ROOT,
+			"[FTF-Perf] Throughput: %.2f chunks/s real (%.2f ms/ch wall, %.1f%% border overhead) | %.2f chunks/s steady-state (%.2f ms/ch)",
+			chunksPerSec, wallMsPerChunk, borderOverheadPct, steadyStateChunksPerSec, steadyStateWallMsPerChunk));
 
 		if (!completedChunkTotals.isEmpty()) {
 			double sumNanos = 0;
@@ -408,19 +494,31 @@ public final class WorldgenPerfTracker {
 		long[] totalStageCounts = new long[Stage.values().length];
 		long gridGenerateCount = 0, gridGenerateNanos = 0, gridInitNanos = 0;
 		long filterCliff1Nanos = 0, filterErosionNanos = 0, filterCliff2Nanos = 0;
-		long filterBeachNanos = 0, filterSteepnessNanos = 0, filterCeilingNanos = 0;
+		long filterBeachNanos = 0, filterSteepnessNanos = 0;
 		long heightmapApplyCount = 0, heightmapApplyNanos = 0;
 		long cellTerrainNanos = 0, cellRiverNanos = 0, cellClimateNanos = 0;
 		long rivermapGenCount = 0, rivermapGenNanos = 0;
 		long surfaceRiverWaterNanos = 0, surfaceRulesNanos = 0, surfaceColumnsNanos = 0;
 		long strataFastPathHits = 0, strataBaseCalls = 0;
 		long doFillCellsTotal = 0, doFillCellsSkipped = 0;
+		long doFillSolidCellsTotal = 0, doFillSolidCellsFastFilled = 0;
+		long doFillSliceNanos = 0, doFillSolidFillNanos = 0, doFillNormalCellNanos = 0;
+		long doFillSelectYzNanos = 0, doFillPrelimSurfaceNanos = 0, doFillPrelimSurfaceCalls = 0;
+		long doFillNormalSkyAirCells = 0, doFillNormalSkyAirNanos = 0;
+		long doFillNormalSurfaceCells = 0, doFillNormalSurfaceNanos = 0;
+		long doFillNormalSolidOreCells = 0, doFillNormalSolidOreNanos = 0;
+		long doFillNormalCaveCells = 0, doFillNormalCaveNanos = 0;
+		long doFillDirectEvalCells = 0, doFillDirectPromotedSolidCells = 0;
+		long doFillDirectDensityNanos = 0, doFillDirectAquiferNanos = 0;
+		long doFillDryAirCellsSkipped = 0, doFillDryCaveCellsBypassed = 0;
 		long rawChunkCacheHits = 0, rawChunkCacheMisses = 0;
 		long filteredChunkCacheHits = 0, filteredChunkCacheMisses = 0;
+		long filteredChunkWaitCount = 0, filteredChunkWaitNanos = 0;
 		long standaloneApplyCount = 0, standaloneApplyNanos = 0;
 		long[] callerCounts = new long[ApplyCellCaller.values().length];
 		long[] callerNanos = new long[ApplyCellCaller.values().length];
 		long applyBiomeRegionCount = 0, applyBiomeRegionNanos = 0;
+		long biomesNoiseChunkNanos = 0, biomesFlowFieldNanos = 0, biomesColumnInitNanos = 0, biomesSectionFillNanos = 0, biomesColumnInitCount = 0;
 		long resolveBiomeCount = 0, resolveBiomeNanos = 0;
 		long climateSamplerCount = 0, climateSamplerNanos = 0;
 		long biomeEnvelopeCalls = 0, biomeEnvelopeHits = 0, biomeEnvelopeMisses = 0, biomeEnvelopeNanos = 0;
@@ -446,7 +544,6 @@ public final class WorldgenPerfTracker {
 			filterCliff2Nanos += s.filterCliff2Nanos;
 			filterBeachNanos += s.filterBeachNanos;
 			filterSteepnessNanos += s.filterSteepnessNanos;
-			filterCeilingNanos += s.filterCeilingNanos;
 			heightmapApplyCount += s.heightmapApplyCount;
 			heightmapApplyNanos += s.heightmapApplyNanos;
 			cellTerrainNanos += s.cellTerrainNanos;
@@ -461,16 +558,45 @@ public final class WorldgenPerfTracker {
 			strataBaseCalls += s.strataBaseCalls;
 			doFillCellsTotal += s.doFillCellsTotal;
 			doFillCellsSkipped += s.doFillCellsSkipped;
+			doFillSolidCellsTotal += s.doFillSolidCellsTotal;
+			doFillSolidCellsFastFilled += s.doFillSolidCellsFastFilled;
+			doFillSliceNanos += s.doFillSliceNanos;
+			doFillSolidFillNanos += s.doFillSolidFillNanos;
+			doFillNormalCellNanos += s.doFillNormalCellNanos;
+			doFillSelectYzNanos += s.doFillSelectYzNanos;
+			doFillPrelimSurfaceNanos += s.doFillPrelimSurfaceNanos;
+			doFillPrelimSurfaceCalls += s.doFillPrelimSurfaceCalls;
+			doFillNormalSkyAirCells += s.doFillNormalSkyAirCells;
+			doFillNormalSkyAirNanos += s.doFillNormalSkyAirNanos;
+			doFillNormalSurfaceCells += s.doFillNormalSurfaceCells;
+			doFillNormalSurfaceNanos += s.doFillNormalSurfaceNanos;
+			doFillNormalSolidOreCells += s.doFillNormalSolidOreCells;
+			doFillNormalSolidOreNanos += s.doFillNormalSolidOreNanos;
+			doFillNormalCaveCells += s.doFillNormalCaveCells;
+			doFillNormalCaveNanos += s.doFillNormalCaveNanos;
+			doFillDirectEvalCells += s.doFillDirectEvalCells;
+			doFillDirectPromotedSolidCells += s.doFillDirectPromotedSolidCells;
+			doFillDirectDensityNanos += s.doFillDirectDensityNanos;
+			doFillDirectAquiferNanos += s.doFillDirectAquiferNanos;
+			doFillDryAirCellsSkipped += s.doFillDryAirCellsSkipped;
+			doFillDryCaveCellsBypassed += s.doFillDryCaveCellsBypassed;
 			rawChunkCacheHits += s.rawChunkCacheHits;
 			rawChunkCacheMisses += s.rawChunkCacheMisses;
 			filteredChunkCacheHits += s.filteredChunkCacheHits;
 			filteredChunkCacheMisses += s.filteredChunkCacheMisses;
+			filteredChunkWaitCount += s.filteredChunkWaitCount;
+			filteredChunkWaitNanos += s.filteredChunkWaitNanos;
 			standaloneApplyCount += s.standaloneApplyCellCount;
 			standaloneApplyNanos += s.standaloneApplyCellNanos;
 			for (int i = 0; i < ApplyCellCaller.values().length; i++) {
 				callerCounts[i] += s.callerCounts[i];
 				callerNanos[i] += s.callerNanos[i];
 			}
+			biomesNoiseChunkNanos += s.biomesNoiseChunkNanos;
+			biomesFlowFieldNanos += s.biomesFlowFieldNanos;
+			biomesColumnInitNanos += s.biomesColumnInitNanos;
+			biomesSectionFillNanos += s.biomesSectionFillNanos;
+			biomesColumnInitCount += s.biomesColumnInitCount;
 			applyBiomeRegionCount += s.applyBiomeRegionCount;
 			applyBiomeRegionNanos += s.applyBiomeRegionNanos;
 			resolveBiomeCount += s.resolveBiomeCount;
@@ -490,8 +616,12 @@ public final class WorldgenPerfTracker {
 		}
 
 		long totalStageWorkNanos = 0L;
-		for (long n : totalStageNanos) {
-			totalStageWorkNanos += n;
+		double steadyStateCpuMsPerChunk = 0.0;
+		for (int i = 0; i < Stage.values().length; i++) {
+			totalStageWorkNanos += totalStageNanos[i];
+			if (totalStageCounts[i] > 0) {
+				steadyStateCpuMsPerChunk += (totalStageNanos[i] / 1_000_000.0) / totalStageCounts[i];
+			}
 		}
 		double totalStageWorkMs = totalStageWorkNanos / 1_000_000.0;
 		double effectiveParallelism = totalStageWorkNanos / (double) wallNanos;
@@ -508,6 +638,15 @@ public final class WorldgenPerfTracker {
 		int effectiveChunks = targetChunksCompleted > 0 ? targetChunksCompleted : Math.max(1, fullChunksCount);
 		double chunksPerSec = effectiveChunks / wallSec;
 		double wallMsPerChunk = wallMs / effectiveChunks;
+		double steadyStateChunksPerSec = steadyStateCpuMsPerChunk > 0.0
+			? (effectiveParallelism * 1000.0) / steadyStateCpuMsPerChunk
+			: chunksPerSec;
+		double steadyStateWallMsPerChunk = steadyStateChunksPerSec > 0.0
+			? 1000.0 / steadyStateChunksPerSec
+			: wallMsPerChunk;
+		double borderOverheadPct = totalStageWorkMs > 0.0 && steadyStateCpuMsPerChunk > 0.0
+			? Math.max(0.0, (1.0 - (effectiveChunks * steadyStateCpuMsPerChunk) / totalStageWorkMs) * 100.0)
+			: 0.0;
 
 		List<String> lines = new ArrayList<>();
 		lines.add("================================================================================");
@@ -516,18 +655,21 @@ public final class WorldgenPerfTracker {
 		lines.add(String.format(Locale.ROOT,
 			"1. OVERALL THROUGHPUT & PARALLELISM:"));
 		lines.add(String.format(Locale.ROOT,
-			"   Wall-Clock Time       : %8.1f ms (%.2f s)", wallMs, wallSec));
+			"   Wall-Clock Time             : %8.1f ms (%.2f s)", wallMs, wallSec));
 		lines.add(String.format(Locale.ROOT,
-			"   Target Chunks         : %d completed / %d requested (Total Full Chunks Touched: %d)",
+			"   Target Chunks               : %d completed / %d requested (Total Full Chunks Touched: %d)",
 			targetChunksCompleted, targetChunksRequested, fullChunksCount));
 		lines.add(String.format(Locale.ROOT,
-			"   Throughput            : %8.2f chunks/sec | %.2f ms/chunk (wall)",
-			chunksPerSec, wallMsPerChunk));
+			"   Real Throughput (Observed)  : %8.2f chunks/sec | %.2f ms/chunk (wall, incl. %.1f%% border-halo work)",
+			chunksPerSec, wallMsPerChunk, borderOverheadPct));
 		lines.add(String.format(Locale.ROOT,
-			"   Cumulative Thread Work: %8.1f ms across %d active threads",
+			"   Steady-State Throughput     : %8.2f chunks/sec | %.2f ms/chunk (border-adjusted at %.2f ms/ch stage sum)",
+			steadyStateChunksPerSec, steadyStateWallMsPerChunk, steadyStateCpuMsPerChunk));
+		lines.add(String.format(Locale.ROOT,
+			"   Cumulative Thread Work      : %8.1f ms across %d active threads",
 			totalStageWorkMs, activeThreads.size()));
 		lines.add(String.format(Locale.ROOT,
-			"   Effective Parallelism : %8.2fx (Available Processors: %d)",
+			"   Effective Parallelism       : %8.2fx (Available Processors: %d)",
 			effectiveParallelism, Runtime.getRuntime().availableProcessors()));
 
 		if (!completedChunkTotals.isEmpty()) {
@@ -556,11 +698,56 @@ public final class WorldgenPerfTracker {
 			lines.add(String.format(Locale.ROOT,
 				"   %-34s : %8.1f ms (%5.1f%%) | %4d chunks | %6.2f ms/chunk",
 				stage.label, totalMs, pct, count, avgMs));
+			if (stage == Stage.BIOMES && totalMs > 0 && (biomesNoiseChunkNanos + biomesColumnInitNanos + biomesSectionFillNanos) > 0) {
+				lines.add(String.format(Locale.ROOT,
+					"     - NoiseChunk Init (getOrCreate)        : %8.1f ms (%5.1f%% of biomes)",
+					biomesNoiseChunkNanos / 1_000_000.0, pct(biomesNoiseChunkNanos, totalStageNanos[i])));
+				lines.add(String.format(Locale.ROOT,
+					"     - FlowField Bake                       : %8.1f ms (%5.1f%% of biomes)",
+					biomesFlowFieldNanos / 1_000_000.0, pct(biomesFlowFieldNanos, totalStageNanos[i])));
+				lines.add(String.format(Locale.ROOT,
+					"     - ColumnResolver Init (%d cols)     : %8.1f ms (%5.1f%% of biomes)",
+					biomesColumnInitCount, biomesColumnInitNanos / 1_000_000.0, pct(biomesColumnInitNanos, totalStageNanos[i])));
+				lines.add(String.format(Locale.ROOT,
+					"     - Section Biome Fill (48 secs/ch)      : %8.1f ms (%5.1f%% of biomes)",
+					biomesSectionFillNanos / 1_000_000.0, pct(biomesSectionFillNanos, totalStageNanos[i])));
+			}
 			if (stage == Stage.NOISE && totalMs > 0 && doFillCellsTotal > 0) {
 				lines.add(String.format(Locale.ROOT,
 					"     - Sky Density Cells Skipped            : %d / %d cells (%5.1f%% skipped above terrain)",
 					doFillCellsSkipped, doFillCellsTotal,
 					pct(doFillCellsSkipped, doFillCellsTotal)));
+				if (doFillSolidCellsTotal > 0) {
+					lines.add(String.format(Locale.ROOT,
+						"     - Solid Stone 4x8x4 Cells Fast-Filled  : %,d / %,d cells (%5.1f%% bypassed density+aquifer)",
+						doFillSolidCellsFastFilled, doFillSolidCellsTotal,
+						pct(doFillSolidCellsFastFilled, doFillSolidCellsTotal)));
+				}
+				if (doFillSliceNanos + doFillSolidFillNanos + doFillNormalCellNanos > 0) {
+					lines.add(String.format(Locale.ROOT,
+						"     - Slice Fill (init+advanceCellX)       : %8.1f ms (%5.1f%% of doFill)",
+						doFillSliceNanos / 1_000_000.0, pct(doFillSliceNanos, totalStageNanos[i])));
+					lines.add(String.format(Locale.ROOT,
+						"     - Solid Fast-Fill (PalettedContainer)  : %8.1f ms (%5.1f%% of doFill)",
+						doFillSolidFillNanos / 1_000_000.0, pct(doFillSolidFillNanos, totalStageNanos[i])));
+					lines.add(String.format(Locale.ROOT,
+						"     - Normal Cells (selectYZ+interp+set)   : %8.1f ms (%5.1f%% of doFill) [selectYZ=%.1f ms, prelimSurf=%.1f ms (%,d calls)]",
+						doFillNormalCellNanos / 1_000_000.0, pct(doFillNormalCellNanos, totalStageNanos[i]),
+						doFillSelectYzNanos / 1_000_000.0, doFillPrelimSurfaceNanos / 1_000_000.0, doFillPrelimSurfaceCalls));
+					lines.add(String.format(Locale.ROOT,
+						"       * Normal Cell Split                  : skyAir=%,d (%.1f ms) | surface=%,d (%.1f ms) | solidOre=%,d (%.1f ms) | cave=%,d (%.1f ms)",
+						doFillNormalSkyAirCells, doFillNormalSkyAirNanos / 1_000_000.0,
+						doFillNormalSurfaceCells, doFillNormalSurfaceNanos / 1_000_000.0,
+						doFillNormalSolidOreCells, doFillNormalSolidOreNanos / 1_000_000.0,
+						doFillNormalCaveCells, doFillNormalCaveNanos / 1_000_000.0));
+					if (doFillDirectEvalCells > 0 || doFillDryAirCellsSkipped > 0) {
+						lines.add(String.format(Locale.ROOT,
+							"       * Direct Cell Eval (C2ME bypass)     : %,d cells (%,d promoted solid, %,d dry-air skipped, %,d dry-cave bypassed) | density=%.1f ms | block+aquifer=%.1f ms",
+							doFillDirectEvalCells, doFillDirectPromotedSolidCells,
+							doFillDryAirCellsSkipped, doFillDryCaveCellsBypassed,
+							doFillDirectDensityNanos / 1_000_000.0, doFillDirectAquiferNanos / 1_000_000.0));
+					}
+				}
 			}
 			if (stage == Stage.SURFACE && totalMs > 0) {
 				lines.add(String.format(Locale.ROOT,
@@ -597,6 +784,12 @@ public final class WorldgenPerfTracker {
 				"       * FilteredChunkCache             : %d hits, %d misses (%5.1f%% hit rate)",
 				filteredChunkCacheHits, filteredChunkCacheMisses,
 				pct(filteredChunkCacheHits, filteredChunkCacheHits + filteredChunkCacheMisses)));
+			if (filteredChunkWaitCount > 0) {
+				lines.add(String.format(Locale.ROOT,
+					"       * FilteredChunkCache Latch Wait  : %8.1f ms across %d waits (%.2f ms/wait)",
+					filteredChunkWaitNanos / 1_000_000.0, filteredChunkWaitCount,
+					(filteredChunkWaitNanos / 1_000_000.0) / filteredChunkWaitCount));
+			}
 			lines.add(String.format(Locale.ROOT,
 				"       * RawChunkCache                  : %d hits, %d misses (%5.1f%% hit rate)",
 				rawChunkCacheHits, rawChunkCacheMisses,
@@ -660,6 +853,13 @@ public final class WorldgenPerfTracker {
 						callerNanos[idx] / 1_000_000.0, pct(callerNanos[idx], standaloneApplyNanos)));
 				}
 			}
+		}
+
+		HydrologyPerfMetrics.Snapshot hydroSnap = HydrologyPerfMetrics.snapshot();
+		if (hydroSnap.hasData()) {
+			lines.add("--------------------------------------------------------------------------------");
+			lines.add("4B. VORONOI HYDROLOGY, CACHE & CARVER BREAKDOWN:");
+			lines.addAll(hydroSnap.formatReportLines());
 		}
 
 		lines.add("--------------------------------------------------------------------------------");

@@ -1,7 +1,6 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.world.worldgen.geology.GeologySampler;
@@ -62,7 +61,7 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
 
     StrataPreview(Preset preset, long seed, IntSupplier span, IntSupplier centerY, IntSupplier slice,
                   Supplier<@Nullable RegionalSequence> selectedPalette, int x, int y, int width, int height) {
-        super(x, y, width, height, Component.translatable(FTFTranslationKeys.GUI_STRATA_PREVIEW));
+        super(x, y, width, height, Component.translatable("freeterraforged.gui.strataPreview.title"));
         this.preset = preset;
         this.seed = seed;
         this.deepslateRandom = WorldgenRandom.Algorithm.XOROSHIRO.newInstance(seed).forkPositional()
@@ -103,7 +102,7 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
         RegionalSequence palette = this.selectedPalette.get();
         graphics.fill(x - 1, y - 1, x + this.width + 1, y + this.height + 1, 0xFF101316);
         if (palette == null && (!settings.strataDecorator || !settings.structuredStrata)) {
-            graphics.drawWordWrap(font, Component.translatable(FTFTranslationKeys.GUI_STRATA_PREVIEW_DISABLED),
+            graphics.drawWordWrap(font, Component.translatable("freeterraforged.gui.strataPreview.disabled"),
                 x + 6, y + 6, this.width - 12, 0xFFE2E5E7);
             return;
         }
@@ -124,13 +123,13 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
         graphics.blit(this.textureId, x, y, this.width, this.height,
             0.0F, 0.0F, IMAGE_WIDTH, IMAGE_HEIGHT, IMAGE_WIDTH, IMAGE_HEIGHT);
         CrossSection section = this.crossSection;
-        Component caption = Component.translatable(FTFTranslationKeys.GUI_STRATA_PREVIEW_COORDINATES,
+        Component caption = Component.translatable("freeterraforged.gui.strataPreview.coordinates",
             section.alongX() ? "Z" : "X", section.fixed(), current.bottom(), current.bottom() + current.verticalSpan() - 1);
         if (section.focus() != null) {
-            caption = Component.translatable(FTFTranslationKeys.GUI_STRATA_PREVIEW_FORMATION, formationName(section.focus()), caption);
+            caption = Component.translatable("freeterraforged.gui.strataPreview.formation", formationName(section.focus()), caption);
         }
         if (current.oreCompatibleOnly()) {
-            caption = Component.translatable(FTFTranslationKeys.GUI_STRATA_PREVIEW_DEEPSLATE, caption);
+            caption = Component.translatable("freeterraforged.gui.strataPreview.deepslate", caption);
         }
         if (palette == null) {
             graphics.drawWordWrap(font, caption, x, y + this.height + 5, this.width, 0xFFE2E5E7);
@@ -141,10 +140,10 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
             int pixel = row * IMAGE_WIDTH + column;
             Component material = this.samples[pixel].getName();
             if (this.formations[pixel] != 0) {
-                material = Component.translatable(FTFTranslationKeys.GUI_STRATA_PREVIEW_FORMATION,
+                material = Component.translatable("freeterraforged.gui.strataPreview.formation",
                     formationName(FORMATIONS[this.formations[pixel] - 1]), material);
             }
-            graphics.renderTooltip(font, Component.translatable(FTFTranslationKeys.GUI_STRATA_PREVIEW_SAMPLE,
+            graphics.renderTooltip(font, Component.translatable("freeterraforged.gui.strataPreview.sample",
                 material, section.x(column, current.span()), current.y(row), section.z(column, current.span())), mouseX, mouseY);
         }
     }
@@ -224,11 +223,11 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
 
     private static Component formationName(Formation formation) {
         return Component.translatable(switch (formation) {
-            case DIKE -> FTFTranslationKeys.GUI_FORMATION_DIKE;
-            case PLUTON -> FTFTranslationKeys.GUI_FORMATION_PLUTON;
-            case DIAPIR -> FTFTranslationKeys.GUI_FORMATION_DIAPIR;
-            case SILL -> FTFTranslationKeys.GUI_FORMATION_SILL;
-            case AUREOLE -> FTFTranslationKeys.GUI_FORMATION_AUREOLE;
+            case DIKE -> "freeterraforged.gui.strataPreview.dike";
+            case PLUTON -> "freeterraforged.gui.strataPreview.pluton";
+            case DIAPIR -> "freeterraforged.gui.strataPreview.diapir";
+            case SILL -> "freeterraforged.gui.strataPreview.sill";
+            case AUREOLE -> "freeterraforged.gui.strataPreview.aureole";
         });
     }
 

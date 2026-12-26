@@ -18,6 +18,31 @@ record Frequency(Noise input, Noise xFreq, Noise zFreq) implements Noise {
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] sx = scratch.alloc(count);
+		float[] sz = scratch.alloc(count);
+		if (this.xFreq instanceof Constant cx && this.zFreq instanceof Constant cz) {
+			float fx = cx.value();
+			float fz = cz.value();
+			for (int i = 0; i < count; i++) {
+				sx[i] = xs[i] * fx;
+				sz[i] = zs[i] * fz;
+			}
+		} else {
+			this.xFreq.computeBatch(xs, zs, sx, count, seed);
+			this.zFreq.computeBatch(xs, zs, sz, count, seed);
+			for (int i = 0; i < count; i++) {
+				sx[i] = xs[i] * sx[i];
+				sz[i] = zs[i] * sz[i];
+			}
+		}
+		this.input.computeBatch(sx, sz, out, count, seed);
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}

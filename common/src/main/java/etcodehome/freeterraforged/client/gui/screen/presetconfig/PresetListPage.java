@@ -2,7 +2,6 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -17,7 +16,6 @@ import etcodehome.freeterraforged.data.worldgen.preset.PresetManager.PM;
 import etcodehome.freeterraforged.platform.ConfigUtil;
 import org.jetbrains.annotations.Nullable;
 import com.google.gson.JsonParser;
-import com.google.gson.stream.JsonWriter;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.JsonOps;
 import io.netty.util.internal.StringUtil;
@@ -34,9 +32,7 @@ import net.minecraft.client.gui.components.toasts.SystemToast.SystemToastId;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.util.GsonHelper;
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.Toasts;
 import etcodehome.freeterraforged.client.gui.screen.page.BisectedPage;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.SaveResult;
@@ -52,7 +48,15 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 	private static final Path LEGACY_FTF_PRESET_PATH = ConfigUtil.legacy_rtf("presets");
 
 	private static final Predicate<String> IS_VALID = Pattern.compile("^[A-Za-z0-9\\-_ ()]+(?<! )$").asPredicate();
-	private static final String DEFAULT_FTF_PRESET_ID = FTFTranslationKeys.GUI_RIVERS_PRESET_NAME;
+	private static final String DEFAULT_FTF_PRESET_ID = "freeterraforged.gui.preset.rivers.name";
+
+	static Path presetDirectory() {
+		return PRESET_PATH;
+	}
+
+	static List<Path> presetDirectories() {
+		return List.of(PRESET_PATH, LEGACY_TF_PRESET_PATH, LEGACY_FTF_PRESET_PATH);
+	}
 
 	private EditBox input;
 	private Button createPreset;
@@ -79,15 +83,16 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 	@Override
 	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_TITLE);
+		return Component.translatable("freeterraforged.gui.selectPreset.title");
 	}
 
 	@Override
 	public void init() {
 		super.init();
+		this.screen.resetPreviewNavigation();
 
 		// Change screen "Next" button label to "Edit"
-		this.screen.nextButton.setMessage(Component.translatable(FTFTranslationKeys.GUI_BUTTON_EDIT));
+		this.screen.nextButton.setMessage(Component.translatable("freeterraforged.gui.button.edit"));
 
 		// Input field
 		this.input = PresetWidgets.createEditBox(this.screen.font, (text) -> {
@@ -113,11 +118,11 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 				this.input.setTextColor(red);
 			}
 
-		}, Component.translatable(FTFTranslationKeys.GUI_INPUT_PROMPT).withStyle(ChatFormatting.DARK_GRAY));
+		}, Component.translatable("freeterraforged.gui.selectPreset.inputPrompt").withStyle(ChatFormatting.DARK_GRAY));
 		this.input.setMaxLength(64);
 
 		// Action Buttons
-		this.createPreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_CREATE, () -> {
+		this.createPreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.create", () -> {
 			String name = this.input.getValue().trim();
 			Preset preset = Presets.makeFTFDefault();
 			preset.presentation().updateLastModified();
@@ -128,7 +133,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			this.rebuildPresets(name);
 		});
 
-		this.renamePreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_RENAME, () -> {
+		this.renamePreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.rename", () -> {
 			WidgetList.Entry<AbstractWidget> selected = this.left.getSelected();
 			if (selected != null && selected.getWidget() instanceof PresetEntry entry && !entry.isBuiltin()) {
 				String newName = this.input.getValue().trim();
@@ -151,15 +156,15 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 					this.input.setValue(StringUtil.EMPTY_STRING);
 					this.rebuildPresets(newName);
 					Toasts.notify(
-							FTFTranslationKeys.GUI_SELECT_PRESET_TITLE,
-							Component.translatable(FTFTranslationKeys.GUI_TOAST_PRESET_RENAMED, newName),
+							"freeterraforged.gui.selectPreset.title",
+							Component.translatable("freeterraforged.gui.toast.preset_renamed", newName),
 							SystemToastId.WORLD_BACKUP
 					);
 				}
 			}
 		});
 
-		this.copyPreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_COPY, () -> {
+		this.copyPreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.copy", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset) {
 				String baseName = preset.getRawName();
 				String copyName = this.findUniqueName(baseName);
@@ -171,7 +176,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			}
 		});
 
-		this.deletePreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_DELETE, () -> {
+		this.deletePreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.delete", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset && !preset.isBuiltin()) {
 				// Find all current custom user preset entries in display order
 				List<PresetEntry> userEntries = this.left.children().stream()
@@ -198,9 +203,9 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			}
 		});
 
-		this.openPresetFolder = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_OPEN_PRESET_FOLDER, () -> {
+		this.openPresetFolder = PresetWidgets.createThrowingButton("freeterraforged.gui.button.openPresetFolder", () -> {
 			Path folderToOpen = PRESET_PATH;
-			if (this.left != null && this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry entry && entry.isLegacy()) {
+			if (this.left != null && this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry entry && !entry.isBuiltin()) {
 				Path parent = entry.getPath().getParent();
 				if (parent != null) {
 					folderToOpen = parent;
@@ -210,21 +215,21 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			this.rebuildPresets();
 		});
 
-		this.openExportFolder = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_OPEN_EXPORT_FOLDER, () -> {
+		this.openExportFolder = PresetWidgets.createThrowingButton("freeterraforged.gui.button.openDatapackFolder", () -> {
 			Util.getPlatform().openUri(EXPORT_PATH.toUri());
 			this.rebuildPresets();
 		});
 
-		this.exportAsDatapack = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_EXPORT_AS_DATAPACK, () -> {
+		this.exportAsDatapack = PresetWidgets.createThrowingButton("freeterraforged.gui.button.export", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset) {
 				Path path = EXPORT_PATH.resolve(preset.getRawName() + ".zip");
 				this.screen.exportAsDatapack(path, preset);
 				this.rebuildPresets();
-				Toasts.notify(FTFTranslationKeys.GUI_BUTTON_EXPORT_SUCCESS, Component.literal(path.toString()), SystemToastId.WORLD_BACKUP);
+				Toasts.notify("freeterraforged.gui.button.export.success", Component.literal(path.toString()), SystemToastId.WORLD_BACKUP);
 			}
 		});
 
-		this.setAsDefaultPreset = PresetWidgets.createThrowingButton(FTFTranslationKeys.GUI_BUTTON_SET_AS_DEFAULT_PRESET, () -> {
+		this.setAsDefaultPreset = PresetWidgets.createThrowingButton("freeterraforged.gui.button.set_as_default", () -> {
 			if (this.left.getSelected() != null && this.left.getSelected().getWidget() instanceof PresetEntry preset) {
 				if (preset.isBuiltin()) {
 					DefaultPresetArchive.setBuiltinSource(preset.getBuiltinId());
@@ -233,7 +238,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 				}
 				this.refreshDefaultPresetIndicators();
 				Toasts.notify(
-					FTFTranslationKeys.GUI_DEFAULT_PRESET_SAVED,
+					"freeterraforged.gui.button.set_as_default.success",
 					Component.literal(preset.getRawName()),
 					SystemToastId.WORLD_BACKUP
 				);
@@ -298,8 +303,8 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 				try {
 					customEntry.save();
 					Toasts.notify(
-							FTFTranslationKeys.GUI_SELECT_PRESET_TITLE,
-							Component.translatable(FTFTranslationKeys.GUI_TOAST_PRESET_CREATED, presetName),
+							"freeterraforged.gui.selectPreset.title",
+							Component.translatable("freeterraforged.gui.toast.preset_created", presetName),
 							SystemToastId.WORLD_BACKUP
 					);
 				} catch (IOException e) {
@@ -367,12 +372,12 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 
 		if(this.selectionDetails != null) {
 			if(entry == null) {
-				this.selectionDetails.setText(Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_NO_SELECTION).withStyle(ChatFormatting.DARK_GRAY));
+				this.selectionDetails.setText(Component.translatable("freeterraforged.gui.select_preset.no_selection").withStyle(ChatFormatting.DARK_GRAY));
 			} else {
 				if(entry.isBuiltin()) {
-					this.selectionDetails.setText(Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_TEMPLATE_DESC).withStyle(ChatFormatting.GRAY));
+					this.selectionDetails.setText(Component.translatable("freeterraforged.gui.select_preset.template_desc").withStyle(ChatFormatting.GRAY));
 				} else {
-					this.selectionDetails.setText(Component.translatable(FTFTranslationKeys.GUI_SELECT_PRESET_CUSTOM_DESC).withStyle(ChatFormatting.GOLD));
+					this.selectionDetails.setText(Component.translatable("freeterraforged.gui.select_preset.custom_desc").withStyle(ChatFormatting.GOLD));
 				}
 			}
 		}
@@ -388,7 +393,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		List<AbstractWidget> widgets = new ArrayList<>();
 
 		// Section 1: User Presets (Your Presets)
-		widgets.add(new CategoryHeader(Component.translatable(FTFTranslationKeys.GUI_HEADER_YOUR_PRESETS).withStyle(ChatFormatting.GOLD)));
+		widgets.add(new CategoryHeader(Component.translatable("freeterraforged.gui.header.your_presets").withStyle(ChatFormatting.GOLD)));
 		List<PresetEntry> userPresets = new ArrayList<>();
 		userPresets.addAll(this.listPresets(PRESET_PATH));
 		userPresets.addAll(this.listPresets(LEGACY_TF_PRESET_PATH));
@@ -404,7 +409,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		});
 
 		if (userPresets.isEmpty()) {
-			widgets.add(new EmptyNoticeLabel(Component.translatable(FTFTranslationKeys.GUI_EMPTY_USER_PRESETS).withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)));
+			widgets.add(new EmptyNoticeLabel(Component.translatable("freeterraforged.gui.empty.user_presets").withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)));
 		} else {
 			widgets.addAll(userPresets);
 		}
@@ -413,20 +418,12 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		widgets.add(new Spacer(12));
 
 		// Section 2: Templates (Included Templates - Standard Light Grey)
-		widgets.add(new CategoryHeader(Component.translatable(FTFTranslationKeys.GUI_HEADER_INCLUDED_TEMPLATES).withStyle(ChatFormatting.GRAY)));
+		widgets.add(new CategoryHeader(Component.translatable("freeterraforged.gui.header.included_templates").withStyle(ChatFormatting.GRAY)));
 
 		// Modern Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_RIVERS_PRESET_NAME), Presets.modernDefaultWithRivers(), ChatFormatting.GRAY));
-
-		// Community Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_COMMUNITY1_PRESET_NAME), Presets.makeCommunityPreset1(), ChatFormatting.GRAY));
-
-		// Legacy Patterns
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_DEFAULT_LEGACY_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_DEFAULT_LEGACY_PRESET_NAME), Presets.makeLegacyDefault(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_BEAUTIFUL_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_BEAUTIFUL_PRESET_NAME), Presets.makeLegacyBeautiful(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_HUGE_BIOMES_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_HUGE_BIOMES_PRESET_NAME), Presets.makeLegacyHugeBiomes(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_LITE_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_LITE_PRESET_NAME), Presets.makeLegacyLite(), ChatFormatting.DARK_GRAY));
-		widgets.add(createTemplateEntry(FTFTranslationKeys.GUI_VANILLAISH_PRESET_NAME, Component.translatable(FTFTranslationKeys.GUI_VANILLAISH_PRESET_NAME), Presets.makeLegacyVanillaish(), ChatFormatting.DARK_GRAY));
+		widgets.add(createTemplateEntry("freeterraforged.gui.preset.rivers.name", Component.translatable("freeterraforged.gui.preset.rivers.name"), Presets.modernDefaultWithRivers()));
+		widgets.add(createTemplateEntry("freeterraforged.gui.preset.singleContinent.name", Component.translatable("freeterraforged.gui.preset.singleContinent.name"), Presets.makeSingleContinent()));
+		widgets.add(createTemplateEntry("freeterraforged.gui.preset.tallMountains.name", Component.translatable("freeterraforged.gui.preset.tallMountains.name"), Presets.makeTallMountains()));
 
 		this.left.replaceEntries(widgets.stream().map(WidgetList.Entry::new).toList());
 		this.refreshDefaultPresetIndicators();
@@ -445,9 +442,9 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		}
 	}
 
-	private PresetEntry createTemplateEntry(String builtinId, Component nameComponent, Preset preset, ChatFormatting nameColor) {
+	private PresetEntry createTemplateEntry(String builtinId, Component nameComponent, Preset preset) {
 		String cleanName = nameComponent.getString();
-		Component label = nameComponent.copy().withStyle(nameColor);
+		Component label = nameComponent.copy().withStyle(ChatFormatting.GRAY);
 		PresetEntry entry = new PresetEntry(cleanName, label, preset, true, this);
 		entry.setBuiltinId(builtinId);
 		return entry;
@@ -498,7 +495,6 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 	}
 
 	private List<PresetEntry> listPresets(Path path) throws IOException {
-		boolean isLegacy = !path.equals(PRESET_PATH);
 		List<PresetEntry> presets = new ArrayList<>();
 		if(Files.exists(path)) {
 			try (var stream = Files.list(path)) {
@@ -514,7 +510,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 						Preset preset = result.resultOrPartial(err -> {}).orElse(null);
 						if(preset != null) {
 							Component label = Component.literal(base).withStyle(ChatFormatting.GOLD);
-							presets.add(new PresetEntry(presetPath, base, label, preset, false, isLegacy, this));
+							presets.add(new PresetEntry(presetPath, base, label, preset, false, this));
 						}
 					} catch (Exception e) {
 						// Silently ignore malformed files or reading hiccups
@@ -628,11 +624,10 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		private Component displayName;
 		private Preset preset;
 		private boolean builtin;
-		private boolean legacy;
 		private boolean defaultPreset;
 		@Nullable private String builtinId;
 
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, boolean legacy, OnPress onPress) {
+		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, OnPress onPress) {
 			super(-1, -1, -1, -1, onPress, displayName);
 			this.path = path;
 			this.rawName = rawName;
@@ -640,31 +635,22 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			this.preset = preset;
 			this.preset.presentation().setPresetName(rawName);
 			this.builtin = builtin;
-			this.legacy = legacy;
 		}
 
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, boolean legacy, PresetListPage page) {
-			this(path, rawName, displayName, preset, builtin, legacy, (b) -> {
+		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, PresetListPage page) {
+			this(path, rawName, displayName, preset, builtin, (b) -> {
 				if(b instanceof PresetEntry entry) {
 					page.selectPreset(entry);
 				}
 			});
 		}
 
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, OnPress onPress) {
-			this(path, rawName, displayName, preset, builtin, false, onPress);
-		}
-
-		public PresetEntry(Path path, String rawName, Component displayName, Preset preset, boolean builtin, PresetListPage page) {
-			this(path, rawName, displayName, preset, builtin, false, page);
-		}
-
 		public PresetEntry(String rawName, Component displayName, Preset preset, boolean builtin, OnPress onPress) {
-			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, false, onPress);
+			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, onPress);
 		}
 
 		public PresetEntry(String rawName, Component displayName, Preset preset, boolean builtin, PresetListPage page) {
-			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, false, page);
+			this(PRESET_PATH.resolve(rawName + ".json"), rawName, displayName, preset, builtin, page);
 		}
 
 		public PresetEntry(Component displayName, Preset preset, boolean builtin, OnPress onPress) {
@@ -691,10 +677,6 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			return this.builtin;
 		}
 
-		public boolean isLegacy() {
-			return this.legacy;
-		}
-
 		public Path getPath() {
 			return this.path;
 		}
@@ -711,7 +693,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 		public void setDefaultIndicator(boolean isDefault) {
 			this.defaultPreset = isDefault;
 			this.setTooltip(isDefault
-					? Tooltip.create(Component.translatable(FTFTranslationKeys.GUI_DEFAULT_PRESET_INDICATOR_TOOLTIP))
+					? Tooltip.create(Component.translatable("freeterraforged.gui.preset.default_indicator.tooltip"))
 					: null);
 		}
 
@@ -731,14 +713,9 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			graphics.drawCenteredString(font, title, x + w / 2, y + 2, textColor);
 
 			// 2. Small subtext tag centered underneath (with last modified timestamp from presentation settings)
-			Component baseSubtext;
-			if (this.builtin) {
-				baseSubtext = Component.translatable(FTFTranslationKeys.GUI_LABEL_TEMPLATE_PRESET);
-			} else if (this.legacy) {
-				baseSubtext = Component.translatable(FTFTranslationKeys.GUI_LABEL_LEGACY_USER_PRESET);
-			} else {
-				baseSubtext = Component.translatable(FTFTranslationKeys.GUI_LABEL_USER_PRESET);
-			}
+			Component baseSubtext = this.builtin
+					? Component.translatable("freeterraforged.gui.label.template_preset")
+					: Component.translatable("freeterraforged.gui.label.user_preset");
 
 			String lastModified = this.preset.presentation().lastModified;
 			Component subtext = (lastModified != null && !lastModified.isEmpty())
@@ -758,25 +735,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 			if (!this.builtin) {
 				this.preset.presentation().setPresetName(this.rawName);
 				this.preset.presentation().updateLastModified();
-
-				Path path = this.getPath();
-				Path tempPath = path.resolveSibling(path.getFileName().toString() + ".tmp");
-
-				Preset.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, this.preset)
-					.resultOrPartial(error -> FTFCommon.LOGGER.error("Failed to encode preset: {}", error))
-					.ifPresent(element -> {
-						try (Writer writer = Files.newBufferedWriter(tempPath);
-							 JsonWriter jsonWriter = new JsonWriter(writer)) {
-							jsonWriter.setSerializeNulls(false);
-							jsonWriter.setIndent("  ");
-							GsonHelper.writeValue(jsonWriter, element, null);
-
-							// Atomic move (if save succeeds, overwrite original)
-							Files.move(tempPath, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-						} catch (IOException e) {
-							FTFCommon.LOGGER.error("Failed to write preset to disk", e);
-						}
-					});
+				RecreatedPresetWorkflow.writePresetFile(this.getPath(), this.preset);
 			}
 		}
 	}

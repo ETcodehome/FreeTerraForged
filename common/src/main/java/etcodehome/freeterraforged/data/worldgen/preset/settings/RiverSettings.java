@@ -4,166 +4,290 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 public class RiverSettings {
-	public static final Codec<RiverSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-		Codec.INT.fieldOf("seedOffset").forGetter((o) -> o.seedOffset),
-		Codec.INT.fieldOf("riverCount").forGetter((o) -> o.riverCount),
-		River.CODEC.fieldOf("mainRivers").forGetter((o) -> o.mainRivers),
-		River.CODEC.fieldOf("branchRivers").forGetter((o) -> o.branchRivers),
-		Lake.CODEC.fieldOf("lakes").forGetter((o) -> o.lakes),
-		Wetland.CODEC.fieldOf("wetlands").forGetter((o) -> o.wetlands)
-	).apply(instance, RiverSettings::new));
-	
+    public static final int DEFAULT_SEED_OFFSET = -807426906;
+    public static final float DEFAULT_DRAINAGE_DENSITY = 1.0F;
+    public static final int DEFAULT_MAX_BREACH_DISTANCE = 2800;
+
+    public static final Codec<RiverSettings> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+        Codec.INT.fieldOf("seedOffset").orElse(DEFAULT_SEED_OFFSET).forGetter(o -> o.seedOffset),
+        Codec.FLOAT.fieldOf("drainageDensity").orElse(DEFAULT_DRAINAGE_DENSITY).forGetter(o -> o.drainageDensity),
+        Codec.INT.fieldOf("maxBreachDistance").orElse(DEFAULT_MAX_BREACH_DISTANCE).forGetter(o -> o.maxBreachDistance),
+        Channel.CODEC.fieldOf("channels").orElseGet(Channel::makeDefault).forGetter(o -> o.channels),
+        Lake.CODEC.fieldOf("lakes").orElseGet(Lake::makeDefault).forGetter(o -> o.lakes),
+        Delta.CODEC.fieldOf("deltas").orElseGet(Delta::makeDefault).forGetter(o -> o.deltas),
+        Floodplain.CODEC.fieldOf("floodplains").orElseGet(Floodplain::makeDefault).forGetter(o -> o.floodplains)
+    ).apply(instance, RiverSettings::new));
+
     public int seedOffset;
-    public int riverCount;
-    public River mainRivers;
-    public River branchRivers;
+    public float drainageDensity;
+    public int maxBreachDistance;
+    public Channel channels;
     public Lake lakes;
-    public Wetland wetlands;
-    
-    public RiverSettings(int seedOffset, int riverCount, River mainRivers, River branchRivers, Lake lakes, Wetland wetlands) {
-        this.seedOffset = seedOffset;
-        this.riverCount = riverCount;
-        this.mainRivers = mainRivers;
-        this.branchRivers = branchRivers;
-        this.lakes = lakes;
-        this.wetlands = wetlands;
-    }
-    
-    public RiverSettings copy() {
-    	return new RiverSettings(this.seedOffset, this.riverCount, this.mainRivers.copy(), this.branchRivers.copy(), this.lakes.copy(), this.wetlands.copy());
+    public Delta deltas;
+    public Floodplain floodplains;
+
+    public RiverSettings(
+            int seedOffset,
+            float drainageDensity,
+            int maxBreachDistance,
+            Channel channels,
+            Lake lakes
+    ) {
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, Delta.makeDefault(), Floodplain.makeDefault());
     }
 
-    public static class River {
-    	public static final Codec<River> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-    		Codec.INT.fieldOf("bedDepth").forGetter((o) -> o.bedDepth),
-    		Codec.INT.fieldOf("minBankHeight").forGetter((o) -> o.minBankHeight),
-    		Codec.INT.fieldOf("maxBankHeight").forGetter((o) -> o.maxBankHeight),
-    		Codec.INT.fieldOf("bankWidth").forGetter((o) -> o.bankWidth),
-    		Codec.INT.fieldOf("bedWidth").forGetter((o) -> o.bedWidth),
-    		Codec.FLOAT.fieldOf("fade").forGetter((o) -> o.fade)
-    	).apply(instance, River::new));
-    	
-        public int bedDepth;
-        public int minBankHeight;
-        public int maxBankHeight;
+    public RiverSettings(
+            int seedOffset,
+            float drainageDensity,
+            int maxBreachDistance,
+            Channel channels,
+            Lake lakes,
+            Delta deltas
+    ) {
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, deltas, Floodplain.makeDefault());
+    }
+
+    public RiverSettings(
+            int seedOffset,
+            float drainageDensity,
+            int maxBreachDistance,
+            Channel channels,
+            Lake lakes,
+            Delta deltas,
+            Floodplain floodplains
+    ) {
+        this.seedOffset = seedOffset;
+        this.drainageDensity = drainageDensity;
+        this.maxBreachDistance = maxBreachDistance;
+        this.channels = channels != null ? channels.copy() : Channel.makeDefault();
+        this.lakes = lakes != null ? lakes.copy() : Lake.makeDefault();
+        this.deltas = deltas != null ? deltas.copy() : Delta.makeDefault();
+        this.floodplains = floodplains != null ? floodplains.copy() : Floodplain.makeDefault();
+    }
+
+    public RiverSettings copy() {
+        return new RiverSettings(
+                this.seedOffset,
+                this.drainageDensity,
+                this.maxBreachDistance,
+                this.channels.copy(),
+                this.lakes.copy(),
+                this.deltas.copy(),
+                this.floodplains.copy()
+        );
+    }
+
+    /**
+     * Unified discharge-scaled river channel, valley, and meander geometry settings.
+     * Width and depth automatically scale continuously from narrow Order-1 headwater creeks up to
+     * wide continental trunk rivers based on accumulated catchment discharge.
+     */
+    public static class Channel {
+        public static final int DEFAULT_BED_WIDTH = 12;
+        public static final int DEFAULT_BED_DEPTH = 7;
+        public static final int DEFAULT_BANK_WIDTH = 24;
+        public static final int DEFAULT_BANK_HEIGHT = 3;
+        public static final float DEFAULT_VALLEY_SLOPE = 2.2F;
+        public static final float DEFAULT_MEANDER_STRENGTH = 1.0F;
+        public static final float DEFAULT_MEANDER_SCALE = 1.0F;
+
+        public static final Codec<Channel> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.INT.fieldOf("bedWidth").orElse(DEFAULT_BED_WIDTH).forGetter(o -> o.bedWidth),
+            Codec.INT.fieldOf("bedDepth").orElse(DEFAULT_BED_DEPTH).forGetter(o -> o.bedDepth),
+            Codec.INT.fieldOf("bankWidth").orElse(DEFAULT_BANK_WIDTH).forGetter(o -> o.bankWidth),
+            Codec.INT.fieldOf("bankHeight").orElse(DEFAULT_BANK_HEIGHT).forGetter(o -> o.bankHeight),
+            Codec.FLOAT.fieldOf("valleySlope").orElse(DEFAULT_VALLEY_SLOPE).forGetter(o -> o.valleySlope),
+            Codec.FLOAT.fieldOf("meanderStrength").orElse(DEFAULT_MEANDER_STRENGTH).forGetter(o -> o.meanderStrength),
+            Codec.FLOAT.fieldOf("meanderScale").orElse(DEFAULT_MEANDER_SCALE).forGetter(o -> o.meanderScale)
+        ).apply(instance, Channel::new));
+
         public int bedWidth;
+        public int bedDepth;
         public int bankWidth;
-        public float fade;
-        
-        public River(int bedDepth, int minBankHeight, int maxBankHeight, int bankWidth, int bedWidth, float fade) {
-            this.bedDepth = bedDepth;
-            this.minBankHeight = minBankHeight;
-            this.maxBankHeight = maxBankHeight;
-            this.bankWidth = bankWidth;
+        public int bankHeight;
+        public float valleySlope;
+        public float meanderStrength;
+        public float meanderScale;
+
+        public Channel(
+                int bedWidth,
+                int bedDepth,
+                int bankWidth,
+                int bankHeight,
+                float valleySlope,
+                float meanderStrength,
+                float meanderScale
+        ) {
             this.bedWidth = bedWidth;
-            this.fade = fade;
+            this.bedDepth = bedDepth;
+            this.bankWidth = bankWidth;
+            this.bankHeight = bankHeight;
+            this.valleySlope = valleySlope;
+            this.meanderStrength = meanderStrength;
+            this.meanderScale = meanderScale;
         }
-        
-        public River copy() {
-        	return new River(this.bedDepth, this.minBankHeight, this.maxBankHeight, this.bankWidth, this.bedWidth, this.fade);
+
+        public Channel copy() {
+            return new Channel(
+                    this.bedWidth,
+                    this.bedDepth,
+                    this.bankWidth,
+                    this.bankHeight,
+                    this.valleySlope,
+                    this.meanderStrength,
+                    this.meanderScale
+            );
+        }
+
+        public static Channel makeDefault() {
+            return new Channel(
+                    DEFAULT_BED_WIDTH,
+                    DEFAULT_BED_DEPTH,
+                    DEFAULT_BANK_WIDTH,
+                    DEFAULT_BANK_HEIGHT,
+                    DEFAULT_VALLEY_SLOPE,
+                    DEFAULT_MEANDER_STRENGTH,
+                    DEFAULT_MEANDER_SCALE
+            );
         }
     }
-    
+
+    /**
+     * Topographic basin lake controls (both exorheic spillway lakes and arid endorheic terminal lakes).
+     */
     public static class Lake {
-    	public static final Codec<Lake> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-    		Codec.FLOAT.fieldOf("chance").forGetter((o) -> o.chance),
-    		Codec.FLOAT.fieldOf("minStartDistance").forGetter((o) -> o.minStartDistance),
-    		Codec.FLOAT.fieldOf("maxStartDistance").forGetter((o) -> o.maxStartDistance),
-    		Codec.INT.fieldOf("depth").forGetter((o) -> o.depth),
-    		Codec.INT.fieldOf("sizeMin").forGetter((o) -> o.sizeMin),
-    		Codec.INT.fieldOf("sizeMax").forGetter((o) -> o.sizeMax),
-    		Codec.INT.fieldOf("minBankHeight").forGetter((o) -> o.minBankHeight),
-    		Codec.INT.fieldOf("maxBankHeight").forGetter((o) -> o.maxBankHeight)
-    	).apply(instance, Lake::new));
+        public static final float DEFAULT_CHANCE = 0.50F;
+        public static final int DEFAULT_DEPTH = 12;
+        public static final int DEFAULT_SIZE_MIN = 135;
+        public static final int DEFAULT_SIZE_MAX = 650;
+        public static final float DEFAULT_BASIN_DEPTH_THRESHOLD = 0.068F;
+        public static final float DEFAULT_ISLAND_CHANCE = 0.45F;
+
+        public static final Codec<Lake> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.FLOAT.fieldOf("chance").orElse(DEFAULT_CHANCE).forGetter(o -> o.chance),
+            Codec.INT.fieldOf("depth").orElse(DEFAULT_DEPTH).forGetter(o -> o.depth),
+            Codec.INT.fieldOf("sizeMin").orElse(DEFAULT_SIZE_MIN).forGetter(o -> o.sizeMin),
+            Codec.INT.fieldOf("sizeMax").orElse(DEFAULT_SIZE_MAX).forGetter(o -> o.sizeMax),
+            Codec.FLOAT.fieldOf("basinDepthThreshold").orElse(DEFAULT_BASIN_DEPTH_THRESHOLD).forGetter(o -> o.basinDepthThreshold),
+            Codec.FLOAT.fieldOf("islandChance").orElse(DEFAULT_ISLAND_CHANCE).forGetter(o -> o.islandChance)
+        ).apply(instance, Lake::new));
 
         public float chance;
-        public float minStartDistance;
-        public float maxStartDistance;
         public int depth;
         public int sizeMin;
         public int sizeMax;
-        public int minBankHeight;
-        public int maxBankHeight;
-        
-        public Lake(float chance, float minStartDistance, float maxStartDistance, int depth, int sizeMin, int sizeMax, int minBankHeight, int maxBankHeight) {
-        	this.chance = chance;
-        	this.minStartDistance = minStartDistance;
-        	this.maxStartDistance = maxStartDistance;
-        	this.depth = depth;
-        	this.sizeMin= sizeMin;
-        	this.sizeMax = sizeMax;
-        	this.minBankHeight = minBankHeight;
-        	this.maxBankHeight = maxBankHeight;
+        public float basinDepthThreshold;
+        public float islandChance;
+
+        public Lake(float chance, int depth, int sizeMin, int sizeMax, float basinDepthThreshold) {
+            this(chance, depth, sizeMin, sizeMax, basinDepthThreshold, DEFAULT_ISLAND_CHANCE);
         }
-        
+
+        public Lake(float chance, int depth, int sizeMin, int sizeMax, float basinDepthThreshold, float islandChance) {
+            this.chance = chance;
+            this.depth = depth;
+            this.sizeMin = sizeMin;
+            this.sizeMax = sizeMax;
+            this.basinDepthThreshold = basinDepthThreshold;
+            this.islandChance = islandChance;
+        }
+
         public Lake copy() {
-        	return new Lake(this.chance, this.minStartDistance, this.maxStartDistance, this.depth, this.sizeMin, this.sizeMax, this.minBankHeight, this.maxBankHeight);
+            return new Lake(this.chance, this.depth, this.sizeMin, this.sizeMax, this.basinDepthThreshold, this.islandChance);
+        }
+
+        public static Lake makeDefault() {
+            return new Lake(
+                    DEFAULT_CHANCE,
+                    DEFAULT_DEPTH,
+                    DEFAULT_SIZE_MIN,
+                    DEFAULT_SIZE_MAX,
+                    DEFAULT_BASIN_DEPTH_THRESHOLD,
+                    DEFAULT_ISLAND_CHANCE
+            );
         }
     }
-    
-    public static class Wetland {
-    	public static final Codec<Wetland> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-    		Codec.FLOAT.fieldOf("chance").forGetter((o) -> o.chance),
-    		Codec.INT.fieldOf("sizeMin").forGetter((o) -> o.sizeMin),
-    		Codec.INT.fieldOf("sizeMax").forGetter((o) -> o.sizeMax)
-    	).apply(instance, Wetland::new));
-    	
+
+    /**
+     * Coastal river delta plain, bifurcating distributary network, and submarine abyssal fan settings.
+     */
+    public static class Delta {
+        public static final float DEFAULT_CHANCE = 0.65F;
+        public static final float DEFAULT_FAN_STRENGTH = 1.0F;
+        public static final float DEFAULT_ABYSSAL_FAN = 1.0F;
+
+        public static final Codec<Delta> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.FLOAT.fieldOf("chance").orElse(DEFAULT_CHANCE).forGetter(o -> o.chance),
+            Codec.FLOAT.fieldOf("fanStrength").orElse(DEFAULT_FAN_STRENGTH).forGetter(o -> o.fanStrength),
+            Codec.FLOAT.fieldOf("abyssalFan").orElse(DEFAULT_ABYSSAL_FAN).forGetter(o -> o.abyssalFan)
+        ).apply(instance, Delta::new));
+
         public float chance;
-        public int sizeMin;
-        public int sizeMax;
-        
-        public Wetland(float chance, int sizeMin, int sizeMax) {
-        	this.chance = chance;
-        	this.sizeMin = sizeMin;
-        	this.sizeMax = sizeMax;
+        public float fanStrength;
+        public float abyssalFan;
+
+        public Delta(float chance, float fanStrength, float abyssalFan) {
+            this.chance = chance;
+            this.fanStrength = fanStrength;
+            this.abyssalFan = abyssalFan;
         }
-        
-        public Wetland copy() {
-        	return new Wetland(this.chance, this.sizeMin, this.sizeMax);
+
+        public Delta copy() {
+            return new Delta(this.chance, this.fanStrength, this.abyssalFan);
+        }
+
+        public static Delta makeDefault() {
+            return new Delta(DEFAULT_CHANCE, DEFAULT_FAN_STRENGTH, DEFAULT_ABYSSAL_FAN);
         }
     }
 
-    public static RiverSettings makeDefault(){
+    /**
+     * Infrequent broad alluvial floodplain valley floors, backswamp marshes, and oxbow lakes
+     * along low-gradient inland trunk rivers.
+     */
+    public static class Floodplain {
+        public static final float DEFAULT_CHANCE = 0.14F;
+        public static final float DEFAULT_WIDTH = 1.0F;
+        public static final float DEFAULT_BIFURCATION_CHANCE = 0.55F;
+
+        public static final Codec<Floodplain> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.FLOAT.fieldOf("chance").orElse(DEFAULT_CHANCE).forGetter(o -> o.chance),
+            Codec.FLOAT.fieldOf("width").orElse(DEFAULT_WIDTH).forGetter(o -> o.width),
+            Codec.FLOAT.fieldOf("bifurcationChance").orElse(DEFAULT_BIFURCATION_CHANCE).forGetter(o -> o.bifurcationChance)
+        ).apply(instance, Floodplain::new));
+
+        public float chance;
+        public float width;
+        public float bifurcationChance;
+
+        public Floodplain(float chance, float width) {
+            this(chance, width, DEFAULT_BIFURCATION_CHANCE);
+        }
+
+        public Floodplain(float chance, float width, float bifurcationChance) {
+            this.chance = chance;
+            this.width = width;
+            this.bifurcationChance = bifurcationChance;
+        }
+
+        public Floodplain copy() {
+            return new Floodplain(this.chance, this.width, this.bifurcationChance);
+        }
+
+        public static Floodplain makeDefault() {
+            return new Floodplain(DEFAULT_CHANCE, DEFAULT_WIDTH, DEFAULT_BIFURCATION_CHANCE);
+        }
+    }
+
+    public static RiverSettings makeDefault() {
         return new RiverSettings(
-            -807426906,
-            10,
-
-            //main rivers
-            new River(
-                7,
-                1,
-                3,
-                24,
-                10,
-                1.0F
-            ),
-
-            //branch rivers
-            new River(
-                7,
-                1,
-                3,
-                16,
-                10,
-                1.0F
-            ),
-
-            new Lake(
-                0.50F,
-                0.0F,
-                1.00F,
-                10,
-                150,
-                500,
-                1,
-                10
-            ),
-
-            new Wetland(
-                0.50F,
-                50,
-                500
-            )
+                DEFAULT_SEED_OFFSET,
+                DEFAULT_DRAINAGE_DENSITY,
+                DEFAULT_MAX_BREACH_DISTANCE,
+                Channel.makeDefault(),
+                Lake.makeDefault(),
+                Delta.makeDefault(),
+                Floodplain.makeDefault()
         );
     }
 }

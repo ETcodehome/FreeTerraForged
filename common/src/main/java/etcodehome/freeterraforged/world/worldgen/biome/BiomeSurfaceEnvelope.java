@@ -1,9 +1,9 @@
 package etcodehome.freeterraforged.world.worldgen.biome;
 
-import java.lang.ref.WeakReference;
 import it.unimi.dsi.fastutil.HashCommon;
 import net.minecraft.core.QuartPos;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
@@ -13,32 +13,32 @@ public final class BiomeSurfaceEnvelope {
 	static final int MAX_OFFSET = 6;
 	static final int MAX_VERTICAL_OFFSET = 5;
 
-	private static final ThreadLocal<Cell> SCRATCH_CELL = ThreadLocal.withInitial(Cell::new);
-
-	private static final class ThreadCache {
+	public static final class ThreadCache {
 		private static final int TABLE_SIZE = 128;
 		private static final int TABLE_MASK = TABLE_SIZE - 1;
 
 		long lastKey = Long.MIN_VALUE;
 		int lastMinY;
-		WeakReference<WorldLookup> lastLookup = new WeakReference<>(null);
+		long lastEnvelopeId = WorldgenThreadCaches.INVALID_GENERATION;
+		long lastLookupId = WorldgenThreadCaches.INVALID_GENERATION;
 
 		final long[] tableKeys = new long[TABLE_SIZE];
 		final int[] tableMinY = new int[TABLE_SIZE];
 		final boolean[] tableValid = new boolean[TABLE_SIZE];
 
-		ThreadCache() {
+		public ThreadCache() {
 			java.util.Arrays.fill(this.tableKeys, Long.MIN_VALUE);
 		}
 
-		void clear() {
+		public void clear() {
 			this.lastKey = Long.MIN_VALUE;
-			this.lastLookup = new WeakReference<>(null);
+			this.lastEnvelopeId = WorldgenThreadCaches.INVALID_GENERATION;
+			this.lastLookupId = WorldgenThreadCaches.INVALID_GENERATION;
 			java.util.Arrays.fill(this.tableValid, false);
 		}
 	}
 
-	private static final ThreadLocal<ThreadCache> THREAD_CACHE = ThreadLocal.withInitial(ThreadCache::new);
+	private final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
 
 	public BiomeSurfaceEnvelope() {
 	}
@@ -66,10 +66,14 @@ public final class BiomeSurfaceEnvelope {
 
 	public int minimumSurfaceY(GeneratorContext context, int quartX, int quartZ) {
 		long key = ((long) quartX << 32) | (quartZ & 0xFFFFFFFFL);
-		ThreadCache cache = THREAD_CACHE.get();
+		WorldgenThreadCaches.ThreadState threadState = WorldgenThreadCaches.current();
+		ThreadCache cache = threadState.biomeSurfaceEnvelope;
 		WorldLookup lookup = context.lookup;
+		long envId = this.generation.id();
+		long lookupId = lookup.cacheGenerationId();
 
-		if (cache.lastKey == key && cache.lastLookup.get() == lookup) {
+		boolean sameOwner = cache.lastEnvelopeId == envId && cache.lastLookupId == lookupId;
+		if (sameOwner && cache.lastKey == key) {
 			if (WorldgenPerfTracker.ACTIVE) {
 				WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
 				ts.biomeEnvelopeCalls++;
@@ -79,7 +83,7 @@ public final class BiomeSurfaceEnvelope {
 		}
 
 		int slot = (int) HashCommon.mix(key) & ThreadCache.TABLE_MASK;
-		if (cache.tableValid[slot] && cache.tableKeys[slot] == key && cache.lastLookup.get() == lookup) {
+		if (sameOwner && cache.tableValid[slot] && cache.tableKeys[slot] == key) {
 			int minY = cache.tableMinY[slot];
 			cache.lastKey = key;
 			cache.lastMinY = minY;
@@ -103,7 +107,7 @@ public final class BiomeSurfaceEnvelope {
 			ts.biomeEnvelopeMisses++;
 		}
 		try {
-			Cell cell = SCRATCH_CELL.get();
+			Cell cell = threadState.biomeEnvelopeScratchCell;
 			lookup.applyCell(cell.reset(), blockX, blockZ, false, false);
 			int minY = context.levels.scale(cell.height);
 
@@ -118,8 +122,9 @@ public final class BiomeSurfaceEnvelope {
 
 			int result = Math.min(context.levels.worldHeight - 1, minY);
 
-			if (cache.lastLookup.get() != lookup) {
-				cache.lastLookup = new WeakReference<>(lookup);
+			if (cache.lastEnvelopeId != envId || cache.lastLookupId != lookupId) {
+				cache.lastEnvelopeId = envId;
+				cache.lastLookupId = lookupId;
 				java.util.Arrays.fill(cache.tableValid, false);
 			}
 			cache.tableKeys[slot] = key;
@@ -138,10 +143,11 @@ public final class BiomeSurfaceEnvelope {
 	}
 
 	public void clear() {
+		this.generation.invalidate();
 		clearThreadCaches();
 	}
 
 	public static void clearThreadCaches() {
-		THREAD_CACHE.get().clear();
+		WorldgenThreadCaches.current().biomeSurfaceEnvelope.clear();
 	}
 }

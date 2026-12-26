@@ -32,10 +32,34 @@ public final class BiomeLocateSearch {
 		BlockPos origin,
 		LocateSearchSettings settings
 	) {
+		Objects.requireNonNull(settings, "settings");
+		return findFirstWithTimeoutMillis(
+			query,
+			target,
+			origin,
+			settings.workerThreads(),
+			java.util.concurrent.TimeUnit.SECONDS.toMillis(settings.timeoutSeconds())
+		);
+	}
+
+	public static CompletableFuture<Result> findFirstWithTimeoutMillis(
+		Query query,
+		Predicate<Holder<Biome>> target,
+		BlockPos origin,
+		int workerThreads,
+		long timeoutMillis
+	) {
 		Objects.requireNonNull(query, "query");
 		Objects.requireNonNull(target, "target");
 		Objects.requireNonNull(origin, "origin");
-		Objects.requireNonNull(settings, "settings");
+		if (workerThreads < 1 || workerThreads > LocateSearchSettings.MAX_WORKER_THREADS) {
+			throw new IllegalArgumentException(
+				"workerThreads must be between 1 and " + LocateSearchSettings.MAX_WORKER_THREADS
+			);
+		}
+		if (timeoutMillis < 1L) {
+			throw new IllegalArgumentException("timeoutMillis must be positive");
+		}
 		SearchPlan plan = query.plan(target);
 		if (!plan.roles().possible()) {
 			return CompletableFuture.completedFuture(new Result(
@@ -44,15 +68,15 @@ public final class BiomeLocateSearch {
 		}
 
 		boolean parallel = query.supportsParallelQueries();
-		int parallelism = parallel ? settings.workerThreads() : 1;
+		int parallelism = parallel ? workerThreads : 1;
 		Executor executor = parallel ? LocateSearchExecutors.parallel() : LocateSearchExecutors.serial();
-		CompletableFuture<ParallelFirstSearch.Result<Match>> search = ParallelFirstSearch.findFirst(
+		CompletableFuture<ParallelFirstSearch.Result<Match>> search = ParallelFirstSearch.findFirstWithTimeoutMillis(
 			origin.getX(),
 			origin.getZ(),
 			() -> query.createTileSampler(target, plan, origin),
 			executor,
 			parallelism,
-			settings.timeoutSeconds()
+			timeoutMillis
 		);
 		CompletableFuture<Result> transformed = search.thenApply(result -> new Result(
 			result.match(),

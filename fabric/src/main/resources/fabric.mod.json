@@ -26,9 +26,6 @@
     ],
     "client": [
       "etcodehome.freeterraforged.fabric.FTFFabricClient"
-    ],
-    "fabric-datagen": [
-      "etcodehome.freeterraforged.fabric.FTFFabric"
     ]
   },
   "depends": {
