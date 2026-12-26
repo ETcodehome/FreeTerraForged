@@ -401,6 +401,7 @@ public final class HydrologyGraph {
         public final float deltaRadius;
         public final float halfAngle;
         public final float plainHeight;
+        public final float apexWaterY;
         public final float abyssalRadius;
         public final float abyssalHalfAngle;
         public final float abyssalThickness;
@@ -408,6 +409,16 @@ public final class HydrologyGraph {
         public final float[] lobeAngles;
         public final float[] lobeWeights;
         public final float phaseSeed;
+        /** Per-sector max radius that remains safely inside the owner continent/cluster Voronoi cell. */
+        public final float[] ownerSafeRadii;
+        /** Per-sector distance from inland apex to original pre-delta coastline. */
+        public final float[] shoreRadii;
+        /** Per-sector target emergent delta shoreline radius (inland wedge + organic arcuate sea protrusion). */
+        public final float[] deltaFrontRadii;
+        /** Angular half-span covered by {@link #ownerSafeRadii}, {@link #shoreRadii}, and {@link #deltaFrontRadii}. */
+        public final float ownerSectorHalfAngle;
+        /** Maximum outer prodelta apron radius (accounts for deep continental slopes + warp). */
+        public final float maxProdeltaRadius;
         public final float minX, minZ, maxX, maxZ;
 
         public DeltaFan(
@@ -419,13 +430,19 @@ public final class HydrologyGraph {
                 float deltaRadius,
                 float halfAngle,
                 float plainHeight,
+                float apexWaterY,
                 float abyssalRadius,
                 float abyssalHalfAngle,
                 float abyssalThickness,
                 float mouthBedRadius,
                 float[] lobeAngles,
                 float[] lobeWeights,
-                float phaseSeed
+                float phaseSeed,
+                float[] ownerSafeRadii,
+                float[] shoreRadii,
+                float[] deltaFrontRadii,
+                float ownerSectorHalfAngle,
+                float maxProdeltaRadius
         ) {
             this.id = id;
             this.apexX = apexX;
@@ -435,6 +452,7 @@ public final class HydrologyGraph {
             this.deltaRadius = deltaRadius;
             this.halfAngle = halfAngle;
             this.plainHeight = plainHeight;
+            this.apexWaterY = apexWaterY;
             this.abyssalRadius = abyssalRadius;
             this.abyssalHalfAngle = abyssalHalfAngle;
             this.abyssalThickness = abyssalThickness;
@@ -442,16 +460,21 @@ public final class HydrologyGraph {
             this.lobeAngles = lobeAngles;
             this.lobeWeights = lobeWeights;
             this.phaseSeed = phaseSeed;
+            this.ownerSafeRadii = ownerSafeRadii;
+            this.shoreRadii = shoreRadii;
+            this.deltaFrontRadii = deltaFrontRadii;
+            this.ownerSectorHalfAngle = ownerSectorHalfAngle;
+            this.maxProdeltaRadius = maxProdeltaRadius;
 
-            float maxR = Math.max(deltaRadius * 1.45F, abyssalRadius * 1.12F) + 72.0F;
-            float maxAng = Math.max(halfAngle * 1.25F, abyssalHalfAngle * 1.15F);
+            float maxR = Math.max(maxProdeltaRadius, abyssalRadius) + 88.0F;
+            float maxAng = Math.max(halfAngle * 1.25F, Math.max(abyssalHalfAngle * 1.15F, ownerSectorHalfAngle));
             float baseAngle = (float) Math.atan2(dirZ, dirX);
 
-            float x0 = apexX - 72.0F;
-            float x1 = apexX + 72.0F;
-            float z0 = apexZ - 72.0F;
-            float z1 = apexZ + 72.0F;
-            int steps = 16;
+            float x0 = apexX - 88.0F;
+            float x1 = apexX + 88.0F;
+            float z0 = apexZ - 88.0F;
+            float z1 = apexZ + 88.0F;
+            int steps = 20;
             for (int i = 0; i <= steps; i++) {
                 float a = baseAngle - maxAng + (2.0F * maxAng * i) / steps;
                 float px = apexX + (float) Math.cos(a) * maxR;
@@ -465,6 +488,33 @@ public final class HydrologyGraph {
             this.minZ = z0 - 48.0F;
             this.maxX = x1 + 48.0F;
             this.maxZ = z1 + 48.0F;
+        }
+
+        public float sampleOwnerSafeRadius(float theta) {
+            return sampleSectorArray(ownerSafeRadii, theta, Math.max(maxProdeltaRadius, abyssalRadius) + 256.0F);
+        }
+
+        public float sampleShoreRadius(float theta) {
+            return sampleSectorArray(shoreRadii, theta, deltaRadius * 0.55F);
+        }
+
+        public float sampleDeltaFrontRadius(float theta) {
+            return sampleSectorArray(deltaFrontRadii, theta, deltaRadius);
+        }
+
+        private float sampleSectorArray(float[] arr, float theta, float fallback) {
+            if (arr == null || arr.length == 0 || ownerSectorHalfAngle <= 1.0e-4F) {
+                return fallback;
+            }
+            int n = arr.length;
+            if (n == 1) {
+                return arr[0];
+            }
+            float u = (theta + ownerSectorHalfAngle) / (2.0F * ownerSectorHalfAngle);
+            float f = NoiseUtil.clamp(u, 0.0F, 1.0F) * (n - 1);
+            int i0 = Math.min((int) f, n - 2);
+            float frac = f - i0;
+            return arr[i0] + (arr[i0 + 1] - arr[i0]) * frac;
         }
     }
 
@@ -833,7 +883,7 @@ public final class HydrologyGraph {
             int bx1 = Math.clamp((NoiseUtil.floor(fan.maxX) >> BUCKET_SHIFT) - bucketMinX, 0, bucketW - 1);
             int bz0 = Math.clamp((NoiseUtil.floor(fan.minZ) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
             int bz1 = Math.clamp((NoiseUtil.floor(fan.maxZ) >> BUCKET_SHIFT) - bucketMinZ, 0, bucketH - 1);
-            float maxR = Math.max(fan.deltaRadius * 1.45F, fan.abyssalRadius * 1.12F) + BUCKET_SIZE * 0.9F;
+            float maxR = Math.max(fan.maxProdeltaRadius, fan.abyssalRadius) + 88.0F + BUCKET_SIZE * 0.9F;
             float maxRSq = maxR * maxR;
 
             for (int bz = bz0; bz <= bz1; bz++) {
