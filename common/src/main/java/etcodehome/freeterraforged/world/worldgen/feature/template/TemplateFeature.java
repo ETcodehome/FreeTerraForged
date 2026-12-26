@@ -21,8 +21,10 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
@@ -55,8 +57,6 @@ public class TemplateFeature extends Feature<Config<?>> {
         }
         
         if(world.getServer() instanceof FTFMinecraftServer ftfMinecraftServer) {
-	        DecoratorConfig<T> decoratorConfig = config.decorator();
-	        
 	        ResourceLocation templateName = nextTemplate(config.templates, rand);
 
 			// safely load features and fail verbosely otherwise
@@ -65,27 +65,54 @@ public class TemplateFeature extends Feature<Config<?>> {
 				FTFCommon.LOGGER.error("Template failed to load: " + templateName);
 				return false;
 			}
-	        
-	        Dimensions dimensions = template.getDimensions(mirror, rotation);
-	        TemplatePlacement<T> placement = config.placement();
-	        if (!placement.canPlaceAt(world, pos, dimensions)) {
-	            return false;
-	        }
-	
-	        Paste paste = pasteType.get(template);
-	        T buffer = placement.createContext();
-	        if (paste.apply(world, buffer, pos, mirror, rotation, placement, config.paste())) {
-	            ResourceLocation biome = world.getBiome(pos).unwrapKey().map(ResourceKey::registry).orElse(null);
-	            for (TemplateDecorator<T> decorator : decoratorConfig.getDecorators(biome)) {
-	                decorator.apply(world, buffer, rand, modified);
-	            }
-	            return true;
-	        }
-	
-	        return false;
+
+	        return pasteTemplate(world, rand, pos, mirror, rotation, template, config, pasteType, modified);
         } else {
         	throw new IllegalStateException();
         }
+    }
+
+    public static <T extends TemplateContext> boolean pasteTemplate(
+        WorldGenLevel world,
+        RandomSource rand,
+        BlockPos pos,
+        Mirror mirror,
+        Rotation rotation,
+        FeatureTemplate template,
+        Config<T> config,
+        PasteType pasteType,
+        boolean modified
+    ) {
+        DecoratorConfig<T> decoratorConfig = config.decorator();
+        Dimensions dimensions = template.getDimensions(mirror, rotation);
+        TemplatePlacement<T> placement = config.placement();
+        if (!placement.canPlaceAt(world, pos, dimensions)) {
+            return false;
+        }
+
+        BlockPos belowPos = pos.below();
+        BlockState previousBelow = null;
+        if (placement.shouldPlaceDirtUnderTrunk(world, pos)) {
+            previousBelow = world.getBlockState(belowPos);
+            world.setBlock(belowPos, Blocks.DIRT.defaultBlockState(), 2);
+        }
+
+        Paste paste = pasteType.get(template);
+        T buffer = placement.createContext();
+        if (paste.apply(world, buffer, pos, mirror, rotation, placement, config.paste())) {
+            placement.afterPlace(world, pos, buffer);
+            ResourceLocation biome = world.getBiome(pos).unwrapKey().map(ResourceKey::registry).orElse(null);
+            for (TemplateDecorator<T> decorator : decoratorConfig.getDecorators(biome)) {
+                decorator.apply(world, buffer, rand, modified);
+            }
+            return true;
+        }
+
+        if (previousBelow != null) {
+            world.setBlock(belowPos, previousBelow, 2);
+        }
+
+        return false;
     }
 
 	private static ResourceLocation nextTemplate(List<ResourceLocation> templates, RandomSource random) {

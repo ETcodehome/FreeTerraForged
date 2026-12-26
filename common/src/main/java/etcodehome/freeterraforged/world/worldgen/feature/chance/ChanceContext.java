@@ -6,6 +6,8 @@ public class ChanceContext {
     private int length;
     private float total = 0.0F;
     private float[] buffer;
+    float cachedElevation = Float.NaN;
+    float cachedBiomeEdge = Float.NaN;
 
     public ChanceContext(int length, float total, float[] buffer) {
     	this.length = length;
