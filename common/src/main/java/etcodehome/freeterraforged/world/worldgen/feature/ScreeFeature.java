@@ -29,7 +29,6 @@ import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.feature.ScreeFeature.Config;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
@@ -183,7 +182,7 @@ public class ScreeFeature extends Feature<Config> {
 
         BlockState top = chunk.getBlockState(pos);
         if(top.is(FTFBlockTags.ERODIBLE)) {
-            BlockState material = getMaterial(config, levels, rand, clusterNoise, warpX, warpZ, generator, cell, pos, surfaceY, top, generator instanceof NoiseBasedChunkGenerator noiseChunkGenerator ? noiseChunkGenerator.generatorSettings().value().defaultBlock() : Blocks.STONE.defaultBlockState());
+            BlockState material = resolveMaterial(config, rand, clusterNoise, warpX, warpZ, cell, pos, top, generator instanceof NoiseBasedChunkGenerator noiseChunkGenerator ? noiseChunkGenerator.generatorSettings().value().defaultBlock() : Blocks.STONE.defaultBlockState());
             if (material != top) {
                 // Treat TUFF as a decorative band (like Mossy Cobble) rather than running erodeRock on it
                 if (material.is(FTFBlockTags.ROCK) && !material.is(Blocks.TUFF)) {
@@ -231,44 +230,20 @@ public class ScreeFeature extends Feature<Config> {
         }
     }
 
-    private static BlockState getMaterial(Config config, Levels levels, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, ChunkGenerator generator, Cell cell, BlockPos.MutableBlockPos pos, int surfaceY, BlockState top, BlockState middle) {
+    static BlockState resolveMaterial(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ, Cell cell, BlockPos.MutableBlockPos pos, BlockState top, BlockState middle) {
         int x = pos.getX();
         int z = pos.getZ();
-        float height = cell.height + rand.compute(x, z, 0) * config.heightModifier();
         float steepness = cell.gradient + rand.compute(x, z, 1) * config.slopeModifier();
 
-        // Continental uplift offset in normalized float space
-        float upliftNormalized = ContinentalHydrology.getComplexWaterHeight(
-                cell.waterTable,
-                cell.upliftVerticalScale,
-                cell.continentSizeModifier,
-                levels
-        );
-
-        // Uplift baseline in normalized float space (sea level + uplift)
-        float upliftBaselineNormalized = levels.water + upliftNormalized;
-
-        // Add config relative offsets (converted from 0..255 scale to 0.0..1.0 float scale)
-        float effectiveRockBias = upliftBaselineNormalized + (config.rockMin() / 255.0f);
-        float effectiveDirtBias = upliftBaselineNormalized + (config.dirtMin() / 255.0f);
-
-        float rockVarFloat = config.rockVar() / 255.0f;
-        float dirtVarFloat = config.dirtVar() / 255.0f;
-
-        // Sample noise using the float overload (scale, bias)
-        float rockThreshold = ColumnDecorator.sampleNoise(x, z, rockVarFloat, effectiveRockBias);
-        float dirtThreshold = ColumnDecorator.sampleNoise(x, z, dirtVarFloat, effectiveDirtBias);
-
-        // Compare normalized 'height' (0.0 - 1.0) against normalized thresholds
-        if (steepness > config.rockSteepness() || height > rockThreshold) {
+        if (steepness > config.rockSteepness()) {
             return rock(middle);
         }
 
-        if (steepness > config.screeSteepness() || height > rockThreshold) {
+        if (steepness > config.screeSteepness()) {
             return Blocks.TUFF.defaultBlockState();
         }
 
-        if (steepness > config.dirtSteepness() && height > dirtThreshold) {
+        if (steepness > config.dirtSteepness()) {
             return ground(config, clusterNoise, warpX, warpZ, rand, pos, top);
         }
 
