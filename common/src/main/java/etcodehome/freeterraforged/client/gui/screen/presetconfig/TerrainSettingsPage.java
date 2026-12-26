@@ -20,6 +20,7 @@ public class TerrainSettingsPage extends PresetEditorPage {
 	private CycleButton<Boolean> fancyMountains;
 	private CycleButton<Boolean> legacyMountainScaling;
 	private Slider mountainVariety;
+	private Slider mountainChainScale;
 	
 	private Slider steppeWeight;
 	private Slider steppeBaseScale;
@@ -122,6 +123,11 @@ public class TerrainSettingsPage extends PresetEditorPage {
 		});
 		this.mountainVariety = PresetWidgets.createFloatSlider(general.mountainVariety, 0.0F, 1.0F, "freeterraforged.gui.slider.mountainVariety", (slider, value) -> {
 			general.mountainVariety = (float) slider.scaleValue(value);
+			this.regenerate();
+			return value;
+		});
+		this.mountainChainScale = PresetWidgets.createFloatSlider(general.mountainChainScale, General.MIN_MOUNTAIN_CHAIN_SCALE, General.MAX_MOUNTAIN_CHAIN_SCALE, "freeterraforged.gui.slider.mountainChainScale", (slider, value) -> {
+			general.mountainChainScale = (float) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
@@ -374,9 +380,16 @@ public class TerrainSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.terrainRegionSize);
 		this.left.addWidget(this.globalVerticalScale);
 		this.left.addWidget(this.globalHorizontalScale);
+
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.mountains"));
+		this.left.addWidget(this.mountainsWeight);
+		this.left.addWidget(this.mountainsBaseScale);
+		this.left.addWidget(this.mountainsVerticalScale);
+		this.left.addWidget(this.mountainsHorizontalScale);
 		this.left.addWidget(this.fancyMountains);
 		this.left.addWidget(this.legacyMountainScaling);
 		this.left.addWidget(this.mountainVariety);
+		this.left.addWidget(this.mountainChainScale);
 
 		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.steppe"));
 		this.left.addWidget(this.steppeWeight);
@@ -419,12 +432,6 @@ public class TerrainSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.torridonianBaseScale);
 		this.left.addWidget(this.torridonianVerticalScale);
 		this.left.addWidget(this.torridonianHorizontalScale);
-		
-		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.mountains"));
-		this.left.addWidget(this.mountainsWeight);
-		this.left.addWidget(this.mountainsBaseScale);
-		this.left.addWidget(this.mountainsVerticalScale);
-		this.left.addWidget(this.mountainsHorizontalScale);
 		
 		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.volcano"));
 		this.left.addWidget(this.volcanoWeight);

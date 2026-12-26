@@ -343,6 +343,8 @@
   "freeterraforged.gui.slider.globalHorizontalScale.tooltip": "统一控制所有地形的水平缩放；数值越大，地形特征越宽展。",
   "freeterraforged.gui.slider.mountainVariety": "山地多样性",
   "freeterraforged.gui.slider.mountainVariety.tooltip": "控制不同山地区域之间的差异。设为 0 时所有山地共用相同参数；提高数值会让不同区域的山高、山宽、基底海拔和侵蚀特征更加多样。",
+  "freeterraforged.gui.slider.mountainChainScale": "山脉链高度倍率",
+  "freeterraforged.gui.slider.mountainChainScale.tooltip": "控制大陆级山脉链相对于普通山地区域的垂直高度倍率。设为 1.0 时山脉链与普通山地高度一致；提高数值可使山脉链明显高于周围山脉。",
   "freeterraforged.gui.slider.globalVerticalScale": "全局垂直缩放",
   "freeterraforged.gui.slider.globalVerticalScale.tooltip": "统一控制所有地形的垂直缩放；数值越大，地形起伏越明显。",
   "freeterraforged.gui.slider.inland": "内陆",

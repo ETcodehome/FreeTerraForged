@@ -45,6 +45,7 @@ public class ActivePresetSnapshotTest {
 			assertEquals(original.caves().cheeseCaveProbability, parsed.caves().cheeseCaveProbability);
 			assertEquals(original.climate().temperature.scale, parsed.climate().temperature.scale);
 			assertEquals(original.terrain().general.terrainRegionSize, parsed.terrain().general.terrainRegionSize);
+			assertEquals(original.terrain().general.mountainChainScale, parsed.terrain().general.mountainChainScale, 1e-6F);
 			assertEquals(original.rivers().drainageDensity, parsed.rivers().drainageDensity);
 			assertEquals(original.rivers().maxBreachDistance, parsed.rivers().maxBreachDistance);
 			assertEquals(original.rivers().channels.meanderStrength, parsed.rivers().channels.meanderStrength);
@@ -80,6 +81,7 @@ public class ActivePresetSnapshotTest {
 		assertEquals(0.60489154F, tall.world().continent.continentSkipping, 1e-6F);
 		assertEquals(10.0F, tall.terrain().mountains.weight, 1e-6F);
 		assertEquals(1.6927084F, tall.terrain().mountains.verticalScale, 1e-6F);
+		assertEquals(1.6927084F, tall.terrain().general.mountainChainScale, 1e-6F);
 		assertEquals(1280, tall.climate().biomeShape.biomeSize);
 		assertEquals(ClimateSettings.BiomeNoise.EdgeType.BILLOW, tall.climate().biomeEdgeShape.type);
 		assertEquals(0.20054477F, tall.erosionFilters().scale, 1e-6F);

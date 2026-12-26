@@ -556,9 +556,27 @@ public class FloatingHydrologyTest {
                     if (probe.riverWaterLevel <= 0.0F || wy <= bedY) continue;
                     waterSamples++;
 
-                    // Check immediate 1..4 block dry bank neighbors for floating aqueduct drops
+                    double flowX = 0.0;
+                    double flowZ = 0.0;
+                    if (probe.hasFlow) {
+                        double theta = (probe.flowAngle & 31) / 32.0 * (Math.PI * 2.0);
+                        flowX = Math.cos(theta);
+                        flowZ = Math.sin(theta);
+                    }
+
+                    // Check immediate 1..4 block dry bank neighbors for floating aqueduct drops.
+                    // For dist > 1, skip the forward downstream cone along the river's own flow vector
+                    // so a steep mountain cascade dropping naturally into a lower downstream confluence
+                    // is not misclassified as a floating lateral canyon bank.
                     for (int dist : dists) {
                         for (int[] d : dirs) {
+                            if (dist > 1 && probe.hasFlow) {
+                                double dirLen = Math.hypot(d[0], d[1]);
+                                double flowDot = (d[0] * flowX + d[1] * flowZ) / dirLen;
+                                if (flowDot > 0.70) {
+                                    continue;
+                                }
+                            }
                             int nx = wx + d[0] * dist;
                             int nz = wz + d[1] * dist;
                             ctx.heightmap.applyTerrain(neighbor.reset(), nx, nz);

@@ -169,6 +169,7 @@ public final class EffectivePresetSnapshot {
 		general.addProperty("fancyMountains", settings.general.fancyMountains);
 		general.addProperty("legacyMountainScaling", settings.general.legacyMountainScaling);
 		general.addProperty("mountainVariety", settings.general.mountainVariety);
+		general.addProperty(TerrainSettings.General.MOUNTAIN_CHAIN_SCALE_KEY, settings.general.mountainChainScale);
 
 		JsonObject result = new JsonObject();
 		result.add("general", general);

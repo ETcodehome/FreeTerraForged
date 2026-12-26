@@ -44,7 +44,7 @@ final class PresetViewModel {
 		Map.entry("caves", List.of("noiseCaves", "carvers")),
 		Map.entry("climate", List.of("temperature", "moisture", "biomeShape", "biomeEdgeShape", "climateEffects")),
 		Map.entry("terrain", List.of(
-			"general", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "mountains", "volcano", "stratovolcano"
+			"general", "mountains", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "volcano", "stratovolcano"
 		)),
 		Map.entry("rivers", List.of("general", "channels", "lakes", "deltas", "floodplains")),
 		Map.entry("flow", List.of("riverFlowDynamics")),
@@ -137,6 +137,28 @@ final class PresetViewModel {
 		}
 
 		List<Section> sections = new ArrayList<>();
+		if (category.equals("terrain")) {
+			List<Setting> generalSettings = grouped.get("general");
+			if (generalSettings != null && !generalSettings.isEmpty()) {
+				List<Setting> remainingGeneral = new ArrayList<>();
+				List<Setting> mountainExtras = new ArrayList<>();
+				for (Setting setting : generalSettings) {
+					if (isTerrainMountainGeneralSetting(setting.path())) {
+						mountainExtras.add(setting);
+					} else {
+						remainingGeneral.add(setting);
+					}
+				}
+				if (!mountainExtras.isEmpty()) {
+					if (remainingGeneral.isEmpty()) {
+						grouped.remove("general");
+					} else {
+						grouped.put("general", remainingGeneral);
+					}
+					grouped.computeIfAbsent("mountains", ignored -> new ArrayList<>()).addAll(mountainExtras);
+				}
+			}
+		}
 		for (String sectionKey : orderedKeys(grouped, SECTION_ORDER.getOrDefault(category, List.of()))) {
 			sections.add(new Section(
 				sectionKey,
@@ -145,6 +167,14 @@ final class PresetViewModel {
 			));
 		}
 		return List.copyOf(sections);
+	}
+
+	private static boolean isTerrainMountainGeneralSetting(String path) {
+		return switch (lastSegment(path)) {
+			case "fancyMountains", "legacyMountainScaling", "mountainVariety",
+				TerrainSettings.General.MOUNTAIN_CHAIN_SCALE_KEY -> true;
+			default -> false;
+		};
 	}
 
 	private static void collectSettings(

@@ -143,7 +143,8 @@ public class Presets {
 								6.070456F,
 								true,
 								false,
-								0.0F
+								0.0F,
+								1.6927084F
 						),
 						// steppe
 						new Terrain(2.1397927F, 2.0F, 3.0339615F, 0.6151203F),

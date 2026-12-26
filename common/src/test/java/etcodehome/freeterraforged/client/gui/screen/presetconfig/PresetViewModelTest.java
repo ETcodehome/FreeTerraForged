@@ -41,6 +41,55 @@ class PresetViewModelTest {
 		assertSectionHasTypeSetting(climate, "moisture", "Modulo radial");
 	}
 
+	@Test
+	@DisplayName("PresetViewModel places mountains immediately below general and groups mountain-tied settings under mountains")
+	void terrainSectionsPlaceMountainsAfterGeneralWithMountainSettings() {
+		Preset preset = Presets.makeFTFDefault();
+		JsonObject snapshot = EffectivePresetSnapshot.create(preset);
+		List<PresetViewModel.Category> categories = PresetViewModel.create(snapshot);
+
+		PresetViewModel.Category terrain = categories.stream()
+			.filter(c -> c.key().equals("terrain"))
+			.findFirst()
+			.orElseThrow();
+
+		List<String> sectionKeys = terrain.sections().stream()
+			.map(PresetViewModel.Section::key)
+			.toList();
+		assertEquals(
+			List.of("general", "mountains", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "volcano", "stratovolcano"),
+			sectionKeys
+		);
+
+		PresetViewModel.Section general = terrain.sections().get(0);
+		List<String> generalPaths = general.settings().stream().map(PresetViewModel.Setting::path).toList();
+		assertEquals(
+			List.of(
+				"terrain.general.terrainSeedOffset",
+				"terrain.general.terrainRegionSize",
+				"terrain.general.globalVerticalScale",
+				"terrain.general.globalHorizontalScale"
+			),
+			generalPaths
+		);
+
+		PresetViewModel.Section mountains = terrain.sections().get(1);
+		List<String> mountainPaths = mountains.settings().stream().map(PresetViewModel.Setting::path).toList();
+		assertEquals(
+			List.of(
+				"terrain.mountains.weight",
+				"terrain.mountains.baseScale",
+				"terrain.mountains.verticalScale",
+				"terrain.mountains.horizontalScale",
+				"terrain.general.fancyMountains",
+				"terrain.general.legacyMountainScaling",
+				"terrain.general.mountainVariety",
+				"terrain.general.mountainChainScale"
+			),
+			mountainPaths
+		);
+	}
+
 	private static void assertSectionHasTypeSetting(PresetViewModel.Category climate, String sectionKey, String expectedDisplay) {
 		PresetViewModel.Section section = climate.sections().stream()
 			.filter(s -> s.key().equals(sectionKey))

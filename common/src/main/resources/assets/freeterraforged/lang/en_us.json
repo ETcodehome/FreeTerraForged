@@ -343,6 +343,8 @@
   "freeterraforged.gui.slider.globalHorizontalScale.tooltip": "Globally controls the horizontal scaling of terrain",
   "freeterraforged.gui.slider.mountainVariety": "Mountain Variety",
   "freeterraforged.gui.slider.mountainVariety.tooltip": "Controls variation between mountain regions. At 0 all mountains share the same parameters. Higher values spread height, width, base elevation, and erosion character across regions for more diverse mountain ranges",
+  "freeterraforged.gui.slider.mountainChainScale": "Mountain Chain Scale",
+  "freeterraforged.gui.slider.mountainChainScale.tooltip": "Relative vertical height multiplier applied to continental mountain chains compared to regional mountains. At 1.0, mountain chains match regional mountain height; higher values make chains tower above surrounding ranges.",
   "freeterraforged.gui.slider.globalVerticalScale": "Global Vertical Scale",
   "freeterraforged.gui.slider.globalVerticalScale.tooltip": "Globally controls the vertical scaling of terrain",
   "freeterraforged.gui.slider.inland": "Inland",
