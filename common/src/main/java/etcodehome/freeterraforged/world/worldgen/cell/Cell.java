@@ -68,6 +68,9 @@ public class Cell {
     public int continentZ;
     public float upliftVerticalScale;
     public boolean erosionMask;
+    /// True when a post-ceiling meta-region feature (e.g., stratovolcano) raised or claimed this
+    /// cell's height after {@code TerrainCeiling} ran, using its own build-limit headroom compression.
+    public boolean postCeilingHeight = false;
     public Terrain terrain;
     public float erosion;
     public float weirdness;
@@ -129,6 +132,7 @@ public class Cell {
         this.continentX = other.continentX;
         this.continentZ = other.continentZ;
         this.erosionMask = other.erosionMask;
+        this.postCeilingHeight = other.postCeilingHeight;
         this.terrain = other.terrain;
         this.erosion = other.erosion;
         this.weirdness = other.weirdness;

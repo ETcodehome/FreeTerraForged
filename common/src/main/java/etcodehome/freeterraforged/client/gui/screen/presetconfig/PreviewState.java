@@ -29,6 +29,7 @@ final class PreviewState {
     BiomePreview.Sidecar biomes;
     WorldSettings.Properties frameProperties;
     Levels frameLevels;
+    boolean frameTerrainCeilingEnabled;
     boolean generatedWithBiomePipeline;
     int centerX, centerZ;
     int hoveredCoordX, hoveredCoordZ;

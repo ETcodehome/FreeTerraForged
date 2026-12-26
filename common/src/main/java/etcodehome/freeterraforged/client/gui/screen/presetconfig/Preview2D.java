@@ -146,16 +146,21 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     @Override
-    public int[] createRasterData(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, RasterParams params) {
+    public int[] createRasterData(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, boolean terrainCeilingEnabled, RasterParams params) {
+        return rasterize(tile, biomes, mode, levels, properties, terrainCeilingEnabled, params);
+    }
+
+    static int[] rasterize(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, boolean terrainCeilingEnabled, RasterParams params) {
         int stroke = params.border;
         int tileWidth = tile.size();
-        int heightLimit = TerrainCeiling.buildLimitHeight(properties, TerrainCeiling.isEnabled(this.page.preset()));
+        int heightLimit = TerrainCeiling.buildLimitHeight(properties, terrainCeilingEnabled);
         int[] pixels = new int[tileWidth * tileWidth];
         tile.iterate((cell, bx, bz) -> {
             int color;
+            int cellHeightLimit = TerrainCeiling.cellBuildLimitHeight(heightLimit, properties.worldHeight, cell.postCeilingHeight);
             if (bx < stroke || bz < stroke || bx >= tileWidth - stroke || bz >= tileWidth - stroke) {
                 color = 0xFF000000;
-            } else if (levels.scale(cell.height) > heightLimit) {
+            } else if (levels.scale(cell.height) > cellHeightLimit) {
                 color = 0xFFFF00FF;
             } else {
                 int biomeColor = biomes == null ? 0xFFFF00FF : biomes.color(bx, bz);

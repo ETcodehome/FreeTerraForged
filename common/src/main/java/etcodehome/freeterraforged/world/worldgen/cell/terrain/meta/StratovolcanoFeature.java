@@ -498,6 +498,9 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             }
         }
         cell.height = finalHeight;
+        if (finalHeight > baseHeight) {
+            cell.postCeilingHeight = true;
+        }
 
         // 6. Control point & continentalness consistency for coastal peninsulas and oceanic megavolcano islands
         if (cell.height > this.levels.water) {
@@ -555,9 +558,11 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
 
             if (inActivePipe) {
                 cell.terrain = TerrainType.VOLCANO_PIPE;
+                cell.postCeilingHeight = true;
                 cell.terrainRegionBlendRgb = -1;
             } else if (volcanoBlend > 0.30F || normH > 0.10F) {
                 cell.terrain = TerrainType.VOLCANO;
+                cell.postCeilingHeight = true;
                 float colorAlpha = smoothstep(0.05F, 0.55F, Math.max(volcanoBlend, normH * 1.8F));
                 if (colorAlpha >= 0.99F) {
                     cell.terrainRegionBlendRgb = -1;

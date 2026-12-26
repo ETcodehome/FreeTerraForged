@@ -18,12 +18,15 @@ package etcodehome.freeterraforged.world.worldgen.cell.filter;
 
 import java.util.function.IntFunction;
 
+import org.jetbrains.annotations.Nullable;
+
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ErosionFilterSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.biome.ReferenceWeirdness;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainCeiling;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
 
@@ -197,6 +200,8 @@ public class Erosion implements Filter {
     private final float gain;
     private final ErosionFilterSettings s;
     private final Levels levels;
+    private final float ceilingMaxNorm;
+    private final float postCeilingMaxNorm;
 
     public Erosion(
             final int seed,
@@ -205,10 +210,23 @@ public class Erosion implements Filter {
             final Levels levels,
             final ErosionFilterSettings settings
     ) {
+        this(seed, mapSize, modifier, levels, settings, null);
+    }
+
+    public Erosion(
+            final int seed,
+            final int mapSize,
+            final Modifier modifier,
+            final Levels levels,
+            final ErosionFilterSettings settings,
+            final @Nullable TerrainCeiling terrainCeiling
+    ) {
         this.seed = seed;
         this.mapSize = mapSize;
         this.modifier = modifier;
         this.levels = levels;
+        this.ceilingMaxNorm = terrainCeiling != null ? terrainCeiling.maximum() : Float.POSITIVE_INFINITY;
+        this.postCeilingMaxNorm = Math.max(0.0F, levels.worldHeight - 1) / (float) levels.terrainScaleFactor;
 
         this.s = settings != null ? settings : (PresetManager.PM.erosionFilterSettings != null ? PresetManager.PM.erosionFilterSettings : ErosionFilterSettings.makeDefault());
         this.scaleBlocks = s.scale * BASE_WAVELENGTH_BLOCKS;
@@ -476,18 +494,8 @@ public class Erosion implements Filter {
                         accumulatedHeightDelta * flatGate * sedimentModifier,
                         -maxDepth, maxDepth);
 
-                float limitedBlocks = gatedBlocks;
-                if (limitedBlocks > 0.0f) {
-                    final float headroom = (envHi[idx] - baseHeight) * worldH + ENVELOPE_MARGIN_BLOCKS;
-                    limitedBlocks = limitedBlocks * headroom / (limitedBlocks + headroom);
-                }
-
-                final float deltaNormalized = limitedBlocks / worldH;
-                final float change = erosionFactor * deltaNormalized;
-                float nextHeight = cell.height + change;
-                if (cell.lakeRimFloor > 0.0F && nextHeight < cell.lakeRimFloor) {
-                    nextHeight = cell.lakeRimFloor;
-                }
+                final float nextHeight = this.applyBoundedHeightDelta(
+                        cell, baseHeight, envHi[idx], gatedBlocks, erosionFactor, worldH);
                 cell.heightErosion += (nextHeight - cell.height);
                 cell.height = nextHeight;
             }
@@ -520,6 +528,47 @@ public class Erosion implements Filter {
                         cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
             }
         }
+    }
+
+    /**
+     * Applies the gated erosion delta while smoothly bounding positive lifts against both the local
+     * terrain envelope and the active ceiling headroom (keeping {@link #apply} compact for JIT).
+     */
+    private float applyBoundedHeightDelta(
+            final Cell cell,
+            final float baseHeight,
+            final float envMaxHeight,
+            final float gatedBlocks,
+            final float erosionFactor,
+            final float worldH
+    ) {
+        float limitedBlocks = gatedBlocks;
+        float positiveCeilingNorm = Float.POSITIVE_INFINITY;
+        if (limitedBlocks > 0.0f) {
+            float headroom = (envMaxHeight - baseHeight) * worldH + ENVELOPE_MARGIN_BLOCKS;
+            positiveCeilingNorm = cell.postCeilingHeight ? this.postCeilingMaxNorm : this.ceilingMaxNorm;
+            if (Float.isFinite(positiveCeilingNorm)) {
+                final float ceilingHeadroom = (positiveCeilingNorm - baseHeight) * worldH;
+                if (ceilingHeadroom <= 0.0f) {
+                    headroom = 0.0f;
+                } else if (ceilingHeadroom < headroom) {
+                    headroom = ceilingHeadroom;
+                }
+            }
+            limitedBlocks = headroom > 0.0f
+                    ? limitedBlocks * headroom / (limitedBlocks + headroom)
+                    : 0.0f;
+        }
+
+        final float change = erosionFactor * (limitedBlocks / worldH);
+        float nextHeight = cell.height + change;
+        if (change > 0.0f && Float.isFinite(positiveCeilingNorm) && baseHeight <= positiveCeilingNorm && nextHeight > positiveCeilingNorm) {
+            nextHeight = positiveCeilingNorm;
+        }
+        if (cell.lakeRimFloor > 0.0F && nextHeight < cell.lakeRimFloor) {
+            nextHeight = cell.lakeRimFloor;
+        }
+        return nextHeight;
     }
 
     /**
@@ -863,12 +912,14 @@ public class Erosion implements Filter {
     public static IntFunction<Erosion> factory(final GeneratorContext context) {
         float coastCp = context.preset != null ? context.preset.world().controlPoints.coast : Float.NEGATIVE_INFINITY;
         float inlandCp = context.preset != null ? context.preset.world().controlPoints.inland : Float.NEGATIVE_INFINITY;
+        TerrainCeiling ceiling = context.heightmap != null ? context.heightmap.terrainCeiling() : null;
         return new Factory(
             Seed.toInt(context.seed.root()),
             context.levels,
             context.preset != null ? context.preset.erosionFilters() : null,
             coastCp,
-            inlandCp
+            inlandCp,
+            ceiling
         );
     }
 
@@ -878,17 +929,19 @@ public class Erosion implements Filter {
         private final Modifier modifier;
         private final Levels levels;
         private final ErosionFilterSettings settings;
+        private final @Nullable TerrainCeiling terrainCeiling;
 
-        private Factory(final int seed, final Levels levels, final ErosionFilterSettings settings, final float coastCp, final float inlandCp) {
+        private Factory(final int seed, final Levels levels, final ErosionFilterSettings settings, final float coastCp, final float inlandCp, final @Nullable TerrainCeiling terrainCeiling) {
             this.seed = seed + SEED_OFFSET;
             this.modifier = Modifier.range(levels.ground, levels.ground(ERODE_RAMP_LEVELS), coastCp, inlandCp);
             this.levels = levels;
             this.settings = settings;
+            this.terrainCeiling = terrainCeiling;
         }
 
         @Override
         public Erosion apply(final int size) {
-            return new Erosion(this.seed, size, this.modifier, this.levels, this.settings);
+            return new Erosion(this.seed, size, this.modifier, this.levels, this.settings, this.terrainCeiling);
         }
     }
 }

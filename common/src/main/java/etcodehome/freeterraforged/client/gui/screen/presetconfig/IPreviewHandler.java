@@ -25,6 +25,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.PreviewGrid;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainCeiling;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 /**
@@ -76,7 +77,7 @@ public interface IPreviewHandler {
     RasterParams captureRasterParams();
 
     /** Turns a generated tile into pixels. For 2D this is a flat top-down buffer; for 3D an isometric projection. */
-    int[] createRasterData(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, RasterParams params);
+    int[] createRasterData(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, boolean terrainCeilingEnabled, RasterParams params);
 
     /** Applies a freshly generated frame's raster data (only called when the frame has no failure). */
     void applyGeneratedFrame(FrameResult result);
@@ -252,9 +253,10 @@ public interface IPreviewHandler {
                 PreviewComputationCache.GridKey gridKey = new PreviewComputationCache.GridKey(
                         requestedKey, cx, cz, zoomLevel, gridSize, biomePipeline
                 );
+                boolean terrainCeilingEnabled = TerrainCeiling.isEnabled(preparedPreset);
                 return new PreGenContext(
                         generatorContext, biomePreview, cx, cz, zoomLevel, gridKey,
-                        properties, generatorContext.levels, biomeFailure, lease
+                        properties, generatorContext.levels, terrainCeilingEnabled, biomeFailure, lease
                 );
             } catch (RuntimeException | Error failure) {
                 if (lease != null) {
@@ -297,12 +299,13 @@ public interface IPreviewHandler {
                         }
                         int[] rasterData = failure == null
                                 ? createRasterData(
-                                        generatedTile, biomes, mode, preGen.levels, preGen.properties, params
+                                        generatedTile, biomes, mode, preGen.levels, preGen.properties,
+                                        preGen.terrainCeilingEnabled, params
                                 )
                                 : null;
                         return new FrameResult(
                                 lease, preGen.lease.owner().acquire(), biomes, preGen.cx, preGen.cz,
-                                preGen.properties, preGen.levels,
+                                preGen.properties, preGen.levels, preGen.terrainCeilingEnabled,
                                 rasterData, params.width, params.height, failure
                         );
                     } catch (RuntimeException | Error throwable) {
@@ -405,6 +408,7 @@ public interface IPreviewHandler {
                     state.biomes = result.biomes;
                     state.frameProperties = result.properties;
                     state.frameLevels = result.levels;
+                    state.frameTerrainCeilingEnabled = result.terrainCeilingEnabled;
                     state.generatedWithBiomePipeline = biomePipeline;
                     state.centerX = result.centerX;
                     state.centerZ = result.centerZ;
@@ -456,6 +460,7 @@ public interface IPreviewHandler {
         RenderMode mode = getRenderMode();
         WorldSettings.Properties properties = state.frameProperties;
         Levels levels = state.frameLevels;
+        boolean terrainCeilingEnabled = state.frameTerrainCeilingEnabled;
         if (properties == null || levels == null) {
             retained.close();
             return;
@@ -464,7 +469,7 @@ public interface IPreviewHandler {
         BiomePreview.Sidecar sidecar = state.biomes;
         state.pendingRasterization = CompletableFuture.supplyAsync(() -> {
             cancellation.check();
-            return createRasterData(retained.grid(), sidecar, mode, levels, properties, params);
+            return createRasterData(retained.grid(), sidecar, mode, levels, properties, terrainCeilingEnabled, params);
         }, net.minecraft.Util.backgroundExecutor()).whenComplete((pixels, throwable) -> {
             Throwable completionFailure = throwable;
             try {
@@ -550,6 +555,7 @@ public interface IPreviewHandler {
 			state.biomes = null;
 			state.frameProperties = null;
 			state.frameLevels = null;
+			state.frameTerrainCeilingEnabled = false;
 			state.previewFailure = null;
 			state.generatedWithBiomePipeline = false;
 		}
@@ -815,6 +821,7 @@ public interface IPreviewHandler {
         final PreviewComputationCache.GridKey gridKey;
         final WorldSettings.Properties properties;
         final Levels levels;
+        final boolean terrainCeilingEnabled;
         final PreviewFailure biomeFailure;
         final PreparedContext.Lease lease;
 
@@ -827,6 +834,7 @@ public interface IPreviewHandler {
                 PreviewComputationCache.GridKey gridKey,
                 WorldSettings.Properties properties,
                 Levels levels,
+                boolean terrainCeilingEnabled,
                 PreviewFailure biomeFailure,
                 PreparedContext.Lease lease
         ) {
@@ -838,6 +846,7 @@ public interface IPreviewHandler {
             this.gridKey = gridKey;
             this.properties = properties;
             this.levels = levels;
+            this.terrainCeilingEnabled = terrainCeilingEnabled;
             this.biomeFailure = biomeFailure;
             this.lease = lease;
         }
@@ -989,6 +998,7 @@ public interface IPreviewHandler {
         final int centerZ;
         final WorldSettings.Properties properties;
         final Levels levels;
+        final boolean terrainCeilingEnabled;
         final int[] rasterPayload;
         final int rasterWidth;
         final int rasterHeight;
@@ -1004,6 +1014,7 @@ public interface IPreviewHandler {
                 int centerZ,
                 WorldSettings.Properties properties,
                 Levels levels,
+                boolean terrainCeilingEnabled,
                 int[] rasterPayload,
                 int rasterWidth,
                 int rasterHeight,
@@ -1017,6 +1028,7 @@ public interface IPreviewHandler {
             this.centerZ = centerZ;
             this.properties = properties;
             this.levels = levels;
+            this.terrainCeilingEnabled = terrainCeilingEnabled;
             this.rasterPayload = rasterPayload;
             this.rasterWidth = rasterWidth;
             this.rasterHeight = rasterHeight;
