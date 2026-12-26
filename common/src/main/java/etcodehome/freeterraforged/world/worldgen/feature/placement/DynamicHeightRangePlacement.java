@@ -12,13 +12,19 @@ import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.placement.HeightRangePlacement;
+import net.minecraft.world.level.levelgen.placement.InSquarePlacement;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
+import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan;
 
@@ -38,6 +44,7 @@ public final class DynamicHeightRangePlacement {
 	public static final int REFERENCE_MAX_Y = 256;
 	public static final int REFERENCE_SPAN = REFERENCE_MAX_Y - REFERENCE_MIN_Y + 1;
 
+	private static final ResourceLocation ANONYMOUS_CANONICAL_ID = FTFCommon.location("canonical_height_range");
 	private static final Map<Long, List<HeightBand>> BANDS_CACHE = new ConcurrentHashMap<>();
 
 	private DynamicHeightRangePlacement() {
@@ -56,35 +63,56 @@ public final class DynamicHeightRangePlacement {
 		if (plan == null) {
 			return Optional.empty();
 		}
-		Optional<PlacedFeature> topFeature = getTopLevelFeature(placement, context);
-		if (topFeature.isEmpty()) {
+		Optional<PlacedFeature> topFeatureOpt = getTopLevelFeature(placement, context);
+		if (topFeatureOpt.isEmpty()) {
 			return Optional.empty();
 		}
-		SurfacePlacementClassifier.Classification classification =
-			plan.placedFeatures().surfaceClassification(topFeature.orElseThrow());
-		if (!classification.eligible() || classification.pipeline().heightRange() != placement) {
-			return Optional.empty();
-		}
-		Optional<ResourceLocation> featureId = classification.pipeline().featureId();
-		if (featureId.isEmpty()) {
-			return Optional.empty();
-		}
-
+		PlacedFeature topFeature = topFeatureOpt.orElseThrow();
 		int minY = context.getMinGenY();
 		int maxY = minY + context.getGenDepth() - 1;
-		if (minY >= REFERENCE_MIN_Y && maxY <= REFERENCE_MAX_Y) {
-			return Optional.empty();
-		}
 		if (minY > REFERENCE_MIN_Y || maxY < REFERENCE_MAX_Y) {
 			return Optional.empty();
 		}
 
+		SurfacePlacementClassifier.Classification classification =
+			plan.placedFeatures().surfaceClassification(topFeature);
+		if (classification.eligible() && classification.pipeline().heightRange() == placement) {
+			Optional<ResourceLocation> featureId = classification.pipeline().featureId();
+			if (featureId.isEmpty() || (minY >= REFERENCE_MIN_Y && maxY <= REFERENCE_MAX_Y)) {
+				return Optional.empty();
+			}
+			return expandBands(context, featureId.get(), random, origin, minY, maxY);
+		}
+
+		CanonicalRange canonical = plan.placedFeatures().canonicalHeightRange(topFeature);
+		if (canonical == null || canonical.heightRange() != placement) {
+			return Optional.empty();
+		}
+		int effectiveMaxY = maxY;
+		if (canonical.capAtSurface()) {
+			int surfaceY = context.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, origin.getX(), origin.getZ());
+			effectiveMaxY = Math.max(REFERENCE_MAX_Y, Math.min(maxY, surfaceY - 1));
+		}
+		if (minY >= REFERENCE_MIN_Y && effectiveMaxY <= REFERENCE_MAX_Y) {
+			return Optional.empty();
+		}
+		return expandBands(context, canonical.featureId(), random, origin, minY, effectiveMaxY);
+	}
+
+	private static Optional<Stream<BlockPos>> expandBands(
+		PlacementContext context,
+		ResourceLocation featureId,
+		RandomSource random,
+		BlockPos origin,
+		int minY,
+		int maxY
+	) {
 		List<HeightBand> bands = getOrCreateBands(minY, maxY);
 		List<BlockPos> positions = new ArrayList<>(bands.size());
 		int baseY = Mth.randomBetweenInclusive(random, REFERENCE_MIN_Y, REFERENCE_MAX_Y);
 		positions.add(origin.atY(baseY));
 
-		BandRandom extensionRandom = new BandRandom(extensionSeed(context, featureId.get(), origin, baseY));
+		BandRandom extensionRandom = new BandRandom(extensionSeed(context, featureId, origin, baseY));
 		for (int i = 1; i < bands.size(); i++) {
 			HeightBand band = bands.get(i);
 			if (band.guaranteed() || extensionRandom.nextInt(REFERENCE_SPAN) < band.size()) {
@@ -93,6 +121,45 @@ public final class DynamicHeightRangePlacement {
 			}
 		}
 		return Optional.of(positions.stream());
+	}
+
+	public static Optional<CanonicalRange> classifyCanonicalRange(Holder<PlacedFeature> holder) {
+		PlacedFeature placed = holder.value();
+		Feature<?> configuredType = placed.feature().value().feature();
+		if (configuredType == Feature.ORE || configuredType == Feature.SCATTERED_ORE) {
+			return Optional.empty();
+		}
+		List<PlacementModifier> modifiers = placed.placement();
+		boolean seenInSquare = false;
+		HeightRangePlacement canonicalHeight = null;
+		boolean capAtSurface = false;
+		for (int i = 0; i < modifiers.size(); i++) {
+			PlacementModifier modifier = modifiers.get(i);
+			if (modifier instanceof InSquarePlacement) {
+				seenInSquare = true;
+			} else if (modifier instanceof HeightRangePlacement height && isCanonicalRange(height)) {
+				if (canonicalHeight != null) {
+					return Optional.empty();
+				}
+				canonicalHeight = height;
+				capAtSurface = seenInSquare;
+			}
+		}
+		if (canonicalHeight == null) {
+			return Optional.empty();
+		}
+		ResourceLocation featureId = holder.unwrapKey()
+			.map(ResourceKey::location)
+			.or(() -> placed.feature().unwrapKey().map(ResourceKey::location))
+			.orElse(ANONYMOUS_CANONICAL_ID);
+		return Optional.of(new CanonicalRange(featureId, canonicalHeight, capAtSurface));
+	}
+
+	public record CanonicalRange(
+		ResourceLocation featureId,
+		HeightRangePlacement heightRange,
+		boolean capAtSurface
+	) {
 	}
 
 	public static boolean isCanonicalRange(HeightRangePlacement placement) {

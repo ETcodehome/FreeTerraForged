@@ -6,7 +6,6 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainCeiling;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
@@ -18,7 +17,6 @@ public class TerrainFilters {
     private final CliffRelaxation cliffRelaxation2;
     private final BeachDetect beachDetect;
     private final Steepness steepness;
-    private final TerrainCeiling terrainCeiling;
     private final float ground;
     private final Levels levels;
     private final WorldSettings.ControlPoints controlPoints;
@@ -32,11 +30,6 @@ public class TerrainFilters {
         this.ground = context.levels.ground;
         this.levels = context.levels;
         this.controlPoints = this.beachDetect.transition();
-        if (context.preset != null && TerrainCeiling.isEnabled(context.preset)) {
-            this.terrainCeiling = TerrainCeiling.make(context.preset.world().properties);
-        } else {
-            this.terrainCeiling = null;
-        }
     }
 
     public void apply(FilterGrid grid) {
@@ -59,17 +52,8 @@ public class TerrainFilters {
             // 5. Steepness: computes cell.gradient
             this.steepness.apply(grid, seedX, seedZ, 1);
 
-            // 6. Terrain ceiling compression (if enabled)
-            if (this.terrainCeiling != null) {
-                for (Cell cell : grid.getBacking()) {
-                    cell.height = this.terrainCeiling.apply(cell.height);
-                }
-            }
-
-            // 7. Recompute continentalness after filters mutate height and beach terrain
-            for (Cell cell : grid.getBacking()) {
-                cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
-            }
+            // 6. Refine submerged inland wetlands (demoting narrow steep ribbons) and recompute continentalness
+            this.refineSubmergedInland(grid);
             return;
         }
 
@@ -95,16 +79,19 @@ public class TerrainFilters {
         long t5 = System.nanoTime();
         ts.filterSteepnessNanos += (t5 - t4);
 
-        if (this.terrainCeiling != null) {
-            for (Cell cell : grid.getBacking()) {
-                cell.height = this.terrainCeiling.apply(cell.height);
-            }
-            ts.filterCeilingNanos += (System.nanoTime() - t5);
-        }
+        // 6. Refine submerged inland wetlands (demoting narrow steep ribbons) and recompute continentalness
+        this.refineSubmergedInland(grid);
+    }
 
-        // 7. Recompute continentalness after filters mutate height and beach terrain
-        for (Cell cell : grid.getBacking()) {
-            cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
+    private void refineSubmergedInland(FilterGrid grid) {
+        int total = grid.getTotalSize();
+
+        for (int z = 0; z < total; z++) {
+            for (int x = 0; x < total; x++) {
+                Cell cell = grid.getCellRaw(x, z);
+                CellSampler.classifySubmergedInland(cell, this.levels, this.controlPoints);
+                cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
+            }
         }
     }
 
@@ -124,15 +111,11 @@ public class TerrainFilters {
 	 * <p>The locate query always consumes height (to choose the surface Y), biome-region ownership, and whether terrain
 	 * is a river. Its climate sampler may consume additional {@link CellSampler.Field fields}. Below ground, both cliff
 	 * passes and erosion have a zero height modifier. The remaining filters either populate derived fields, convert a
-	 * coast to a beach, or compress only high terrain. This method keeps that equivalence proof beside the production
+	 * coast to a beach, or classify submerged inland cells. This method keeps that equivalence proof beside the production
 	 * filter pipeline so future filters and fields must extend the same contract.
 	 */
 	public boolean preservesRawBiomeLocateInputs(Cell cell, Set<CellSampler.Field> sampledFields) {
 		if (cell.height > this.ground && !cell.erosionMask) {
-			return false;
-		}
-		if (this.terrainCeiling != null
-			&& Float.floatToIntBits(this.terrainCeiling.apply(cell.height)) != Float.floatToIntBits(cell.height)) {
 			return false;
 		}
 		for (CellSampler.Field field : sampledFields) {

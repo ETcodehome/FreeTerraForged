@@ -15,9 +15,13 @@ public class TerrainType {
     public static final Terrain LAKE = register("lake", TerrainCategory.LAKE);
     public static final Terrain WETLAND = registerWetlands("wetland", TerrainCategory.WETLAND);
     public static final Terrain FLATS = register("flats", TerrainCategory.FLATLAND);
+    public static final Terrain STEPPE = register("steppe", TerrainCategory.FLATLAND);
+    public static final Terrain PLAINS = register("plains", TerrainCategory.FLATLAND);
     public static final Terrain BADLANDS = registerBadlands("badlands", TerrainCategory.FLATLAND);
     public static final Terrain PLATEAU = register("plateau", TerrainCategory.LOWLAND);
     public static final Terrain HILLS = register("hills", TerrainCategory.LOWLAND);
+    public static final Terrain DALES = register("dales", TerrainCategory.LOWLAND);
+    public static final Terrain TORRIDONIAN = register("torridonian", TerrainCategory.LOWLAND);
     public static final Terrain MOUNTAINS_1 = registerMountain("mountains_1", TerrainCategory.HIGHLAND);
     public static final Terrain MOUNTAINS_2 = registerMountain("mountains_2", TerrainCategory.HIGHLAND);
     public static final Terrain MOUNTAINS_3 = registerMountain("mountains_3", TerrainCategory.HIGHLAND);

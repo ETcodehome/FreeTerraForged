@@ -282,6 +282,7 @@ public final class BiolithCapabilityProvider implements WorldgenCapabilityProvid
 		int minY = context.owner().selectedStem().type().value().minY();
 		int topY = minY + context.owner().selectedStem().type().value().height();
 		int seaLevel = context.owner().selectedStem().generator().getSeaLevel();
+		List<WorldgenPlans.SelectionRuleProvenance> provenance = buildProvenance(replacementChoices, subBiomes);
 		return new WorldgenPlans.SelectionDecoration(
 				descriptor(
 				WorldgenFacet.SELECTION_DECORATION,
@@ -322,8 +323,72 @@ public final class BiolithCapabilityProvider implements WorldgenCapabilityProvid
 					return direct.biome();
 				}
 			)),
-			possibleOutputs
+			possibleOutputs,
+			provenance
 		);
+	}
+
+	private static List<WorldgenPlans.SelectionRuleProvenance> buildProvenance(
+		Map<ResourceKey<Biome>, List<CellIntervalSelector.Choice<Holder<Biome>>>> replacementChoices,
+		Map<ResourceKey<Biome>, List<BiolithPlacementBridge.SubBiome>> subBiomes
+	) {
+		List<WorldgenPlans.SelectionRuleProvenance> rules = new java.util.ArrayList<>();
+		for (Map.Entry<ResourceKey<Biome>, List<CellIntervalSelector.Choice<Holder<Biome>>>> entry
+			: replacementChoices.entrySet()) {
+			ResourceLocation targetId = entry.getKey().location();
+			double totalWeight = entry.getValue().stream()
+				.mapToDouble(CellIntervalSelector.Choice::weight)
+				.sum();
+			if (totalWeight <= 0.0D) {
+				continue;
+			}
+			for (CellIntervalSelector.Choice<Holder<Biome>> choice : entry.getValue()) {
+				ResourceLocation outputId = choice.value().unwrapKey()
+					.map(ResourceKey::location)
+					.orElse(null);
+				if (outputId == null || outputId.equals(targetId)) {
+					continue;
+				}
+				float normalizedShare = (float) Math.clamp(choice.weight() / totalWeight, 0.0D, 1.0D);
+				rules.add(new WorldgenPlans.SelectionRuleProvenance(
+					ID,
+					choice.id(),
+					WorldgenPlans.SelectionRuleKind.BIOLITH_REPLACEMENT,
+					Set.of(targetId),
+					Set.of(outputId),
+					normalizedShare,
+					List.of()
+				));
+			}
+		}
+		for (Map.Entry<ResourceKey<Biome>, List<BiolithPlacementBridge.SubBiome>> entry : subBiomes.entrySet()) {
+			ResourceLocation targetId = entry.getKey().location();
+			for (BiolithPlacementBridge.SubBiome sub : entry.getValue()) {
+				ResourceLocation outputId = sub.biome().location();
+				ResourceLocation ruleId = ResourceLocation.fromNamespaceAndPath(
+					outputId.getNamespace(),
+					"biolith_sub_biome/" + outputId.getPath()
+				);
+				String criterionSummary = sub.criterion().node()
+					.map(BiolithCriterionBridge::formatSummary)
+					.orElse(null);
+				List<WorldgenPlans.ClimateAxisBound> climateBounds = sub.criterion().node()
+					.map(BiolithCriterionBridge::extractRequiredClimateBounds)
+					.orElse(List.of());
+				rules.add(new WorldgenPlans.SelectionRuleProvenance(
+					ID,
+					ruleId,
+					WorldgenPlans.SelectionRuleKind.BIOLITH_SUB_BIOME,
+					Set.of(targetId),
+					Set.of(outputId),
+					-1.0F,
+					List.of(),
+					criterionSummary,
+					climateBounds
+				));
+			}
+		}
+		return List.copyOf(rules);
 	}
 
 	private static ReplacementSelection replacement(

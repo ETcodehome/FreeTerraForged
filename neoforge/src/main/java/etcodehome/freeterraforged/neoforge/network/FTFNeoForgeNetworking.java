@@ -2,6 +2,7 @@ package etcodehome.freeterraforged.neoforge.network;
 
 import etcodehome.freeterraforged.client.network.FTFClientPayloadHandler;
 import etcodehome.freeterraforged.network.ActivePresetSnapshotPayload;
+import etcodehome.freeterraforged.network.FlowFieldDebugTogglePayload;
 import etcodehome.freeterraforged.network.FlowFieldSyncPayload;
 import etcodehome.freeterraforged.network.FlowSettingsSyncPayload;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -35,6 +36,11 @@ public class FTFNeoForgeNetworking {
 		);
 		registrar.playToClient(PreviewLocationPayload.TYPE, PreviewLocationPayload.CODEC, (payload, context) ->
 			context.enqueueWork(() -> FTFClientPayloadHandler.handlePreviewLocation(payload))
+		);
+		registrar.playToClient(FlowFieldDebugTogglePayload.TYPE, FlowFieldDebugTogglePayload.CODEC, (payload, context) ->
+			context.enqueueWork(() ->
+				FTFClientPayloadHandler.handleFlowFieldDebugToggle(context.player())
+			)
 		);
 		registrar.playToServer(PreviewLocateRequestPayload.TYPE, PreviewLocateRequestPayload.CODEC, (payload, context) ->
 			context.enqueueWork(() -> PreviewLocateHandler.handle(payload, (ServerPlayer) context.player()))

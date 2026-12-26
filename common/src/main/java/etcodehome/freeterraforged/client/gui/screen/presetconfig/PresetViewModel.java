@@ -13,7 +13,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.TerrainSettings;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
@@ -44,9 +44,9 @@ final class PresetViewModel {
 		Map.entry("caves", List.of("noiseCaves", "carvers")),
 		Map.entry("climate", List.of("temperature", "moisture", "biomeShape", "biomeEdgeShape", "climateEffects")),
 		Map.entry("terrain", List.of(
-			"general", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "mountains", "volcano"
+			"general", "mountains", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "volcano", "stratovolcano"
 		)),
-		Map.entry("rivers", List.of("general", "mainRivers", "branchRivers", "lakes", "wetlands")),
+		Map.entry("rivers", List.of("general", "channels", "lakes", "deltas", "floodplains")),
 		Map.entry("flow", List.of("riverFlowDynamics")),
 		Map.entry("island", List.of("island", "islandChances", "islandScales", "islandTransitions")),
 		Map.entry("erosionFilters", List.of("erosion")),
@@ -55,50 +55,51 @@ final class PresetViewModel {
 	);
 
 	private static final Map<String, String> CATEGORY_TITLES = Map.ofEntries(
-		Map.entry("world", FTFTranslationKeys.GUI_WORLD_SETTINGS_TITLE),
-		Map.entry("surface", FTFTranslationKeys.GUI_SURFACE_SETTINGS_TITLE),
-		Map.entry("caves", FTFTranslationKeys.GUI_UNDERGROUND_SETTINGS_TITLE),
-		Map.entry("climate", FTFTranslationKeys.GUI_CLIMATE_SETTINGS_TITLE),
-		Map.entry("terrain", FTFTranslationKeys.GUI_TERRAIN_SETTINGS_TITLE),
-		Map.entry("rivers", FTFTranslationKeys.GUI_RIVER_SETTINGS_TITLE),
+		Map.entry("world", "freeterraforged.gui.worldSettings.title"),
+		Map.entry("surface", "freeterraforged.gui.surfaceSettings.title"),
+		Map.entry("caves", "freeterraforged.gui.undergroundSettings.title"),
+		Map.entry("climate", "freeterraforged.gui.climateSettings.title"),
+		Map.entry("terrain", "freeterraforged.gui.terrainSettings.title"),
+		Map.entry("rivers", "freeterraforged.gui.riverSettings.title"),
 		Map.entry("flow", VIEW + "category.flow"),
-		Map.entry("island", FTFTranslationKeys.GUI_ISLAND_SETTINGS_TITLE),
-		Map.entry("erosionFilters", FTFTranslationKeys.GUI_FILTER_SETTINGS_TITLE),
-		Map.entry("miscellaneous", FTFTranslationKeys.GUI_MISCELLANEOUS_SETTINGS_TITLE),
+		Map.entry("island", "freeterraforged.gui.islandSettings.title"),
+		Map.entry("erosionFilters", "freeterraforged.gui.filterSettings.title"),
+		Map.entry("miscellaneous", "freeterraforged.gui.miscellaneousSettings.title"),
 		Map.entry("presentation", VIEW + "category.presentation")
 	);
 
 	private static final Map<String, String> SECTION_TITLES = Map.ofEntries(
-		Map.entry("general", FTFTranslationKeys.GUI_LABEL_GENERAL),
-		Map.entry("continent", FTFTranslationKeys.GUI_LABEL_CONTINENT),
-		Map.entry("controlPoints", FTFTranslationKeys.GUI_LABEL_CONTROL_POINTS),
-		Map.entry("properties", FTFTranslationKeys.GUI_LABEL_PROPERTIES),
-		Map.entry("scree", FTFTranslationKeys.GUI_LABEL_SCREE_THRESHOLDS),
-		Map.entry("noiseCaves", FTFTranslationKeys.GUI_LABEL_NOISE_CAVES),
-		Map.entry("carvers", FTFTranslationKeys.GUI_LABEL_CARVERS),
-		Map.entry("temperature", FTFTranslationKeys.GUI_LABEL_TEMPERATURE),
-		Map.entry("moisture", FTFTranslationKeys.GUI_LABEL_MOISTURE),
-		Map.entry("biomeShape", FTFTranslationKeys.GUI_LABEL_BIOME_SHAPE),
-		Map.entry("biomeEdgeShape", FTFTranslationKeys.GUI_LABEL_BIOME_EDGE_SHAPE),
-		Map.entry("steppe", FTFTranslationKeys.GUI_LABEL_STEPPE),
-		Map.entry("plains", FTFTranslationKeys.GUI_LABEL_PLAINS),
-		Map.entry("hills", FTFTranslationKeys.GUI_LABEL_HILLS),
-		Map.entry("dales", FTFTranslationKeys.GUI_LABEL_DALES),
-		Map.entry("plateau", FTFTranslationKeys.GUI_LABEL_PLATEAU),
-		Map.entry("badlands", FTFTranslationKeys.GUI_LABEL_BADLANDS),
-		Map.entry("torridonian", FTFTranslationKeys.GUI_LABEL_TORRIDONIAN),
-		Map.entry("mountains", FTFTranslationKeys.GUI_LABEL_MOUNTAINS),
-		Map.entry("volcano", FTFTranslationKeys.GUI_LABEL_VOLCANO),
-		Map.entry("mainRivers", FTFTranslationKeys.GUI_LABEL_MAIN_RIVERS),
-		Map.entry("branchRivers", FTFTranslationKeys.GUI_LABEL_BRANCH_RIVERS),
-		Map.entry("lakes", FTFTranslationKeys.GUI_LABEL_LAKES),
-		Map.entry("wetlands", FTFTranslationKeys.GUI_LABEL_WETLANDS),
-		Map.entry("riverFlowDynamics", FTFTranslationKeys.GUI_LABEL_RIVER_FLOW_DYNAMICS),
-		Map.entry("island", FTFTranslationKeys.GUI_LABEL_ISLAND),
-		Map.entry("islandChances", FTFTranslationKeys.GUI_LABEL_ISLAND_CHANCES),
-		Map.entry("islandScales", FTFTranslationKeys.GUI_LABEL_ISLAND_SCALES),
-		Map.entry("islandTransitions", FTFTranslationKeys.GUI_LABEL_ISLAND_TRANSITIONS),
-		Map.entry("erosion", FTFTranslationKeys.GUI_LABEL_EROSION),
+		Map.entry("general", "freeterraforged.gui.label.general"),
+		Map.entry("continent", "freeterraforged.gui.label.continent"),
+		Map.entry("controlPoints", "freeterraforged.gui.label.controlPoints"),
+		Map.entry("properties", "freeterraforged.gui.label.properties"),
+		Map.entry("scree", "freeterraforged.gui.label.scree.thresholds"),
+		Map.entry("noiseCaves", "freeterraforged.gui.label.noiseCaves"),
+		Map.entry("carvers", "freeterraforged.gui.label.carvers"),
+		Map.entry("temperature", "freeterraforged.gui.label.temperature"),
+		Map.entry("moisture", "freeterraforged.gui.label.moisture"),
+		Map.entry("biomeShape", "freeterraforged.gui.label.biomeShape"),
+		Map.entry("biomeEdgeShape", "freeterraforged.gui.label.biomeEdgeShape"),
+		Map.entry("steppe", "freeterraforged.gui.label.steppe"),
+		Map.entry("plains", "freeterraforged.gui.label.plains"),
+		Map.entry("hills", "freeterraforged.gui.label.hills"),
+		Map.entry("dales", "freeterraforged.gui.label.dales"),
+		Map.entry("plateau", "freeterraforged.gui.label.plateau"),
+		Map.entry("badlands", "freeterraforged.gui.label.badlands"),
+		Map.entry("torridonian", "freeterraforged.gui.label.torridonian"),
+		Map.entry("mountains", "freeterraforged.gui.label.mountains"),
+		Map.entry("volcano", "freeterraforged.gui.label.volcano"),
+		Map.entry("stratovolcano", "freeterraforged.gui.label.stratovolcano"),
+		Map.entry("channels", "freeterraforged.gui.label.riverChannels"),
+		Map.entry("lakes", "freeterraforged.gui.label.lakes"),
+		Map.entry("deltas", "freeterraforged.gui.label.deltas"),
+		Map.entry("floodplains", "freeterraforged.gui.label.floodplains"),
+		Map.entry("riverFlowDynamics", "freeterraforged.gui.label.river.flow.dynamics"),
+		Map.entry("island", "freeterraforged.gui.label.island"),
+		Map.entry("islandChances", "freeterraforged.gui.label.islandChances"),
+		Map.entry("islandScales", "freeterraforged.gui.label.islandScales"),
+		Map.entry("islandTransitions", "freeterraforged.gui.label.islandTransitions"),
+		Map.entry("erosion", "freeterraforged.gui.label.erosion"),
 		Map.entry("climateEffects", VIEW + "section.climate_effects"),
 		Map.entry("details", VIEW + "section.details")
 	);
@@ -136,6 +137,28 @@ final class PresetViewModel {
 		}
 
 		List<Section> sections = new ArrayList<>();
+		if (category.equals("terrain")) {
+			List<Setting> generalSettings = grouped.get("general");
+			if (generalSettings != null && !generalSettings.isEmpty()) {
+				List<Setting> remainingGeneral = new ArrayList<>();
+				List<Setting> mountainExtras = new ArrayList<>();
+				for (Setting setting : generalSettings) {
+					if (isTerrainMountainGeneralSetting(setting.path())) {
+						mountainExtras.add(setting);
+					} else {
+						remainingGeneral.add(setting);
+					}
+				}
+				if (!mountainExtras.isEmpty()) {
+					if (remainingGeneral.isEmpty()) {
+						grouped.remove("general");
+					} else {
+						grouped.put("general", remainingGeneral);
+					}
+					grouped.computeIfAbsent("mountains", ignored -> new ArrayList<>()).addAll(mountainExtras);
+				}
+			}
+		}
 		for (String sectionKey : orderedKeys(grouped, SECTION_ORDER.getOrDefault(category, List.of()))) {
 			sections.add(new Section(
 				sectionKey,
@@ -144,6 +167,14 @@ final class PresetViewModel {
 			));
 		}
 		return List.copyOf(sections);
+	}
+
+	private static boolean isTerrainMountainGeneralSetting(String path) {
+		return switch (lastSegment(path)) {
+			case "fancyMountains", "legacyMountainScaling", "mountainVariety",
+				TerrainSettings.General.MOUNTAIN_CHAIN_SCALE_KEY -> true;
+			default -> false;
+		};
 	}
 
 	private static void collectSettings(
@@ -174,7 +205,7 @@ final class PresetViewModel {
 		Component label = translationKey == null
 			? Component.literal(friendlyName(key))
 			: Component.translatable(translationKey);
-		Component displayedValue = displayValue(value);
+		Component displayedValue = displayValue(value, translationKey);
 		Component tooltip = settingTooltip(path, value, translationKey);
 		grouped.computeIfAbsent(section, ignored -> new ArrayList<>()).add(new Setting(
 			path,
@@ -215,7 +246,9 @@ final class PresetViewModel {
 		if (category.equals("climate")) {
 			if (section.equals("temperature") || section.equals("moisture")) {
 				String prefix = section;
-				if (key.equals("seedOffset")) {
+				if (key.equals("type")) {
+					candidates.add(GUI + "button.climateNoiseType");
+				} else if (key.equals("seedOffset")) {
 					candidates.add(GUI + "button.climateSeedOffset");
 				} else if (key.equals("bias")) {
 					candidates.add(GUI + "slider." + prefix + "OffsetBias");
@@ -227,17 +260,29 @@ final class PresetViewModel {
 			}
 		}
 		if (category.equals("terrain") && !section.equals("general")) {
-			candidates.add(GUI + "slider.terrain." + key);
+			if (section.equals("stratovolcano")) {
+				if (key.equals("enabled")) {
+					candidates.add("freeterraforged.gui.button.stratovolcano.enabled");
+				} else {
+					candidates.add(GUI + "slider.stratovolcano." + key);
+				}
+			} else if (key.equals(TerrainSettings.Terrain.HORIZONTAL_SCALE_V2_KEY)) {
+				candidates.add("freeterraforged.gui.slider.terrain.horizontalScale");
+			} else {
+				candidates.add(GUI + "slider.terrain." + key);
+			}
 		}
 		if (category.equals("rivers")) {
 			if (key.equals("seedOffset")) {
 				candidates.add(GUI + "button.riverSeedOffset");
-			} else if (section.equals("mainRivers") || section.equals("branchRivers")) {
+			} else if (section.equals("channels")) {
 				candidates.add(GUI + "slider.river." + key);
 			} else if (section.equals("lakes")) {
 				candidates.add(GUI + "slider.lake." + key);
-			} else if (section.equals("wetlands")) {
-				candidates.add(GUI + "slider." + (key.equals("chance") ? "wetlandChance" : "wetland." + key));
+			} else if (section.equals("deltas")) {
+				candidates.add(GUI + "slider.delta." + key);
+			} else if (section.equals("floodplains")) {
+				candidates.add(GUI + "slider.floodplain." + key);
 			}
 		}
 		if (category.equals("island")) {
@@ -285,28 +330,32 @@ final class PresetViewModel {
 		if (translationKey != null && I18n.exists(translationKey + ".tooltip")) {
 			tooltip = Component.translatable(translationKey + ".tooltip");
 		} else {
-			tooltip = Component.translatableWithFallback(VIEW + "setting_help", "Read-only active preset setting");
+			tooltip = Component.translatable(VIEW + "setting_help");
 		}
 		return tooltip
 			.append("\n")
 			.append(Component.literal(path + " = " + compact(value, 120)).withStyle(ChatFormatting.DARK_GRAY))
 			.append("\n")
-			.append(Component.translatableWithFallback(VIEW + "copy_setting", "Click to copy this setting")
+			.append(Component.translatable(VIEW + "copy_setting")
 				.withStyle(ChatFormatting.AQUA));
 	}
 
-	private static Component displayValue(JsonElement value) {
+	private static Component displayValue(JsonElement value, String translationKey) {
 		if (value == null || value.isJsonNull()) {
 			return Component.literal("null").withStyle(ChatFormatting.GRAY);
 		}
 		if (value.isJsonPrimitive()) {
 			if (value.getAsJsonPrimitive().isBoolean()) {
-				String key = value.getAsBoolean() ? FTFTranslationKeys.GUI_BUTTON_TRUE : FTFTranslationKeys.GUI_BUTTON_FALSE;
+				String key = value.getAsBoolean() ? "freeterraforged.gui.button.true" : "freeterraforged.gui.button.false";
 				return Component.translatable(key).withStyle(ChatFormatting.WHITE);
 			}
 			if (value.getAsJsonPrimitive().isString()) {
 				String text = value.getAsString();
 				if (text.matches("[A-Z][A-Z0-9_]*")) {
+					String valueKey = translationKey == null ? "" : translationKey + "." + text;
+					if (!valueKey.isEmpty() && I18n.exists(valueKey)) {
+						return Component.translatable(valueKey).withStyle(ChatFormatting.WHITE);
+					}
 					text = friendlyName(text.toLowerCase(Locale.ROOT));
 				}
 				return Component.literal(text.isEmpty() ? "—" : text).withStyle(ChatFormatting.WHITE);
@@ -324,7 +373,7 @@ final class PresetViewModel {
 
 	private static Component sectionTitle(String category, String key) {
 		if (category.equals("surface") && key.equals("erosion")) {
-			return Component.translatable(FTFTranslationKeys.GUI_LABEL_SCREE_THRESHOLDS);
+			return Component.translatable("freeterraforged.gui.label.scree.thresholds");
 		}
 		String translation = SECTION_TITLES.get(key);
 		return translation == null

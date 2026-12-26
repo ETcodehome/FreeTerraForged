@@ -492,16 +492,167 @@ public final class WorldgenPlans {
 		}
 	}
 
+	public enum SelectionRuleKind {
+		BIOLITH_REPLACEMENT,
+		BIOLITH_SUB_BIOME,
+		LITHOSTITCHED_FORCE,
+		LITHOSTITCHED_DISPATCH,
+		LITHOSTITCHED_REPLACE_PARTIAL,
+		LITHOSTITCHED_REPLACE_FULL
+	}
+
+	/**
+	 * A required numeric bound on one of the 6 Minecraft climate axes
+	 * ({@code 0=Temperature, 1=Humidity, 2=Continentalness, 3=Erosion, 4=Depth, 5=Weirdness})
+	 * enforced by a selection-decoration criterion (Biolith or Lithostitched).
+	 */
+	public record ClimateAxisBound(int axisIndex, float min, float max) {
+		public ClimateAxisBound {
+			if (axisIndex < 0 || axisIndex > 5) {
+				throw new IllegalArgumentException("Climate axis index must be in [0..5]: " + axisIndex);
+			}
+		}
+	}
+
+	/**
+	 * Immutable provenance metadata describing how a {@link SelectionDecoration} stage places,
+	 * replaces, or dispatches biomes — used by preset validation diagnostics to explain conflicts.
+	 */
+	public record SelectionRuleProvenance(
+		ResourceLocation stageId,
+		ResourceLocation ruleId,
+		SelectionRuleKind kind,
+		Set<ResourceLocation> targetBiomes,
+		Set<ResourceLocation> outputBiomes,
+		float proportion,
+		List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints,
+		@org.jetbrains.annotations.Nullable String criterionSummary,
+		List<ClimateAxisBound> requiredClimateBounds
+	) {
+		public SelectionRuleProvenance(
+			ResourceLocation stageId,
+			ResourceLocation ruleId,
+			SelectionRuleKind kind,
+			Set<ResourceLocation> targetBiomes,
+			Set<ResourceLocation> outputBiomes,
+			float proportion,
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints
+		) {
+			this(stageId, ruleId, kind, targetBiomes, outputBiomes, proportion, dispatchPoints, null, List.of());
+		}
+
+		public SelectionRuleProvenance(
+			ResourceLocation stageId,
+			ResourceLocation ruleId,
+			SelectionRuleKind kind,
+			Set<ResourceLocation> targetBiomes,
+			Set<ResourceLocation> outputBiomes,
+			float proportion,
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> dispatchPoints,
+			@org.jetbrains.annotations.Nullable String criterionSummary
+		) {
+			this(stageId, ruleId, kind, targetBiomes, outputBiomes, proportion, dispatchPoints, criterionSummary, List.of());
+		}
+
+		public SelectionRuleProvenance {
+			stageId = Objects.requireNonNull(stageId, "stageId");
+			ruleId = Objects.requireNonNull(ruleId, "ruleId");
+			kind = Objects.requireNonNull(kind, "kind");
+			targetBiomes = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(
+				Objects.requireNonNull(targetBiomes, "targetBiomes")
+			));
+			outputBiomes = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(
+				Objects.requireNonNull(outputBiomes, "outputBiomes")
+			));
+			dispatchPoints = List.copyOf(Objects.requireNonNull(dispatchPoints, "dispatchPoints"));
+			if (criterionSummary != null && criterionSummary.isBlank()) {
+				criterionSummary = null;
+			}
+			requiredClimateBounds = List.copyOf(Objects.requireNonNull(requiredClimateBounds, "requiredClimateBounds"));
+		}
+	}
+
+	/**
+	 * Axis-level conflict detail for a biome rescued from an upstream climate split
+	 * (e.g., Terralith splitting vanilla {@code minecraft:swamp} {@code H=[-1.00..1.00]} into
+	 * {@code terralith:orchid_swamp} {@code H=[-1.00..-0.10]} and {@code minecraft:swamp}
+	 * {@code H=[-0.10..1.00]} while a downstream rule requires {@code H <= -0.35}).
+	 */
+	public record RescuedAxisDetail(
+		int axisIndex,
+		float requiredMin,
+		float requiredMax,
+		float activeParentMin,
+		float activeParentMax,
+		float vanillaParentMin,
+		float vanillaParentMax
+	) {
+		public RescuedAxisDetail {
+			if (axisIndex < 0 || axisIndex > 5) {
+				throw new IllegalArgumentException("Climate axis index must be in [0..5]: " + axisIndex);
+			}
+		}
+	}
+
+	/**
+	 * Immutable attribution metadata for a downstream biome automatically rescued from an
+	 * upstream cross-mod climate range split via cooperative 50/50 sharing on the displaced slice.
+	 */
+	public record SplitRescueAttribution(
+		ResourceLocation biomeId,
+		ResourceLocation ruleId,
+		SelectionRuleKind ruleKind,
+		ResourceLocation originalParentBiome,
+		Set<ResourceLocation> displacedOwnerBiomes,
+		List<ClimateAxisBound> ruleBounds,
+		List<RescuedAxisDetail> conflictingAxes,
+		@org.jetbrains.annotations.Nullable String criterionSummary
+	) {
+		public SplitRescueAttribution {
+			biomeId = Objects.requireNonNull(biomeId, "biomeId");
+			ruleId = Objects.requireNonNull(ruleId, "ruleId");
+			ruleKind = Objects.requireNonNull(ruleKind, "ruleKind");
+			originalParentBiome = Objects.requireNonNull(originalParentBiome, "originalParentBiome");
+			displacedOwnerBiomes = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(
+				Objects.requireNonNull(displacedOwnerBiomes, "displacedOwnerBiomes")
+			));
+			ruleBounds = List.copyOf(Objects.requireNonNull(ruleBounds, "ruleBounds"));
+			conflictingAxes = List.copyOf(Objects.requireNonNull(conflictingAxes, "conflictingAxes"));
+			if (criterionSummary != null && criterionSummary.isBlank()) {
+				criterionSummary = null;
+			}
+		}
+	}
+
 	public record SelectionDecoration(
 		PlanDescriptor descriptor,
 		List<SelectionDecoratorStage> stages,
-		Set<Holder<Biome>> possibleOutputs
+		Set<Holder<Biome>> possibleOutputs,
+		List<SelectionRuleProvenance> provenance,
+		List<SplitRescueAttribution> splitRescues
 	) implements DomainPlan {
 		public SelectionDecoration(
 			PlanDescriptor descriptor,
 			List<SelectionDecoratorStage> stages
 		) {
-			this(descriptor, stages, Set.of());
+			this(descriptor, stages, Set.of(), List.of(), List.of());
+		}
+
+		public SelectionDecoration(
+			PlanDescriptor descriptor,
+			List<SelectionDecoratorStage> stages,
+			Set<Holder<Biome>> possibleOutputs
+		) {
+			this(descriptor, stages, possibleOutputs, List.of(), List.of());
+		}
+
+		public SelectionDecoration(
+			PlanDescriptor descriptor,
+			List<SelectionDecoratorStage> stages,
+			Set<Holder<Biome>> possibleOutputs,
+			List<SelectionRuleProvenance> provenance
+		) {
+			this(descriptor, stages, possibleOutputs, provenance, List.of());
 		}
 
 		public SelectionDecoration {
@@ -512,6 +663,8 @@ public final class WorldgenPlans {
 					.thenComparing(stage -> stage.id().toString()))
 				.toList();
 			possibleOutputs = Collections.unmodifiableSet(new java.util.LinkedHashSet<>(possibleOutputs));
+			provenance = List.copyOf(Objects.requireNonNull(provenance, "provenance"));
+			splitRescues = List.copyOf(Objects.requireNonNull(splitRescues, "splitRescues"));
 			Set<ResourceLocation> ids = new HashSet<>();
 			if (stages.stream().anyMatch(stage -> !ids.add(stage.id()))) {
 				throw new IllegalArgumentException("Selection decorator stage IDs must be unique");
@@ -532,7 +685,11 @@ public final class WorldgenPlans {
 			combined.addAll(next.stages);
 			Set<Holder<Biome>> outputs = new java.util.LinkedHashSet<>(this.possibleOutputs);
 			outputs.addAll(next.possibleOutputs);
-			return new SelectionDecoration(descriptor, combined, outputs);
+			List<SelectionRuleProvenance> combinedProvenance = new java.util.ArrayList<>(this.provenance);
+			combinedProvenance.addAll(next.provenance);
+			List<SplitRescueAttribution> combinedRescues = new java.util.ArrayList<>(this.splitRescues);
+			combinedRescues.addAll(next.splitRescues);
+			return new SelectionDecoration(descriptor, combined, outputs, combinedProvenance, combinedRescues);
 		}
 
 		public Holder<Biome> apply(
@@ -885,7 +1042,8 @@ public final class WorldgenPlans {
 		DynamicOrePlan ores,
 		Map<ResourceKey<Biome>, BiomeGenerationSettings> generationSettings,
 		Map<ResourceKey<Biome>, Map<Integer, List<Holder<PlacedFeature>>>> byBiome,
-		Map<PlacedFeature, DynamicOrePlan.VerticalTransform> oreTransforms
+		Map<PlacedFeature, DynamicOrePlan.VerticalTransform> oreTransforms,
+		Map<PlacedFeature, etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange> canonicalHeightRanges
 	) implements DomainPlan {
 		public PlacedFeatures(
 			PlanDescriptor descriptor,
@@ -896,7 +1054,8 @@ public final class WorldgenPlans {
 		) {
 			this(
 				descriptor, pipelines, steps, surfaceClassifications, Map.of(), ores,
-				Map.of(), indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores)
+				Map.of(), indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores),
+				indexCanonicalHeightRanges(pipelines)
 			);
 		}
 
@@ -910,7 +1069,8 @@ public final class WorldgenPlans {
 		) {
 			this(
 				descriptor, pipelines, steps, surfaceClassifications, Map.of(), ores,
-				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores)
+				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores),
+				indexCanonicalHeightRanges(pipelines)
 			);
 		}
 
@@ -925,7 +1085,8 @@ public final class WorldgenPlans {
 		) {
 			this(
 				descriptor, pipelines, steps, surfaceClassifications, chunkLocalClassifications, ores,
-				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores)
+				generationSettings, indexPlacedFeatures(pipelines), indexOreTransforms(pipelines, ores),
+				indexCanonicalHeightRanges(pipelines)
 			);
 		}
 
@@ -943,6 +1104,7 @@ public final class WorldgenPlans {
 			generationSettings = Map.copyOf(generationSettings);
 			byBiome = immutableNestedMap(byBiome);
 			oreTransforms = Collections.unmodifiableMap(new IdentityHashMap<>(oreTransforms));
+			canonicalHeightRanges = Collections.unmodifiableMap(new IdentityHashMap<>(canonicalHeightRanges));
 		}
 
 		public List<Holder<PlacedFeature>> forBiome(Holder<Biome> biome, int generationStep) {
@@ -970,6 +1132,13 @@ public final class WorldgenPlans {
 
 		public Optional<DynamicOrePlan.VerticalTransform> oreTransform(PlacedFeature feature) {
 			return Optional.ofNullable(this.oreTransforms.get(feature));
+		}
+
+		@org.jetbrains.annotations.Nullable
+		public etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange canonicalHeightRange(
+			PlacedFeature feature
+		) {
+			return this.canonicalHeightRanges.get(feature);
 		}
 	}
 
@@ -1081,6 +1250,24 @@ public final class WorldgenPlans {
 			indexed.put(biome, Map.copyOf(values));
 		});
 		return Map.copyOf(indexed);
+	}
+
+	private static Map<PlacedFeature, etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange> indexCanonicalHeightRanges(
+		List<PlacedFeaturePipeline> pipelines
+	) {
+		IdentityHashMap<PlacedFeature, etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement.CanonicalRange> indexed =
+			new IdentityHashMap<>();
+		for (PlacedFeaturePipeline pipeline : pipelines) {
+			Holder<PlacedFeature> holder = pipeline.placedFeature();
+			PlacedFeature feature = holder.value();
+			if (indexed.containsKey(feature)) {
+				continue;
+			}
+			etcodehome.freeterraforged.world.worldgen.feature.placement.DynamicHeightRangePlacement
+				.classifyCanonicalRange(holder)
+				.ifPresent(range -> indexed.put(feature, range));
+		}
+		return indexed;
 	}
 
 	private static Map<PlacedFeature, DynamicOrePlan.VerticalTransform> indexOreTransforms(

@@ -5,7 +5,6 @@ import java.util.Optional;
 import etcodehome.freeterraforged.client.gui.widget.Slider;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.network.chat.Component;
-import etcodehome.freeterraforged.client.data.FTFTranslationKeys;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.Page;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.MiscellaneousSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
@@ -27,7 +26,7 @@ public class SurfaceSettingsPage extends PresetEditorPage {
 	
 	@Override
 	public Component title() {
-		return Component.translatable(FTFTranslationKeys.GUI_SURFACE_SETTINGS_TITLE);
+		return Component.translatable("freeterraforged.gui.surfaceSettings.title");
 	}
 
 	@Override
@@ -41,7 +40,7 @@ public class SurfaceSettingsPage extends PresetEditorPage {
 
 		// Erosion Decorator
 
-		this.erosionDecorator = PresetWidgets.createToggle(miscellaneous.screeDecorator, FTFTranslationKeys.GUI_BUTTON_EROSION_DECORATOR, (button, value) -> {
+		this.erosionDecorator = PresetWidgets.createToggle(miscellaneous.screeDecorator, "freeterraforged.gui.button.erosionDecorator", (button, value) -> {
 			miscellaneous.screeDecorator = value;
 			this.rockSteepness.active = value;
 			this.screeSteepness.active = value;
@@ -51,18 +50,18 @@ public class SurfaceSettingsPage extends PresetEditorPage {
 			this.dirtMin.active = value;
 			this.dirtVariance.active = value;
 		});
-		this.rockSteepness = PresetWidgets.createFloatSlider(scree.rockSteepness, 0.0F, 3.0F, FTFTranslationKeys.GUI_SLIDER_ROCK_STEEPNESS, (slider, value) -> {
+		this.rockSteepness = PresetWidgets.createFloatSlider(scree.rockSteepness, 0.0F, 3.0F, "freeterraforged.gui.slider.rockSteepness", (slider, value) -> {
 			value = Math.max(value, this.screeSteepness.getValue());
 			scree.rockSteepness = (float) slider.scaleValue(value);
 			return value;
 		});
-		this.screeSteepness = PresetWidgets.createFloatSlider(scree.screeSteepness, 0.0F, 3.0F, FTFTranslationKeys.GUI_SLIDER_SCREE_STEEPNESS, (slider, value) -> {
+		this.screeSteepness = PresetWidgets.createFloatSlider(scree.screeSteepness, 0.0F, 3.0F, "freeterraforged.gui.slider.screeSteepness", (slider, value) -> {
 			value = Math.max(value, this.dirtSteepness.getValue());
 			value = Math.min(value, this.rockSteepness.getValue());
 			scree.screeSteepness = (float) slider.scaleValue(value);
 			return value;
 		});
-		this.dirtSteepness = PresetWidgets.createFloatSlider(scree.dirtSteepness, 0.0F, 3.0F, FTFTranslationKeys.GUI_SLIDER_DIRT_STEEPNESS, (slider, value) -> {
+		this.dirtSteepness = PresetWidgets.createFloatSlider(scree.dirtSteepness, 0.0F, 3.0F, "freeterraforged.gui.slider.dirtSteepness", (slider, value) -> {
 			value = Math.min(value, this.screeSteepness.getValue());
 			scree.dirtSteepness = (float) slider.scaleValue(value);
 			return value;
@@ -70,20 +69,20 @@ public class SurfaceSettingsPage extends PresetEditorPage {
 
 		// Transitions Decorator
 
-		this.rockVariance = PresetWidgets.createIntSlider(scree.rockVariance, 0, 256, FTFTranslationKeys.GUI_SLIDER_ROCK_VARIANCE, (slider, value) -> {
+		this.rockVariance = PresetWidgets.createIntSlider(scree.rockVariance, 0, 256, "freeterraforged.gui.slider.rockVariance", (slider, value) -> {
 			scree.rockVariance = (int) slider.scaleValue(value);
 			return value;
 		});
-		this.rockMin = PresetWidgets.createIntSlider(scree.rockMin, -1024, 1024, FTFTranslationKeys.GUI_SLIDER_ROCK_MIN, (slider, value) -> {
+		this.rockMin = PresetWidgets.createIntSlider(scree.rockMin, -1024, 1024, "freeterraforged.gui.slider.rockMin", (slider, value) -> {
 			value = Math.max(value, this.dirtMin.getValue());
 			scree.rockMin = (int) slider.scaleValue(value);
 			return value;
 		});
-		this.dirtVariance = PresetWidgets.createIntSlider(scree.dirtVariance, 0, 256, FTFTranslationKeys.GUI_SLIDER_DIRT_VARIANCE, (slider, value) -> {
+		this.dirtVariance = PresetWidgets.createIntSlider(scree.dirtVariance, 0, 256, "freeterraforged.gui.slider.dirtVariance", (slider, value) -> {
 			scree.dirtVariance = (int) slider.scaleValue(value);
 			return value;
 		});
-		this.dirtMin = PresetWidgets.createIntSlider(scree.dirtMin, -1024, 1024, FTFTranslationKeys.GUI_SLIDER_DIRT_MIN, (slider, value) -> {
+		this.dirtMin = PresetWidgets.createIntSlider(scree.dirtMin, -1024, 1024, "freeterraforged.gui.slider.dirtMin", (slider, value) -> {
 			value = Math.min(value, this.rockMin.getValue());
 			scree.dirtMin = (int) slider.scaleValue(value);
 			return value;
@@ -91,15 +90,15 @@ public class SurfaceSettingsPage extends PresetEditorPage {
 
 		// Add the widgets to the layout
 
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_EROSION_DECORATOR));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.erosion.decorator"));
 		this.left.addWidget(this.erosionDecorator);
 
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_SCREE_THRESHOLDS));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.scree.thresholds"));
 		this.left.addWidget(this.rockSteepness);
 		this.left.addWidget(this.screeSteepness);
 		this.left.addWidget(this.dirtSteepness);
 
-		this.left.addWidget(PresetWidgets.createLabel(FTFTranslationKeys.GUI_LABEL_TRANSITIONS));
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.transitions"));
 		this.left.addWidget(this.rockVariance);
 		this.left.addWidget(this.rockMin);
 		this.left.addWidget(this.dirtVariance);

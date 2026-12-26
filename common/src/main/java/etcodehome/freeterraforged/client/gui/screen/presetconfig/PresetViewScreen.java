@@ -35,7 +35,7 @@ public final class PresetViewScreen extends Screen {
 	private ClipboardButton copyJsonButton;
 
 	public PresetViewScreen(String presetJson, String dimension) {
-		super(Component.translatableWithFallback(KEY + "title", "Active FreeTerraForged Preset"));
+		super(Component.translatable(KEY + "title"));
 		this.presetJson = presetJson;
 		this.dimension = dimension;
 		JsonElement parsed = JsonParser.parseString(presetJson);
@@ -100,17 +100,14 @@ public final class PresetViewScreen extends Screen {
 				layoutButtonY,
 				categoryWidth,
 				20,
-				Component.translatableWithFallback(KEY + "layout", "Layout"),
+				Component.translatable(KEY + "layout"),
 				(ignored, value) -> {
 					this.layout = value;
 					preferredLayout = value;
 					this.settings.setLayout(value);
 				}
 			);
-		layoutButton.setTooltip(Tooltip.create(Component.translatableWithFallback(
-			KEY + "layout.tooltip",
-			"Switch between masonry and single-column section layouts"
-		)));
+		layoutButton.setTooltip(Tooltip.create(Component.translatable(KEY + "layout.tooltip")));
 		this.addRenderableWidget(layoutButton);
 
 		int buttonWidth = Math.min(160, Math.max(120, (this.width - 24) / 2));
@@ -120,10 +117,10 @@ public final class PresetViewScreen extends Screen {
 			buttonY,
 			buttonWidth,
 			20,
-			Component.translatableWithFallback(KEY + "copy_json", "Copy Preset JSON"),
+			Component.translatable(KEY + "copy_json"),
 			() -> this.presetJson,
-			Component.translatableWithFallback(KEY + "copy_json_tooltip", "Copy the complete active preset JSON"),
-			Component.translatableWithFallback(KEY + "copied", "Copied to clipboard")
+			Component.translatable(KEY + "copy_json_tooltip"),
+			Component.translatable(KEY + "copied")
 		);
 		this.addRenderableWidget(this.copyJsonButton);
 		this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, ignored -> this.onClose())
@@ -164,13 +161,13 @@ public final class PresetViewScreen extends Screen {
 				return name.getAsString();
 			}
 		}
-		return Component.translatableWithFallback(KEY + "unnamed", "Unnamed preset").getString();
+		return Component.translatable(KEY + "unnamed").getString();
 	}
 
 	private static Component layoutName(PresetSectionGrid.Layout layout) {
 		return switch (layout) {
-			case MASONRY -> Component.translatableWithFallback(KEY + "layout.masonry", "Masonry");
-			case SINGLE_COLUMN -> Component.translatableWithFallback(KEY + "layout.single_column", "Single column");
+			case MASONRY -> Component.translatable(KEY + "layout.masonry");
+			case SINGLE_COLUMN -> Component.translatable(KEY + "layout.single_column");
 		};
 	}
 }

@@ -177,21 +177,44 @@ public final class SurfacePlacementClassifier {
 			return false;
 		}
 		JsonObject object = json.getAsJsonObject();
+		if (predicate.type() == BlockPredicateType.MATCHING_BLOCK_TAG) {
+			return isAirTag(string(object, "tag"));
+		}
 		if (predicate.type() == BlockPredicateType.MATCHING_BLOCKS) {
 			JsonElement blocks = object.get("blocks");
 			if (blocks == null) {
 				return false;
 			}
 			if (blocks.isJsonPrimitive()) {
-				return "minecraft:air".equals(blocks.getAsString());
+				String value = blocks.getAsString();
+				return isAirBlockId(value) || isAirTag(value);
 			}
 			if (blocks.isJsonArray()) {
 				JsonArray array = blocks.getAsJsonArray();
-				return array.size() == 1 && "minecraft:air".equals(array.get(0).getAsString());
+				if (array.isEmpty()) {
+					return false;
+				}
+				for (int i = 0; i < array.size(); i++) {
+					JsonElement entry = array.get(i);
+					if (!entry.isJsonPrimitive() || !isAirBlockId(entry.getAsString())) {
+						return false;
+					}
+				}
+				return true;
 			}
 			return false;
 		}
 		return false;
+	}
+
+	private static boolean isAirBlockId(String id) {
+		return "minecraft:air".equals(id)
+			|| "minecraft:cave_air".equals(id)
+			|| "minecraft:void_air".equals(id);
+	}
+
+	private static boolean isAirTag(String tag) {
+		return "minecraft:air".equals(tag) || "#minecraft:air".equals(tag);
 	}
 
 	private static boolean isSurfaceTarget(BlockPredicate predicate, JsonElement json, Direction searchDirection) {

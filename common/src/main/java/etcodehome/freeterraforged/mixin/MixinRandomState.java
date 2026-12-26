@@ -10,6 +10,7 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.tags.FTFDensityFunctionTags;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
+import etcodehome.freeterraforged.world.worldgen.SolidCellFastFillSpec;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.NoiseFunction;
@@ -50,6 +51,10 @@ class MixinRandomState {
 	private boolean hasContext;
 	@Shadow	@Final private Climate.Sampler sampler;
 	@Unique private boolean freeterraforged$isFTFDimension = false; // Tracks if the base router belongs to an initialized FTF epoch
+	@Unique private boolean freeterraforged$has2DClimateAndFtfDepth = false;
+	@Unique private int freeterraforged$climateDepthWorldDepth = 0;
+	@Unique private int freeterraforged$climateDepthWorldHeight = 0;
+	@Unique @Nullable private SolidCellFastFillSpec freeterraforged$solidCellFastFillSpec = null;
 	@Nullable private volatile GeneratorContext generatorContext;
 	@Nullable private volatile Preset preset;
 	@Nullable private volatile WorldgenEpoch worldgenEpoch;
@@ -110,7 +115,37 @@ class MixinRandomState {
 			}
 		};
 
-		return router.mapAll(this.densityFunctionWrapper);
+		NoiseRouter mapped = router.mapAll(this.densityFunctionWrapper);
+		ClimateDepthFunction depthFn = etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.extractClimateDepth(mapped.depth());
+		if (depthFn != null
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.temperature())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.vegetation())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.continents())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.erosion())
+				&& etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.is2DHorizontalFunction(mapped.ridges())) {
+			this.freeterraforged$has2DClimateAndFtfDepth = true;
+			this.freeterraforged$climateDepthWorldDepth = depthFn.worldDepth();
+			this.freeterraforged$climateDepthWorldHeight = depthFn.worldHeight();
+		}
+		this.freeterraforged$solidCellFastFillSpec = SolidCellFastFillSpec.analyze(mapped);
+		return mapped;
+	}
+
+	public boolean freeterraforged$FTFRandomState$has2DClimateAndFtfDepth() {
+		return this.freeterraforged$has2DClimateAndFtfDepth;
+	}
+
+	public int freeterraforged$FTFRandomState$climateDepthWorldDepth() {
+		return this.freeterraforged$climateDepthWorldDepth;
+	}
+
+	public int freeterraforged$FTFRandomState$climateDepthWorldHeight() {
+		return this.freeterraforged$climateDepthWorldHeight;
+	}
+
+	@Nullable
+	public SolidCellFastFillSpec freeterraforged$FTFRandomState$solidCellFastFillSpec() {
+		return this.freeterraforged$solidCellFastFillSpec;
 	}
 
 	public synchronized void freeterraforged$FTFRandomState$initialize(WorldgenEpoch epoch) {
@@ -240,6 +275,10 @@ class MixinRandomState {
 
 	public boolean freeterraforged$FTFRandomState$isTerraForged() {
 		return this.freeterraforged$isFTFDimension;
+	}
+
+	public boolean freeterraforged$FTFRandomState$hasFTFDensityFunctions() {
+		return this.hasContext;
 	}
 
 	@Nullable

@@ -99,7 +99,6 @@ public class PlateUpliftBridge {
     public interface BridgeProvider {
         boolean canBridge(int cx, int cy);
         boolean isBridged(int ax, int ay, int bx, int by);
-        float getBridgeChance();
     }
 
     private static final AtomicInteger INSTANCE_COUNTER = new AtomicInteger();
@@ -182,9 +181,11 @@ public class PlateUpliftBridge {
         v.cellX = cellX;
         v.cellY = cellY;
 
-        NoiseUtil.Vec2f vec0 = NoiseUtil.cell(this.seed, cellX, cellY);
-        v.seedX = cellX + vec0.x() * this.jitter;
-        v.seedY = cellY + vec0.y() * this.jitter;
+        float[] cellXs = NoiseUtil.CELL_2D_X;
+        float[] cellYs = NoiseUtil.CELL_2D_Y;
+        int h0 = NoiseUtil.hash2D(this.seed, cellX, cellY) & 0xFF;
+        v.seedX = cellX + cellXs[h0] * this.jitter;
+        v.seedY = cellY + cellYs[h0] * this.jitter;
 
         int candCount = 0;
         for (int dy = -3; dy <= 3; dy++) {
@@ -194,11 +195,11 @@ public class PlateUpliftBridge {
                     continue;
                 }
                 int cx = cellX + dx;
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
+                int h = NoiseUtil.hash2D(this.seed, cx, cy) & 0xFF;
                 s.candCx[candCount] = cx;
                 s.candCy[candCount] = cy;
-                s.candX[candCount] = cx + vec.x() * this.jitter;
-                s.candY[candCount] = cy + vec.y() * this.jitter;
+                s.candX[candCount] = cx + cellXs[h] * this.jitter;
+                s.candY[candCount] = cy + cellYs[h] * this.jitter;
                 candCount++;
             }
         }
@@ -361,11 +362,16 @@ public class PlateUpliftBridge {
         float nearestSq = Float.MAX_VALUE;
 
         // Find the closest Voronoi cell seed to determine cell ownership
+        float[] cellXs = NoiseUtil.CELL_2D_X;
+        float[] cellYs = NoiseUtil.CELL_2D_Y;
         for (int cy = yi - 1; cy <= yi + 1; ++cy) {
+            int hy = this.seed ^ (31337 * cy);
             for (int cx = xi - 1; cx <= xi + 1; ++cx) {
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
-                float px = cx + vec.x() * this.jitter;
-                float py = cy + vec.y() * this.jitter;
+                int h = hy ^ (1619 * cx);
+                h = h * h * h * 60493;
+                int idx = (h ^ (h >> 13)) & 0xFF;
+                float px = cx + cellXs[idx] * this.jitter;
+                float py = cy + cellYs[idx] * this.jitter;
                 float dX = px - x;
                 float dY = py - y;
                 float dist2 = dX * dX + dY * dY;
@@ -492,154 +498,5 @@ public class PlateUpliftBridge {
 
     public void setSaddleHeight(float saddleHeight) {
         this.saddleHeight = saddleHeight;
-    }
-
-    /**
-     * Returns true if a ray from the continent centroid peak at unwarped coordinates (cx, cz)
-     * in direction (dx, dz) points into a bridged sector connecting to an adjacent bridged continent.
-     */
-    public boolean isInBridgedSector(int cx, int cz, float dx, float dz) {
-        if (this.generator == null || this.generator.getBridgeChance() <= 0.0F) {
-            return false;
-        }
-
-        float x = cx * this.frequency;
-        float y = cz * this.frequency;
-
-        int xi = NoiseUtil.floor(x);
-        int yi = NoiseUtil.floor(y);
-
-        int cellX = xi;
-        int cellY = yi;
-        float nearestSq = Float.MAX_VALUE;
-
-        for (int cy = yi - 1; cy <= yi + 1; ++cy) {
-            for (int cx2 = xi - 1; cx2 <= xi + 1; ++cx2) {
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx2, cy);
-                float px = cx2 + vec.x() * this.jitter;
-                float py = cy + vec.y() * this.jitter;
-                float dX = px - x;
-                float dY = py - y;
-                float dist2 = dX * dX + dY * dY;
-
-                if (dist2 < nearestSq) {
-                    nearestSq = dist2;
-                    cellX = cx2;
-                    cellY = cy;
-                }
-            }
-        }
-
-        if (!this.generator.canBridge(cellX, cellY)) {
-            return false;
-        }
-
-        CellVoronoi v = this.getVoronoi(cellX, cellY);
-
-        int minIndex = -1;
-        float minS = Float.MAX_VALUE;
-
-        for (int i = 0; i < v.edgeCount; i++) {
-            float dotN = dx * v.nx[i] + dz * v.ny[i];
-            if (dotN > 0.0001F) {
-                float distToEdge = v.hc[i] / v.len[i];
-                float sDist = distToEdge / dotN;
-                if (sDist < minS) {
-                    minS = sDist;
-                    minIndex = i;
-                }
-            }
-        }
-
-        if (minIndex < 0 || !v.isBridged[minIndex]) {
-            return false;
-        }
-
-        float dotT = dx * v.tx[minIndex] + dz * v.ty[minIndex];
-        float tEdge = minS * dotT - v.mTan[minIndex];
-
-        float halfLen = v.halfLen[minIndex];
-        if (halfLen <= 1.0e-6F) {
-            return false;
-        }
-
-        float uEdge = (tEdge - v.tMid[minIndex]) / halfLen;
-        return uEdge >= -1.0F && uEdge <= 1.0F;
-    }
-
-    /**
-     * Returns true if the unwarped coordinates (rawX, rawY) lie inside a bridged sector connecting
-     * two adjacent bridged continents.
-     */
-    public boolean isInBridgedSector(float rawX, float rawY) {
-        if (this.generator == null || this.generator.getBridgeChance() <= 0.0F) {
-            return false;
-        }
-
-        float x = rawX * this.frequency;
-        float y = rawY * this.frequency;
-
-        int xi = NoiseUtil.floor(x);
-        int yi = NoiseUtil.floor(y);
-
-        int cellX = xi;
-        int cellY = yi;
-        float nearestSq = Float.MAX_VALUE;
-
-        for (int cy = yi - 1; cy <= yi + 1; ++cy) {
-            for (int cx = xi - 1; cx <= xi + 1; ++cx) {
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
-                float px = cx + vec.x() * this.jitter;
-                float py = cy + vec.y() * this.jitter;
-                float dX = px - x;
-                float dY = py - y;
-                float dist2 = dX * dX + dY * dY;
-
-                if (dist2 < nearestSq) {
-                    nearestSq = dist2;
-                    cellX = cx;
-                    cellY = cy;
-                }
-            }
-        }
-
-        if (!this.generator.canBridge(cellX, cellY)) {
-            return false;
-        }
-
-        CellVoronoi v = this.getVoronoi(cellX, cellY);
-
-        int minIndex = -1;
-        float minGradient = Float.MAX_VALUE;
-
-        for (int i = 0; i < v.edgeCount; i++) {
-            float h_x = (v.mx[i] - x) * v.dx[i] + (v.my[i] - y) * v.dy[i];
-            float planeValue = h_x / v.hc[i];
-            if (planeValue < minGradient) {
-                minGradient = planeValue;
-                minIndex = i;
-            }
-        }
-
-        if (minIndex < 0 || !v.isBridged[minIndex]) {
-            return false;
-        }
-
-        float clampedMin = NoiseUtil.clamp(minGradient, 0.0F, 1.0F);
-        float r = 1.0F - clampedMin;
-        if (r <= 0.0001F) {
-            return false;
-        }
-
-        float d_tan = (x - v.centroidX) * v.tx[minIndex] + (y - v.centroidY) * v.ty[minIndex];
-        float t_edge = d_tan / r - v.mTan[minIndex];
-
-        float halfLen = v.halfLen[minIndex];
-        if (halfLen <= 1.0e-6F) {
-            return false;
-        }
-
-        float uEdge = (t_edge - v.tMid[minIndex]) / halfLen;
-        return uEdge >= -1.0F && uEdge <= 1.0F;
     }
 }

@@ -8,6 +8,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.levelgen.DensityFunction;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 
@@ -17,53 +18,46 @@ public record ClimateDepthFunction(
 	int worldHeight
 ) implements MarkerFunction.Mapped {
 
-	private static final class ThreadMru {
-		int blockX = Integer.MIN_VALUE;
-		int blockZ = Integer.MIN_VALUE;
-		int surfaceY;
-	}
-	private static final ThreadLocal<ThreadMru> THREAD_MRU = ThreadLocal.withInitial(ThreadMru::new);
-
 	public static void clearThreadCaches() {
-		ThreadMru mru = THREAD_MRU.get();
-		mru.blockX = Integer.MIN_VALUE;
-		mru.blockZ = Integer.MIN_VALUE;
+		WorldgenThreadCaches.current().climateDepthMru.clear();
 	}
 
 	@Override
 	public double compute(FunctionContext ctx) {
+		WorldLookup lookup = this.deferredLookup.get();
+		if (lookup == null || lookup.getContext() == null || lookup.getContext().levels == null) {
+			return 0.0D;
+		}
 		int bx = ctx.blockX();
 		int bz = ctx.blockZ();
-		ThreadMru mru = THREAD_MRU.get();
+		long ownerId = lookup.cacheGenerationId();
+		WorldgenThreadCaches.ClimateDepthMru mru = WorldgenThreadCaches.current().climateDepthMru;
 		int surfaceY;
-		if (mru.blockX == bx && mru.blockZ == bz) {
+		if (mru.matches(ownerId, bx, bz)) {
 			surfaceY = mru.surfaceY;
 		} else {
-			WorldLookup lookup = this.deferredLookup.get();
-			if (lookup == null || lookup.getContext() == null || lookup.getContext().levels == null) {
-				return 0.0D;
-			}
 			Cell cell = CellSampler.getCachedOrLookup(lookup, bx, bz, false);
 			surfaceY = lookup.getContext().levels.scale(cell.height);
-			mru.blockX = bx;
-			mru.blockZ = bz;
-			mru.surfaceY = surfaceY;
+			mru.set(ownerId, bx, bz, surfaceY);
 		}
 		int by = ctx.blockY();
+		return computeDepth(by, surfaceY, this.worldDepth, this.worldHeight);
+	}
 
-		if (by <= surfaceY) {
-			int depthSpan = surfaceY + this.worldDepth;
+	public static double computeDepth(int blockY, int surfaceY, int worldDepth, int worldHeight) {
+		if (blockY <= surfaceY) {
+			int depthSpan = surfaceY + worldDepth;
 			if (depthSpan <= 0) {
 				return 1.5D;
 			}
-			double factor = (double) (surfaceY - by) / (double) depthSpan;
+			double factor = (double) (surfaceY - blockY) / (double) depthSpan;
 			return Math.clamp(factor, 0.0D, 1.0D) * 1.5D;
 		} else {
-			int heightSpan = this.worldHeight - surfaceY;
+			int heightSpan = worldHeight - surfaceY;
 			if (heightSpan <= 0) {
 				return -1.5D;
 			}
-			double factor = (double) (by - surfaceY) / (double) heightSpan;
+			double factor = (double) (blockY - surfaceY) / (double) heightSpan;
 			return -Math.clamp(factor, 0.0D, 1.0D) * 1.5D;
 		}
 	}

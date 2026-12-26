@@ -33,6 +33,57 @@ public record Steps(Noise input, Noise steps, Noise slopeMin, Noise slopeMax, Cu
 	}
 
 	@Override
+	public void computeBatch(float[] xs, float[] zs, float[] out, int count, int seed) {
+		this.input.computeBatch(xs, zs, out, count, seed);
+		CurveFunction curve = this.slopeCurve;
+		if (this.slopeMin instanceof Constant cMin && this.slopeMax instanceof Constant cMax && this.steps instanceof Constant cSteps) {
+			float min = cMin.value();
+			float max = cMax.value();
+			float stepCount = cSteps.value();
+			float range = max - min;
+			if (range <= 0.0F) {
+				for (int i = 0; i < count; i++) {
+					out[i] = (int) (out[i] * stepCount) / stepCount;
+				}
+			} else {
+				for (int i = 0; i < count; i++) {
+					float nv = 1.0F - out[i];
+					float val = (int) (nv * stepCount) / stepCount;
+					float delta = nv - val;
+					float alpha = NoiseUtil.map(delta * stepCount, min, max, range);
+					out[i] = 1.0F - NoiseUtil.lerp(val, nv, curve.apply(alpha));
+				}
+			}
+			return;
+		}
+		NoiseBatchScratch scratch = NoiseBatchScratch.get();
+		int mark = scratch.mark();
+		float[] mins = scratch.alloc(count);
+		float[] maxs = scratch.alloc(count);
+		float[] scs = scratch.alloc(count);
+		this.slopeMin.computeBatch(xs, zs, mins, count, seed);
+		this.slopeMax.computeBatch(xs, zs, maxs, count, seed);
+		this.steps.computeBatch(xs, zs, scs, count, seed);
+		for (int i = 0; i < count; i++) {
+			float nv = out[i];
+			float min = mins[i];
+			float max = maxs[i];
+			float stepCount = scs[i];
+			float range = max - min;
+			if (range <= 0.0F) {
+				out[i] = (int) (nv * stepCount) / stepCount;
+			} else {
+				nv = 1.0F - nv;
+				float val = (int) (nv * stepCount) / stepCount;
+				float delta = nv - val;
+				float alpha = NoiseUtil.map(delta * stepCount, min, max, range);
+				out[i] = 1.0F - NoiseUtil.lerp(val, nv, curve.apply(alpha));
+			}
+		}
+		scratch.reset(mark);
+	}
+
+	@Override
 	public float minValue() {
 		return this.input.minValue();
 	}
