@@ -17,6 +17,13 @@ public interface TemplatePlacement<T extends TemplateContext> {
     boolean canPlaceAt(LevelAccessor world, BlockPos pos, Dimensions dimensions);
 
     boolean canReplaceAt(LevelAccessor world, BlockPos pos);
+
+    default boolean shouldPlaceDirtUnderTrunk(LevelAccessor world, BlockPos pos) {
+        return false;
+    }
+
+    default void afterPlace(LevelAccessor world, BlockPos pos, T context) {
+    }
     
     T createContext();
     

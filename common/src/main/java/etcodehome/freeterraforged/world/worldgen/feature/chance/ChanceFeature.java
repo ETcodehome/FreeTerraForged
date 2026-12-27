@@ -26,6 +26,7 @@ public class ChanceFeature extends Feature<Config> {
 		
 		int entryCount = config.entries.size();
 		ChanceContext chanceCtx = ChanceContext.make(entryCount);
+
         for (int i = 0; i < entryCount; i++) {
             Entry entry = config.entries.get(i);
             float chance = entry.getChance(chanceCtx, ctx);

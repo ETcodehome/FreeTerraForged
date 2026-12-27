@@ -285,18 +285,25 @@ public final class VoronoiRiverCarver {
         float across = -ox * fan.dirZ + oz * fan.dirX;
 
         float rRaw = (float) Math.sqrt(along * along + across * across);
-        float maxOuter = Math.max(fan.deltaRadius * 1.42F, fan.abyssalRadius * 1.08F);
+        float maxOuter = Math.max(fan.maxProdeltaRadius, fan.abyssalRadius) + 72.0F;
         if (rRaw >= maxOuter) {
             return;
         }
 
         float unit = levels.unit;
         float det = detailNoise.compute(rawX, rawZ, 0) - 0.5F;
+        float macroX = macroValleyNoise.compute(rawX, rawZ, 0) - 0.5F;
+        float macroZ = macroValleyNoise.compute(rawX + 317.0F, rawZ - 241.0F, 0) - 0.5F;
 
-        // Smooth domain-warped coordinates so delta island coastlines and abyssal lobes are organic
-        float warpAmp = Math.min(48.0F, 14.0F + rRaw * 0.085F);
-        float wAlong = along + warpUnitX * warpAmp;
-        float wAcross = across + warpUnitZ * warpAmp;
+        // Smooth macro-scale domain warp for sweeping coastlines & abyssal lobes, tapering gently
+        // on deep underwater prodelta/abyssal slopes so warp never pinches steep trench descents,
+        // plus subtle micro shoreline irregularity that fades out past the delta front.
+        float deepSlopeFade = NoiseUtil.clamp((rRaw - fan.deltaRadius) / 240.0F, 0.0F, 1.0F);
+        float macroAmp = lerp(Math.min(26.0F, 10.0F + rRaw * 0.022F), 14.0F, deepSlopeFade);
+        float shoreMicroFade = 1.0F - NoiseUtil.clamp((rRaw - fan.deltaRadius * 0.85F) / 96.0F, 0.0F, 1.0F);
+        float microAmp = 6.0F * shoreMicroFade;
+        float wAlong = along + macroX * macroAmp + warpUnitX * microAmp;
+        float wAcross = across + macroZ * macroAmp + warpUnitZ * microAmp;
         float r = (float) Math.sqrt(wAlong * wAlong + wAcross * wAcross);
         float theta = (float) Math.atan2(wAcross, Math.max(1.0F, wAlong));
 
@@ -304,67 +311,169 @@ public final class VoronoiRiverCarver {
         float apexT = NoiseUtil.clamp((along + 32.0F) / 56.0F, 0.0F, 1.0F);
         float apexRamp = apexT * apexT * (3.0F - 2.0F * apexT);
 
+        // Per-sector owner-continent Voronoi cell safe radius so neither prodelta nor abyssal fan
+        // ever gets truncated mid-slope by a continent boundary switch (Issue #451).
+        float localOwnerSafeR = fan.sampleOwnerSafeRadius(theta);
+
         // =========================================================================
-        // PART 1: Subaerial Delta Plain & Shoaling Prodelta Slope
+        // PART 1: Inland Delta Wedge Plain, Organic Arcuate Protrusion & Prodelta Slope
         // =========================================================================
-        if (fan.deltaRadius > 0.001F && Math.abs(theta) < fan.halfAngle * 1.24F) {
-            float angRatio = Math.abs(theta) / (fan.halfAngle * 1.24F);
-            float angEnv = 1.0F - angRatio * angRatio;
+        float prodeltaHalfAng = Math.max(fan.halfAngle * 1.38F, fan.abyssalHalfAngle * 0.92F);
+        if (fan.deltaRadius > 0.001F && Math.abs(theta) < prodeltaHalfAng) {
+            float angRatio = Math.abs(theta) / (fan.halfAngle * 1.18F);
+            float angEnv = angRatio < 1.0F ? (1.0F - angRatio * angRatio) : 0.0F;
             angEnv = angEnv * angEnv;
 
-            // Bird's-foot / arcuate lobe protrusion aligned with distributary mouth azimuths
+            // Broader lateral envelope for the submerged prodelta apron so deep-ocean flanks
+            // slope smoothly onto the seafloor instead of pinching tightly at halfAngle.
+            float subAngRatio = Math.abs(theta) / prodeltaHalfAng;
+            float subAngEnv = 1.0F - subAngRatio * subAngRatio;
+            subAngEnv = subAngEnv * subAngEnv;
+
+            // Subtle arcuate mouth-bar cusps aligned with distributary mouth azimuths
             float lobeBoost = 0.0F;
             float[] lobeAngs = fan.lobeAngles;
             float[] lobeWts = fan.lobeWeights;
             for (int k = 0; k < lobeAngs.length; k++) {
                 float dAng = theta - lobeAngs[k];
-                float g = (float) Math.exp(-(dAng * dAng) / (2.0F * 0.155F * 0.155F));
+                float g = (float) Math.exp(-(dAng * dAng) / (2.0F * 0.22F * 0.22F));
                 float cand = g * lobeWts[k];
                 if (cand > lobeBoost) {
                     lobeBoost = cand;
                 }
             }
 
-            // Inter-distributary bays indent naturally between protruding distributary mouth cusps
-            float localDeltaR = fan.deltaRadius
-                    * (0.58F + 0.56F * lobeBoost)
-                    * (1.0F + det * 0.22F + warpUnitX * 0.14F);
-            float prodeltaOuter = localDeltaR * 1.42F;
+            // Continent-aligned delta front: follows the measured pre-delta coastline plus an organic
+            // arcuate seaward protrusion tapering tangentially back to zero at the wedge flanks.
+            float localShoreR = fan.sampleShoreRadius(theta);
+            float localFrontR = fan.sampleDeltaFrontRadius(theta);
+            float localProtrusion = Math.max(0.0F, localFrontR - localShoreR);
+            float localDeltaR = localFrontR + localProtrusion * 0.16F * lobeBoost;
+            // Keep subaerial delta plain inside the owner Voronoi cell with a fixed, terrain-independent
+            // slope reserve so rPlainEdge and prodeltaRun never feed back on local seafloor undulations.
+            float maxSafeDeltaR = Math.max(24.0F, localOwnerSafeR - 290.0F);
+            if (localDeltaR > maxSafeDeltaR) {
+                localDeltaR = maxSafeDeltaR;
+            }
+
+            // Two-zone C1 shoreline + prodelta profile:
+            //  - [0 .. rPlainEdge]: flat alluvial delta plain (inland wedge + arcuate protrusion)
+            //  - (rPlainEdge .. rWaterline]: 24-block gentle sandy beach centered on localDeltaR so the
+            //    0.0 waterline sits right at localDeltaR and slopes down to -2.5 blk below sea level!
+            //  - (rWaterline .. prodeltaOuter): strictly underwater prodelta apron sloping C1-smoothly onto
+            //    the existing seafloor (cell.height) over a generous run with zero cliffs!
+            float shoreDropW = 24.0F;
+            float rPlainEdge = Math.max(12.0F, localDeltaR - 10.0F);
+            float rWaterline = rPlainEdge + shoreDropW;
+            float idealProdeltaRun = Math.max(localDeltaR * 1.15F, 520.0F);
+            float maxAvailProdeltaR = Math.min(fan.maxProdeltaRadius, localOwnerSafeR);
+            float prodeltaRun = Math.min(idealProdeltaRun, Math.max(48.0F, maxAvailProdeltaR - rWaterline));
+            float prodeltaOuter = rWaterline + prodeltaRun;
 
             if (r < prodeltaOuter) {
-                float u = r / Math.max(1.0F, localDeltaR);
-                float targetY;
-                if (u <= 0.84F) {
-                    // Low flat alluvial delta islands extending out along distributary levees
-                    float microRelief = (det * 0.65F + warpUnitZ * 0.45F) * unit;
-                    targetY = waterLevel + fan.plainHeight * (1.0F - 0.36F * u) + microRelief;
-                } else {
-                    // Shoaling prodelta slope dipping from emergent marsh edge down into shallow shelf
-                    float st = NoiseUtil.clamp((u - 0.84F) / (1.42F - 0.84F), 0.0F, 1.0F);
-                    float smooth = st * st * (3.0F - 2.0F * st);
-                    float topY = waterLevel + fan.plainHeight * 0.70F;
-                    float footY = waterLevel - 10.0F * unit;
-                    targetY = lerp(topY, footY, smooth);
-                }
+                float plainEdgeY = waterLevel + fan.plainHeight * 0.65F;
+                float apexPlainY = Math.max(waterLevel, fan.apexWaterY) + fan.plainHeight;
+                float submergedShelfY = waterLevel - 2.5F * unit;
 
-                // Feather smoothly at the lateral wings of the fan
-                float blendWeight = apexRamp * NoiseUtil.clamp(angEnv * 1.35F, 0.0F, 1.0F);
-                float depositedY = lerp(cell.height, targetY, blendWeight);
+                if (r <= rPlainEdge) {
+                    float plainT = NoiseUtil.clamp(r / Math.max(1.0F, rPlainEdge), 0.0F, 1.0F);
+                    float microRelief = (det * 0.55F + warpUnitZ * 0.35F) * unit;
+                    float targetY = lerp(apexPlainY, plainEdgeY, plainT) + microRelief;
 
-                // Strictly depositional: raise bay/shelf into delta islands, never flatten coastal hills/cliffs
-                if (depositedY > cell.height) {
-                    cell.height = depositedY;
-                    if (cell.height > waterLevel) {
-                        cell.moisture = Math.max(cell.moisture, 0.82F);
-                        cell.riverMask = Math.min(cell.riverMask, 0.22F);
-                        if (cell.terrain.isDeepOcean() || cell.terrain.isShallowOcean()
-                                || cell.terrain == TerrainType.COAST || cell.terrain == TerrainType.BEACH) {
-                            cell.terrain = (cell.height < waterLevel + 1.35F * unit)
-                                    ? TerrainType.BEACH
-                                    : TerrainType.FLATS;
+                    float blendWeight = apexRamp * NoiseUtil.clamp(angEnv * 1.35F, 0.0F, 1.0F);
+                    float depositedY = lerp(cell.height, targetY, blendWeight);
+
+                    if (depositedY > cell.height) {
+                        // Depositional fill: raises bay/sea into the organic arcuate protrusion
+                        cell.height = depositedY;
+                        if (cell.height > waterLevel) {
+                            cell.moisture = Math.max(cell.moisture, 0.84F);
+                            cell.riverMask = Math.min(cell.riverMask, 0.22F);
+                            if (cell.terrain.isDeepOcean() || cell.terrain.isShallowOcean()
+                                    || cell.terrain == TerrainType.COAST || cell.terrain == TerrainType.BEACH) {
+                                cell.terrain = (cell.height < waterLevel + 1.35F * unit)
+                                        ? TerrainType.BEACH
+                                        : TerrainType.FLATS;
+                            }
+                        } else if (cell.height > waterLevel - 10.0F * unit && cell.terrain.isDeepOcean()) {
+                            cell.terrain = TerrainType.SHALLOW_OCEAN;
                         }
-                    } else if (cell.height > waterLevel - 10.0F * unit && cell.terrain.isDeepOcean()) {
-                        cell.terrain = TerrainType.SHALLOW_OCEAN;
+                    } else if (cell.height > targetY && Math.abs(theta) < fan.halfAngle && along > 0.0F) {
+                        // Gentle inland-wedge alluvial grading: levels low coastal plains inside the
+                        // triangular wedge into a flat, fertile deltaic plain with smooth 3.2:1 valley bluffs
+                        // along the wedge flanks, while leaving coastal hills and cliffs intact.
+                        float excessBlocks = (cell.height - targetY) / unit;
+                        if (excessBlocks < 34.0F) {
+                            float latDistInside = Math.max(0.0F, (fan.halfAngle - Math.abs(theta)) * Math.max(24.0F, r));
+                            float bluffRun = Math.max(28.0F, excessBlocks * 3.2F);
+                            float latT = NoiseUtil.clamp(latDistInside / bluffRun, 0.0F, 1.0F);
+                            float latW = latT * latT * (3.0F - 2.0F * latT);
+                            float apT = NoiseUtil.clamp(along / bluffRun, 0.0F, 1.0F);
+                            float apW = apT * apT * (3.0F - 2.0F * apT);
+                            float elevFade = 1.0F - NoiseUtil.clamp((excessBlocks - 16.0F) / 18.0F, 0.0F, 1.0F);
+                            elevFade = elevFade * elevFade * (3.0F - 2.0F * elevFade);
+                            float shoreFade = 1.0F - NoiseUtil.clamp((r - rPlainEdge * 0.88F) / Math.max(20.0F, rPlainEdge * 0.16F), 0.0F, 1.0F);
+                            float levelW = latW * apW * elevFade * shoreFade;
+                            if (levelW > 0.001F) {
+                                cell.height = lerp(cell.height, targetY, levelW);
+                                if (levelW > 0.35F) {
+                                    cell.moisture = Math.max(cell.moisture, 0.84F);
+                                    cell.alluvialWetland = Math.max(cell.alluvialWetland, levelW * 0.65F);
+                                    if (!cell.terrain.isRiver() && !cell.terrain.isLake()
+                                            && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
+                                        cell.terrain = (cell.height < waterLevel + 1.35F * unit)
+                                                ? TerrainType.BEACH
+                                                : TerrainType.FLATS;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (r <= rWaterline) {
+                    // Zone A: Gentle emergent sandy shoreline sloping from plainEdgeY down to submergedShelfY
+                    float bt = NoiseUtil.clamp((r - rPlainEdge) / shoreDropW, 0.0F, 1.0F);
+                    float bSmooth = bt * bt * (3.0F - 2.0F * bt);
+                    float beachFootY = Math.min(cell.height, submergedShelfY);
+                    // Blend down to submergedShelfY smoothly (never deeper than existing seafloor)
+                    float targetY = lerp(plainEdgeY, Math.max(beachFootY, submergedShelfY), bSmooth);
+                    if (cell.height < submergedShelfY) {
+                        // Deep seafloor right under shoreline: Zone A lands at submergedShelfY so Zone B takes over C1-smoothly
+                        targetY = lerp(plainEdgeY, submergedShelfY, bSmooth);
+                    } else {
+                        targetY = lerp(plainEdgeY, cell.height, bSmooth);
+                    }
+                    float effAngEnv = lerp(angEnv, subAngEnv, bSmooth * 0.35F);
+                    float blendWeight = apexRamp * NoiseUtil.clamp(effAngEnv * 1.35F, 0.0F, 1.0F);
+                    float depositedY = lerp(cell.height, targetY, blendWeight);
+                    if (depositedY > cell.height) {
+                        cell.height = depositedY;
+                        if (cell.height > waterLevel) {
+                            cell.moisture = Math.max(cell.moisture, 0.82F);
+                            cell.riverMask = Math.min(cell.riverMask, 0.22F);
+                            if (cell.terrain.isDeepOcean() || cell.terrain.isShallowOcean()
+                                    || cell.terrain == TerrainType.COAST || cell.terrain == TerrainType.BEACH) {
+                                cell.terrain = TerrainType.BEACH;
+                            }
+                        } else if (cell.height > waterLevel - 10.0F * unit && cell.terrain.isDeepOcean()) {
+                            cell.terrain = TerrainType.SHALLOW_OCEAN;
+                        }
+                    }
+                } else if (cell.height < submergedShelfY) {
+                    // Zone B: Strictly underwater prodelta apron sloping C1-smoothly from submergedShelfY
+                    // directly down onto the existing seafloor (cell.height), with zero emergent land past rWaterline.
+                    float st = NoiseUtil.clamp((r - rWaterline) / Math.max(1.0F, prodeltaRun), 0.0F, 1.0F);
+                    float smooth = st * st * (3.0F - 2.0F * st);
+                    float compress = NoiseUtil.clamp((idealProdeltaRun / Math.max(1.0F, prodeltaRun)) - 1.0F, 0.0F, 1.0F);
+                    float profile = lerp(smooth, st, compress * 0.70F);
+                    float targetY = lerp(submergedShelfY, cell.height, profile);
+                    float effAngEnv = lerp(lerp(angEnv, subAngEnv, 0.35F), subAngEnv, smooth);
+                    float blendWeight = apexRamp * NoiseUtil.clamp(effAngEnv * 1.35F, 0.0F, 1.0F);
+                    float depositedY = lerp(cell.height, targetY, blendWeight);
+                    if (depositedY > cell.height) {
+                        cell.height = depositedY;
+                        if (cell.height > waterLevel - 10.0F * unit && cell.terrain.isDeepOcean()) {
+                            cell.terrain = TerrainType.SHALLOW_OCEAN;
+                        }
                     }
                 }
             }
@@ -375,15 +484,22 @@ public final class VoronoiRiverCarver {
         // =========================================================================
         if (fan.abyssalRadius > 0.001F && cell.height < waterLevel - 1.5F * unit
                 && Math.abs(theta) < fan.abyssalHalfAngle) {
-            float startR = Math.max(36.0F, fan.deltaRadius * 0.45F);
-            if (r > startR && r < fan.abyssalRadius) {
-                float uAbyss = (r - startR) / Math.max(1.0F, fan.abyssalRadius - startR);
+            float startR = Math.max(48.0F, fan.deltaRadius * 0.55F);
+            float localAbyssalR = Math.min(fan.abyssalRadius, localOwnerSafeR);
+            float abyssSpan = localAbyssalR - startR;
+            if (abyssSpan > 24.0F && r > startR && r < localAbyssalR) {
+                float uAbyss = (r - startR) / abyssSpan;
+
+                // Smoothly attenuate thickness if this sector is compressed near a continent Voronoi seam
+                float spanT = NoiseUtil.clamp((abyssSpan - 24.0F) / 180.0F, 0.0F, 1.0F);
+                float spanScale = spanT * spanT * (3.0F - 2.0F * spanT);
 
                 // Continental-rise fan profile: rapid rise beneath prodelta slope, broad sweeping
-                // mid-fan sediment dome, then smooth concave feathering onto the abyssal plain.
+                // mid-fan sediment dome, then C1-smooth concave feathering onto the existing abyssal floor.
                 float rise = NoiseUtil.clamp(uAbyss / 0.14F, 0.0F, 1.0F);
                 rise = rise * rise * (3.0F - 2.0F * rise);
-                float decay = (float) Math.pow(Math.max(0.0F, 1.0F - uAbyss), 1.35);
+                float oneMinusU = Math.max(0.0F, 1.0F - uAbyss);
+                float decay = oneMinusU * oneMinusU;
                 float cosCap = 0.5F + 0.5F * (float) Math.cos(uAbyss * Math.PI);
                 float radialEnv = rise * (0.55F * decay + 0.45F * cosCap);
 
@@ -397,7 +513,7 @@ public final class VoronoiRiverCarver {
                         + 0.09F * (float) Math.sin(theta * 8.4F - fan.phaseSeed * 1.3F + uAbyss * 2.2F)
                         + 0.09F * det;
 
-                float baseDeposit = fan.abyssalThickness * radialEnv * latEnv * lobeWave * apexRamp;
+                float baseDeposit = fan.abyssalThickness * spanScale * radialEnv * latEnv * lobeWave * apexRamp;
 
                 // Meandering submarine feeder canyon / turbidite channel flanked by raised submarine levees
                 float chanAxisAcross = (float) Math.sin(r * 0.0068F + fan.phaseSeed) * r * 0.105F;
@@ -419,7 +535,7 @@ public final class VoronoiRiverCarver {
                 if (netDeposit > 0.0002F) {
                     // Strictly keep submarine fan underwater, sloping naturally deeper seaward from the shelf break
                     float offFrac = NoiseUtil.clamp(
-                            (r - fan.deltaRadius) / Math.max(120.0F, fan.abyssalRadius - fan.deltaRadius), 0.0F, 1.0F);
+                            (r - fan.deltaRadius) / Math.max(120.0F, localAbyssalR - fan.deltaRadius), 0.0F, 1.0F);
                     float minSubmergeBlocks = 4.0F + 16.0F * offFrac;
                     float maxSubmergedY = waterLevel - minSubmergeBlocks * unit;
                     float targetBedY = Math.min(maxSubmergedY, cell.height + netDeposit);
@@ -1192,17 +1308,20 @@ public final class VoronoiRiverCarver {
             int i0 = bestSeg;
             int i1 = bestSeg + 1;
 
-            // At the very seaward mouth tip of a delta distributary where surrounding seabed is already
-            // open shallow ocean, keep carving the submerged mouth-bar trough while transitioning terrain
-            // naturally into ocean so channels open cleanly instead of terminating as blunt stubs.
+            // At the seaward mouth of a delta distributary where surrounding seabed (after delta plain
+            // deposition, before river carving) is already open water, keep carving the submerged
+            // mouth-bar trough while leaving terrain and riverZone as open ocean so channels open
+            // cleanly at the delta shoreline without painting blue river ribbons out across the sea.
             boolean openSeaMouthTip = reach.distributary
-                    && bestSeg >= n - 3
-                    && cell.height < waterLevel - levels.unit * 1.25F
-                    && (cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean());
+                    && bestSeg >= Math.max(1, n / 4)
+                    && preReachHeight < waterLevel
+                    && !cell.terrain.isLake();
 
             if (carvedHeight < cell.height) {
                 cell.height = carvedHeight;
-                cell.riverZone = pickStrongerZone(cell.riverZone, zoneTag);
+                if (!openSeaMouthTip) {
+                    cell.riverZone = pickStrongerZone(cell.riverZone, zoneTag);
+                }
 
                 if (distA < z1A && carvedHeight < wyA && !openSeaMouthTip) {
                     boolean keepLake = cell.terrain.isLake()
@@ -1219,6 +1338,7 @@ public final class VoronoiRiverCarver {
                             scratch.projX[a] - scratch.rwx[a], scratch.projZ[a] - scratch.rwz[a], distA, z1A);
                 }
             } else if (distA < z1A && cell.height < wyA
+                    && !openSeaMouthTip
                     && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
                 // Existing valley floor is already below targetWaterY (e.g., entering a lake or confluence)
                 boolean keepLake = cell.terrain.isLake()

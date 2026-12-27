@@ -28,6 +28,9 @@ class BiomeEdgeChanceModifier extends RangeChanceModifier {
 
 	@Override
 	protected float getValue(ChanceContext chanceCtx, FeaturePlaceContext<?> placeCtx) {
+		if (chanceCtx != null && !Float.isNaN(chanceCtx.cachedBiomeEdge)) {
+			return chanceCtx.cachedBiomeEdge;
+		}
 		BlockPos pos = placeCtx.origin();
 		@Nullable
         GeneratorContext generatorContext;
@@ -36,6 +39,9 @@ class BiomeEdgeChanceModifier extends RangeChanceModifier {
 			int z = pos.getZ();
 			Cell cell = new Cell();
 			generatorContext.lookup.applyBiomeRegion(cell, x, z);
+			if (chanceCtx != null) {
+				chanceCtx.cachedBiomeEdge = cell.biomeRegionEdge;
+			}
 			return cell.biomeRegionEdge;
 		} else {
 			throw new UnsupportedOperationException();
