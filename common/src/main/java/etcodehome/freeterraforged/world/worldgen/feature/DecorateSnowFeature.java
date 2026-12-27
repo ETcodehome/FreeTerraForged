@@ -40,8 +40,6 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 
 public class DecorateSnowFeature extends Feature<Config> {
-    private static final float SNOW_ROCK_STEEPNESS = 0.45F;
-    private static final float SNOW_ROCK_HEIGHT = 95.0F / 255.0F;
     private static final float MIN = min(SnowLayerBlock.LAYERS);
     private static final float MAX = max(SnowLayerBlock.LAYERS);
     // Level 1 matches vanilla's single snow layer, so a plant beside it shows only the vanilla gap.
@@ -119,12 +117,10 @@ public class DecorateSnowFeature extends Feature<Config> {
 					                generatorContext.lookup.computeSteepness(cell, worldX, worldZ);
 					            }
 					            float var = -ColumnDecorator.sampleNoise(worldX, worldZ, 16, 0);
-					            float hNoise = rand.compute(worldX, worldZ, 4) * erodeConfig.heightModifier();
 					            float sNoise = rand.compute(worldX, worldZ, 5) * erodeConfig.slopeModifier();
 					            float vModifier = cell.terrain == TerrainType.VOLCANO ? 0.15F : 0F;
-					            float height = cell.height + var + hNoise + vModifier;
 					            float steepness = cell.gradient + var + sNoise + vModifier;
-					            if (snowErosion(erodeConfig, worldX, worldZ, steepness, height)) {
+					            if (snowErosion(erodeConfig, steepness)) {
 					                Predicate<BlockState> predicate = Heightmap.Types.MOTION_BLOCKING.isOpaque();
 					                for (int dy = 2; dy > 0; dy--) {
 					                    pos.setY(surfaceY + dy);
@@ -166,8 +162,8 @@ public class DecorateSnowFeature extends Feature<Config> {
 		}
 	}
 
-    private static boolean snowErosion(ScreeFeature.Config erodeConfig, float x, float z, float steepness, float height) {
-        return steepness > erodeConfig.rockSteepness() || (steepness > SNOW_ROCK_STEEPNESS && height > SNOW_ROCK_HEIGHT) || (steepness > erodeConfig.dirtSteepness() && height > ColumnDecorator.sampleNoise(x, z, erodeConfig.dirtVar(), erodeConfig.dirtMin()));
+    static boolean snowErosion(ScreeFeature.Config erodeConfig, float steepness) {
+        return steepness > erodeConfig.rockSteepness() || steepness > erodeConfig.dirtSteepness();
     }
 
     private static void erodeSnow(ChunkAccess chunk, BlockPos.MutableBlockPos pos) {
