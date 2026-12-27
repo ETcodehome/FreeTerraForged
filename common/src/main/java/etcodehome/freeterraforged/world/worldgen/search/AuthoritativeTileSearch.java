@@ -68,13 +68,22 @@ final class AuthoritativeTileSearch {
 		if (targetFilter != null && targetFilter.canSkipTile(tile)) {
 			return new ParallelFirstSearch.TileResult<>(null, samples);
 		}
-		if (samples <= MAX_POINT_SAMPLES) {
+		boolean terrainOnly = !sampleClimate && rawEquivalent == null && targetFilter == null;
+		int limit = !terrainOnly && targetFilter == null
+			? RegionFilterGrid.TOTAL_CELLS / (PointFilterGrid.QUART_WIDTH * PointFilterGrid.QUART_WIDTH)
+			: MAX_POINT_SAMPLES;
+		if (samples <= limit) {
 			return tile.findFirst(
 				latticeOriginX,
 				latticeOriginZ,
 				step,
 				control,
 				(blockX, blockZ) -> {
+					if (terrainOnly) {
+						Cell cached = context.filteredChunkCache.getExistingFilteredCell(blockX, blockZ);
+						Cell cell = cached != null ? cached : PointFilterGrid.generate(blockX, blockZ, context, false).center();
+						return evaluator.test(cell, blockX, blockZ);
+					}
 					try (AuthoritativeSample sample = AuthoritativeSample.openIfCandidate(
 						context, blockX, blockZ, sampleClimate, rawEquivalent, targetFilter
 					)) {
