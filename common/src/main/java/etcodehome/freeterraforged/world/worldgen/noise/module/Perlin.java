@@ -99,6 +99,11 @@ record Perlin(int seed, float frequency, int octaves, float lacunarity, float ga
 		for (int k = 0; k < count; k++) {
 			float x = scaleCoord ? xs[k] * freq : xs[k];
 			float y = scaleCoord ? zs[k] * freq : zs[k];
+			if (NoiseLattice.needsWrapping(x, y)) {
+				float value = sample(x, y, seed, interp) * amp;
+				out[k] = overwrite ? value : out[k] + value;
+				continue;
+			}
 			int x2 = x >= 0.0F ? (int) x : (int) x - 1;
 			int y2 = y >= 0.0F ? (int) y : (int) y - 1;
 			int x3 = x2 + 1;
@@ -164,6 +169,10 @@ record Perlin(int seed, float frequency, int octaves, float lacunarity, float ga
 			for (int k = 0; k < count; k++) {
 				float x = xs[k];
 				float y = zs[k];
+				if (NoiseLattice.needsWrapping(x, y)) {
+					out[k] = sample(x, y, seed, Interpolation.CURVE3) * amp;
+					continue;
+				}
 				int x2 = x >= 0.0F ? (int) x : (int) x - 1;
 				int y2 = y >= 0.0F ? (int) y : (int) y - 1;
 				float xd0 = x - x2;
@@ -207,6 +216,10 @@ record Perlin(int seed, float frequency, int octaves, float lacunarity, float ga
 			for (int k = 0; k < count; k++) {
 				float x = xs[k];
 				float y = zs[k];
+				if (NoiseLattice.needsWrapping(x, y)) {
+					out[k] += sample(x, y, seed, Interpolation.CURVE3) * amp;
+					continue;
+				}
 				int x2 = x >= 0.0F ? (int) x : (int) x - 1;
 				int y2 = y >= 0.0F ? (int) y : (int) y - 1;
 				float xd0 = x - x2;
@@ -270,14 +283,21 @@ record Perlin(int seed, float frequency, int octaves, float lacunarity, float ga
 	}
 	
     public static float sample(float x, float y, int seed, Interpolation interpolation) {
-        int x2 = NoiseUtil.floor(x);
-        int y2 = NoiseUtil.floor(y);
+        if (NoiseLattice.needsWrapping(x, y)) {
+            int ix = NoiseLattice.wrappedIndex(x);
+            int iy = NoiseLattice.wrappedIndex(y);
+            return interpolate(ix, iy, NoiseLattice.offset(x, ix), NoiseLattice.offset(y, iy), seed, interpolation);
+        }
+        int ix = NoiseUtil.floor(x);
+        int iy = NoiseUtil.floor(y);
+        return interpolate(ix, iy, x - ix, y - iy, seed, interpolation);
+    }
+
+    private static float interpolate(int x2, int y2, float xd0, float yd0, int seed, Interpolation interpolation) {
         int x3 = x2 + 1;
         int y3 = y2 + 1;
-        float xs = interpolation.apply(x - x2);
-        float ys = interpolation.apply(y - y2);
-        float xd0 = x - x2;
-        float yd0 = y - y2;
+        float xs = interpolation.apply(xd0);
+        float ys = interpolation.apply(yd0);
         float xd2 = xd0 - 1.0F;
         float yd2 = yd0 - 1.0F;
         float xf0 = NoiseUtil.lerp(NoiseUtil.gradCoord2D(seed, x2, y2, xd0, yd0), NoiseUtil.gradCoord2D(seed, x3, y2, xd2, yd0), xs);

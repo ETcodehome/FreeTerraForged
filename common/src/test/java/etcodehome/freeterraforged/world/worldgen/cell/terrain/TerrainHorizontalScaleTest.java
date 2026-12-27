@@ -112,6 +112,28 @@ public class TerrainHorizontalScaleTest {
 	}
 
 	@Test
+	void largeNoiseCoordinatesPreserveTheLatticePeriodAndFractionalOffsets() {
+		// The lattice hash repeats every 2^32 cells. At that distance a float can still represent a 512-cell step.
+		float period = 0x1.0p32F;
+		float[] xs = { period + 512, 0.375F, -period + 512 };
+		float[] zs = { -0.625F, -period + 512, period + 1024 };
+		float[] batch = new float[xs.length];
+		for (Noise noise : List.of(Noises.perlin(42, 1, 3), Noises.perlin2(42, 1, 3),
+				Noises.perlinRidge(42, 1, 3), Noises.billow(42, 1, 3), Noises.cubic(42, 1, 3))) {
+			float[] expected = {
+				noise.compute(512, -0.625F, 0),
+				noise.compute(0.375F, 512, 0),
+				noise.compute(512, 1024, 0)
+			};
+			noise.computeBatch(xs, zs, batch, xs.length, 0);
+			for (int i = 0; i < xs.length; i++) {
+				assertEquals(expected[i], noise.compute(xs[i], zs[i], 0), noise::toString);
+				assertEquals(expected[i], batch[i], noise::toString);
+			}
+		}
+	}
+
+	@Test
 	void builtinPresetsUseNeutralHorizontalScaleForNewlyWiredTerrains() {
 		List<Preset> presets = List.of(
 			Presets.makeFTFDefault(),
