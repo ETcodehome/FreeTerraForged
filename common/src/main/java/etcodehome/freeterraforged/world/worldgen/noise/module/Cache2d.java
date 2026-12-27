@@ -51,9 +51,11 @@ public record Cache2d(Noise noise, ThreadLocal<Cached> cache) implements Noise {
 	
 	public static class Cached implements Noise {
 		public Noise noise;
-		public long lastPos = Long.MIN_VALUE;
+		public long lastPos;
 		public float value;
 
+		private int lastSeed;
+		private boolean hasValue;
 		private int batchCount = -1;
 		private int batchSeed;
 		private float[] batchXs = new float[0];
@@ -67,9 +69,8 @@ public record Cache2d(Noise noise, ThreadLocal<Cached> cache) implements Noise {
 		@Override
 		public float compute(float x, float z, int seed) {
 			long newPos = PosUtil.packf(x, z);
-			if(this.lastPos != newPos) {
-				this.value = this.noise.compute(x, z, seed);
-				this.lastPos = newPos;
+			if (!this.hasValue || this.lastPos != newPos || this.lastSeed != seed) {
+				this.storeLast(newPos, seed, this.noise.compute(x, z, seed));
 			}
 			return this.value;
 		}
@@ -97,8 +98,14 @@ public record Cache2d(Noise noise, ThreadLocal<Cached> cache) implements Noise {
 			System.arraycopy(out, 0, this.batchOut, 0, count);
 			this.batchCount = count;
 			this.batchSeed = seed;
-			this.lastPos = PosUtil.packf(xs[count - 1], zs[count - 1]);
-			this.value = out[count - 1];
+			this.storeLast(PosUtil.packf(xs[count - 1], zs[count - 1]), seed, out[count - 1]);
+		}
+
+		private void storeLast(long pos, int seed, float value) {
+			this.lastPos = pos;
+			this.lastSeed = seed;
+			this.value = value;
+			this.hasValue = true;
 		}
 
 		@Override
