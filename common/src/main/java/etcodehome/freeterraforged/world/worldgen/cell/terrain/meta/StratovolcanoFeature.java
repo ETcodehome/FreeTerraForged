@@ -172,6 +172,9 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             float remPeakH = peakHeight * rng.nextRange(0.50F, 0.62F);
             int remValleys = 8 + rng.nextInt(4);
             float[] remAngles = generateJitteredAngles(rng, remValleys, rng.nextFloat() * TWO_PI, 0.36F);
+            // Preserve legacy RNG consumption order so remnant noiseOffset and cone meanderOffset remain deterministic
+            rng.nextFloat();
+            rng.nextFloat();
             remnant = new RemnantRange(
                     centerX + (float) Math.cos(remAngle) * remDist,
                     centerZ + (float) Math.sin(remAngle) * remDist,
