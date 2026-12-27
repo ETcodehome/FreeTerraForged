@@ -230,6 +230,19 @@ public final class VoronoiRiverCarver {
             }
             if (scratch.count > 0) {
                 commitReaches(cell, preReachHeight, scratch);
+                // Reconcile any pre-reach lakeRimFloor against river-carved terrain so a lower river
+                // valley overlapping an elevated lake's outer rimGuard never leaves a stale floor above
+                // cell.height (which would otherwise snap terrain upward into a sheer retaining wall).
+                if (cell.lakeRimFloor > 0.0F) {
+                    if (cell.terrain.isRiver()) {
+                        cell.lakeRimFloor = 0.0F;
+                    } else if (cell.height < cell.lakeRimFloor) {
+                        float below = cell.lakeRimFloor - cell.height;
+                        float t = NoiseUtil.clamp(1.0F - below / (levels.unit * 8.0F), 0.0F, 1.0F);
+                        float fade = t * t * (3.0F - 2.0F * t);
+                        cell.lakeRimFloor = cell.height * fade;
+                    }
+                }
             }
             if (perf) {
                 hm.carverReachCalls += reachEvalCount;
@@ -1401,8 +1414,8 @@ public final class VoronoiRiverCarver {
                 cell.riverMask = 0.0F;
                 cell.riverZone = RiverZone.Riverbed;
                 cell.riverWaterLevel = targetWaterY;
-            } else if (cell.height >= targetWaterY) {
-                if (m >= 0.35F) {
+            } else {
+                if (cell.height >= targetWaterY && m >= 0.35F) {
                     float above = cell.height - targetWaterY;
                     if (above < levels.unit * 5.0F) {
                         float t = 1.0F - above / (levels.unit * 5.0F);
@@ -1414,31 +1427,36 @@ public final class VoronoiRiverCarver {
                 // floating behind stone gasket walls — via an explicit height floor (cell.lakeRimFloor)
                 // rather than driving riverMask below 0.10 (which froze cliff relaxation on tall walls
                 // rising above the lake). Keep dry rim riverMask >= 0.15 so Modifier.modify leaves filter
-                // strength at 100%, while still tapering smoothly to 1.0 for riparian climate calculations.
+                // strength at 100%, while smoothly tapering both lakeRimFloor and riverMask all the way to
+                // zero across rimProtect -> 0 and across cell.height < targetWaterY (zero step discontinuities).
                 float rwNorm = rw > 0.01F ? (rw - 0.01F) / 0.99F : 0.0F;
                 float rimProtect = Math.max(rwNorm, m >= 0.35F ? NoiseUtil.clamp((m - 0.35F) / 0.45F, 0.0F, 1.0F) : 0.0F);
                 if (rimProtect > 0.0F) {
-                    float floorOffsetBlocks = rimProtect >= 0.70F
-                            ? 1.0F
-                            : 1.0F - (1.0F - rimProtect / 0.70F) * 6.0F;
-                    float safeRimFloor = Math.min(cell.height, targetWaterY + levels.unit * floorOffsetBlocks);
-                    if (safeRimFloor > cell.lakeRimFloor) {
-                        cell.lakeRimFloor = safeRimFloor;
-                    }
-                    if (cell.height < targetWaterY + levels.unit * 28.0F) {
-                        float hFade = 1.0F - NoiseUtil.clamp(
-                                (cell.height - (targetWaterY + levels.unit * 12.0F)) / (levels.unit * 16.0F), 0.0F, 1.0F);
-                        float effProtect = rimProtect * hFade;
-                        if (effProtect > 0.0F) {
-                            float lakeRimMask;
-                            if (effProtect >= 0.70F) {
-                                lakeRimMask = 0.15F;
-                            } else {
-                                float u = 1.0F - effProtect / 0.70F;
-                                float s = u * u * (3.0F - 2.0F * u);
-                                lakeRimMask = 0.15F + (s * s) * 0.85F;
+                    float hLowT = NoiseUtil.clamp(
+                            (cell.height - (targetWaterY - levels.unit * 8.0F)) / (levels.unit * 8.0F), 0.0F, 1.0F);
+                    float hLow = hLowT * hLowT * (3.0F - 2.0F * hLowT);
+                    if (hLow > 0.0F) {
+                        float uFloor = NoiseUtil.clamp(rimProtect / 0.70F, 0.0F, 1.0F);
+                        float sFloor = uFloor * uFloor * (3.0F - 2.0F * uFloor);
+                        float safeRimFloor = Math.min(cell.height, (targetWaterY + levels.unit * 1.0F) * sFloor * hLow);
+                        if (safeRimFloor > cell.lakeRimFloor) {
+                            cell.lakeRimFloor = safeRimFloor;
+                        }
+                        if (cell.height < targetWaterY + levels.unit * 28.0F) {
+                            float hFade = 1.0F - NoiseUtil.clamp(
+                                    (cell.height - (targetWaterY + levels.unit * 12.0F)) / (levels.unit * 16.0F), 0.0F, 1.0F);
+                            float effProtect = rimProtect * hFade * hLow;
+                            if (effProtect > 0.0F) {
+                                float lakeRimMask;
+                                if (effProtect >= 0.70F) {
+                                    lakeRimMask = 0.15F;
+                                } else {
+                                    float u = 1.0F - effProtect / 0.70F;
+                                    float s = u * u * (3.0F - 2.0F * u);
+                                    lakeRimMask = 0.15F + (s * s) * 0.85F;
+                                }
+                                cell.riverMask = Math.min(cell.riverMask, lakeRimMask);
                             }
-                            cell.riverMask = Math.min(cell.riverMask, lakeRimMask);
                         }
                     }
                 }
