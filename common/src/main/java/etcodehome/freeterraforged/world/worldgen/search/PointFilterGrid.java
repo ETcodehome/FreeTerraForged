@@ -6,7 +6,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 
 /** A reusable one-cell filter target plus the same 12-block dependency halo used by chunk generation. */
-final class PointFilterGrid implements FilterGrid {
+public final class PointFilterGrid implements FilterGrid {
 	static final int BORDER = ChunkFilterGrid.BORDER;
 	static final int TOTAL_SIZE = BORDER * 2 + 1;
 	static final int TOTAL_CELLS = TOTAL_SIZE * TOTAL_SIZE;
@@ -36,6 +36,11 @@ final class PointFilterGrid implements FilterGrid {
 		boolean sampleCenterClimate
 	) {
 		return populate(THREAD_LOCAL.get(), centerX, centerZ, context, sampleCenterClimate);
+	}
+
+	/** Borrow the center with climate. Valid until this thread reuses its neighbor grid. */
+	public static Cell sampleNeighbor(GeneratorContext context, int blockX, int blockZ) {
+		return generateNeighbor(blockX, blockZ, context, true).center();
 	}
 
 	static PointFilterGrid generateNeighbor(

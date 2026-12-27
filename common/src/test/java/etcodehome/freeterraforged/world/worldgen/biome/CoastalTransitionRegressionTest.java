@@ -368,4 +368,25 @@ class CoastalTransitionRegressionTest {
             etcodehome.freeterraforged.data.worldgen.preset.PresetManager.PM.ingestFromPreset(Presets.makeFTFDefault());
         }
     }
+
+    @Test
+    void coastalBiomeShouldNotDependOnLookupOrder() {
+        var preset = Presets.makeFTFDefault();
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        var noise = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+        var results = new ArrayList<String>();
+        for (boolean preload : List.of(false, true)) {
+            try (var ctx = new GeneratorContext(preset, noise, 20261209L)) {
+                if (preload) {
+                    ctx.filteredChunkCache.getFilteredChunk(1668 >> 4, -3691 >> 4);
+                }
+                int cached = ctx.filteredChunkCache.size();
+                results.add(biomeName(TerrainBiomeRoleSelection.resolveCoastalOceanQuart(
+                    ctx.lookup, ctx.heightmap, ctx.levels, 1664 >> 2, -3692 >> 2, nonOceanIndex
+                )));
+                assertEquals(cached, ctx.filteredChunkCache.size());
+            }
+        }
+        assertEquals(List.of("beach", "beach"), results);
+    }
 }
