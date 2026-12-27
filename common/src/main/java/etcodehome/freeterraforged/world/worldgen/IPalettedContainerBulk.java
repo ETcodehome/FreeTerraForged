@@ -25,6 +25,44 @@ public interface IPalettedContainerBulk {
 	void freeterraforged$replaceColumnSpan(int lx, int lz, int lyTop, int lyBottom, BlockState expected, BlockState replacement);
 
 	/**
+	 * Replaces every occurrence of {@code expected} in the vertical column slice
+	 * {@code (lx, lyBottom..lyTop, lz)} with {@code states[bufOffset + ly]} (skipping null or
+	 * {@code expected} entries), using a caller-owned per-section palette-ID cache
+	 * ({@code palOwner[0]} tracks the current {@code PalettedContainer.Data}, {@code palKeys[0..7]}
+	 * and {@code palIds[0..7]} cache resolved replacement IDs, and {@code palIds[8]} caches
+	 * {@code expected}'s ID) so alternating rock beds across all 256 columns resolve each block's
+	 * palette ID at most once per section resize.
+	 */
+	void freeterraforged$replaceColumnArray(
+			int lx,
+			int lz,
+			int lyTop,
+			int lyBottom,
+			BlockState expected,
+			BlockState[] states,
+			int bufOffset,
+			Object[] palOwner,
+			BlockState[] palKeys,
+			int[] palIds
+	);
+
+	/**
+	 * Writes {@code replacement} at {@code (lx, ly, lz)} directly into bit storage using the same
+	 * per-section palette-ID cache as {@link #freeterraforged$replaceColumnArray}, bypassing
+	 * repeated palette scans and old-state decodes on non-fast-path plain rock replacements.
+	 */
+	void freeterraforged$setUncheckedCached(
+			int lx,
+			int ly,
+			int lz,
+			BlockState expected,
+			BlockState replacement,
+			Object[] palOwner,
+			BlockState[] palKeys,
+			int[] palIds
+	);
+
+	/**
 	 * Scans downward from {@code lyTop} down to {@code lyBottom} at {@code (lx, lz)} for the
 	 * highest block that is air or contains a fluid. Returns that local Y {@code [0..15]}, or
 	 * {@code -1} if all blocks in the slice are solid non-fluid (O(1) skip when the section's

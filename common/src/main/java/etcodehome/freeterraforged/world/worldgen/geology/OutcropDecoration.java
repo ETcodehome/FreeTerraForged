@@ -18,6 +18,7 @@ import java.util.Map;
 /** Applies material variants to exposed bedding using the finished height field. */
 public final class OutcropDecoration {
     private static final double DEFAULT_GROUND_SLOPE_LIMIT = 0.75;
+    private static final double SQRT_2 = Math.sqrt(2.0);
     private final GeologySampler bedrock;
     private final long seed;
     private final Outcrops settings;
@@ -44,6 +45,30 @@ public final class OutcropDecoration {
 
     public boolean hasShading() {
         return this.shading != null;
+    }
+
+    /** Fast O(1) pre-check before sampling bedrock bedding for custom shading block detection. */
+    public boolean couldBeShadingBlock(BlockState state, boolean oreCompatibleOnly) {
+        return this.shading != null && this.shading.couldBeCustomShadingBlock(state, oreCompatibleOnly);
+    }
+
+    /**
+     * Computes the lowest cardinal-neighbor surface Y for a padded chunk cell, matching
+     * {@link Column#lowestY}. Any block strictly below {@code surfaceY} and at or below this Y
+     * is provably untouched by outcrop weathering or crevice shading.
+     */
+    public static int quickLowestY(int localX, int localZ, int surfaceY, Cell[] cells, int terrainScale) {
+        double center = ChunkFilterGrid.getPaddedCell(cells, localX, localZ).height * terrainScale;
+        double west = ChunkFilterGrid.getPaddedCell(cells, localX - 1, localZ).height * terrainScale - center;
+        double east = ChunkFilterGrid.getPaddedCell(cells, localX + 1, localZ).height * terrainScale - center;
+        double north = ChunkFilterGrid.getPaddedCell(cells, localX, localZ - 1).height * terrainScale - center;
+        double south = ChunkFilterGrid.getPaddedCell(cells, localX, localZ + 1).height * terrainScale - center;
+        if (!Double.isFinite(west + east + north + south)) return Integer.MAX_VALUE;
+        int westY = surfaceY + (int) Math.round(west);
+        int eastY = surfaceY + (int) Math.round(east);
+        int northY = surfaceY + (int) Math.round(north);
+        int southY = surfaceY + (int) Math.round(south);
+        return Math.min(Math.min(westY, eastY), Math.min(northY, southY));
     }
 
     public @Nullable Column column(int x, int z, int surfaceY, @Nullable Cell[] cells, int terrainScale) {
@@ -87,7 +112,7 @@ public final class OutcropDecoration {
                         double relY = neighbor.height * terrainScale - center;
                         int ny = surfaceY + (int) Math.round(relY);
                         if (ny >= surfaceY) continue;
-                        double dist = Math.hypot(dx, dz);
+                        double dist = (dx == 0 || dz == 0) ? 1.0 : SQRT_2;
                         if (dist < groundDist || (dist == groundDist && ny < groundY)) {
                             groundDist = dist;
                             groundY = ny;
@@ -173,7 +198,7 @@ public final class OutcropDecoration {
     }
 
     public boolean isShadingBlock(int x, int y, int z, BlockState state, boolean oreCompatibleOnly) {
-        if (this.shading == null) return false;
+        if (this.shading == null || !this.shading.couldBeCustomShadingBlock(state, oreCompatibleOnly)) return false;
         Bedding bed = this.bedrock.bedding(x, y, z);
         return bed != null && bed.sequence() != null
             && this.shading.isCustomShadingBlock(bed.sequence(), state, oreCompatibleOnly);
@@ -203,7 +228,8 @@ public final class OutcropDecoration {
     public final class Column {
         private final int x, z, surfaceY;
         private final int westY, eastY, northY, southY, lowestY;
-        private final double slopeX, slopeZ, patch;
+        private final double slopeX, slopeZ;
+        private double patch = Double.NaN;
         private final List<Crevice> crevices;
         private final double groundDist, faceHeight, roundness;
         private final int groundY;
@@ -228,13 +254,21 @@ public final class OutcropDecoration {
             this.lowestY = Math.min(Math.min(this.westY, this.eastY), Math.min(this.northY, this.southY));
             this.slopeX = (east - west) * 0.5;
             this.slopeZ = (south - north) * 0.5;
-            this.patch = 0.5 + 0.5 * LayeredGeology.noise(seed + 2969, x / 24.0, z / 24.0);
             this.crevices = crevices;
             this.groundDist = groundDist;
             this.groundY = groundY;
             this.faceHeight = faceHeight;
             this.roundness = roundness;
             this.mesaWeight = mesaWeight;
+        }
+
+        private double patch() {
+            double p = this.patch;
+            if (Double.isNaN(p)) {
+                p = 0.5 + 0.5 * LayeredGeology.noise(seed + 2969, this.x / 24.0, this.z / 24.0);
+                this.patch = p;
+            }
+            return p;
         }
 
         public BlockState decorate(int y, BlockState rock, boolean oreCompatibleOnly) {
@@ -278,12 +312,14 @@ public final class OutcropDecoration {
         }
 
         private BlockState weatherBedding(int y, BlockState rock, boolean oreCompatibleOnly) {
-            if (settings.weathering() == 0 || this.patch <= 1 - settings.weathering()) return rock;
+            if (settings.weathering() == 0) return rock;
             boolean top = y == this.surfaceY;
             if (y > this.surfaceY || (!top && y <= this.lowestY) || rock.is(Blocks.GRAVEL)
                 || rock.is(Blocks.PACKED_MUD) || rock.is(Blocks.SANDSTONE) || rock.is(Blocks.RED_SANDSTONE)) {
                 return rock;
             }
+            double patchVal = this.patch();
+            if (patchVal <= 1 - settings.weathering()) return rock;
 
             Bedding bed = bedrock.bedding(this.x, y, this.z, this.mesaWeight);
             if (bed == null) return rock;
@@ -293,7 +329,7 @@ public final class OutcropDecoration {
             boolean useSlope = top || this.surfaceY - this.lowestY <= 3;
             double alignment = this.beddingAlignment(y, useSlope);
             double alignmentWeight = Math.clamp((alignment - 0.8) / 0.17, 0, 1);
-            if (this.patch <= 1 - settings.weathering() * alignmentWeight) return rock;
+            if (patchVal <= 1 - settings.weathering() * alignmentWeight) return rock;
             BlockState material = weathered(rock, oreCompatibleOnly);
             return oreCompatibleOnly && !material.is(BlockTags.STONE_ORE_REPLACEABLES) ? rock : material;
         }
@@ -316,16 +352,29 @@ public final class OutcropDecoration {
         private void matchBedNormal(Bedding bed) {
             if (bed.equals(this.lastBed)) return;
             this.lastBed = bed;
-            Bedding west = bedrock.matchingBedding(this.x - 1, this.z, bed);
-            Bedding east = bedrock.matchingBedding(this.x + 1, this.z, bed);
-            Bedding north = bedrock.matchingBedding(this.x, this.z - 1, bed);
-            Bedding south = bedrock.matchingBedding(this.x, this.z + 1, bed);
-            this.bedLength = 0;
-            if (west != null && east != null && north != null && south != null) {
-                this.bedX = (east.lowerY() - west.lowerY()) * 0.5;
-                this.bedZ = (south.lowerY() - north.lowerY()) * 0.5;
-                this.bedLength = Math.sqrt(1 + this.bedX * this.bedX + this.bedZ * this.bedZ);
+            double west = bedrock.matchingBeddingLowerY(this.x - 1, this.z, bed);
+            if (Double.isNaN(west)) {
+                this.bedLength = 0;
+                return;
             }
+            double east = bedrock.matchingBeddingLowerY(this.x + 1, this.z, bed);
+            if (Double.isNaN(east)) {
+                this.bedLength = 0;
+                return;
+            }
+            double north = bedrock.matchingBeddingLowerY(this.x, this.z - 1, bed);
+            if (Double.isNaN(north)) {
+                this.bedLength = 0;
+                return;
+            }
+            double south = bedrock.matchingBeddingLowerY(this.x, this.z + 1, bed);
+            if (Double.isNaN(south)) {
+                this.bedLength = 0;
+                return;
+            }
+            this.bedX = (east - west) * 0.5;
+            this.bedZ = (south - north) * 0.5;
+            this.bedLength = Math.sqrt(1 + this.bedX * this.bedX + this.bedZ * this.bedZ);
         }
 
     }

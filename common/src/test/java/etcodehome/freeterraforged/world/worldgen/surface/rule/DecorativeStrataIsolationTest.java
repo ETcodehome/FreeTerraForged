@@ -32,7 +32,10 @@ import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.biome.BiomeSpecialEffects;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.MobSpawnSettings;
+import etcodehome.freeterraforged.world.worldgen.surface.FastSurfaceBlockColumn;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.BlockColumn;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -213,6 +216,85 @@ class DecorativeStrataIsolationTest {
                 var placed = geology.tryApply(0, y, 0);
                 assertEquals(Blocks.GRAVEL.defaultBlockState(), placed);
                 chunk.setBlockState(new BlockPos(0, y, 0), placed, false);
+            }
+        }
+    }
+
+    @Test
+    void geologicalSpanApplierMatchesPerBlockTryApplyExactly() {
+        var preset = Presets.makeFTFDefault();
+        var biomes = new MappedRegistry<Biome>(Registries.BIOME, Lifecycle.stable());
+        var biomeBuilder = new Biome.BiomeBuilder().hasPrecipitation(true).temperature(0.7F).downfall(0.5F)
+            .specialEffects(new BiomeSpecialEffects.Builder().waterColor(0).waterFogColor(0).fogColor(0).skyColor(0).build())
+            .mobSpawnSettings(MobSpawnSettings.EMPTY).generationSettings(BiomeGenerationSettings.EMPTY);
+        var regInfo = new RegistrationInfo(Optional.empty(), Lifecycle.stable());
+        var plains = biomes.register(Biomes.PLAINS, biomeBuilder.build(), regInfo);
+        var badlands = biomes.register(Biomes.ERODED_BADLANDS, biomeBuilder.build(), regInfo);
+        biomes.freeze();
+
+        for (boolean oreCompatible : new boolean[]{false, true}) {
+            preset.miscellaneous().oreCompatibleStoneOnly = oreCompatible;
+            try (var context = context(preset)) {
+                var chunkPos = new ChunkPos(12, -7);
+                var spanChunk = new ProtoChunk(chunkPos, UpgradeData.EMPTY, LevelHeightAccessor.create(-64, 384), biomes, null);
+                var refChunk = new ProtoChunk(chunkPos, UpgradeData.EMPTY, LevelHeightAccessor.create(-64, 384), biomes, null);
+                BlockState stone = Blocks.STONE.defaultBlockState();
+                BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+                for (int lz = 0; lz < 16; lz++) {
+                    for (int lx = 0; lx < 16; lx++) {
+                        int surfaceY = 120 + (lx * 3) - (lz * 2);
+                        for (int y = -58; y <= surfaceY; y++) {
+                            pos.set(chunkPos.getBlockX(lx), y, chunkPos.getBlockZ(lz));
+                            spanChunk.setBlockState(pos, stone, false);
+                            refChunk.setBlockState(pos, stone, false);
+                        }
+                    }
+                }
+                Heightmap.primeHeightmaps(spanChunk, Set.of(Heightmap.Types.WORLD_SURFACE_WG));
+                Heightmap.primeHeightmaps(refChunk, Set.of(Heightmap.Types.WORLD_SURFACE_WG));
+
+                var spanCtx = new SurfaceRules.Context(null, null, spanChunk, null,
+                    p -> p.getX() >= chunkPos.getBlockX(8) ? badlands : plains, biomes, null);
+                var refCtx = new SurfaceRules.Context(null, null, refChunk, null,
+                    p -> p.getX() >= chunkPos.getBlockX(8) ? badlands : plains, biomes, null);
+                var spanRule = GeologicalSurfaceRules.geology(spanCtx, context);
+                var refRule = GeologicalSurfaceRules.geology(refCtx, context);
+                assertTrue(spanRule instanceof StrataRule.SpanApplier, "Geological surface rule must implement SpanApplier");
+                var applier = (StrataRule.SpanApplier) spanRule;
+
+                BlockPos.MutableBlockPos colPos = new BlockPos.MutableBlockPos();
+                BlockColumn fallbackCol = new BlockColumn() {
+                    @Override
+                    public BlockState getBlock(int y) {
+                        return spanChunk.getBlockState(colPos.setY(y));
+                    }
+
+                    @Override
+                    public void setBlock(int y, BlockState state) {
+                        spanChunk.setBlockState(colPos.setY(y), state, false);
+                    }
+                };
+                var fastCol = new FastSurfaceBlockColumn(spanChunk, colPos, stone, fallbackCol);
+
+                for (int lz = 0; lz < 16; lz += 3) {
+                    for (int lx = 0; lx < 16; lx += 3) {
+                        int wx = chunkPos.getBlockX(lx);
+                        int wz = chunkPos.getBlockZ(lz);
+                        int surfaceY = 120 + (lx * 3) - (lz * 2);
+                        colPos.set(wx, 0, wz);
+                        fastCol.resetColumnCache();
+                        applier.applySpan(wx, wz, surfaceY, -58, Blocks.DEEPSLATE.defaultBlockState(), lx, lz, fastCol);
+
+                        for (int y = surfaceY; y >= -58; y--) {
+                            BlockState expected = refRule.tryApply(wx, y, wz);
+                            if (expected == null) expected = Blocks.DEEPSLATE.defaultBlockState();
+                            refChunk.setBlockState(pos.set(wx, y, wz), expected, false);
+                            BlockState actual = spanChunk.getBlockState(pos);
+                            assertEquals(expected, actual,
+                                "Mismatch at (" + wx + "," + y + "," + wz + ") oreCompatible=" + oreCompatible);
+                        }
+                    }
+                }
             }
         }
     }

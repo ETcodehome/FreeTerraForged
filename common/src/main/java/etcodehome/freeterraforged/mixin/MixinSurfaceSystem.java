@@ -271,6 +271,9 @@ abstract class MixinSurfaceSystem {
 		boolean checkedBadlands = false;
 		boolean columnIsBadlands = false;
 
+		boolean replacesDeepslate = fastRule.replacesDeepslateInFastPath();
+		boolean preservesDeepslate = fastRule.preserveDeepslateInFastPath();
+
 		for (int y = topY; y >= minY; y--) {
 			BlockState blockState = blockColumn.getBlockFast(lx, y, lz);
 			if (blockState.isAir()) {
@@ -294,8 +297,8 @@ abstract class MixinSurfaceSystem {
 				int safeBottom = (stoneDepthBelow == DimensionType.WAY_BELOW_MIN_Y)
 					? (minBedrockY + 1)
 					: Math.max(minBedrockY + 1, stoneDepthBelow + 4);
-				if (!columnIsBadlands && y > 8 && stoneDepthAbove > 20 && y >= safeBottom) {
-					int spanBottom = Math.max(9, safeBottom);
+				if (!columnIsBadlands && (y > 8 || replacesDeepslate) && stoneDepthAbove > 20 && y >= safeBottom) {
+					int spanBottom = replacesDeepslate ? safeBottom : Math.max(9, safeBottom);
 					if (spanApplier != null) {
 						spanApplier.applySpan(x, z, y, spanBottom, null, lx, lz, blockColumn);
 					}
@@ -310,7 +313,7 @@ abstract class MixinSurfaceSystem {
 				int minDeepslateDepthAbove = columnIsBadlands ? 20 : 10;
 				if (y <= 0 && y >= safeBottom && stoneDepthAbove > minDeepslateDepthAbove) {
 					int spanBottom = safeBottom;
-					if (spanApplier != null) {
+					if (spanApplier != null && !preservesDeepslate) {
 						spanApplier.applySpan(x, z, y, spanBottom, deepslate, lx, lz, blockColumn);
 					} else {
 						blockColumn.fillDefaultBlockSpan(lx, lz, y, spanBottom, deepslate);
@@ -335,7 +338,7 @@ abstract class MixinSurfaceSystem {
 				continue;
 			}
 			BlockState replacement = fastRule.tryApply(x, y, z);
-			if (replacement != null) {
+			if (replacement != null && replacement != defBlock) {
 				blockColumn.setBlock(y, replacement);
 			}
 		}

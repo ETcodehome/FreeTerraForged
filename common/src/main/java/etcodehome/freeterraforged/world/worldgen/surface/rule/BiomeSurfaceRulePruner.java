@@ -162,8 +162,8 @@ public final class BiomeSurfaceRulePruner {
 			if (base.rule == null) {
 				return fastStrata.strata() != null ? new Pruned(fastStrata.strata(), false) : Pruned.EMPTY;
 			}
-			if (base.alwaysNonNull) {
-				// Base rule unconditionally returns a block; strata fallback can never be reached.
+			if (base.alwaysNonNull && (fastStrata.strata() == null || !fastStrata.strata().geology())) {
+				// Base rule unconditionally returns a block; legacy strata fallback can never be reached.
 				return base;
 			}
 			return new Pruned(new FastStrataSequenceRule.Source(base.rule, fastStrata.strata()), false);

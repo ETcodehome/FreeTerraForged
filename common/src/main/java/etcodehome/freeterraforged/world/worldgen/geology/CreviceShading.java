@@ -13,12 +13,15 @@ import net.minecraft.world.level.material.MapColor;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Selects cliff accents darker than the whole regional sequence, or a custom light-to-dark palette gradient. */
 final class CreviceShading {
@@ -73,19 +76,36 @@ final class CreviceShading {
     private static final List<Tone> ACCENTS = List.of(Blocks.DIORITE, Blocks.ANDESITE, Blocks.STONE, Blocks.GRANITE,
         Blocks.TUFF, Blocks.DEEPSLATE, Blocks.BASALT, Blocks.BLACKSTONE, Blocks.COAL_BLOCK).stream()
         .map(block -> Tone.fromRgb(block.defaultBlockState(), ROCK_COLORS.get(block))).toList();
+    private static final Map<Block, Tone> ROCK_TONES = buildRockTones();
+
+    private static Map<Block, Tone> buildRockTones() {
+        Map<Block, Tone> tones = new IdentityHashMap<>(ROCK_COLORS.size() * 2);
+        ROCK_COLORS.forEach((block, rgb) -> tones.put(block, Tone.fromRgb(block.defaultBlockState(), rgb)));
+        return tones;
+    }
 
     private final Map<RegionalSequence, Tone> fullPaletteFloors = new EnumMap<>(RegionalSequence.class);
     private final Map<RegionalSequence, Tone> orePaletteFloors = new EnumMap<>(RegionalSequence.class);
     private final Map<RegionalSequence, List<Tone>> customFullShading = new EnumMap<>(RegionalSequence.class);
     private final Map<RegionalSequence, List<Tone>> customOreShading = new EnumMap<>(RegionalSequence.class);
+    private final Set<Block> anyCustomFullShading = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Block> anyCustomOreShading = Collections.newSetFromMap(new IdentityHashMap<>());
 
     CreviceShading(Map<RegionalSequence, RegionalPalette> palettes) {
         for (var sequence : RegionalSequence.values()) {
             var palette = palettes.getOrDefault(sequence, RegionalPalette.DEFAULT);
             this.fullPaletteFloors.put(sequence, darkestTone(sequence, palette, false));
             this.orePaletteFloors.put(sequence, darkestTone(sequence, palette, true));
-            this.customFullShading.put(sequence, customTones(palette, false));
-            this.customOreShading.put(sequence, customTones(palette, true));
+            List<Tone> fullCustom = customTones(palette, false);
+            List<Tone> oreCustom = customTones(palette, true);
+            this.customFullShading.put(sequence, fullCustom);
+            this.customOreShading.put(sequence, oreCustom);
+            for (Tone tone : fullCustom) {
+                this.anyCustomFullShading.add(tone.block().getBlock());
+            }
+            for (Tone tone : oreCustom) {
+                this.anyCustomOreShading.add(tone.block().getBlock());
+            }
         }
     }
 
@@ -125,23 +145,35 @@ final class CreviceShading {
         return candidateTone != null && (currentTone == null || candidateTone.brightness() < currentTone.brightness() - 1.0);
     }
 
+    boolean couldBeCustomShadingBlock(BlockState state, boolean oreCompatibleOnly) {
+        return (oreCompatibleOnly ? this.anyCustomOreShading : this.anyCustomFullShading).contains(state.getBlock());
+    }
+
     boolean isCustomShadingBlock(RegionalSequence sequence, BlockState state, boolean oreCompatibleOnly) {
         List<Tone> custom = (oreCompatibleOnly ? this.customOreShading : this.customFullShading).get(sequence);
         if (custom == null || custom.isEmpty()) return false;
-        for (Tone tone : custom) {
-            if (tone.block().is(state.getBlock())) return true;
+        for (int i = 0; i < custom.size(); i++) {
+            if (custom.get(i).block().is(state.getBlock())) return true;
         }
         return false;
     }
 
     private static BlockState shadeWithGradient(BlockState rock, List<Tone> custom, double strength) {
         Tone original = Tone.of(rock);
-        List<Tone> eligible = original == null ? custom
-            : custom.stream().filter(tone -> tone.brightness() < original.brightness() - 1.0).toList();
-        if (eligible.isEmpty()) return rock;
+        int start = 0;
+        int size = custom.size();
+        if (original != null) {
+            double threshold = original.brightness() - 1.0;
+            // custom is sorted in descending order of brightness.
+            while (start < size && !(custom.get(start).brightness() < threshold)) {
+                start++;
+            }
+        }
+        int eligibleCount = size - start;
+        if (eligibleCount <= 0) return rock;
         double t = Math.clamp((strength - 0.22) / 0.72, 0, 1);
-        int index = Math.min(eligible.size() - 1, (int) Math.floor(t * eligible.size()));
-        return eligible.get(index).block();
+        int index = Math.min(eligibleCount - 1, (int) Math.floor(t * eligibleCount));
+        return custom.get(start + index).block();
     }
 
     private static List<Tone> customTones(RegionalPalette palette, boolean oreCompatibleOnly) {
@@ -188,8 +220,8 @@ final class CreviceShading {
 
     private record Tone(BlockState block, int red, int green, int blue) {
         private static @Nullable Tone of(BlockState block) {
-            Integer texture = ROCK_COLORS.get(block.getBlock());
-            if (texture != null) return fromRgb(block, texture);
+            Tone cached = ROCK_TONES.get(block.getBlock());
+            if (cached != null) return cached;
             MapColor color = block.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
             return color == MapColor.NONE ? null : fromRgb(block, color.col);
         }

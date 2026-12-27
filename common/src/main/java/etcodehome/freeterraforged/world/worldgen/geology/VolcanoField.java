@@ -42,8 +42,18 @@ public final class VolcanoField {
     }
 
     public @Nullable Sample sample(int x, int z) {
-        Volcano[] candidates = this.candidatesAt(x, z);
-        if (candidates.length == 0) return null;
+        TileCache cache = this.tileCache.get();
+        if (cache.sampleValid && cache.sampleX == x && cache.sampleZ == z) {
+            return cache.lastSample;
+        }
+        Volcano[] candidates = this.candidatesAt(x, z, cache);
+        if (candidates.length == 0) {
+            cache.sampleX = x;
+            cache.sampleZ = z;
+            cache.lastSample = null;
+            cache.sampleValid = true;
+            return null;
+        }
         Sample best = null;
         double bestRatio = Double.POSITIVE_INFINITY;
         for (Volcano volcano : candidates) {
@@ -56,17 +66,22 @@ public final class VolcanoField {
             double ratio = dist / volcano.coneRadius();
             if (ratio < bestRatio) {
                 bestRatio = ratio;
-                double angle = Math.atan2(dz, dx);
+                double cos = dist > 0.0 ? dx / dist : 1.0;
+                double sin = dist > 0.0 ? dz / dist : 0.0;
                 // Organic radial lobes so volcanic strata interleave irregularly across the apron.
-                double lobeWarp = 0.14 * LayeredGeology.noise(volcano.hash() + 419,
-                    Math.cos(angle) * 2.2, Math.sin(angle) * 2.2)
-                    + 0.06 * LayeredGeology.noise(volcano.hash() + 431, x / 140.0, z / 140.0);
+                double lobeWarp = 0.14 * cache.lobeAngleNoise.eval(volcano.hash() + 419,
+                    cos * 2.2, sin * 2.2)
+                    + 0.06 * cache.lobeWorldNoise.eval(volcano.hash() + 431, x / 140.0, z / 140.0);
                 double effectiveR = ratio + lobeWarp;
                 double volcanicWeight = smoothstep(1.06, 0.46, effectiveR);
                 double magmaticBoost = 0.60 * smoothstep(1.25, 0.60, ratio);
                 best = new Sample(volcano, dx, dz, dist, volcanicWeight, magmaticBoost);
             }
         }
+        cache.sampleX = x;
+        cache.sampleZ = z;
+        cache.lastSample = best;
+        cache.sampleValid = true;
         return best;
     }
 
@@ -75,12 +90,11 @@ public final class VolcanoField {
         return sample == null ? 0 : sample.magmaticBoost();
     }
 
-    private Volcano[] candidatesAt(int x, int z) {
+    private Volcano[] candidatesAt(int x, int z, TileCache cache) {
         if (this.fixedVolcanoes != null) return this.fixedVolcanoes;
         if (this.metaRegions == null) return NO_VOLCANOES;
         int tileX = x >> TILE_SHIFT;
         int tileZ = z >> TILE_SHIFT;
-        TileCache cache = this.tileCache.get();
         if (cache.valid && cache.tileX == tileX && cache.tileZ == tileZ) {
             return cache.volcanoes;
         }
@@ -123,5 +137,10 @@ public final class VolcanoField {
         boolean valid;
         int tileX, tileZ;
         Volcano[] volcanoes = NO_VOLCANOES;
+        boolean sampleValid;
+        int sampleX, sampleZ;
+        @Nullable Sample lastSample;
+        final LayeredGeology.NoiseCellCache lobeAngleNoise = new LayeredGeology.NoiseCellCache();
+        final LayeredGeology.NoiseCellCache lobeWorldNoise = new LayeredGeology.NoiseCellCache();
     }
 }

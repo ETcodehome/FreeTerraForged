@@ -108,14 +108,41 @@ public class ScreeFeature extends Feature<Config> {
             IChunkCellsHolder cellsHolder = chunk instanceof IChunkCellsHolder h ? h : null;
             Cell[] chunkCells = cellsHolder != null ? cellsHolder.freeterraforged$getOrCreateChunkCells(generatorContext) : null;
             var settings = generatorContext.preset.miscellaneous();
-            CellLookup screeTerrain = settings.strataDecorator && settings.structuredStrata
-                ? (wx, wz) -> {
-                    Cell[] cells = chunkCells != null && (wx >> 4) == chunkX && (wz >> 4) == chunkZ
-                        ? chunkCells : generatorContext.filteredChunkCache.getFilteredChunk(wx >> 4, wz >> 4);
+            CellLookup screeTerrain;
+            if (settings.strataDecorator && settings.structuredStrata) {
+                Cell[][] neighborChunks = new Cell[9][];
+                neighborChunks[4] = chunkCells;
+                boolean hasPaddedBorder = chunkCells != null && chunkCells.length >= ChunkFilterGrid.HOLDER_ARRAY_LENGTH;
+                int minBlockX = chunkPos.getMinBlockX();
+                int minBlockZ = chunkPos.getMinBlockZ();
+                screeTerrain = (wx, wz) -> {
+                    int relX = wx - minBlockX;
+                    int relZ = wz - minBlockZ;
+                    if (hasPaddedBorder && relX >= -1 && relX <= 16 && relZ >= -1 && relZ <= 16) {
+                        return ChunkFilterGrid.getPaddedCell(chunkCells, relX, relZ);
+                    }
+                    int cx = wx >> 4;
+                    int cz = wz >> 4;
+                    int dcx = cx - chunkX;
+                    int dcz = cz - chunkZ;
+                    Cell[] cells;
+                    if (dcx >= -1 && dcx <= 1 && dcz >= -1 && dcz <= 1) {
+                        int slot = (dcz + 1) * 3 + (dcx + 1);
+                        cells = neighborChunks[slot];
+                        if (cells == null) {
+                            cells = generatorContext.filteredChunkCache.getFilteredChunk(cx, cz);
+                            neighborChunks[slot] = cells;
+                        }
+                    } else {
+                        cells = generatorContext.filteredChunkCache.getFilteredChunk(cx, cz);
+                    }
                     return cells[(wz & 15) * 16 + (wx & 15)];
-                }
-                : null;
+                };
+            } else {
+                screeTerrain = null;
+            }
             boolean[] erodedToRock = new boolean[16 * 16];
+            boolean[] eligibleBiome = new boolean[16 * 16];
             for(int z = 0; z < 16; z++) {
                 for(int x = 0; x < 16; x++) {
                     int worldX = chunkPos.getBlockX(x);
@@ -133,7 +160,10 @@ public class ScreeFeature extends Feature<Config> {
                         continue;
                     }
 
-                    if(surfaceY <= scaledY && surfaceY >= generator.getSeaLevel() - 1 && !GeologicalSurfaceRules.isBadlands(biome)) {
+                    boolean notBadlands = !GeologicalSurfaceRules.isBadlands(biome);
+                    eligibleBiome[z * 16 + x] = notBadlands;
+
+                    if(surfaceY <= scaledY && surfaceY >= generator.getSeaLevel() - 1 && notBadlands) {
                         if (chunkCells == null && cell.gradient == 0.0F) {
                             generatorContext.lookup.computeSteepness(cell, worldX, worldZ);
                         }
@@ -153,7 +183,7 @@ public class ScreeFeature extends Feature<Config> {
                     && generatorContext.outcropDecoration != null
                     && generatorContext.outcropDecoration.hasShading()) {
                 shadeGroundContacts(config, levels, rand, clusterNoise, warpX, warpZ, generator, generatorContext,
-                    level, chunk, chunkPos, chunkCells, screeTerrain, erodedToRock, settings.oreCompatibleStoneOnly);
+                    level, chunk, chunkPos, chunkCells, screeTerrain, erodedToRock, eligibleBiome, settings.oreCompatibleStoneOnly);
             }
             return true;
         } else {
@@ -263,8 +293,9 @@ public class ScreeFeature extends Feature<Config> {
     private static void shadeGroundContacts(Config config, Levels levels, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ,
                                             ChunkGenerator generator, GeneratorContext context, WorldGenLevel level,
                                             ChunkAccess chunk, ChunkPos chunkPos, @Nullable Cell[] chunkCells,
-                                            @Nullable CellLookup screeTerrain, boolean[] erodedToRock, boolean oreCompatibleOnly) {
-        if (context.outcropDecoration == null) return;
+                                            @Nullable CellLookup screeTerrain, boolean[] erodedToRock,
+                                            boolean[] eligibleBiome, boolean oreCompatibleOnly) {
+        if (context.outcropDecoration == null || !context.outcropDecoration.hasShading()) return;
         final int radius = 4;
         final int stride = 16 + 2 * radius;
         int minX = chunkPos.getMinBlockX();
@@ -272,8 +303,9 @@ public class ScreeFeature extends Feature<Config> {
         boolean[] isGround = new boolean[stride * stride];
         int[] topY = new int[stride * stride];
         boolean[] rockCandidate = new boolean[16 * 16];
-        boolean anyCandidate = false;
+        int minCandX = 16, maxCandX = -1, minCandZ = 16, maxCandZ = -1;
         MutableBlockPos pos = new MutableBlockPos();
+        int seaThreshold = generator.getSeaLevel() - 1;
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
                 int wx = minX + lx;
@@ -282,24 +314,28 @@ public class ScreeFeature extends Feature<Config> {
                 int idx = (lz + radius) * stride + (lx + radius);
                 topY[idx] = surfaceY;
                 BlockState top = chunk.getBlockState(pos.set(wx, surfaceY, wz));
-                boolean eroded = erodedToRock[lz * 16 + lx];
-                boolean shadingBlock = context.outcropDecoration.isShadingBlock(wx, surfaceY, wz, top, oreCompatibleOnly);
-                boolean ground = !eroded && !shadingBlock && isGroundCover(top);
+                int colIdx = lz * 16 + lx;
+                boolean ground = !erodedToRock[colIdx] && isGroundCover(top)
+                    && !context.outcropDecoration.isShadingBlock(wx, surfaceY, wz, top, oreCompatibleOnly);
                 isGround[idx] = ground;
-                if (!ground && surfaceY >= generator.getSeaLevel() - 1 && !top.isAir()
+                if (!ground && surfaceY >= seaThreshold && eligibleBiome[colIdx] && !top.isAir()
                         && top.getFluidState().isEmpty() && !top.is(Blocks.GRAVEL) && !top.is(Blocks.PACKED_MUD)) {
-                    Holder<Biome> biome = level.getBiome(pos.set(wx, surfaceY, wz));
-                    if (!biome.is(Biomes.DESERT) && !GeologicalSurfaceRules.isBadlands(biome)) {
-                        rockCandidate[lz * 16 + lx] = true;
-                        anyCandidate = true;
-                    }
+                    rockCandidate[colIdx] = true;
+                    if (lx < minCandX) minCandX = lx;
+                    if (lx > maxCandX) maxCandX = lx;
+                    if (lz < minCandZ) minCandZ = lz;
+                    if (lz > maxCandZ) maxCandZ = lz;
                 }
             }
         }
-        if (!anyCandidate) return;
+        if (maxCandX < 0) return;
 
-        for (int lz = -radius; lz < 16 + radius; lz++) {
-            for (int lx = -radius; lx < 16 + radius; lx++) {
+        int borderMinX = Math.max(-radius, minCandX - radius);
+        int borderMaxX = Math.min(15 + radius, maxCandX + radius);
+        int borderMinZ = Math.max(-radius, minCandZ - radius);
+        int borderMaxZ = Math.min(15 + radius, maxCandZ + radius);
+        for (int lz = borderMinZ; lz <= borderMaxZ; lz++) {
+            for (int lx = borderMinX; lx <= borderMaxX; lx++) {
                 if (lx >= 0 && lx < 16 && lz >= 0 && lz < 16) continue;
                 int wx = minX + lx;
                 int wz = minZ + lz;
@@ -307,12 +343,12 @@ public class ScreeFeature extends Feature<Config> {
                 int idx = (lz + radius) * stride + (lx + radius);
                 topY[idx] = surfaceY;
                 BlockState top = level.getBlockState(pos.set(wx, surfaceY, wz));
-                boolean shadingBlock = context.outcropDecoration.isShadingBlock(wx, surfaceY, wz, top, oreCompatibleOnly);
-                boolean ground = !shadingBlock && isGroundCover(top);
+                boolean ground = isGroundCover(top)
+                    && !context.outcropDecoration.isShadingBlock(wx, surfaceY, wz, top, oreCompatibleOnly);
                 if (ground && top.is(FTFBlockTags.ERODIBLE) && screeTerrain != null) {
                     Cell nCell = screeTerrain.lookup(wx, wz);
                     int scaledY = levels.scale(nCell.height);
-                    if (surfaceY <= scaledY && surfaceY >= generator.getSeaLevel() - 1
+                    if (surfaceY <= scaledY && surfaceY >= seaThreshold
                             && !nCell.terrain.isRiver() && !nCell.terrain.isWetland()
                             && nCell.terrain != TerrainType.VOLCANO_PIPE) {
                         Holder<Biome> biome = level.getBiome(pos.set(wx, surfaceY, wz));
@@ -346,7 +382,12 @@ public class ScreeFeature extends Feature<Config> {
                                     GeologySampler geology, OutcropDecoration outcrop, int terrainScale,
                                     boolean oreCompatibleOnly, boolean[] isGround, int[] topY, boolean[] rockCandidate,
                                     int radius) {
+        if (!outcrop.hasShading()) return;
         final int stride = 16 + 2 * radius;
+        final int maxNeighbors = (2 * radius + 1) * (2 * radius + 1);
+        int[] neighborGroundY = new int[maxNeighbors];
+        double[] neighborHoriz = new double[maxNeighbors];
+        int[] neighborHorizSq = new int[maxNeighbors];
         ChunkPos chunkPos = chunk.getPos();
         int minX = chunkPos.getMinBlockX();
         int minZ = chunkPos.getMinBlockZ();
@@ -357,18 +398,26 @@ public class ScreeFeature extends Feature<Config> {
                 if (!rockCandidate[lz * 16 + lx]) continue;
                 int centerIdx = (lz + radius) * stride + (lx + radius);
                 int surfaceY = topY[centerIdx];
-                boolean hasGround = false;
-                for (int dz = -radius; dz <= radius && !hasGround; dz++) {
+                int groundCount = 0;
+                for (int dz = -radius; dz <= radius; dz++) {
+                    int rowOffset = (lz + dz + radius) * stride + (lx + radius);
+                    int dzSq = dz * dz;
                     for (int dx = -radius; dx <= radius; dx++) {
                         if (dx == 0 && dz == 0) continue;
-                        int nIdx = (lz + dz + radius) * stride + (lx + dx + radius);
-                        if (isGround[nIdx] && topY[nIdx] <= surfaceY) {
-                            hasGround = true;
-                            break;
+                        int nIdx = rowOffset + dx;
+                        if (isGround[nIdx]) {
+                            int gy = topY[nIdx];
+                            if (gy <= surfaceY) {
+                                int hSq = dx * dx + dzSq;
+                                neighborGroundY[groundCount] = gy;
+                                neighborHorizSq[groundCount] = hSq;
+                                neighborHoriz[groundCount] = Math.sqrt(hSq);
+                                groundCount++;
+                            }
                         }
                     }
                 }
-                if (!hasGround) continue;
+                if (groundCount == 0) continue;
 
                 int wx = minX + lx;
                 int wz = minZ + lz;
@@ -385,29 +434,25 @@ public class ScreeFeature extends Feature<Config> {
                 for (int y = surfaceY; y >= bottomY; y--) {
                     if (y < surfaceY && y <= lowestY) continue;
                     BlockState current = chunk.getBlockState(pos.set(wx, y, wz));
-                    boolean shadingBlock = outcrop.isShadingBlock(wx, y, wz, current, oreCompatibleOnly);
                     if (current.isAir() || !current.getFluidState().isEmpty()
-                            || (!shadingBlock && isGroundCover(current))
                             || current.is(Blocks.GRAVEL) || current.is(Blocks.PACKED_MUD)) {
                         continue;
                     }
-                    double bestDist = Double.POSITIVE_INFINITY;
+                    if (isGroundCover(current) && !outcrop.isShadingBlock(wx, y, wz, current, oreCompatibleOnly)) {
+                        continue;
+                    }
+                    int bestDistSq = Integer.MAX_VALUE;
                     double bestHoriz = Double.POSITIVE_INFINITY;
                     int bestGroundY = Integer.MIN_VALUE;
-                    for (int dz = -radius; dz <= radius; dz++) {
-                        for (int dx = -radius; dx <= radius; dx++) {
-                            if (dx == 0 && dz == 0) continue;
-                            int nIdx = (lz + dz + radius) * stride + (lx + dx + radius);
-                            if (!isGround[nIdx]) continue;
-                            int gy = topY[nIdx];
-                            if (gy > y) continue;
-                            double horiz = Math.hypot(dx, dz);
-                            double dist = Math.hypot(horiz, y - gy);
-                            if (dist < bestDist) {
-                                bestDist = dist;
-                                bestHoriz = horiz;
-                                bestGroundY = gy;
-                            }
+                    for (int n = 0; n < groundCount; n++) {
+                        int gy = neighborGroundY[n];
+                        if (gy > y) continue;
+                        int dy = y - gy;
+                        int distSq = neighborHorizSq[n] + dy * dy;
+                        if (distSq < bestDistSq) {
+                            bestDistSq = distSq;
+                            bestHoriz = neighborHoriz[n];
+                            bestGroundY = gy;
                         }
                     }
                     if (!Double.isFinite(bestHoriz)) continue;

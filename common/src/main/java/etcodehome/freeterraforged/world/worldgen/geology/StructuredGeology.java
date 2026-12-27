@@ -1,7 +1,11 @@
 package etcodehome.freeterraforged.world.worldgen.geology;
 
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.geology.IgneousFormations.Interval;
+import etcodehome.freeterraforged.world.worldgen.surface.rule.GeologicalSurfaceRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -32,7 +36,14 @@ public final class StructuredGeology implements GeologySampler {
     private final int seaLevel;
     private final GeologySettings settings;
     private final @Nullable IgneousFormations igneous;
-    private final ThreadLocal<Column[]> columns = ThreadLocal.withInitial(() -> new Column[512]);
+    private final ThreadLocal<WorkerState> workerState = ThreadLocal.withInitial(WorkerState::new);
+
+    private static final class WorkerState {
+        final Column[] columns = new Column[128];
+        final LayeredGeology.NoiseCellCache faultNoise = new LayeredGeology.NoiseCellCache();
+        final LayeredGeology.NoiseCellCache basinNoise = new LayeredGeology.NoiseCellCache();
+        final LayeredGeology.NoiseCellCache contactNoise = new LayeredGeology.NoiseCellCache();
+    }
 
     public StructuredGeology(GeologySampler basement, GeologySampler cover, long seed, int regionSize,
                              int seaLevel, GeologySettings settings) {
@@ -69,14 +80,16 @@ public final class StructuredGeology implements GeologySampler {
     }
 
     private Column column(int x, int z) {
-        Column[] cache = columns.get();
-        int slot = (x * 73428767 ^ z * 912931) & 511;
+        WorkerState worker = this.workerState.get();
+        Column[] cache = worker.columns;
+        // 16x8 spatial tile keeps working set tiny in L2 while avoiding collisions across adjacent columns.
+        int slot = ((z & 7) << 4) | (x & 15);
         Column c = cache[slot];
         if (c == null || c.x != x || c.z != z) {
-            double displacement = this.displacementAt(x, z);
-            double contact = this.coverBase(x, z) + displacement;
+            double displacement = this.displacementAt(worker, x, z);
+            double contact = this.coverBase(worker, x, z) + displacement;
             IgneousFormations.Column magma = this.igneous == null ? null : this.igneous.column(this.basement,
-                x, z, displacement, contact, this::faultValue, this.settings.intrusions());
+                x, z, displacement, contact, (fx, fz) -> this.faultValue(worker, fx, fz), this.settings.intrusions());
             var dome = magma == null ? null : magma.dome();
             if (dome != null && dome.liftsCover() && contact >= dome.floor()) contact += dome.lift();
             List<Interval> intervals = magma == null ? List.of() : magma.intervals();
@@ -86,22 +99,22 @@ public final class StructuredGeology implements GeologySampler {
         return c;
     }
 
-    private double displacementAt(int x, int z) {
+    private double displacementAt(WorkerState worker, int x, int z) {
         if (settings.faultThrow() == 0) return 0;
-        return settings.faultThrow() * (this.faultValue(x, z) >= 0 ? 0.5 : -0.5);
+        return settings.faultThrow() * (this.faultValue(worker, x, z) >= 0 ? 0.5 : -0.5);
     }
 
-    private double faultValue(int x, int z) {
-        return LayeredGeology.noise(seed + 2309, x / scale, z / scale);
+    private double faultValue(WorkerState worker, int x, int z) {
+        return worker.faultNoise.eval(seed + 2309, x / scale, z / scale);
     }
 
-    private double coverBase(int x, int z) {
+    private double coverBase(WorkerState worker, int x, int z) {
         if (!settings.unconformities()) return Double.POSITIVE_INFINITY;
         double px = x / scale, pz = z / scale;
         // The contact rises out of the depositional basins and exposes older beds on their shoulders.
-        double basin = Math.clamp(0.5 + 1.5 * LayeredGeology.noise(seed + 2341, px * 0.5, pz * 0.5), 0, 1);
+        double basin = Math.clamp(0.5 + 1.5 * worker.basinNoise.eval(seed + 2341, px * 0.5, pz * 0.5), 0, 1);
         return basin == 0 ? Double.POSITIVE_INFINITY : seaLevel + 40
-            + 20 * LayeredGeology.noise(seed + 2311, px * 0.7, pz * 0.7)
+            + 20 * worker.contactNoise.eval(seed + 2311, px * 0.7, pz * 0.7)
             + 192 * (1 - basin) * (1 - basin) / basin;
     }
 
@@ -207,8 +220,136 @@ public final class StructuredGeology implements GeologySampler {
             lower = c.toWorld(rock.lowerBoundaryY(), young);
         }
         if (young) lower = Math.max(lower, c.contact);
+        if (c.dome != null && (!young || c.dome.liftsCover())) {
+            double domeTop = c.dome.floor() + c.dome.lift();
+            if (y >= domeTop) lower = Math.max(lower, domeTop);
+        }
         lower = Math.max(lower, intrusionBoundary);
         return baked ? new RockSample(rock.type().baked(), lower) : rock.withLowerBoundary(lower);
+    }
+
+    @Override
+    public boolean fillColumnSpan(
+            int x,
+            int z,
+            int topY,
+            int bottomY,
+            Cell cell,
+            int terrainScale,
+            float mesaWeight,
+            boolean oreCompatibleOnly,
+            @Nullable BlockState fallbackState,
+            BlockState[] out,
+            int outBaseY
+    ) {
+        return this.fillStructuredSpan(x, z, topY, bottomY, 0.0F, mesaWeight, oreCompatibleOnly, fallbackState, out, outBaseY);
+    }
+
+    boolean fillStructuredSpan(
+            int x,
+            int z,
+            int topY,
+            int bottomY,
+            float cliffExposure,
+            float mesaWeight,
+            boolean oreCompatibleOnly,
+            @Nullable BlockState fallbackState,
+            BlockState[] out,
+            int outBaseY
+    ) {
+        if (topY < bottomY) {
+            return false;
+        }
+        Column c = this.column(x, z);
+        List<Interval> intrusions = c.intrusions;
+        int intrusionCount = intrusions.size();
+        boolean anyGravel = false;
+        int curTop = topY;
+        while (curTop >= bottomY) {
+            double intrusionBoundary = Double.NEGATIVE_INFINITY;
+            Interval activeIntrusion = null;
+            for (int i = 0; i < intrusionCount; i++) {
+                Interval intrusion = intrusions.get(i);
+                if (intrusion.contains(curTop)) {
+                    activeIntrusion = intrusion;
+                    intrusionBoundary = Math.max(intrusion.bottom(), intrusionBoundary);
+                    break;
+                }
+                if (curTop >= intrusion.top()) {
+                    intrusionBoundary = Math.max(intrusionBoundary, intrusion.top());
+                }
+            }
+            if (activeIntrusion != null && activeIntrusion.rock() != null) {
+                int spanBottom = clampLower(intrusionBoundary, bottomY, curTop);
+                BlockState mat = GeologicalSurfaceRules.materialFor(activeIntrusion.rock(), oreCompatibleOnly);
+                if (mat == null) mat = fallbackState;
+                if (mat != null && mat.is(Blocks.GRAVEL)) anyGravel = true;
+                int lo = spanBottom - outBaseY;
+                int hi = curTop - outBaseY;
+                for (int i = lo; i <= hi; i++) {
+                    out[i] = mat;
+                }
+                curTop = spanBottom - 1;
+                continue;
+            }
+            boolean baked = activeIntrusion != null;
+            boolean young = this.settings.unconformities() && (double) curTop >= c.contact;
+            double subLower = intrusionBoundary;
+            if (young) {
+                subLower = Math.max(subLower, c.contact);
+            }
+            double activeLift = 0.0;
+            boolean domeOverlapFallback = false;
+            if (c.dome != null && (!young || c.dome.liftsCover())) {
+                double domeTop = c.dome.floor() + c.dome.lift();
+                if ((double) curTop >= domeTop) {
+                    activeLift = c.dome.lift();
+                    subLower = Math.max(subLower, domeTop);
+                } else if ((double) curTop >= c.dome.floor()) {
+                    domeOverlapFallback = true;
+                }
+            }
+            int subBottom = clampLower(subLower, bottomY, curTop);
+            GeologySampler source = young ? this.cover : this.basement;
+            if (!domeOverlapFallback && source instanceof LayeredGeology layered) {
+                if (layered.fillLayeredSpan(
+                        x, z, curTop, subBottom, c.displacement, activeLift, cliffExposure,
+                        mesaWeight, baked, oreCompatibleOnly, fallbackState, out, outBaseY)) {
+                    anyGravel = true;
+                }
+                curTop = subBottom - 1;
+            } else {
+                // Fallback for custom test samplers or rare un-silled dome floor overlap.
+                int y = curTop;
+                while (y >= subBottom) {
+                    RockSample sample = this.sample(x, y, z, cliffExposure, mesaWeight);
+                    BlockState mat = GeologicalSurfaceRules.materialFor(sample, oreCompatibleOnly);
+                    if (mat == null) mat = fallbackState;
+                    if (mat != null && mat.is(Blocks.GRAVEL)) anyGravel = true;
+                    int sb = clampLower(sample.lowerBoundaryY(), subBottom, y);
+                    for (int i = sb - outBaseY; i <= y - outBaseY; i++) {
+                        out[i] = mat;
+                    }
+                    y = sb - 1;
+                }
+                curTop = subBottom - 1;
+            }
+        }
+        return anyGravel;
+    }
+
+    private static int clampLower(double lower, int minY, int maxY) {
+        if (!Double.isFinite(lower)) {
+            return minY;
+        }
+        int ceil = (int) Math.ceil(lower);
+        if ((double) ceil < lower) {
+            ceil++;
+        }
+        if (ceil < minY) {
+            return minY;
+        }
+        return Math.min(ceil, maxY);
     }
 
     @Override
@@ -248,6 +389,31 @@ public final class StructuredGeology implements GeologySampler {
             if (translated.lowerY() >= intrusion.bottom() && translated.upperY() <= intrusion.top()) return null;
         }
         return translated;
+    }
+
+    @Override
+    public double matchingBeddingLowerY(int x, int z, Bedding bed) {
+        Column c = this.column(x, z);
+        boolean young = (bed.domain() & 2) != 0;
+        if (domain(c, young) != bed.domain()) return Double.NaN;
+        GeologySampler source = young ? this.cover : this.basement;
+        if (!this.settings.unconformities() && c.intrusions.isEmpty()) {
+            double localLower = source.matchingBeddingLowerY(x, z, bed);
+            return Double.isNaN(localLower) ? Double.NaN : c.toWorld(localLower, young);
+        }
+        Bedding local = source.matchingBedding(x, z, bed);
+        if (local == null) return Double.NaN;
+        double lowerY = c.toWorld(local.lowerY(), young);
+        double upperY = c.toWorld(local.upperY(), young);
+        if (this.settings.unconformities() && (young ? upperY <= c.contact : lowerY >= c.contact)) {
+            return Double.NaN;
+        }
+        for (int i = 0; i < c.intrusions.size(); i++) {
+            var intrusion = c.intrusions.get(i);
+            if (intrusion.formation() == Formation.AUREOLE) break;
+            if (lowerY >= intrusion.bottom() && upperY <= intrusion.top()) return Double.NaN;
+        }
+        return lowerY;
     }
 
     private static Bedding translate(Bedding bed, Column column, boolean young) {

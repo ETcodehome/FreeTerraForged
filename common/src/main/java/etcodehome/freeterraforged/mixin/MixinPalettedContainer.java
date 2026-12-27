@@ -121,6 +121,158 @@ abstract class MixinPalettedContainer<T> implements IPalettedContainerBulk {
 
 	@Override
 	@SuppressWarnings("unchecked")
+	public void freeterraforged$replaceColumnArray(
+			int lx,
+			int lz,
+			int lyTop,
+			int lyBottom,
+			BlockState expected,
+			BlockState[] states,
+			int bufOffset,
+			Object[] palOwner,
+			BlockState[] palKeys,
+			int[] palIds
+	) {
+		PalettedContainer.Data<T> d = this.data;
+		Palette<T> palette = d.palette();
+		BitStorage storage = d.storage();
+		int expId;
+		int cacheSize;
+		if (palOwner[0] == d) {
+			expId = palIds[8];
+			if (expId < 0) {
+				return;
+			}
+			cacheSize = palIds[9];
+		} else {
+			if (storage.getBits() == 0) {
+				expId = palette.valueFor(0) == expected ? 0 : -1;
+			} else {
+				expId = freeterraforged$findPaletteId(palette, (T) expected);
+			}
+			palOwner[0] = d;
+			palIds[8] = expId;
+			palIds[9] = 0;
+			cacheSize = 0;
+			if (expId < 0) {
+				return;
+			}
+		}
+		int xz = (lz << 4) | lx;
+		BlockState lastRepl = null;
+		int lastReplId = -1;
+		for (int ly = lyTop; ly >= lyBottom; ly--) {
+			BlockState repl = states[bufOffset + ly];
+			if (repl == null || repl == expected) {
+				continue;
+			}
+			int idx = (ly << 8) | xz;
+			if (storage.get(idx) != expId) {
+				continue;
+			}
+			int replId;
+			if (repl == lastRepl) {
+				replId = lastReplId;
+			} else {
+				replId = -1;
+				for (int c = 0; c < cacheSize; c++) {
+					if (palKeys[c] == repl) {
+						replId = palIds[c];
+						break;
+					}
+				}
+				if (replId < 0) {
+					replId = palette.idFor((T) repl);
+					if (this.data != d) {
+						d = this.data;
+						palette = d.palette();
+						storage = d.storage();
+						expId = freeterraforged$findPaletteId(palette, (T) expected);
+						palOwner[0] = d;
+						palIds[8] = expId;
+						cacheSize = 0;
+						if (expId < 0) {
+							palIds[9] = 0;
+							return;
+						}
+					}
+					if (cacheSize < 8) {
+						palKeys[cacheSize] = repl;
+						palIds[cacheSize] = replId;
+						cacheSize++;
+					} else {
+						palKeys[7] = repl;
+						palIds[7] = replId;
+					}
+					palIds[9] = cacheSize;
+				}
+				lastRepl = repl;
+				lastReplId = replId;
+			}
+			storage.set(idx, replId);
+		}
+	}
+
+	@Override
+	@SuppressWarnings("unchecked")
+	public void freeterraforged$setUncheckedCached(
+			int lx,
+			int ly,
+			int lz,
+			BlockState expected,
+			BlockState replacement,
+			Object[] palOwner,
+			BlockState[] palKeys,
+			int[] palIds
+	) {
+		PalettedContainer.Data<T> d = this.data;
+		Palette<T> palette = d.palette();
+		BitStorage storage = d.storage();
+		int cacheSize;
+		if (palOwner[0] == d) {
+			cacheSize = palIds[9];
+		} else {
+			int expId = storage.getBits() == 0
+					? (palette.valueFor(0) == expected ? 0 : -1)
+					: freeterraforged$findPaletteId(palette, (T) expected);
+			palOwner[0] = d;
+			palIds[8] = expId;
+			palIds[9] = 0;
+			cacheSize = 0;
+		}
+		int replId = -1;
+		for (int c = 0; c < cacheSize; c++) {
+			if (palKeys[c] == replacement) {
+				replId = palIds[c];
+				break;
+			}
+		}
+		if (replId < 0) {
+			replId = palette.idFor((T) replacement);
+			if (this.data != d) {
+				d = this.data;
+				palette = d.palette();
+				storage = d.storage();
+				int expId = freeterraforged$findPaletteId(palette, (T) expected);
+				palOwner[0] = d;
+				palIds[8] = expId;
+				cacheSize = 0;
+			}
+			if (cacheSize < 8) {
+				palKeys[cacheSize] = replacement;
+				palIds[cacheSize] = replId;
+				cacheSize++;
+			} else {
+				palKeys[7] = replacement;
+				palIds[7] = replId;
+			}
+			palIds[9] = cacheSize;
+		}
+		storage.set((ly << 8) | (lz << 4) | lx, replId);
+	}
+
+	@Override
+	@SuppressWarnings("unchecked")
 	public int freeterraforged$findAirOrFluidLy(int lx, int lz, int lyTop, int lyBottom, BlockState stone) {
 		PalettedContainer.Data<T> d = this.data;
 		Palette<T> palette = d.palette();

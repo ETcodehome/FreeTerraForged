@@ -78,6 +78,14 @@ public enum RegionalSequence implements StringRepresentable {
     private static final RegionalSequence[] VOLCANIC = {VOLCANIC_ARC, BASALT_AND_ASH};
     public static final Codec<RegionalSequence> CODEC = StringRepresentable.fromEnum(RegionalSequence::values);
 
+    static {
+        for (RegionalSequence seq : values()) {
+            RockType dom = seq.primaryRock();
+            seq.primary.initHostIndices(dom);
+            seq.alternate.initHostIndices(dom);
+        }
+    }
+
     final boolean gravelSeams;
     final RockType marker, lens;
     private final Profile primary, alternate;
@@ -193,6 +201,8 @@ public enum RegionalSequence implements StringRepresentable {
     static final class Profile {
         private final RockType[] beds;
         private final double[] contacts;
+        private final boolean[] primaryMask = new boolean[LayeredGeology.BED_COUNT];
+        private final int[] precedingCount = new int[LayeredGeology.BED_COUNT];
 
         Profile(RockType[] beds, int... thicknesses) {
             if (beds.length != LayeredGeology.BED_COUNT || thicknesses.length != beds.length) {
@@ -210,6 +220,24 @@ public enum RegionalSequence implements StringRepresentable {
                 height += thicknesses[bed];
                 this.contacts[bed + 1] = height / (double) total;
             }
+        }
+
+        void initHostIndices(RockType dominant) {
+            int prim = 0;
+            int sec = 0;
+            for (int i = 0; i < this.beds.length; i++) {
+                boolean main = this.beds[i] == dominant;
+                this.primaryMask[i] = main;
+                this.precedingCount[i] = main ? prim++ : sec++;
+            }
+        }
+
+        boolean isPrimary(int bed) {
+            return this.primaryMask[bed];
+        }
+
+        int preceding(int bed) {
+            return this.precedingCount[bed];
         }
 
         RockType rock(int bed) {

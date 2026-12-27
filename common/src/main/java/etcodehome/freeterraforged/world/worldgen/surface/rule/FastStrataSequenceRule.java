@@ -41,6 +41,8 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	private final SurfaceRules.RuleSource unprunedBaseSource;
 	private final @Nullable BiomeSurfaceRulePruner biomePruner;
 	private final @Nullable SurfaceRules.SurfaceRule strata;
+	private final boolean geologyMode;
+	private final boolean oreCompatibleOnly;
 	private final int minBedrockY;
 	private final @Nullable WorldgenPerfTracker.ThreadStats perfStats;
 	private @Nullable SurfaceRules.SurfaceRule fallbackBaseRule;
@@ -57,11 +59,23 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			SurfaceRules.SurfaceRule base,
 			@Nullable SurfaceRules.SurfaceRule strata
 	) {
+		this(context, base, strata, false, false);
+	}
+
+	private FastStrataSequenceRule(
+			SurfaceRules.Context context,
+			SurfaceRules.SurfaceRule base,
+			@Nullable SurfaceRules.SurfaceRule strata,
+			boolean geologyMode,
+			boolean oreCompatibleOnly
+	) {
 		this.context = context;
 		this.unprunedBaseSource = null;
 		this.biomePruner = null;
 		this.fallbackBaseRule = base;
 		this.strata = strata;
+		this.geologyMode = geologyMode;
+		this.oreCompatibleOnly = oreCompatibleOnly;
 		this.minBedrockY = (context.context != null ? context.context.getMinGenY() : (context.chunk != null ? context.chunk.getMinBuildHeight() : -64)) + 5;
 		this.perfStats = WorldgenPerfTracker.ACTIVE ? WorldgenPerfTracker.stats() : null;
 	}
@@ -70,12 +84,16 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			SurfaceRules.Context context,
 			SurfaceRules.RuleSource unprunedBaseSource,
 			BiomeSurfaceRulePruner biomePruner,
-			@Nullable SurfaceRules.SurfaceRule strata
+			@Nullable SurfaceRules.SurfaceRule strata,
+			boolean geologyMode,
+			boolean oreCompatibleOnly
 	) {
 		this.context = context;
 		this.unprunedBaseSource = unprunedBaseSource;
 		this.biomePruner = biomePruner;
 		this.strata = strata;
+		this.geologyMode = geologyMode;
+		this.oreCompatibleOnly = oreCompatibleOnly;
 		this.minBedrockY = (context.context != null ? context.context.getMinGenY() : (context.chunk != null ? context.chunk.getMinBuildHeight() : -64)) + 5;
 		this.perfStats = WorldgenPerfTracker.ACTIVE ? WorldgenPerfTracker.stats() : null;
 	}
@@ -83,6 +101,24 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	@Nullable
 	public StrataRule.SpanApplier strataSpanApplier() {
 		return this.strata instanceof StrataRule.SpanApplier applier ? applier : null;
+	}
+
+	/**
+	 * Returns true when the deep underground deepslate zone ({@code y <= 0}) must preserve
+	 * {@code Blocks.DEEPSLATE} instead of delegating to strata (structured geology with
+	 * {@code oreCompatibleStoneOnly=true}).
+	 */
+	public boolean preserveDeepslateInFastPath() {
+		return this.geologyMode && this.oreCompatibleOnly;
+	}
+
+	/**
+	 * Returns true when full-palette structured geology replaces both {@code Blocks.STONE} and
+	 * {@code Blocks.DEEPSLATE}, making the vanilla {@code Y=1..8} deepslate gradient transition
+	 * a no-op deep underground so {@code applySpan} can cover the entire solid column in one pass.
+	 */
+	public boolean replacesDeepslateInFastPath() {
+		return this.geologyMode && !this.oreCompatibleOnly;
 	}
 
 	@Override
@@ -118,7 +154,7 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 				if (this.perfStats != null) {
 					this.perfStats.strataFastPathHits++;
 				}
-				if (this.strata != null) {
+				if (this.strata != null && !this.preserveDeepslateInFastPath()) {
 					BlockState strataState = this.strata.tryApply(x, y, z);
 					if (strataState != null) {
 						return strataState;
@@ -133,7 +169,8 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			// Ceilings check depthBelow > 4 to protect hanging ceiling formations.
 			// Note: As above, depthBelow <= 0 indicates solid stone extending to bedrock without any cave below.
 			int minDepthAbove = 20;
-			if (!this.isBadlands && y > 8 && depthAbove > minDepthAbove && (depthBelow <= 0 || depthBelow > 4)) {
+			if (!this.isBadlands && (y > 8 || (this.replacesDeepslateInFastPath() && y > this.minBedrockY))
+					&& depthAbove > minDepthAbove && (depthBelow <= 0 || depthBelow > 4)) {
 				if (this.perfStats != null) {
 					this.perfStats.strataFastPathHits++;
 				}
@@ -146,6 +183,14 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		}
 		SurfaceRules.SurfaceRule baseRule = this.resolveBaseRule(biomeSup, resolvedBiome, y);
 		BlockState state = baseRule.tryApply(x, y, z);
+		if (this.geologyMode) {
+			if (state != null && !state.is(Blocks.STONE)
+					&& (this.oreCompatibleOnly || (!state.is(Blocks.DEEPSLATE) && !GeologicalSurfaceRules.isBadlandsBand(state)))) {
+				return state;
+			}
+			BlockState rock = this.strata != null ? this.strata.tryApply(x, y, z) : null;
+			return rock == null ? state : rock;
+		}
 		if (state != null) {
 			return state;
 		}
@@ -198,12 +243,14 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 			return root;
 		}
 		StrataRule strata = findStrataRule(root);
-		// Structured strata must see the biome rule's decision before picking a rock.
+		SurfaceRules.RuleSource outerBase = strata != null ? removeStrataRule(root, strata) : root;
+		SurfaceRules.RuleSource effectiveBase;
 		if (strata != null && strata.geology() && strata.surface().isPresent()) {
-			return root;
+			SurfaceRules.RuleSource innerBase = strata.surface().get();
+			effectiveBase = outerBase != null ? SurfaceRules.sequence(outerBase, innerBase) : innerBase;
+		} else {
+			effectiveBase = outerBase != null ? outerBase : SurfaceRules.sequence();
 		}
-		SurfaceRules.RuleSource base = strata != null ? removeStrataRule(root, strata) : root;
-		SurfaceRules.RuleSource effectiveBase = base != null ? base : SurfaceRules.sequence();
 		return new Source(effectiveBase, strata, new BiomeSurfaceRulePruner(effectiveBase));
 	}
 
@@ -341,15 +388,20 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 		@Override
 		public SurfaceRules.SurfaceRule apply(SurfaceRules.Context context) {
 			if (this.strata != null && this.strata.geology()) {
+				SurfaceRules.SurfaceRule geologyRule = this.strata.createGeologyRule(context);
+				boolean oreCompatibleOnly = this.strata.isOreCompatibleOnly(context);
+				if (this.biomePruner != null) {
+					return new FastStrataSequenceRule(context, this.base, this.biomePruner, geologyRule, true, oreCompatibleOnly);
+				}
 				SurfaceRules.SurfaceRule baseRule = this.base.apply(context);
-				return this.strata.applyGeology(context, baseRule);
+				return new FastStrataSequenceRule(context, baseRule, geologyRule, true, oreCompatibleOnly);
 			}
 			SurfaceRules.SurfaceRule strataRule = this.strata != null ? this.strata.apply(context) : null;
 			if (this.biomePruner != null) {
-				return new FastStrataSequenceRule(context, this.base, this.biomePruner, strataRule);
+				return new FastStrataSequenceRule(context, this.base, this.biomePruner, strataRule, false, false);
 			}
 			SurfaceRules.SurfaceRule baseRule = this.base.apply(context);
-			return new FastStrataSequenceRule(context, baseRule, strataRule);
+			return new FastStrataSequenceRule(context, baseRule, strataRule, false, false);
 		}
 
 		@Override

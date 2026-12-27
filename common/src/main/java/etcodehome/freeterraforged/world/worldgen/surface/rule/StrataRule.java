@@ -65,14 +65,26 @@ public record StrataRule(ResourceLocation name, Holder<Noise> selector, List<Str
 	}
 
 	SurfaceRules.SurfaceRule applyGeology(Context ctx, @Nullable SurfaceRules.SurfaceRule base) {
+		var generator = requireGeneratorContext(ctx);
+		var geological = GeologicalSurfaceRules.geology(ctx, generator);
+		return base == null ? geological : GeologicalSurfaceRules.compose(base, geological,
+			generator.preset.miscellaneous().oreCompatibleStoneOnly);
+	}
+
+	SurfaceRules.SurfaceRule createGeologyRule(Context ctx) {
+		return GeologicalSurfaceRules.geology(ctx, requireGeneratorContext(ctx));
+	}
+
+	boolean isOreCompatibleOnly(Context ctx) {
+		return requireGeneratorContext(ctx).preset.miscellaneous().oreCompatibleStoneOnly;
+	}
+
+	private static etcodehome.freeterraforged.world.worldgen.GeneratorContext requireGeneratorContext(Context ctx) {
 		if (!(ctx.system instanceof FTFSurfaceSystem) ||
 			!((Object) ctx.randomState instanceof FTFRandomState randomState) || randomState.generatorContext() == null) {
 			throw new IllegalStateException("Geological strata require a generator context");
 		}
-		var generator = randomState.generatorContext();
-		var geological = GeologicalSurfaceRules.geology(ctx, generator);
-		return base == null ? geological : GeologicalSurfaceRules.compose(base, geological,
-			generator.preset.miscellaneous().oreCompatibleStoneOnly);
+		return randomState.generatorContext();
 	}
 
 	@Override

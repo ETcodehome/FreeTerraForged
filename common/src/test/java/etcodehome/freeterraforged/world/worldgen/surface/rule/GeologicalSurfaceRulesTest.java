@@ -170,13 +170,17 @@ class GeologicalSurfaceRulesTest {
     }
 
     @Test
-    void structuredStrataKeepTheBiomeRuleInTheirOwnComposition() {
+    void structuredStrataOptimizeIntoFastStrataSequenceWithBiomePruning() {
         var selector = Holder.direct(Noises.constant(0.0F));
         var biome = SurfaceRules.state(Blocks.STONE.defaultBlockState());
         var structured = new StrataRule(FTFCommon.location("test"), selector, List.of(), 1, true, Optional.of(biome));
         var legacy = new StrataRule(FTFCommon.location("test"), selector, List.of(), 1);
 
-        assertSame(structured, FastStrataSequenceRule.optimize(structured));
+        SurfaceRules.RuleSource optimizedStructured = FastStrataSequenceRule.optimize(structured);
+        var source = assertInstanceOf(FastStrataSequenceRule.Source.class, optimizedStructured);
+        assertSame(biome, source.base());
+        assertSame(structured, source.strata());
+        assertNotNull(source.biomePruner());
         assertInstanceOf(FastStrataSequenceRule.Source.class, FastStrataSequenceRule.optimize(SurfaceRules.sequence(biome, legacy)));
     }
 }

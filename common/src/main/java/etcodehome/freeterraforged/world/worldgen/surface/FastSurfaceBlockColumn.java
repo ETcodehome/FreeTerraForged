@@ -38,6 +38,9 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 	private int cachedSectionIdx = -1;
 	private LevelChunkSection cachedSection;
 	private PalettedContainer<BlockState> cachedStates;
+	private Object[][] secPalOwners;
+	private BlockState[][] secPalKeys;
+	private int[][] secPalIds;
 
 	private int lastGetX = Integer.MIN_VALUE;
 	private int lastGetY = Integer.MIN_VALUE;
@@ -254,6 +257,73 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 		this.lastGetY = Integer.MIN_VALUE;
 	}
 
+	/**
+	 * Replaces every {@code defaultBlock} occurrence in {@code [bottomY..topY]} at {@code (lx, lz)}
+	 * with {@code states[y - bufBaseY]}, resolving each section's palette once per 16-block section
+	 * instead of once per rock layer. Falls back per-block if any non-plain-opaque state is present.
+	 */
+	public void fillDefaultBlockArray(
+			int lx,
+			int lz,
+			int topY,
+			int bottomY,
+			BlockState[] states,
+			int bufBaseY,
+			boolean allPlainOpaque
+	) {
+		if (topY < bottomY) {
+			return;
+		}
+		int clampedTop = Math.min(topY, this.maxBuildHeight - 1);
+		int clampedBottom = Math.max(bottomY, this.minBuildHeight);
+		if (clampedTop < clampedBottom) {
+			return;
+		}
+		BlockState def = this.defaultBlock;
+		if (!allPlainOpaque) {
+			for (int y = clampedTop; y >= clampedBottom; y--) {
+				BlockState repl = states[y - bufBaseY];
+				if (repl != null && repl != def && this.getBlockFast(lx, y, lz) == def) {
+					this.setBlock(y, repl);
+				}
+			}
+			return;
+		}
+		int y = clampedTop;
+		while (y >= clampedBottom) {
+			int secIdx = (y >> 4) - this.minSection;
+			if (secIdx < 0 || secIdx >= this.sectionCount) {
+				break;
+			}
+			LevelChunkSection section = this.sections[secIdx];
+			int secBaseY = (secIdx + this.minSection) << 4;
+			int secBottom = Math.max(clampedBottom, secBaseY);
+			if (!section.hasOnlyAir()) {
+				PalettedContainer<BlockState> container = section.getStates();
+				int bufOffset = secBaseY - bufBaseY;
+				if (container instanceof IPalettedContainerBulk bulk) {
+					this.ensureSecPalCache(secIdx);
+					bulk.freeterraforged$replaceColumnArray(
+						lx, lz, y - secBaseY, secBottom - secBaseY, def, states, bufOffset,
+						this.secPalOwners[secIdx], this.secPalKeys[secIdx], this.secPalIds[secIdx]
+					);
+				} else {
+					for (int yy = y; yy >= secBottom; yy--) {
+						BlockState repl = states[yy - bufBaseY];
+						if (repl != null && repl != def) {
+							int ly = yy & 15;
+							if (container.get(lx, ly, lz) == def) {
+								container.getAndSetUnchecked(lx, ly, lz, repl);
+							}
+						}
+					}
+				}
+			}
+			y = secBottom - 1;
+		}
+		this.lastGetY = Integer.MIN_VALUE;
+	}
+
 	@Override
 	public void setBlock(int y, BlockState state) {
 		if (y < this.minBuildHeight || y >= this.maxBuildHeight) {
@@ -283,7 +353,15 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 						: this.cachedStates.get(lx, ly, lz);
 				if (old == this.defaultBlock) {
 					if (state != old) {
-						this.cachedStates.getAndSetUnchecked(lx, ly, lz, state);
+						if (this.cachedStates instanceof IPalettedContainerBulk bulk) {
+							this.ensureSecPalCache(secIdx);
+							bulk.freeterraforged$setUncheckedCached(
+								lx, ly, lz, this.defaultBlock, state,
+								this.secPalOwners[secIdx], this.secPalKeys[secIdx], this.secPalIds[secIdx]
+							);
+						} else {
+							this.cachedStates.getAndSetUnchecked(lx, ly, lz, state);
+						}
 					}
 					if (y == this.lastGetY && x == this.lastGetX && z == this.lastGetZ) {
 						this.lastGetState = state;
@@ -296,6 +374,19 @@ public final class FastSurfaceBlockColumn implements BlockColumn {
 		this.cachedSectionIdx = -1;
 		this.lastGetY = Integer.MIN_VALUE;
 		this.fallback.setBlock(y, state);
+	}
+
+	private void ensureSecPalCache(int secIdx) {
+		if (this.secPalOwners == null) {
+			this.secPalOwners = new Object[this.sectionCount][];
+			this.secPalKeys = new BlockState[this.sectionCount][];
+			this.secPalIds = new int[this.sectionCount][];
+		}
+		if (this.secPalOwners[secIdx] == null) {
+			this.secPalOwners[secIdx] = new Object[1];
+			this.secPalKeys[secIdx] = new BlockState[8];
+			this.secPalIds[secIdx] = new int[10];
+		}
 	}
 
 	private boolean loadSection(int secIdx) {
