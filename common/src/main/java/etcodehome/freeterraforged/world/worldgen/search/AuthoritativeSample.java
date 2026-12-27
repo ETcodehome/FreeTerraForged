@@ -80,14 +80,14 @@ final class AuthoritativeSample implements AutoCloseable {
 		return new AuthoritativeSample(context, blockX, blockZ, grid.center(), false, grid, true);
 	}
 
-	static AuthoritativeSample open(
+	/** Final biome selection needs climate even when Y is fixed below the surface. */
+	static AuthoritativeSample openBiome(
 		GeneratorContext context,
 		int blockX,
 		int blockZ,
-		boolean sampleClimate,
 		@Nullable Predicate<Cell> rawEquivalent
 	) {
-		return create(context, blockX, blockZ, sampleClimate, rawEquivalent, false);
+		return create(context, blockX, blockZ, true, rawEquivalent, false);
 	}
 
 	static AuthoritativeSample openNeighbor(
@@ -110,7 +110,7 @@ final class AuthoritativeSample implements AutoCloseable {
 		@Nullable BiomeLocateCellOptimization.TargetFilter targetFilter
 	) {
 		if (targetFilter == null) {
-			return open(context, blockX, blockZ, sampleClimate, rawEquivalent);
+			return create(context, blockX, blockZ, sampleClimate, rawEquivalent, false);
 		}
 		Cell generated = context.filteredChunkCache.getExistingFilteredCell(blockX, blockZ);
 		if (generated != null) {
