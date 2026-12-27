@@ -59,7 +59,7 @@ class OutcropDecorationTest {
         var palettes = Map.of(
             RegionalSequence.CARBONATE_SHELF, new RegionalPalette(List.of(chalk), List.of(chalk), List.of(tuff)),
             RegionalSequence.RED_BEDS, new RegionalPalette(List.of(chalk), List.of(blackstone), List.of(chalk)));
-        var settings = Outcrops.DEFAULT.withCreviceShading(1);
+        var settings = Outcrops.NONE.withCreviceShading(1);
         var surface = new OutcropDecoration(twoPalettes(), 42, settings, palettes);
         var cells = ChunkFilterGrid.allocateHolderCells();
         for (int z = -1; z <= 16; z++) {
@@ -78,7 +78,7 @@ class OutcropDecorationTest {
         assertSame(rock, corner.decorate(100, rock, false));
         assertSame(rock, corner.decorate(121, rock, false));
 
-        var unshaded = new OutcropDecoration(twoPalettes(), 42, Outcrops.DEFAULT, palettes);
+        var unshaded = new OutcropDecoration(twoPalettes(), 42, Outcrops.NONE, palettes);
         assertSame(rock, unshaded.column(-16, -1, 120, cells, 256).decorate(107, rock, false));
 
         // A sheer face gets a few faint fissures where there is no stronger inward corner.
@@ -111,7 +111,7 @@ class OutcropDecorationTest {
         var chalk = List.of(ResourceLocation.withDefaultNamespace("calcite"));
         var gray = List.of(ResourceLocation.withDefaultNamespace("andesite"));
         var palette = new RegionalPalette(chalk, chalk, gray);
-        var surface = new OutcropDecoration(twoPalettes(), 42, Outcrops.DEFAULT.withCreviceShading(1),
+        var surface = new OutcropDecoration(twoPalettes(), 42, Outcrops.NONE.withCreviceShading(1),
             Map.of(RegionalSequence.CARBONATE_SHELF, palette));
         var rock = Blocks.CALCITE.defaultBlockState();
         int shaded = 0;
@@ -149,8 +149,8 @@ class OutcropDecorationTest {
     @Test
     void missingCustomRolesContributeTheirNativeRocks() {
         var white = List.of(ResourceLocation.withDefaultNamespace("calcite"));
-        var sequence = RegionalSequence.BASALT_FLOWS;
-        // With only the primary role overridden, the secondary role still includes smooth basalt.
+        var sequence = RegionalSequence.BASALT_AND_ASH;
+        // With only the primary role overridden, the secondary role still includes basalt.
         var shading = new CreviceShading(Map.of(sequence, new RegionalPalette(white, List.of(), white)));
         assertSame(Blocks.BLACKSTONE.defaultBlockState(), shading.shade(Blocks.CALCITE.defaultBlockState(), sequence, 1, false));
     }
@@ -212,7 +212,7 @@ class OutcropDecorationTest {
             ResourceLocation.withDefaultNamespace("blackstone"));
         var palettes = Map.of(RegionalSequence.CARBONATE_SHELF,
             new RegionalPalette(chalk, chalk, chalk, gradient, RegionalPalette.DEFAULT_WEIGHT));
-        var surface = new OutcropDecoration(twoPalettes(), 42, Outcrops.DEFAULT.withCreviceShading(1), palettes);
+        var surface = new OutcropDecoration(twoPalettes(), 42, Outcrops.NONE.withCreviceShading(1), palettes);
 
         // Rounded dome rising above gentle grass ground at Y=100 (faceHeight > 4 in 3x3).
         var roundedCells = ChunkFilterGrid.allocateHolderCells();
@@ -291,7 +291,7 @@ class OutcropDecorationTest {
 
     @Test
     void matchingBedsStopAcrossFaultsAndTrackTheSameBedOnEachSide() {
-        var settings = GeologySettings.DEFAULT.withIntrusions(false).withUnconformities(false);
+        var settings = GeologySettings.DISABLED.withFaultThrow(24);
         var geology = StructuredGeology.create(42, 256, 64, 0.1F, 1, settings);
         int faults = 0;
         for (int x = -512; x < 512; x++) {

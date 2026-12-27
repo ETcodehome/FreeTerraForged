@@ -18,6 +18,10 @@ public interface GeologySampler {
         return null;
     }
 
+    default @Nullable Bedding bedding(int x, double y, int z, float mesaWeight) {
+        return this.bedding(x, y, z);
+    }
+
     /** Continue the same bed into a neighboring column, where geology permits it. */
     default @Nullable Bedding matchingBedding(int x, int z, Bedding bed) {
         return null;
@@ -28,8 +32,18 @@ public interface GeologySampler {
         return this.sample(x, y, z);
     }
 
+    /** Sample with cliff exposure and badlands mesa blend weight in [0, 1]. */
+    default RockSample sample(int x, double y, int z, float cliffExposure, float mesaWeight) {
+        return this.sample(x, y, z, cliffExposure);
+    }
+
     /** Surface sampling can place deposits using the existing river and terrain data. */
     default RockSample sample(int x, double y, int z, Cell cell, int terrainScale) {
         return this.sample(x, y, z);
+    }
+
+    /** Surface sampling with badlands mesa blend weight in [0, 1]. */
+    default RockSample sample(int x, double y, int z, Cell cell, int terrainScale, float mesaWeight) {
+        return this.sample(x, y, z, cell, terrainScale);
     }
 }

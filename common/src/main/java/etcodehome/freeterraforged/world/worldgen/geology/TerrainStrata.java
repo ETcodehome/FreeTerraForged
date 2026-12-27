@@ -16,8 +16,13 @@ public record TerrainStrata(GeologySampler bedrock, long seed, int seaLevel, Dec
 
     @Override
     public RockSample sample(int x, double y, int z, Cell cell, int terrainScale) {
+        return this.sample(x, y, z, cell, terrainScale, 0);
+    }
+
+    @Override
+    public RockSample sample(int x, double y, int z, Cell cell, int terrainScale, float mesaWeight) {
         if (terrainScale <= 0 || !Float.isFinite(cell.height)) {
-            return this.sample(x, y, z);
+            return this.bedrock.sample(x, y, z, 0, mesaWeight);
         }
         double surface = (double) cell.height * terrainScale;
         double upper = Math.nextUp(surface + 1);
@@ -28,7 +33,7 @@ public record TerrainStrata(GeologySampler bedrock, long seed, int seaLevel, Dec
             cliffExposure = this.decoration.cliffAccents() * slope * slope * (3 - 2 * slope);
         }
         boolean accent = cliffExposure > 0 && y >= cliffBase && y < upper;
-        RockSample rock = this.bedrock.sample(x, y, z, accent ? cliffExposure : 0);
+        RockSample rock = this.bedrock.sample(x, y, z, accent ? cliffExposure : 0, mesaWeight);
         if (cliffExposure > 0 && y >= cliffBase) rock = atBoundary(rock, accent ? cliffBase : upper);
         if (this.decoration.terrainPalettes() == 0 || y < surface - PALETTE_DEPTH
             || cell.terrain == null || cell.terrain.isRiver() || cell.terrain.isWetland()) {

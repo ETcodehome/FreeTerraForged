@@ -19,12 +19,10 @@ class LayeredGeologyTest {
         var basement = new LayeredGeology(42, 512, 64, 0, 0, clean, 0, LayeredGeology.Stratigraphy.BASEMENT);
         Map<RegionalSequence, Set<RockType>> markers = Map.of(
             RegionalSequence.CARBONATE_SHELF, Set.of(RockType.PALE_SANDSTONE, RockType.MARL, RockType.CHALK),
-            RegionalSequence.BLACK_SHALE_BASIN, Set.of(RockType.BLACK_SHALE, RockType.DARK_SHALE, RockType.CARBONACEOUS_MUDSTONE),
             RegionalSequence.RED_BEDS, Set.of(RockType.RED_SANDSTONE, RockType.PACKED_MUD, RockType.RED_SILTSTONE),
             RegionalSequence.DELTA_PLAIN, Set.of(RockType.SILTSTONE, RockType.SANDSTONE, RockType.PACKED_MUD),
             RegionalSequence.BANDED_GNEISS, Set.of(RockType.GRAY_GNEISS, RockType.GNEISS, RockType.FELDSPAR_GNEISS),
             RegionalSequence.MIGMATITE, Set.of(RockType.MIGMATITIC_GNEISS, RockType.MICACEOUS_GNEISS, RockType.FELSIC_GNEISS),
-            RegionalSequence.BASALT_FLOWS, Set.of(RockType.BASALT, RockType.DENSE_BASALT, RockType.DEEPSLATE),
             RegionalSequence.VOLCANIC_ARC, Set.of(RockType.ANDESITE, RockType.TUFF, RockType.GRAY_TUFF),
             RegionalSequence.BASALT_AND_ASH, Set.of(RockType.TUFF, RockType.BASALT, RockType.ALTERED_TUFF));
         Set<RegionalSequence> found = EnumSet.noneOf(RegionalSequence.class);
@@ -33,6 +31,7 @@ class LayeredGeologyTest {
                 long province = basement.regionAt(x, z);
                 if (basement.regionAt(x + 80, z) != province || basement.regionAt(x - 80, z) != province
                     || basement.regionAt(x, z + 80) != province || basement.regionAt(x, z - 80) != province) continue;
+                assertNotSame(RegionalSequence.MESA, basement.bedding(x, 64, z).sequence());
                 Set<RockType> column = EnumSet.noneOf(RockType.class);
                 for (int y = 0; y < 640; y++) column.add(basement.sample(x, y, z).type());
                 markers.forEach((sequence, types) -> {
@@ -40,13 +39,30 @@ class LayeredGeologyTest {
                 });
             }
         }
-        assertEquals(EnumSet.allOf(RegionalSequence.class), found);
+        assertEquals(EnumSet.complementOf(EnumSet.of(RegionalSequence.MESA)), found);
+
+        // Full mesa weight produces Mesa beds; partial weight interleaves Mesa with the host sequence.
+        Set<RockType> mesaRocks = EnumSet.noneOf(RockType.class);
+        for (int y = 0; y < 640; y++) {
+            mesaRocks.add(basement.sample(0, y, 0, 0, 1.0F).type());
+            assertSame(RegionalSequence.MESA, basement.bedding(0, y, 0, 1.0F).sequence());
+        }
+        assertTrue(mesaRocks.containsAll(Set.of(RockType.RED_SILTSTONE, RockType.ORANGE_CLAYSTONE,
+            RockType.MESA_SANDSTONE, RockType.OCHRE_CLAYSTONE, RockType.MUDSTONE)));
+
+        int mesaBeds = 0, hostBeds = 0;
+        for (int y = 0; y < 640; y += 4) {
+            var seq = basement.bedding(0, y, 0, 0.5F).sequence();
+            if (seq == RegionalSequence.MESA) mesaBeds++;
+            else hostBeds++;
+        }
+        assertTrue(mesaBeds > 10 && hostBeds > 10, "Partial mesa weight should interleave beds: mesa=" + mesaBeds + ", host=" + hostBeds);
     }
 
     @Test
     void regionalThicknessReturnsToTheLegacyScaleWithUnevenBeds() {
         var geology = new LayeredGeology(42, 889, 64, 0, 0,
-            Layers.DEFAULT, 0, LayeredGeology.Stratigraphy.BASEMENT);
+            Layers.DEFAULT.withBedThicknessScale(1.0F), 0, LayeredGeology.Stratigraphy.BASEMENT);
         double thinnest = Double.POSITIVE_INFINITY;
         double thickest = 0;
         for (int x = -3000; x <= 3000; x += 256) {
@@ -257,7 +273,8 @@ class LayeredGeologyTest {
         Set<RockType> all = EnumSet.noneOf(RockType.class);
         for (int z = -3000; z <= 3000 && families.size() < 4; z += 500) {
             for (int x = -5000; x <= 5000; x += 256) {
-                LayeredGeology geology = new LayeredGeology(42, 1000, 64, 0, 0);
+                LayeredGeology geology = new LayeredGeology(42, 1000, 64, 0, 0,
+                    new Layers(1.0F, 0.25F, 2.0F, 1.0F, 2.0F));
                 long province = geology.regionAt(x, z);
                 boolean interior = true;
                 for (int dx : new int[] {-192, 0, 192}) {

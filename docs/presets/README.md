@@ -14,21 +14,21 @@ at the default **Bed Thickness** setting. The slider scales the whole group.
 | Regional sequence | Distinctive beds |
 | --- | --- |
 | Carbonate shelf | Chalk white, pearl-gray sandstone, and warm marl |
-| Black shale basin | Near-black shale, slate gray, and muted carbon-rich mudstone |
 | Red beds | Rust and rose tones in sandstone, siltstone, and mud |
 | Delta plain | Taupe siltstone, brown channel sandstone, and packed mud |
+| Mesa | Terracotta, orange and ochre claystone, red sandstone, and pale marl bands (badlands biomes) |
 | Banded gneiss | Cool blue-gray gneiss with lighter feldspar-rich bands |
 | Migmatite | Muted mauve gneiss with rose and granite-pink bands |
-| Basalt flows | Charcoal lava with smooth and rough basalt textures |
 | Volcanic arc | Ash gray andesite and tuff |
 | Basalt and ash | Olive-gray altered ash with dark basalt flows |
 
 Regional sandstone and quartzite beds use dripstone, diorite, granite, and
-calcite as visual proxies. The coastal and mesa palettes place sandstone blocks.
+calcite as visual proxies. The coastal palette and the badlands Mesa sequence
+place sandstone and terracotta blocks.
 
 ### Editing regional palettes
 
-Open **World → Strata Settings → Regional Palettes** and select one of the nine
+Open **World → Strata Settings → Regional Palettes** and select one of the eight
 sequences. Edit the block IDs directly or use **Add** to search registered
 blocks. List IDs in the order you want them layered. Primary blocks replace the dominant beds, secondary blocks replace other beds and lenses,
 contrast blocks go into seams, and shading blocks override crevice and base-contact
@@ -42,7 +42,10 @@ weight of 3 makes the sequence three times as likely as one with weight 1
 when both belong to the same eligible family. Zero disables the sequence.
 If all volcanic options are disabled, a province uses its eligible crystalline
 or sedimentary family. If all crystalline options are disabled, it uses the
-sedimentary family. Keep at least one sedimentary sequence enabled.
+sedimentary family. Keep at least one sedimentary sequence enabled. **Mesa**
+is driven automatically by badlands biomes and blends smoothly across their
+borders into neighboring rock sequences rather than spawning randomly in
+non-badlands provinces.
 
 The preview shows the selected sequence even at weight 0. Use custom weights
 when creating a world to keep the geology consistent across chunk boundaries.
@@ -58,20 +61,19 @@ use the built-in blocks. Reopen or reselect a preset after editing its file.
 
 ```json
 {
-  "black_shale_basin": {
-    "weight": 3,
-    "primary": ["minecraft:blackstone", "minecraft:deepslate"],
-    "secondary": ["minecraft:smooth_basalt"],
-    "contrast": ["minecraft:gray_terracotta"],
-    "shading": ["minecraft:coal_block"]
+  "mesa": {
+    "primary": ["minecraft:terracotta", "minecraft:orange_terracotta"],
+    "secondary": ["minecraft:red_sandstone", "minecraft:brown_terracotta"],
+    "contrast": ["minecraft:white_terracotta"],
+    "shading": ["minecraft:brown_terracotta", "minecraft:gray_terracotta"]
   }
 }
 ```
 
 **Ore Compatible Stone Only** uses ore-replaceable blocks for the shallow
-strata and keeps the inherited deep deepslate. Turn it off to see the full
-palette and trace formations through the deep rock. Full-palette blocks can
-change where vanilla ores find suitable host rock.
+strata and keeps the inherited deep deepslate. It defaults to off so presets
+use the full palette and trace formations through the deep rock. Full-palette
+blocks can change where vanilla ores find suitable host rock.
 
 The corresponding JSON fields are `miscellaneous.strataDecorator` and
 `miscellaneous.structuredStrata`. Tilt and folding, fault throw, intrusion and
@@ -79,24 +81,28 @@ unconformity toggles, and bed, seam, and lens dimensions control the
 appearance of the rock.
 
 **Strata Settings** has separate toggles for igneous dikes, plutons, diapirs,
-and sills. Intrusions cluster in magmatically active regions.
+and sills. Intrusions form large bodies clustered in magmatically active belts
+and beneath stratovolcanoes. Around stratovolcanoes, surrounding sedimentary
+strata progressively interleave with volcanic ash and lava beds, while radial
+dikes with baked metamorphic margins and flank sills cut outward into the
+host rock.
 Plutons form lobed granite or diorite bodies with darker margins and intermittent
 contrasting veins. Regional uplift brings some plutons to higher elevations.
 Diapirs have a wide cap and a leaning andesite feeder. Sills trace folded beds and can connect to a dike.
 The upper sill can thicken into a laccolith that lifts the overlying beds.
 Some sills climb a fault and continue along the next bed up. Heat from an intrusion alters the surrounding country
-rock, forming marble next to limestone, quartzite next to sandstone, and dark
-hornfels in other hosts. **Next Cross-Section** centers the preview horizontally and vertically
+rock, forming marble next to limestone, quartzite next to sandstone, and
+deepslate hornfels in other hosts. **Next Cross-Section** centers the preview horizontally and vertically
 on each enabled formation. Hover over the rock to see its name and material.
 In newly generated chunks, look for these bodies where slopes, ravines, and
-caves expose rock. The pluton, diapir, and sill toggles default to off
+caves expose rock. The pluton, diapir, and sill toggles default to on
 and are saved under `miscellaneous.geology.igneous`. Dikes use the existing
 `miscellaneous.geology.intrusions` field.
 
 **Regional Event History** varies the age of intrusions by region. Early
 bodies and their baked margins are truncated by younger cover, intermediate
 bodies cut the cover and are offset by faults, and late bodies cut across
-earlier faults. The setting is off by default and is stored as
+earlier faults. The setting is on by default and is stored as
 `regionalHistory` under `miscellaneous.geology.igneous`. The Strata Settings
 cross-section shows the sills and regional event history.
 
@@ -108,19 +114,19 @@ individual control to zero to disable it.
 | Cliff Accent Strength | `cliffAccents` (0–1) | Widens existing contrast seams near steep surfaces. |
 | Regional Bed Variation | `regionalBeds` (0–1) | Varies the spacing of contacts and can add occasional marker seams. |
 | Terrain Palette Strength | `terrainPalettes` (0–1) | Adds patches of sandstone near sea level on coasts and ash-colored rock on volcanic terrain. |
-| Mesa Layer Depth | `mesaDepth` (0–64 blocks) | Adds terracotta and red sandstone where the badlands surface rule leaves stone available. |
 
-Badlands preserve their biome surface materials. Mesa depth controls how far
-the mesa palette extends into exposed stone. Regional rock continues below it.
-The mesa palette requires **Ore Compatible Stone Only** to be off.
+In full-palette mode (**Ore Compatible Stone Only** off), badlands biomes replace
+vanilla's flat terracotta bands with the folded and faulted **Mesa** strata
+pattern while keeping red sand, coarse dirt, and grass cover. At badlands
+borders, Mesa beds interleave smoothly into the neighboring regional sequence.
 
 The outcrop sliders accept values from zero to one. The corresponding preset
 fields are under `miscellaneous.geology.decoration.outcrops`.
 
 | Setting | Preset field | Effect |
 | --- | --- | --- |
-| Bedding Weathering | `weathering` | Adds weathered patches to exposed rock where the terrain surface follows the dip of the bed, including short steps along the slope. |
-| Crevice Shading | `creviceShading` | Shades inward bends, shallow fissures, and the base of exposed stone where it contacts ground or grass (more prominently on rounded terrain). Higher values shade more of the face and can use deeper tones. |
+| Bedding Weathering | `weathering` | Adds weathered patches to exposed rock where the terrain surface follows the dip of the bed, including short steps along the slope (defaults to `1.0`). |
+| Crevice Shading | `creviceShading` | Shades inward bends, shallow fissures, and the base of exposed stone where it contacts ground or grass (more prominently on rounded terrain). Higher values shade more of the face and can use deeper tones (defaults to `0`, off). |
 
 Biome cover, including vanilla badlands terracotta, keeps priority. The outcrop
 sliders use the generated height field to select block materials.

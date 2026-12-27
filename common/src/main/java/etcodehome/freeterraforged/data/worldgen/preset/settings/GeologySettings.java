@@ -5,20 +5,69 @@ import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import etcodehome.freeterraforged.world.worldgen.geology.RegionalSequence;
+import net.minecraft.resources.ResourceLocation;
 
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /** Controls decorative rock structure. Fault throw is in world blocks. */
 public record GeologySettings(float faultThrow, boolean intrusions, boolean unconformities, Layers layers,
                               Decoration decoration, Igneous igneous, Map<RegionalSequence, RegionalPalette> regionalPalettes) {
-    public static final GeologySettings DEFAULT = new GeologySettings(24, true, true);
-    public static final GeologySettings DISABLED = new GeologySettings(0, false, false);
+    public static final Map<RegionalSequence, RegionalPalette> DEFAULT_REGIONAL_PALETTES = Map.of(
+        RegionalSequence.CARBONATE_SHELF, new RegionalPalette(
+            List.of(),
+            blocks("diorite", "stone"),
+            List.of(),
+            blocks("andesite", "cobblestone", "diorite"),
+            RegionalPalette.DEFAULT_WEIGHT),
+        RegionalSequence.DELTA_PLAIN, new RegionalPalette(
+            blocks("stone"),
+            blocks("andesite", "tuff"),
+            blocks("dripstone_block", "packed_mud", "granite"),
+            blocks("cobblestone", "tuff", "deepslate", "mud"),
+            RegionalPalette.DEFAULT_WEIGHT),
+        RegionalSequence.BANDED_GNEISS, new RegionalPalette(
+            blocks("granite"),
+            blocks("deepslate", "dripstone_block"),
+            blocks("tuff", "packed_mud"),
+            blocks("coarse_dirt", "brown_terracotta"),
+            RegionalPalette.DEFAULT_WEIGHT),
+        RegionalSequence.RED_BEDS, new RegionalPalette(
+            List.of(),
+            List.of(),
+            blocks("terracotta", "deepslate", "red_terracotta"),
+            blocks("coarse_dirt", "brown_terracotta"),
+            RegionalPalette.DEFAULT_WEIGHT),
+        RegionalSequence.MIGMATITE, new RegionalPalette(
+            blocks("diorite", "calcite"),
+            blocks("blackstone", "basalt"),
+            blocks("andesite"),
+            blocks("deepslate", "mud", "blackstone"),
+            RegionalPalette.DEFAULT_WEIGHT),
+        RegionalSequence.BASALT_AND_ASH, new RegionalPalette(
+            blocks("tuff", "stone"),
+            blocks("basalt", "deepslate"),
+            blocks("andesite"),
+            blocks("blackstone", "deepslate", "mud"),
+            RegionalPalette.DEFAULT_WEIGHT),
+        RegionalSequence.VOLCANIC_ARC, new RegionalPalette(
+            List.of(),
+            List.of(),
+            blocks("tuff", "granite"),
+            blocks("cobblestone", "tuff", "deepslate", "mud"),
+            RegionalPalette.DEFAULT_WEIGHT)
+    );
+    public static final GeologySettings DEFAULT = new GeologySettings(70.910576F, true, true, Layers.DEFAULT,
+        Decoration.DEFAULT, Igneous.DEFAULT, DEFAULT_REGIONAL_PALETTES);
+    public static final GeologySettings DISABLED = new GeologySettings(0, false, false, Layers.DEFAULT,
+        Decoration.NONE, Igneous.NONE, Map.of());
     private static final String SEDIMENTARY_PALETTE_REQUIRED = "At least one sedimentary palette must have a positive weight";
     static final Codec<Map<RegionalSequence, RegionalPalette>> REGIONAL_PALETTES_CODEC =
-        Codec.unboundedMap(RegionalSequence.CODEC, RegionalPalette.CODEC)
-            .flatXmap(GeologySettings::validatePalettes, GeologySettings::validatePalettes);
+        Codec.unboundedMap(Codec.STRING, RegionalPalette.CODEC)
+            .flatXmap(GeologySettings::decodePalettes, GeologySettings::encodePalettes);
     public static final Codec<GeologySettings> CODEC = RecordCodecBuilder.create(i -> i.group(
         Codec.floatRange(0, 96).optionalFieldOf("faultThrow", DEFAULT.faultThrow).forGetter(GeologySettings::faultThrow),
         Codec.BOOL.optionalFieldOf("intrusions", DEFAULT.intrusions).forGetter(GeologySettings::intrusions),
@@ -26,9 +75,17 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
         Layers.CODEC.optionalFieldOf("layers", Layers.DEFAULT).forGetter(GeologySettings::layers),
         Decoration.CODEC.optionalFieldOf("decoration", Decoration.DEFAULT).forGetter(GeologySettings::decoration),
         Igneous.CODEC.optionalFieldOf("igneous", Igneous.DEFAULT).forGetter(GeologySettings::igneous),
-        REGIONAL_PALETTES_CODEC.optionalFieldOf("regionalPalettes", Map.of())
+        REGIONAL_PALETTES_CODEC.optionalFieldOf("regionalPalettes", DEFAULT_REGIONAL_PALETTES)
             .forGetter(GeologySettings::regionalPalettes)
     ).apply(i, GeologySettings::new));
+
+    private static List<ResourceLocation> blocks(String... names) {
+        return List.of(names).stream().map(ResourceLocation::withDefaultNamespace).toList();
+    }
+
+    public static RegionalPalette defaultRegionalPalette(RegionalSequence sequence) {
+        return DEFAULT_REGIONAL_PALETTES.getOrDefault(sequence, RegionalPalette.DEFAULT);
+    }
 
     public GeologySettings {
         if (!Float.isFinite(faultThrow) || faultThrow < 0 || faultThrow > 96) {
@@ -43,9 +100,27 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
         }
     }
 
-    private static DataResult<Map<RegionalSequence, RegionalPalette>> validatePalettes(Map<RegionalSequence, RegionalPalette> palettes) {
-        return RegionalSequence.hasSedimentaryPalette(palettes, null)
-            ? DataResult.success(palettes) : DataResult.error(() -> SEDIMENTARY_PALETTE_REQUIRED);
+    private static DataResult<Map<RegionalSequence, RegionalPalette>> decodePalettes(Map<String, RegionalPalette> raw) {
+        var decoded = new EnumMap<RegionalSequence, RegionalPalette>(RegionalSequence.class);
+        for (var entry : raw.entrySet()) {
+            var sequence = RegionalSequence.bySerializedName(entry.getKey());
+            if (sequence != null) {
+                decoded.put(sequence, entry.getValue());
+            }
+        }
+        return RegionalSequence.hasSedimentaryPalette(decoded, null)
+            ? DataResult.success(Map.copyOf(decoded)) : DataResult.error(() -> SEDIMENTARY_PALETTE_REQUIRED);
+    }
+
+    private static DataResult<Map<String, RegionalPalette>> encodePalettes(Map<RegionalSequence, RegionalPalette> palettes) {
+        if (!RegionalSequence.hasSedimentaryPalette(palettes, null)) {
+            return DataResult.error(() -> SEDIMENTARY_PALETTE_REQUIRED);
+        }
+        var encoded = new LinkedHashMap<String, RegionalPalette>();
+        for (var entry : palettes.entrySet()) {
+            encoded.put(entry.getKey().getSerializedName(), entry.getValue());
+        }
+        return DataResult.success(encoded);
     }
 
     public GeologySettings(float faultThrow, boolean intrusions, boolean unconformities) {
@@ -98,12 +173,13 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
 
     /** Additional intrusions. The original intrusions switch controls dikes. */
     public record Igneous(boolean plutons, boolean diapirs, boolean sills, boolean regionalHistory) {
-        public static final Igneous DEFAULT = new Igneous(false, false, false, false);
+        public static final Igneous NONE = new Igneous(false, false, false, false);
+        public static final Igneous DEFAULT = new Igneous(true, true, true, true);
         public static final Codec<Igneous> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.BOOL.optionalFieldOf("plutons", false).forGetter(Igneous::plutons),
-            Codec.BOOL.optionalFieldOf("diapirs", false).forGetter(Igneous::diapirs),
-            Codec.BOOL.optionalFieldOf("sills", false).forGetter(Igneous::sills),
-            Codec.BOOL.optionalFieldOf("regionalHistory", false).forGetter(Igneous::regionalHistory)
+            Codec.BOOL.optionalFieldOf("plutons", DEFAULT.plutons).forGetter(Igneous::plutons),
+            Codec.BOOL.optionalFieldOf("diapirs", DEFAULT.diapirs).forGetter(Igneous::diapirs),
+            Codec.BOOL.optionalFieldOf("sills", DEFAULT.sills).forGetter(Igneous::sills),
+            Codec.BOOL.optionalFieldOf("regionalHistory", DEFAULT.regionalHistory).forGetter(Igneous::regionalHistory)
         ).apply(i, Igneous::new));
 
         public Igneous withPlutons(boolean value) {
@@ -123,15 +199,14 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
         }
     }
 
-    /** Zero disables each enhancement. Mesa depth is measured downward from the surface. */
-    public record Decoration(float cliffAccents, float regionalBeds, float terrainPalettes, int mesaDepth, Outcrops outcrops) {
-        public static final int MAX_MESA_DEPTH = 64;
-        public static final Decoration DEFAULT = new Decoration(0, 0, 0, 0);
+    /** Zero disables each enhancement. */
+    public record Decoration(float cliffAccents, float regionalBeds, float terrainPalettes, Outcrops outcrops) {
+        public static final Decoration NONE = new Decoration(0, 0, 0, Outcrops.NONE);
+        public static final Decoration DEFAULT = new Decoration(1.0F, 0, 0, Outcrops.DEFAULT);
         public static final Codec<Decoration> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.floatRange(0, 1).optionalFieldOf("cliffAccents", 0F).forGetter(Decoration::cliffAccents),
-            Codec.floatRange(0, 1).optionalFieldOf("regionalBeds", 0F).forGetter(Decoration::regionalBeds),
-            Codec.floatRange(0, 1).optionalFieldOf("terrainPalettes", 0F).forGetter(Decoration::terrainPalettes),
-            Codec.intRange(0, MAX_MESA_DEPTH).optionalFieldOf("mesaDepth", 0).forGetter(Decoration::mesaDepth),
+            Codec.floatRange(0, 1).optionalFieldOf("cliffAccents", DEFAULT.cliffAccents).forGetter(Decoration::cliffAccents),
+            Codec.floatRange(0, 1).optionalFieldOf("regionalBeds", DEFAULT.regionalBeds).forGetter(Decoration::regionalBeds),
+            Codec.floatRange(0, 1).optionalFieldOf("terrainPalettes", DEFAULT.terrainPalettes).forGetter(Decoration::terrainPalettes),
             Outcrops.CODEC.optionalFieldOf("outcrops", Outcrops.DEFAULT).forGetter(Decoration::outcrops)
         ).apply(i, Decoration::new));
 
@@ -139,14 +214,11 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
             checkRange("cliff accents", cliffAccents);
             checkRange("regional beds", regionalBeds);
             checkRange("terrain palettes", terrainPalettes);
-            if (mesaDepth < 0 || mesaDepth > MAX_MESA_DEPTH) {
-                throw new IllegalArgumentException("Invalid mesa depth: " + mesaDepth);
-            }
             Objects.requireNonNull(outcrops, "outcrops");
         }
 
-        public Decoration(float cliffAccents, float regionalBeds, float terrainPalettes, int mesaDepth) {
-            this(cliffAccents, regionalBeds, terrainPalettes, mesaDepth, Outcrops.DEFAULT);
+        public Decoration(float cliffAccents, float regionalBeds, float terrainPalettes) {
+            this(cliffAccents, regionalBeds, terrainPalettes, Outcrops.DEFAULT);
         }
 
         private static void checkRange(String setting, float value) {
@@ -156,31 +228,28 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
         }
 
         public Decoration withCliffAccents(float value) {
-            return new Decoration(value, regionalBeds, terrainPalettes, mesaDepth, outcrops);
+            return new Decoration(value, regionalBeds, terrainPalettes, outcrops);
         }
 
         public Decoration withRegionalBeds(float value) {
-            return new Decoration(cliffAccents, value, terrainPalettes, mesaDepth, outcrops);
+            return new Decoration(cliffAccents, value, terrainPalettes, outcrops);
         }
 
         public Decoration withTerrainPalettes(float value) {
-            return new Decoration(cliffAccents, regionalBeds, value, mesaDepth, outcrops);
-        }
-
-        public Decoration withMesaDepth(int value) {
-            return new Decoration(cliffAccents, regionalBeds, terrainPalettes, value, outcrops);
+            return new Decoration(cliffAccents, regionalBeds, value, outcrops);
         }
 
         public Decoration withOutcrops(Outcrops value) {
-            return new Decoration(cliffAccents, regionalBeds, terrainPalettes, mesaDepth, value);
+            return new Decoration(cliffAccents, regionalBeds, terrainPalettes, value);
         }
     }
 
     public record Outcrops(float weathering, float creviceShading) {
-        public static final Outcrops DEFAULT = new Outcrops(0, 0);
+        public static final Outcrops NONE = new Outcrops(0, 0);
+        public static final Outcrops DEFAULT = new Outcrops(1.0F, 0F);
         public static final Codec<Outcrops> CODEC = RecordCodecBuilder.create(i -> i.group(
-            Codec.floatRange(0, 1).optionalFieldOf("weathering", 0F).forGetter(Outcrops::weathering),
-            Codec.floatRange(0, 1).optionalFieldOf("creviceShading", 0F).forGetter(Outcrops::creviceShading)
+            Codec.floatRange(0, 1).optionalFieldOf("weathering", DEFAULT.weathering).forGetter(Outcrops::weathering),
+            Codec.floatRange(0, 1).optionalFieldOf("creviceShading", DEFAULT.creviceShading).forGetter(Outcrops::creviceShading)
         ).apply(i, Outcrops::new));
 
         public Outcrops {
@@ -209,7 +278,7 @@ public record GeologySettings(float faultThrow, boolean intrusions, boolean unco
         public static final float MAX_CONTRAST_THICKNESS = 6.0F;
         public static final float MAX_GRAVEL_THICKNESS = 4.0F;
         public static final float MAX_LENS_THICKNESS = 6.0F;
-        public static final Layers DEFAULT = new Layers(1.0F, 0.25F, 2.0F, 1.0F, 2.0F);
+        public static final Layers DEFAULT = new Layers(0.79F, 0.6554878F, 2.9884977F, 1.0F, 2.0522344F);
         public static final Codec<Layers> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.floatRange(MIN_BED_SCALE, MAX_BED_SCALE).optionalFieldOf("bedThicknessScale", DEFAULT.bedThicknessScale).forGetter(Layers::bedThicknessScale),
             Codec.floatRange(0, 1).optionalFieldOf("contrastFrequency", DEFAULT.contrastFrequency).forGetter(Layers::contrastFrequency),

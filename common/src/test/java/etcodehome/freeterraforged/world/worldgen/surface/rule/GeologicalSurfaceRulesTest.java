@@ -41,7 +41,12 @@ class GeologicalSurfaceRulesTest {
         assertEquals(Blocks.DEEPSLATE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.DEEPSLATE, false));
         assertEquals(Blocks.BASALT.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.BASALT, false));
         assertEquals(Blocks.BLACKSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.BLACK_SHALE, false));
-        assertEquals(Blocks.POLISHED_BLACKSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.AMPHIBOLITE, false));
+        assertEquals(Blocks.DEEPSLATE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.AMPHIBOLITE, false));
+        assertEquals(Blocks.DEEPSLATE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.HORNFELS, false));
+        for (RockType type : RockType.values()) {
+            assertNotEquals(Blocks.POLISHED_BLACKSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(type, false),
+                "No built-in rock type should use polished blackstone: " + type);
+        }
         assertEquals(Blocks.CALCITE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.CHALK, false));
         assertEquals(Blocks.SMOOTH_QUARTZ.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.GYPSUM, false));
     }
@@ -53,7 +58,9 @@ class GeologicalSurfaceRulesTest {
         assertEquals(Blocks.GRANITE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.RED_SANDSTONE, false));
         assertEquals(Blocks.CALCITE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.QUARTZITE, false));
         assertEquals(Blocks.SANDSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.COASTAL_SANDSTONE, false));
-        assertEquals(Blocks.RED_SANDSTONE.defaultBlockState(), GeologicalSurfaceRules.mesaMaterial(RockType.RED_SANDSTONE));
+        assertEquals(Blocks.RED_SANDSTONE.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.MESA_SANDSTONE, false));
+        assertEquals(Blocks.ORANGE_TERRACOTTA.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.ORANGE_CLAYSTONE, false));
+        assertEquals(Blocks.YELLOW_TERRACOTTA.defaultBlockState(), GeologicalSurfaceRules.materialFor(RockType.OCHRE_CLAYSTONE, false));
     }
 
     @Test
@@ -117,22 +124,24 @@ class GeologicalSurfaceRulesTest {
     }
 
     @Test
-    void mesaPaletteDecoratesStoneAndPreservesVanillaTerracottaAndSoil() {
-        assertEquals(Blocks.WHITE_TERRACOTTA.defaultBlockState(), GeologicalSurfaceRules.mesaMaterial(RockType.CALCITE));
-        assertEquals(Blocks.ORANGE_TERRACOTTA.defaultBlockState(), GeologicalSurfaceRules.mesaMaterial(RockType.GRANITE));
-        var mesa = GeologicalSurfaceRules.mesaMaterial(RockType.STONE);
-        assertEquals(Blocks.RED_SANDSTONE.defaultBlockState(), mesa);
+    void fullPaletteReplacesBadlandsBandsWhilePreservingSurfaceCoverAndOreMode() {
+        var mesa = Blocks.ORANGE_TERRACOTTA.defaultBlockState();
         var stone = Blocks.STONE.defaultBlockState();
-        assertSame(mesa, GeologicalSurfaceRules.compose((x, y, z) -> stone, (x, y, z) -> mesa).tryApply(0, 100, 0));
-        assertSame(mesa, GeologicalSurfaceRules.compose((x, y, z) -> null, (x, y, z) -> mesa).tryApply(0, 100, 0));
-        for (var block : List.of(Blocks.WHITE_TERRACOTTA, Blocks.RED_TERRACOTTA, Blocks.TERRACOTTA,
-            Blocks.RED_SAND, Blocks.COARSE_DIRT, Blocks.BEDROCK)) {
-            var original = block.defaultBlockState();
-            var composed = GeologicalSurfaceRules.compose((x, y, z) -> original, (x, y, z) -> mesa);
-            assertSame(original, composed.tryApply(0, 100, 0));
+        assertSame(mesa, GeologicalSurfaceRules.compose((x, y, z) -> stone, (x, y, z) -> mesa, false).tryApply(0, 100, 0));
+        assertSame(mesa, GeologicalSurfaceRules.compose((x, y, z) -> null, (x, y, z) -> mesa, false).tryApply(0, 100, 0));
+        // Full-palette structured strata replaces vanilla's flat terracotta/red sandstone bands.
+        for (var band : List.of(Blocks.TERRACOTTA, Blocks.WHITE_TERRACOTTA, Blocks.RED_TERRACOTTA, Blocks.RED_SANDSTONE)) {
+            var vanilla = band.defaultBlockState();
+            assertSame(mesa, GeologicalSurfaceRules.compose((x, y, z) -> vanilla, (x, y, z) -> mesa, false).tryApply(0, 100, 0));
+            assertSame(vanilla, GeologicalSurfaceRules.compose((x, y, z) -> vanilla, (x, y, z) -> mesa, true).tryApply(0, 100, 0));
         }
-        assertSame(stone, GeologicalSurfaceRules.compose((x, y, z) -> stone, (x, y, z) -> null).tryApply(0, 100, 0));
-        assertNull(GeologicalSurfaceRules.compose((x, y, z) -> null, (x, y, z) -> null).tryApply(0, 100, 0));
+        // Surface soil/sand and bedrock always retain priority over strata.
+        for (var cover : List.of(Blocks.RED_SAND, Blocks.COARSE_DIRT, Blocks.GRASS_BLOCK, Blocks.BEDROCK)) {
+            var original = cover.defaultBlockState();
+            assertSame(original, GeologicalSurfaceRules.compose((x, y, z) -> original, (x, y, z) -> mesa, false).tryApply(0, 100, 0));
+        }
+        assertSame(stone, GeologicalSurfaceRules.compose((x, y, z) -> stone, (x, y, z) -> null, false).tryApply(0, 100, 0));
+        assertNull(GeologicalSurfaceRules.compose((x, y, z) -> null, (x, y, z) -> null, false).tryApply(0, 100, 0));
     }
 
     @Test

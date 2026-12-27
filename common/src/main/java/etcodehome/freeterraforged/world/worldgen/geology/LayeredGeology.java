@@ -53,6 +53,7 @@ public final class LayeredGeology implements GeologySampler {
     private final float regionalBeds;
     private final Stratigraphy stratigraphy;
     private final @Nullable RegionalSequence previewSequence;
+    private final @Nullable VolcanoField volcanoField;
     private final ResolvedPalette[] regionalPalettes = new ResolvedPalette[RegionalSequence.values().length];
     private final int[] paletteWeights = new int[this.regionalPalettes.length];
     // Bounded per-worker cache reuses columns revisited by surface rules.
@@ -82,6 +83,12 @@ public final class LayeredGeology implements GeologySampler {
     LayeredGeology(long seed, int regionSize, int seaLevel, float tilt, float folding, Layers layers, float regionalBeds,
                    Stratigraphy stratigraphy, Map<RegionalSequence, RegionalPalette> palettes,
                    @Nullable RegionalSequence previewSequence) {
+        this(seed, regionSize, seaLevel, tilt, folding, layers, regionalBeds, stratigraphy, palettes, previewSequence, null);
+    }
+
+    LayeredGeology(long seed, int regionSize, int seaLevel, float tilt, float folding, Layers layers, float regionalBeds,
+                   Stratigraphy stratigraphy, Map<RegionalSequence, RegionalPalette> palettes,
+                   @Nullable RegionalSequence previewSequence, @Nullable VolcanoField volcanoField) {
         this.seed = stratigraphy == Stratigraphy.COVER ? seed ^ COVER_SALT : seed;
         this.regionalSeed = seed;
         this.regionSize = Math.max(64, regionSize);
@@ -96,6 +103,7 @@ public final class LayeredGeology implements GeologySampler {
         this.regionalBeds = regionalBeds;
         this.stratigraphy = stratigraphy;
         this.previewSequence = previewSequence;
+        this.volcanoField = volcanoField;
         java.util.Arrays.fill(this.paletteWeights, RegionalPalette.DEFAULT_WEIGHT);
         palettes.forEach((sequence, palette) -> {
             this.paletteWeights[sequence.ordinal()] = palette.weight();
@@ -111,15 +119,21 @@ public final class LayeredGeology implements GeologySampler {
 
     @Override
     public RockSample sample(int x, double y, int z) {
-        return this.sample(x, y, z, 0);
+        return this.sample(x, y, z, 0, 0);
     }
 
     @Override
     public RockSample sample(int x, double y, int z, float cliffExposure) {
+        return this.sample(x, y, z, cliffExposure, 0);
+    }
+
+    @Override
+    public RockSample sample(int x, double y, int z, float cliffExposure, float mesaWeight) {
         if (!Double.isFinite(y)) {
             throw new IllegalArgumentException("Geology requires a finite elevation");
         }
-        ColumnCache cache = this.column(x, z);
+        float clampedMesa = Math.clamp(mesaWeight, 0.0F, 1.0F);
+        ColumnCache cache = this.column(x, z, clampedMesa);
         if (cache.cliffExposure != cliffExposure) {
             cache.cliffExposure = cliffExposure;
             cache.band = Long.MIN_VALUE;
@@ -166,7 +180,12 @@ public final class LayeredGeology implements GeologySampler {
 
     @Override
     public Bedding bedding(int x, double y, int z) {
-        ColumnCache cache = this.column(x, z);
+        return this.bedding(x, y, z, 0);
+    }
+
+    @Override
+    public Bedding bedding(int x, double y, int z, float mesaWeight) {
+        ColumnCache cache = this.column(x, z, Math.clamp(mesaWeight, 0.0F, 1.0F));
         long band = this.bandAt(cache, y);
         if (cache.band != band) this.prepareBand(cache, band);
         double base = cache.reference + band * this.bandHeight;
@@ -177,7 +196,7 @@ public final class LayeredGeology implements GeologySampler {
 
     @Override
     public Bedding matchingBedding(int x, int z, Bedding bed) {
-        ColumnCache cache = this.column(x, z);
+        ColumnCache cache = this.column(x, z, bed.sequence() == RegionalSequence.MESA ? 1.0F : 0.0F);
         if (cache.band != bed.band()) this.prepareBand(cache, bed.band());
         return this.bedding(cache, bed.band(), bed.index());
     }
@@ -196,18 +215,19 @@ public final class LayeredGeology implements GeologySampler {
         return band;
     }
 
-    private ColumnCache column(int x, int z) {
+    private ColumnCache column(int x, int z, float mesaWeight) {
         ColumnCache[] columns = this.cache.get();
         int slot = (int) mix(((long) x << 32) ^ (z & 0xffffffffL)) & (columns.length - 1);
         ColumnCache cache = columns[slot];
         if (cache == null) {
             cache = columns[slot] = new ColumnCache();
         }
-        if (!cache.initialized || cache.x != x || cache.z != z) {
+        if (!cache.initialized || cache.x != x || cache.z != z || cache.mesaWeight != mesaWeight) {
             cache.initialized = true;
             cache.x = x;
             cache.z = z;
-            this.prepareProvinces(cache, x, z);
+            cache.mesaWeight = mesaWeight;
+            this.prepareProvinces(cache, x, z, mesaWeight);
             cache.reference = this.referenceY(cache, x, z);
             cache.band = Long.MIN_VALUE;
             cache.rock = null;
@@ -383,12 +403,12 @@ public final class LayeredGeology implements GeologySampler {
     /** Dominant province, retained for diagnostics; generation uses all nearby province weights. */
     long regionAt(int x, int z) {
         ColumnCache column = new ColumnCache();
-        this.prepareProvinces(column, x, z);
+        this.prepareProvinces(column, x, z, 0);
         return column.province;
     }
 
     /** Compact smooth weights also blend three-way junctions without changing neighbor pairs. */
-    private void prepareProvinces(ColumnCache cache, int x, int z) {
+    private void prepareProvinces(ColumnCache cache, int x, int z, float mesaWeight) {
         double px = x / (double) this.regionSize;
         double pz = z / (double) this.regionSize;
         double wx = px + 0.28 * noise(this.seed + 31, px * 0.5, pz * 0.5);
@@ -435,19 +455,57 @@ public final class LayeredGeology implements GeologySampler {
             }
         }
         cache.provinceCount = active;
+        cache.geoProvinceCount = active;
         cache.lensStrength = 0;
         for (int site = 0; site < active; site++) {
             cache.weights[site] /= total;
+            cache.geoProvinces[site] = cache.provinces[site];
+            cache.geoWeights[site] = cache.weights[site];
             if (formationFor(cache.provinces[site]) != FormationStyle.MASSIVE) {
                 cache.lensStrength += cache.weights[site];
             }
+        }
+        if (this.stratigraphy != Stratigraphy.LEGACY && this.previewSequence == null) {
+            if (this.volcanoField != null) {
+                VolcanoField.Sample volcano = this.volcanoField.sample(x, z);
+                if (volcano != null && volcano.volcanicWeight() > 1e-4) {
+                    RegionalSequence volcanicSequence = RegionalSequence.volcanicFor(volcano.volcano().hash(), this.paletteWeights);
+                    blendEnvironmentalSequence(cache, volcanicSequence, volcano.volcano().hash() ^ 0x517cc1b727220a95L,
+                        volcano.volcanicWeight());
+                }
+            }
+            if (mesaWeight > 1e-4F) {
+                // Keep the underlying province geometry intact for referenceY while blending Mesa beds seamlessly.
+                blendEnvironmentalSequence(cache, RegionalSequence.MESA, cache.province ^ 0x243f6a8885a308d3L, mesaWeight);
+            }
+        }
+    }
+
+    private static void blendEnvironmentalSequence(ColumnCache cache, RegionalSequence sequence, long hash, double blend) {
+        double clamped = Math.clamp(blend, 0.0, 1.0);
+        if (clamped >= 1.0 - 1e-5) {
+            cache.provinces[0] = hash;
+            cache.sequences[0] = sequence;
+            cache.weights[0] = 1.0;
+            cache.provinceCount = 1;
+            return;
+        }
+        double scale = 1.0 - clamped;
+        for (int site = 0; site < cache.provinceCount; site++) {
+            cache.weights[site] *= scale;
+        }
+        if (cache.provinceCount < cache.provinces.length) {
+            int slot = cache.provinceCount++;
+            cache.provinces[slot] = hash;
+            cache.sequences[slot] = sequence;
+            cache.weights[slot] = clamped;
         }
     }
 
     /** Regional waves blend with the same continuous weights as bed thicknesses. */
     double referenceY(int x, int z) {
         ColumnCache column = new ColumnCache();
-        this.prepareProvinces(column, x, z);
+        this.prepareProvinces(column, x, z, 0);
         return this.referenceY(column, x, z);
     }
 
@@ -455,8 +513,9 @@ public final class LayeredGeology implements GeologySampler {
         double incline = x * this.tiltX + z * this.tiltZ;
         if (this.foldStrength == 0) return this.seaLevel + incline;
         double folded = 0;
-        for (int site = 0; site < column.provinceCount; site++) {
-            long province = column.provinces[site];
+        double weightTotal = 0;
+        for (int site = 0; site < column.geoProvinceCount; site++) {
+            long province = column.geoProvinces[site];
             long hash = mix(province + 179L);
             double angle = unit(hash) * Math.PI * 2;
             double dx = Math.cos(angle), dz = Math.sin(angle);
@@ -472,8 +531,11 @@ public final class LayeredGeology implements GeologySampler {
                 case MASSIVE -> 0.12;
                 case FOLDED -> 1.0;
             };
-            folded += column.weights[site] * strength * (0.75 * wave + 0.25 * detail);
+            double w = column.geoWeights[site];
+            folded += w * strength * (0.75 * wave + 0.25 * detail);
+            weightTotal += w;
         }
+        if (weightTotal > 0) folded /= weightTotal;
         double amplitude = Math.min(96.0, this.regionSize * 0.12) * this.foldStrength;
         return this.seaLevel + incline + amplitude * folded;
     }
@@ -528,14 +590,17 @@ public final class LayeredGeology implements GeologySampler {
 
     private static final class ColumnCache {
         float cliffExposure;
+        float mesaWeight;
         boolean initialized;
-        int x, z, gravelBed, provinceCount;
+        int x, z, gravelBed, provinceCount, geoProvinceCount;
         double gravelThickness, lensStrength;
-        final long[] provinces = new long[25];
-        final RegionalSequence[] sequences = new RegionalSequence[25];
-        final RegionalSequence.Profile[] profiles = new RegionalSequence.Profile[25];
+        final long[] provinces = new long[27];
+        final long[] geoProvinces = new long[25];
+        final double[] geoWeights = new double[25];
+        final RegionalSequence[] sequences = new RegionalSequence[27];
+        final RegionalSequence.Profile[] profiles = new RegionalSequence.Profile[27];
         final int[] bedSites = new int[BED_COUNT];
-        final double[] weights = new double[25];
+        final double[] weights = new double[27];
         long province, band;
         double reference, upper;
         RockSample rock;

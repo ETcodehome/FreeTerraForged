@@ -36,6 +36,11 @@ public final class StructuredGeology implements GeologySampler {
 
     public StructuredGeology(GeologySampler basement, GeologySampler cover, long seed, int regionSize,
                              int seaLevel, GeologySettings settings) {
+        this(basement, cover, seed, regionSize, seaLevel, settings, null);
+    }
+
+    public StructuredGeology(GeologySampler basement, GeologySampler cover, long seed, int regionSize,
+                             int seaLevel, GeologySettings settings, @Nullable VolcanoField volcanoField) {
         this.basement = basement;
         this.cover = cover;
         this.seed = seed;
@@ -44,18 +49,23 @@ public final class StructuredGeology implements GeologySampler {
         this.settings = settings;
         var shapes = settings.igneous();
         this.igneous = settings.intrusions() || shapes.plutons() || shapes.diapirs() || shapes.sills()
-            ? new IgneousFormations(seed, seaLevel, regionSize, shapes) : null;
+            ? new IgneousFormations(seed, seaLevel, regionSize, shapes, volcanoField) : null;
     }
 
     /** Shared construction for generation and preview/regression sampling. */
     public static StructuredGeology create(long seed, int regionSize, int seaLevel, float tilt,
                                            float folding, GeologySettings settings) {
+        return create(seed, regionSize, seaLevel, tilt, folding, settings, null);
+    }
+
+    public static StructuredGeology create(long seed, int regionSize, int seaLevel, float tilt,
+                                           float folding, GeologySettings settings, @Nullable VolcanoField volcanoField) {
         float regionalBeds = settings.decoration().regionalBeds();
         return new StructuredGeology(new LayeredGeology(seed, regionSize, seaLevel, tilt, folding, settings.layers(),
-            regionalBeds, LayeredGeology.Stratigraphy.BASEMENT, settings.regionalPalettes(), null),
+            regionalBeds, LayeredGeology.Stratigraphy.BASEMENT, settings.regionalPalettes(), null, volcanoField),
             new LayeredGeology(seed, regionSize, seaLevel, tilt * 0.75F, folding * 0.6F,
-                settings.layers(), regionalBeds, LayeredGeology.Stratigraphy.COVER, settings.regionalPalettes(), null),
-            seed, regionSize, seaLevel, settings);
+                settings.layers(), regionalBeds, LayeredGeology.Stratigraphy.COVER, settings.regionalPalettes(), null, volcanoField),
+            seed, regionSize, seaLevel, settings, volcanoField);
     }
 
     private Column column(int x, int z) {
@@ -103,12 +113,13 @@ public final class StructuredGeology implements GeologySampler {
     public @Nullable FormationCenter formationCenterNearOrigin(Formation formation, int minY, int maxY) {
         if (this.igneous == null || !formation.enabled(this.settings)) return null;
         if (formation == Formation.AUREOLE) return null;
+        int spacing = this.igneous.spacingFor(formation);
         Section best = null;
-        for (int radius = 0; radius <= 2; radius++) {
+        for (int radius = 0; radius <= 3; radius++) {
             for (int dz = -radius; dz <= radius; dz++) {
                 for (int dx = -radius; dx <= radius; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                    var site = this.igneous.siteAt(formation, dx * 440, dz * 440);
+                    var site = this.igneous.siteAt(formation, dx * spacing, dz * spacing);
                     if (!this.igneous.active(site)) continue;
                     Section section = this.findVisibleSection(formation, site, minY, maxY);
                     if (section == null) continue;
@@ -124,11 +135,11 @@ public final class StructuredGeology implements GeologySampler {
         FormationCenter center = null;
         double bestScore = Double.NEGATIVE_INFINITY;
         // Find a visible section close to the body's axis, including when a dike cuts through it.
-        for (int dz = -32; dz <= 32; dz += 8) {
+        for (int dz = -48; dz <= 48; dz += 12) {
             FormationCenter sliceCenter = null;
             double tallest = Double.NEGATIVE_INFINITY;
             int visibleBlocks = 0;
-            for (int dx = -80; dx <= 80; dx += 4) {
+            for (int dx = -144; dx <= 144; dx += 6) {
                 int x = site.x() + dx;
                 int z = site.z() + dz;
                 Column column = this.column(x, z);
@@ -159,11 +170,16 @@ public final class StructuredGeology implements GeologySampler {
 
     @Override
     public RockSample sample(int x, double y, int z) {
-        return this.sample(x, y, z, 0);
+        return this.sample(x, y, z, 0, 0);
     }
 
     @Override
     public RockSample sample(int x, double y, int z, float cliffExposure) {
+        return this.sample(x, y, z, cliffExposure, 0);
+    }
+
+    @Override
+    public RockSample sample(int x, double y, int z, float cliffExposure, float mesaWeight) {
         if (!Double.isFinite(y)) throw new IllegalArgumentException("Geology requires a finite elevation");
         Column c = column(x, z);
         double intrusionBoundary = Double.NEGATIVE_INFINITY;
@@ -184,10 +200,10 @@ public final class StructuredGeology implements GeologySampler {
         // Probe from above in WORLD precision: near cancellation, a world ULP can span many local ULPs.
         // Then descend any contact that actually translates above the requested world elevation.
         double localY = c.toLocal(y, young);
-        RockSample rock = source.sample(x, localY, z, cliffExposure);
+        RockSample rock = source.sample(x, localY, z, cliffExposure, mesaWeight);
         double lower = c.toWorld(rock.lowerBoundaryY(), young);
         while (lower > y) {
-            rock = source.sample(x, Math.nextDown(rock.lowerBoundaryY()), z, cliffExposure);
+            rock = source.sample(x, Math.nextDown(rock.lowerBoundaryY()), z, cliffExposure, mesaWeight);
             lower = c.toWorld(rock.lowerBoundaryY(), young);
         }
         if (young) lower = Math.max(lower, c.contact);
@@ -197,15 +213,20 @@ public final class StructuredGeology implements GeologySampler {
 
     @Override
     public @Nullable Bedding bedding(int x, double y, int z) {
+        return this.bedding(x, y, z, 0);
+    }
+
+    @Override
+    public @Nullable Bedding bedding(int x, double y, int z, float mesaWeight) {
         Column c = this.column(x, z);
         Interval intrusion = c.intrusionAt(y);
         if (intrusion != null && intrusion.formation() != Formation.AUREOLE) return null;
         boolean young = settings.unconformities() && y >= c.contact;
         GeologySampler source = young ? this.cover : this.basement;
         double localY = c.toLocal(y, young);
-        Bedding bed = source.bedding(x, localY, z);
+        Bedding bed = source.bedding(x, localY, z, mesaWeight);
         while (bed != null && c.toWorld(bed.lowerY(), young) > y) {
-            bed = source.bedding(x, Math.nextDown(bed.lowerY()), z);
+            bed = source.bedding(x, Math.nextDown(bed.lowerY()), z, mesaWeight);
         }
         return bed == null ? null : translate(bed, c, young);
     }

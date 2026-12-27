@@ -249,7 +249,7 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
             case MUDSTONE -> 0x4D3324;
             case LIMESTONE -> 0x866C5D;
             case GNEISS -> 0x484949;
-            case HORNFELS -> 0x35313A;
+            case HORNFELS -> 0x505053;
             case MARBLE -> 0xECE4D4;
             case QUARTZITE -> 0xEBE6D9;
             case PALE_SANDSTONE -> 0xBDBCBD;
@@ -258,7 +258,7 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
             case BLACK_SHALE -> 0x2A2429;
             case CHALK -> 0xDFE0DD;
             case GYPSUM -> 0xECE7DE;
-            case AMPHIBOLITE -> 0x35313A;
+            case AMPHIBOLITE -> 0x505053;
             case FELSIC_GNEISS -> 0x956756;
             case RED_SCORIA -> 0x933E31;
             case PALE_TUFF -> 0xBDBCBD;
@@ -275,6 +275,9 @@ final class StrataPreview extends AbstractWidget implements AutoCloseable {
             case DENSE_BASALT -> 0x49484E;
             case GRAY_TUFF -> 0x7E7E7E;
             case ALTERED_TUFF -> 0x4C532A;
+            case MESA_SANDSTONE -> 0xBB631D;
+            case ORANGE_CLAYSTONE -> 0xA25426;
+            case OCHRE_CLAYSTONE -> 0xBA8523;
         };
         return abgr(rgb);
     }

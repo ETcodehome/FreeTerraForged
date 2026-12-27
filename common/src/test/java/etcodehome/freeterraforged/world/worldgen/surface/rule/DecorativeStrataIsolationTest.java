@@ -65,8 +65,9 @@ class DecorativeStrataIsolationTest {
             int high = 0;
             int lowHits = 0;
             int highHits = 0;
-            for (int z = -15_600; z <= -13_350; z += 41) {
-                for (int x = -6_750; x <= -3_900; x += 43) {
+            // Sample across multiple magmatic belts (~6 km x 5 km) so clustered larger bodies are well-represented.
+            for (int z = -17_000; z <= -12_000; z += 73) {
+                for (int x = -8_000; x <= -2_000; x += 79) {
                     context.lookup.applyCell(terrain.reset(), x, z, false, false);
                     int height = context.levels.scale(terrain.height);
                     if (height <= seaLevel || (height > seaLevel + 36 && height < seaLevel + 60)) continue;
@@ -101,7 +102,7 @@ class DecorativeStrataIsolationTest {
         var settings = decorated.miscellaneous().geology;
         decorated.miscellaneous().geology = settings.withFaultThrow(96)
             .withLayers(settings.layers().withBedThicknessScale(1.5F))
-            .withDecoration(new Decoration(1, 1, 1, 24, new Outcrops(1, 1)))
+            .withDecoration(new Decoration(1, 1, 1, new Outcrops(1, 1)))
             .withIgneous(new Igneous(true, true, true, true));
 
         try (var normal = context(baseline); var strata = context(decorated)) {
@@ -129,7 +130,7 @@ class DecorativeStrataIsolationTest {
     }
 
     @Test
-    void badlandsSurfaceRuleAppliesMesaPaletteOnlyToEligibleStoneWithinDepth() {
+    void badlandsSurfaceRuleUsesMesaStrataPatternAndBlendsAcrossBorders() {
         var preset = Presets.makeFTFDefault();
         var settings = preset.miscellaneous();
         settings.oreCompatibleStoneOnly = false;
@@ -138,31 +139,43 @@ class DecorativeStrataIsolationTest {
             .specialEffects(new BiomeSpecialEffects.Builder().waterColor(0).waterFogColor(0).fogColor(0).skyColor(0).build())
             .mobSpawnSettings(MobSpawnSettings.EMPTY).generationSettings(BiomeGenerationSettings.EMPTY);
         var registration = new RegistrationInfo(Optional.empty(), Lifecycle.stable());
-        biomes.register(Biomes.PLAINS, biomeBuilder.build(), registration);
+        var plains = biomes.register(Biomes.PLAINS, biomeBuilder.build(), registration);
         var badlands = biomes.register(Biomes.ERODED_BADLANDS, biomeBuilder.build(), registration);
         biomes.freeze();
         var chunk = new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, LevelHeightAccessor.create(-64, 384), biomes, null);
         chunk.setBlockState(new BlockPos(0, 100, 0), Blocks.STONE.defaultBlockState(), false);
         Heightmap.primeHeightmaps(chunk, Set.of(Heightmap.Types.WORLD_SURFACE_WG));
-        var surface = new SurfaceRules.Context(null, null, chunk, null, pos -> badlands, biomes, null);
 
         try (var context = context(preset)) {
-            var regional = GeologicalSurfaceRules.geology(surface, context);
-            var bedrock = GeologicalSurfaceRules.materialFor(context.surfaceGeology.sample(0, 96, 0).type(), false);
-            assertEquals(bedrock, regional.tryApply(0, 96, 0));
+            var badlandsSurface = new SurfaceRules.Context(null, null, chunk, null, pos -> badlands, biomes, null);
+            var mesaRule = GeologicalSurfaceRules.geology(badlandsSurface, context);
+            var redSand = Blocks.RED_SAND.defaultBlockState();
+            var vanillaBand = Blocks.TERRACOTTA.defaultBlockState();
+            var composed = GeologicalSurfaceRules.compose((x, y, z) -> y == 100 ? redSand : vanillaBand, mesaRule, false);
+            assertEquals(redSand, composed.tryApply(0, 100, 0));
+            var expectedMesa = GeologicalSurfaceRules.materialFor(context.surfaceGeology.sample(0, 96, 0,
+                context.lookup.lookup(0, 0), context.levels.terrainScaleFactor, 1.0F), false);
+            assertEquals(expectedMesa, composed.tryApply(0, 96, 0));
 
-            settings.geology = settings.geology.withDecoration(new Decoration(0, 0, 0, 4));
-            var mesa = GeologicalSurfaceRules.geology(surface, context);
-            var existing = Blocks.ORANGE_TERRACOTTA.defaultBlockState();
-            var composed = GeologicalSurfaceRules.compose((x, y, z) -> y == 100 ? existing : null, mesa);
-            assertEquals(existing, composed.tryApply(0, 100, 0));
-            var expected = GeologicalSurfaceRules.mesaMaterial(context.surfaceGeology.sample(0, 97, 0).type());
-            assertEquals(expected, composed.tryApply(0, 97, 0));
-            assertEquals(bedrock, composed.tryApply(0, 96, 0));
+            // Across a badlands border (x >= 8 is badlands, x < 8 is plains), Mesa beds interleave smoothly.
+            var borderSurface = new SurfaceRules.Context(null, null, chunk, null,
+                pos -> pos.getX() >= 8 ? badlands : plains, biomes, null);
+            var borderRule = GeologicalSurfaceRules.geology(borderSurface, context);
+            int mesaBlocks = 0;
+            int nonMesaBlocks = 0;
+            for (int y = 0; y < 220; y++) {
+                var state = borderRule.tryApply(8, y, 0);
+                if (GeologicalSurfaceRules.isBadlandsBand(state)) mesaBlocks++;
+                else nonMesaBlocks++;
+            }
+            assertTrue(mesaBlocks > 10 && nonMesaBlocks > 10,
+                "Badlands border should interleave Mesa and neighboring strata: mesa=" + mesaBlocks + ", other=" + nonMesaBlocks);
 
+            // Ore-compatible mode preserves vanilla terracotta bands while restricting stone proxies.
             settings.oreCompatibleStoneOnly = true;
-            assertEquals(GeologicalSurfaceRules.materialFor(context.surfaceGeology.sample(0, 97, 0).type(), true),
-                GeologicalSurfaceRules.geology(surface, context).tryApply(0, 97, 0));
+            var oreRule = GeologicalSurfaceRules.compose((x, y, z) -> vanillaBand,
+                GeologicalSurfaceRules.geology(badlandsSurface, context), true);
+            assertEquals(vanillaBand, oreRule.tryApply(0, 96, 0));
         }
     }
 

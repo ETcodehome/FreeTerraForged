@@ -212,9 +212,9 @@ public class Presets {
 				),
 				new MiscellaneousSettings(
 						true,
-						850,
+						765,
 						true,
-						true,
+						false,
 						true,
 						false,
 						true,

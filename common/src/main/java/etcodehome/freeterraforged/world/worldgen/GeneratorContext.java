@@ -17,6 +17,7 @@ import etcodehome.freeterraforged.world.worldgen.geology.OutcropDecoration;
 import etcodehome.freeterraforged.world.worldgen.geology.RiverSubstrate;
 import etcodehome.freeterraforged.world.worldgen.geology.StructuredGeology;
 import etcodehome.freeterraforged.world.worldgen.geology.TerrainStrata;
+import etcodehome.freeterraforged.world.worldgen.geology.VolcanoField;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import org.jetbrains.annotations.Nullable;
 
@@ -45,9 +46,10 @@ public class GeneratorContext implements AutoCloseable {
         this.seed = new Seed(seed);
         var miscellaneous = preset.miscellaneous();
         this.heightmap = Heightmap.make(this);
+        VolcanoField volcanoField = VolcanoField.fromMetaRegions(this.heightmap.metaRegions());
         GeologySampler bedrock = StructuredGeology.create(seed, miscellaneous.strataRegionSize,
             this.levels.waterLevel, miscellaneous.geologicalTilt, miscellaneous.geologicalFolding,
-            miscellaneous.geology);
+            miscellaneous.geology, volcanoField);
         var decoration = miscellaneous.geology.decoration();
         double groundSlopeLimit = miscellaneous.screeDecorator
             ? preset.surface().scree().rockSteepness * 0.8 : 0.75;

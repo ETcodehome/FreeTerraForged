@@ -42,7 +42,8 @@ class RegionalPaletteTest {
     void orderedRegionalPaletteSurvivesPresetJsonAndEffectiveSnapshot() {
         var preset = Presets.makeFTFDefault();
         var old = Preset.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, preset).getOrThrow();
-        assertTrue(Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, old).getOrThrow().miscellaneous().geology.regionalPalettes().isEmpty());
+        assertEquals(GeologySettings.DEFAULT_REGIONAL_PALETTES,
+            Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, old).getOrThrow().miscellaneous().geology.regionalPalettes());
         var weighted = PALETTE.withWeight(3);
         preset.miscellaneous().geology = preset.miscellaneous().geology.withRegionalPalette(SEQUENCE, weighted)
             .withFaultThrow(8);
@@ -51,7 +52,7 @@ class RegionalPaletteTest {
             var geology = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().miscellaneous().geology;
             assertEquals(weighted, geology.regionalPalettes().get(SEQUENCE));
             assertEquals(id("obsidian"), geology.regionalPalettes().get(SEQUENCE).primary().getFirst());
-            assertTrue(geology.withRegionalPalette(SEQUENCE, RegionalPalette.DEFAULT).regionalPalettes().isEmpty());
+            assertFalse(geology.withRegionalPalette(SEQUENCE, RegionalPalette.DEFAULT).regionalPalettes().containsKey(SEQUENCE));
         }
     }
 
@@ -66,28 +67,34 @@ class RegionalPaletteTest {
         assertEquals(7, palette.withWeight(7).with(RegionalPalette.Role.PRIMARY, List.of()).weight());
         for (String input : List.of("{\"red_beds\":{\"weight\": -1}}", "{\"red_beds\":{\"weight\": 101}}",
             """
-            {"carbonate_shelf":{"weight":0},"black_shale_basin":{"weight":0},
-             "red_beds":{"weight":0},"delta_plain":{"weight":0}}
+            {"carbonate_shelf":{"weight":0},"red_beds":{"weight":0},"delta_plain":{"weight":0}}
             """)) {
             var settings = JsonParser.parseString("{\"regionalPalettes\":" + input + "}");
             assertTrue(GeologySettings.CODEC.parse(JsonOps.INSTANCE, settings).error().isPresent(), input);
         }
+        // Retired sequence names from older presets are ignored cleanly on decode.
+        var retired = JsonParser.parseString("""
+            {"regionalPalettes":{"black_shale_basin":{"weight":3},"basalt_flows":{"weight":2},"mesa":{"primary":["minecraft:terracotta"]}}}
+            """);
+        var decoded = GeologySettings.CODEC.parse(JsonOps.INSTANCE, retired).getOrThrow();
+        assertEquals(Set.of(RegionalSequence.MESA), decoded.regionalPalettes().keySet());
     }
 
     @Test
     void weightedSelectionKeepsDefaultSeedMappingAndRespectsFamilyEligibility() {
         var weights = new int[RegionalSequence.values().length];
         Arrays.fill(weights, 1);
-        var sedimentary = new RegionalSequence[]{RegionalSequence.CARBONATE_SHELF, RegionalSequence.BLACK_SHALE_BASIN,
+        var sedimentary = new RegionalSequence[]{RegionalSequence.CARBONATE_SHELF,
             RegionalSequence.RED_BEDS, RegionalSequence.DELTA_PLAIN};
         var crystalline = new RegionalSequence[]{RegionalSequence.BANDED_GNEISS, RegionalSequence.MIGMATITE};
-        var volcanic = new RegionalSequence[]{RegionalSequence.BASALT_FLOWS, RegionalSequence.VOLCANIC_ARC, RegionalSequence.BASALT_AND_ASH};
+        var volcanic = new RegionalSequence[]{RegionalSequence.VOLCANIC_ARC, RegionalSequence.BASALT_AND_ASH};
         for (long province = -300; province < 300; province++) {
             long roll = LayeredGeology.mix(province + 2179);
             var oldFamily = (LayeredGeology.mix(province + 631) & 1) == 0 ? volcanic
                 : (LayeredGeology.mix(province + 2129) & 1) == 0 ? crystalline : sedimentary;
-            assertSame(oldFamily[Math.floorMod(roll, oldFamily.length)],
-                RegionalSequence.forProvince(province, true, 0.5, weights));
+            var selected = RegionalSequence.forProvince(province, true, 0.5, weights);
+            assertNotSame(RegionalSequence.MESA, selected);
+            assertSame(oldFamily[Math.floorMod(roll, oldFamily.length)], selected);
         }
 
         weights[SEQUENCE.ordinal()] = 3;
@@ -97,7 +104,7 @@ class RegionalPaletteTest {
             assertTrue(List.of(sedimentary).contains(selected));
             if (selected == SEQUENCE) red++;
         }
-        assertEquals(5000, red, 200);
+        assertEquals(6000, red, 250);
         for (var sequence : volcanic) weights[sequence.ordinal()] = 0;
         for (var sequence : crystalline) weights[sequence.ordinal()] = 0;
         for (var sequence : sedimentary) weights[sequence.ordinal()] = sequence == SEQUENCE ? 1 : 0;

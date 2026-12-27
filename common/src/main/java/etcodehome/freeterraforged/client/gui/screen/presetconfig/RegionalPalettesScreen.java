@@ -89,17 +89,25 @@ final class RegionalPalettesScreen extends Screen {
         this.previewX = this.contentX + editorWidth + 10;
         int previewWidth = contentWidth - editorWidth - 10;
         int footerY = this.height - 24;
+        boolean biomeDriven = this.sequence.isBiomeDriven();
         boolean canDisable = RegionalSequence.hasSedimentaryPalette(this.draft.miscellaneous().geology.regionalPalettes(),
             this.sequence);
         Component weightLabel = label("weight");
         var weight = new EditBox(this.font, this.previewX + previewWidth - 36, this.editorY, 36, 15, weightLabel);
         weight.setMaxLength(3);
-        weight.setFilter(text -> text.isEmpty() || (text.matches("[0-9]{1,3}")
-            && Integer.parseInt(text) <= RegionalPalette.MAX_WEIGHT && (canDisable || Integer.parseInt(text) > 0)));
-        weight.setValue(Integer.toString(this.currentPalette().weight()));
-        weight.setResponder(text -> this.savePalette(this.currentPalette().withWeight(
-            text.isEmpty() ? RegionalPalette.DEFAULT_WEIGHT : Integer.parseInt(text))));
-        weight.setTooltip(Tooltip.create(label(canDisable ? "weightHelp" : "weightRequired")));
+        if (biomeDriven) {
+            weight.setValue("—");
+            weight.setEditable(false);
+            weight.active = false;
+            weight.setTooltip(Tooltip.create(label("weightBiomeDriven")));
+        } else {
+            weight.setFilter(text -> text.isEmpty() || (text.matches("[0-9]{1,3}")
+                && Integer.parseInt(text) <= RegionalPalette.MAX_WEIGHT && (canDisable || Integer.parseInt(text) > 0)));
+            weight.setValue(Integer.toString(this.currentPalette().weight()));
+            weight.setResponder(text -> this.savePalette(this.currentPalette().withWeight(
+                text.isEmpty() ? RegionalPalette.DEFAULT_WEIGHT : Integer.parseInt(text))));
+            weight.setTooltip(Tooltip.create(label(canDisable ? "weightHelp" : "weightRequired")));
+        }
         this.addRenderableWidget(weight);
 
         this.previewY = this.editorY + 21;
@@ -109,7 +117,7 @@ final class RegionalPalettesScreen extends Screen {
 
         int center = this.width / 2;
         this.addRenderableWidget(Button.builder(label("reset"), button -> {
-            this.savePalette(RegionalPalette.DEFAULT);
+            this.savePalette(GeologySettings.defaultRegionalPalette(this.sequence));
             this.inputs.remove(this.sequence);
             this.errors.remove(this.sequence);
             this.rebuildWidgets();

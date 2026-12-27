@@ -16,7 +16,7 @@ class TerrainStrataTest {
     void cliffAccentsWidenExistingSeamsOnlyNearSteepSurfaces() {
         var layers = GeologySettings.Layers.DEFAULT.withContrastFrequency(1);
         var bedrock = new LayeredGeology(42, 512, 64, 0.06F, 1, layers);
-        var decorated = new TerrainStrata(bedrock, 42, 64, Decoration.DEFAULT.withCliffAccents(1));
+        var decorated = new TerrainStrata(bedrock, 42, 64, Decoration.NONE.withCliffAccents(1));
         var steep = new Cell();
         steep.height = 128F / SCALE;
         steep.gradient = 0.9F;
@@ -40,7 +40,7 @@ class TerrainStrataTest {
     @Test
     void shallowDecorationsOwnTheirBottomAndDoNotHideTheirTopFromADownwardScan() {
         GeologySampler host = (x, y, z) -> new RockSample(RockType.ANDESITE, 32);
-        var coast = new TerrainStrata(host, 42, 64, Decoration.DEFAULT.withTerrainPalettes(1).withCliffAccents(1));
+        var coast = new TerrainStrata(host, 42, 64, Decoration.NONE.withTerrainPalettes(1).withCliffAccents(1));
         var cell = new Cell();
         cell.height = 64F / SCALE;
         cell.gradient = 1;
@@ -57,7 +57,7 @@ class TerrainStrataTest {
     @Test
     void terrainPalettesFollowCoastsAndVolcanoesWithinShallowCover() {
         GeologySampler stone = (x, y, z) -> new RockSample(RockType.STONE, y - 32);
-        var decorated = new TerrainStrata(stone, 42, 64, Decoration.DEFAULT.withTerrainPalettes(1));
+        var decorated = new TerrainStrata(stone, 42, 64, Decoration.NONE.withTerrainPalettes(1));
         var cell = new Cell();
         cell.height = 64F / SCALE;
         cell.terrainRegionEdge = 1;

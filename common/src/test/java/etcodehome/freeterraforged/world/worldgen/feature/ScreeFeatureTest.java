@@ -232,7 +232,7 @@ class ScreeFeatureTest {
                 return new Bedding(0, 0, 0, 64, 128, RegionalSequence.CARBONATE_SHELF);
             }
         };
-        var outcrop = new OutcropDecoration(geology, 42, Outcrops.DEFAULT.withCreviceShading(1), palettes);
+        var outcrop = new OutcropDecoration(geology, 42, Outcrops.NONE.withCreviceShading(1), palettes);
 
         final int radius = 4;
         final int stride = 16 + 2 * radius;
@@ -308,7 +308,7 @@ class ScreeFeatureTest {
                 return new Bedding(0, 0, 0, 64, 128, RegionalSequence.CARBONATE_SHELF);
             }
         };
-        var outcrop = new OutcropDecoration(geology, 42, Outcrops.DEFAULT.withCreviceShading(1), palettes);
+        var outcrop = new OutcropDecoration(geology, 42, Outcrops.NONE.withCreviceShading(1), palettes);
 
         final int radius = 4;
         final int stride = 16 + 2 * radius;

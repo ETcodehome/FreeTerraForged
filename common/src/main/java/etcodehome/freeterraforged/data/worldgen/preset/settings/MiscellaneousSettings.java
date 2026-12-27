@@ -6,7 +6,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 public class MiscellaneousSettings {
 	private record StrataSettings(boolean structured, float tilt, float folding, GeologySettings geology) {
-		private static final StrataSettings DEFAULT = new StrataSettings(false, 0.06F, 1.0F, GeologySettings.DEFAULT);
+		private static final StrataSettings DEFAULT = new StrataSettings(true, 0.19210085F, 1.2938946F, GeologySettings.DEFAULT);
 		private static final MapCodec<StrataSettings> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
 			Codec.BOOL.optionalFieldOf("structuredStrata", DEFAULT.structured).forGetter(StrataSettings::structured),
 			Codec.floatRange(0, 1.0F).optionalFieldOf("geologicalTilt", DEFAULT.tilt).forGetter(StrataSettings::tilt),
@@ -128,9 +128,9 @@ public class MiscellaneousSettings {
 	public static MiscellaneousSettings makeDefault(){
 		return new MiscellaneousSettings(
 			true,
-			889,
+			765,
 			true,
-			true,
+			false,
 			true,
 			false,
 			true,

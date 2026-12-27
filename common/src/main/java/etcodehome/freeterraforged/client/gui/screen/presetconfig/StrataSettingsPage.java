@@ -4,7 +4,6 @@ import etcodehome.freeterraforged.client.gui.Tooltips;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.Page;
 import etcodehome.freeterraforged.client.gui.screen.page.LinkedPageScreen.SaveResult;
 import etcodehome.freeterraforged.client.gui.widget.Slider;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings.Decoration;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GeologySettings.Layers;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import net.minecraft.client.Minecraft;
@@ -72,12 +71,6 @@ final class StrataSettingsPage extends PresetEditorPage {
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withRegionalBeds(value)));
         this.addSlider(decoration.terrainPalettes(), 0, 1, "freeterraforged.gui.slider.terrainPalettes", value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withTerrainPalettes(value)));
-        this.left.addWidget(PresetWidgets.createIntSlider(decoration.mesaDepth(), 0, Decoration.MAX_MESA_DEPTH,
-            "freeterraforged.gui.slider.mesaDepth", (slider, value) -> {
-                settings.geology = settings.geology.withDecoration(settings.geology.decoration().withMesaDepth((int) slider.scaleValue(value)));
-                this.regenerate();
-                return value;
-            }));
         this.addSlider(outcrops.weathering(), 0, 1, "freeterraforged.gui.slider.beddingWeathering", value ->
             settings.geology = settings.geology.withDecoration(settings.geology.decoration().withOutcrops(
                 settings.geology.decoration().outcrops().withWeathering(value))));

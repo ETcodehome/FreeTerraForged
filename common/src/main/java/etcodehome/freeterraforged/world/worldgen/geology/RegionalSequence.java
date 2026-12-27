@@ -23,13 +23,6 @@ public enum RegionalSequence implements StringRepresentable {
         new Profile(new RockType[]{CHALK, CHALK, MARL, PALE_SANDSTONE,
             CHALK, CHALK, MARL, MARL},
             16, 14, 3, 5, 14, 12, 5, 7)),
-    BLACK_SHALE_BASIN(false, DARK_SHALE, CARBONACEOUS_MUDSTONE,
-        new Profile(new RockType[]{DARK_SHALE, DARK_SHALE, BLACK_SHALE, BLACK_SHALE,
-            BLACK_SHALE, CARBONACEOUS_MUDSTONE, CARBONACEOUS_MUDSTONE, DARK_SHALE},
-            9, 6, 14, 14, 13, 7, 5, 3),
-        new Profile(new RockType[]{BLACK_SHALE, BLACK_SHALE, CARBONACEOUS_MUDSTONE, DARK_SHALE,
-            DARK_SHALE, CARBONACEOUS_MUDSTONE, BLACK_SHALE, BLACK_SHALE},
-            12, 13, 8, 6, 9, 5, 7, 10)),
     RED_BEDS(true, RED_SILTSTONE, PACKED_MUD,
         new Profile(new RockType[]{RED_SANDSTONE, RED_SANDSTONE, PACKED_MUD, PACKED_MUD,
             PACKED_MUD, RED_SILTSTONE, RED_SANDSTONE, RED_SANDSTONE},
@@ -44,6 +37,13 @@ public enum RegionalSequence implements StringRepresentable {
         new Profile(new RockType[]{PACKED_MUD, SILTSTONE, SILTSTONE, SANDSTONE,
             SANDSTONE, SILTSTONE, SILTSTONE, PACKED_MUD},
             3, 13, 14, 6, 8, 11, 13, 3)),
+    MESA(false, MARL, RED_SCORIA,
+        new Profile(new RockType[]{RED_SILTSTONE, RED_SILTSTONE, ORANGE_CLAYSTONE, MESA_SANDSTONE,
+            RED_SILTSTONE, OCHRE_CLAYSTONE, MUDSTONE, ORANGE_CLAYSTONE},
+            14, 12, 10, 11, 13, 5, 7, 10),
+        new Profile(new RockType[]{ORANGE_CLAYSTONE, ORANGE_CLAYSTONE, RED_SILTSTONE, MARL,
+            MESA_SANDSTONE, MESA_SANDSTONE, MUDSTONE, RED_SILTSTONE},
+            11, 10, 14, 4, 12, 10, 8, 13)),
     BANDED_GNEISS(false, FELDSPAR_GNEISS, GNEISS,
         new Profile(new RockType[]{GRAY_GNEISS, GRAY_GNEISS, GNEISS, GNEISS,
             FELDSPAR_GNEISS, GRAY_GNEISS, GRAY_GNEISS, GRAY_GNEISS},
@@ -58,13 +58,6 @@ public enum RegionalSequence implements StringRepresentable {
         new Profile(new RockType[]{MIGMATITIC_GNEISS, MIGMATITIC_GNEISS, MICACEOUS_GNEISS, MICACEOUS_GNEISS,
             MIGMATITIC_GNEISS, MIGMATITIC_GNEISS, FELSIC_GNEISS, FELSIC_GNEISS},
             15, 12, 2, 4, 11, 17, 5, 5)),
-    BASALT_FLOWS(false, DENSE_BASALT, DEEPSLATE,
-        new Profile(new RockType[]{BASALT, BASALT, BASALT, DENSE_BASALT,
-            DEEPSLATE, BASALT, BASALT, BASALT},
-            14, 13, 10, 2, 4, 6, 11, 13),
-        new Profile(new RockType[]{BASALT, BASALT, DENSE_BASALT, BASALT,
-            BASALT, BASALT, DENSE_BASALT, DEEPSLATE},
-            12, 17, 2, 10, 14, 11, 2, 4)),
     VOLCANIC_ARC(false, TUFF, GRAY_TUFF,
         new Profile(new RockType[]{ANDESITE, ANDESITE, TUFF, GRAY_TUFF,
             GRAY_TUFF, ANDESITE, ANDESITE, GRAY_TUFF},
@@ -80,9 +73,9 @@ public enum RegionalSequence implements StringRepresentable {
             TUFF, TUFF, BASALT, ALTERED_TUFF},
             7, 5, 10, 13, 16, 13, 3, 5));
 
-    private static final RegionalSequence[] SEDIMENTARY = {CARBONATE_SHELF, BLACK_SHALE_BASIN, RED_BEDS, DELTA_PLAIN};
+    private static final RegionalSequence[] SEDIMENTARY = {CARBONATE_SHELF, RED_BEDS, DELTA_PLAIN};
     private static final RegionalSequence[] CRYSTALLINE = {BANDED_GNEISS, MIGMATITE};
-    private static final RegionalSequence[] VOLCANIC = {BASALT_FLOWS, VOLCANIC_ARC, BASALT_AND_ASH};
+    private static final RegionalSequence[] VOLCANIC = {VOLCANIC_ARC, BASALT_AND_ASH};
     public static final Codec<RegionalSequence> CODEC = StringRepresentable.fromEnum(RegionalSequence::values);
 
     final boolean gravelSeams;
@@ -97,6 +90,21 @@ public enum RegionalSequence implements StringRepresentable {
         this.alternate = alternate;
     }
 
+    public boolean isBiomeDriven() {
+        return this == MESA;
+    }
+
+    public boolean isVolcanic() {
+        return this == VOLCANIC_ARC || this == BASALT_AND_ASH;
+    }
+
+    public static @Nullable RegionalSequence bySerializedName(String name) {
+        for (var sequence : values()) {
+            if (sequence.getSerializedName().equals(name)) return sequence;
+        }
+        return null;
+    }
+
     public static boolean hasSedimentaryPalette(Map<RegionalSequence, RegionalPalette> palettes,
                                                 @Nullable RegionalSequence excluded) {
         for (var sequence : SEDIMENTARY) {
@@ -105,6 +113,11 @@ public enum RegionalSequence implements StringRepresentable {
             }
         }
         return false;
+    }
+
+    static RegionalSequence volcanicFor(long volcanoHash, int[] weights) {
+        var volcanic = weighted(VOLCANIC, LayeredGeology.mix(volcanoHash + 2179), weights);
+        return volcanic != null ? volcanic : VOLCANIC_ARC;
     }
 
     static RegionalSequence forProvince(long province, boolean basement, double magmaticActivity, int[] weights) {
@@ -153,12 +166,11 @@ public enum RegionalSequence implements StringRepresentable {
     RockType primaryRock() {
         return switch (this) {
             case CARBONATE_SHELF -> CHALK;
-            case BLACK_SHALE_BASIN -> BLACK_SHALE;
             case RED_BEDS -> RED_SANDSTONE;
             case DELTA_PLAIN -> SILTSTONE;
+            case MESA -> RED_SILTSTONE;
             case BANDED_GNEISS -> GRAY_GNEISS;
             case MIGMATITE -> MIGMATITIC_GNEISS;
-            case BASALT_FLOWS -> BASALT;
             case VOLCANIC_ARC -> ANDESITE;
             case BASALT_AND_ASH -> TUFF;
         };

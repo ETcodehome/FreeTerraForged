@@ -47,6 +47,10 @@ public final class OutcropDecoration {
     }
 
     public @Nullable Column column(int x, int z, int surfaceY, @Nullable Cell[] cells, int terrainScale) {
+        return this.column(x, z, surfaceY, cells, terrainScale, 0);
+    }
+
+    public @Nullable Column column(int x, int z, int surfaceY, @Nullable Cell[] cells, int terrainScale, float mesaWeight) {
         if (cells == null || cells.length < ChunkFilterGrid.HOLDER_ARRAY_LENGTH) return null;
         int localX = x & 15;
         int localZ = z & 15;
@@ -102,7 +106,7 @@ public final class OutcropDecoration {
                 }
             }
         }
-        return new Column(x, z, surfaceY, west, east, north, south, crevices, groundDist, groundY, faceHeight, roundness);
+        return new Column(x, z, surfaceY, west, east, north, south, crevices, groundDist, groundY, faceHeight, roundness, mesaWeight);
     }
 
     private static boolean isAquatic(Cell cell) {
@@ -203,15 +207,17 @@ public final class OutcropDecoration {
         private final List<Crevice> crevices;
         private final double groundDist, faceHeight, roundness;
         private final int groundY;
+        private final float mesaWeight;
         private Bedding lastBed;
         private double bedX, bedZ, bedLength;
 
         Column(int x, int z, int surfaceY, double west, double east, double north, double south) {
-            this(x, z, surfaceY, west, east, north, south, List.of(), Double.POSITIVE_INFINITY, Integer.MIN_VALUE, 0, 0);
+            this(x, z, surfaceY, west, east, north, south, List.of(), Double.POSITIVE_INFINITY, Integer.MIN_VALUE, 0, 0, 0);
         }
 
         private Column(int x, int z, int surfaceY, double west, double east, double north, double south,
-                       List<Crevice> crevices, double groundDist, int groundY, double faceHeight, double roundness) {
+                       List<Crevice> crevices, double groundDist, int groundY, double faceHeight, double roundness,
+                       float mesaWeight) {
             this.x = x;
             this.z = z;
             this.surfaceY = surfaceY;
@@ -228,6 +234,7 @@ public final class OutcropDecoration {
             this.groundY = groundY;
             this.faceHeight = faceHeight;
             this.roundness = roundness;
+            this.mesaWeight = mesaWeight;
         }
 
         public BlockState decorate(int y, BlockState rock, boolean oreCompatibleOnly) {
@@ -253,7 +260,7 @@ public final class OutcropDecoration {
                 shade = Math.max(shade, baseStrength * softContinuity);
             }
             if (shade < 0.84 - 0.62 * settings.creviceShading()) return material;
-            Bedding bed = bedrock.bedding(this.x, y, this.z);
+            Bedding bed = bedrock.bedding(this.x, y, this.z, this.mesaWeight);
             return bed == null || bed.sequence() == null ? material
                 : shading.shade(material, bed.sequence(), Math.min(1, shade) * settings.creviceShading(), oreCompatibleOnly);
         }
@@ -278,7 +285,7 @@ public final class OutcropDecoration {
                 return rock;
             }
 
-            Bedding bed = bedrock.bedding(this.x, y, this.z);
+            Bedding bed = bedrock.bedding(this.x, y, this.z, this.mesaWeight);
             if (bed == null) return rock;
             this.matchBedNormal(bed);
             if (this.bedLength == 0) return rock;

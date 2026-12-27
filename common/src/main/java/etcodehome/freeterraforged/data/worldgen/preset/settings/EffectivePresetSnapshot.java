@@ -353,7 +353,6 @@ public final class EffectivePresetSnapshot {
 		decoration.addProperty("cliffAccents", decorationSettings.cliffAccents());
 		decoration.addProperty("regionalBeds", decorationSettings.regionalBeds());
 		decoration.addProperty("terrainPalettes", decorationSettings.terrainPalettes());
-		decoration.addProperty("mesaDepth", decorationSettings.mesaDepth());
 		var outcropSettings = decorationSettings.outcrops();
 		JsonObject outcrops = new JsonObject();
 		outcrops.addProperty("weathering", outcropSettings.weathering());

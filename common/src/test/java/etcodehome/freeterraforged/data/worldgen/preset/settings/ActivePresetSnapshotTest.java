@@ -86,7 +86,7 @@ public class ActivePresetSnapshotTest {
 		assertEquals(ClimateSettings.BiomeNoise.EdgeType.BILLOW, tall.climate().biomeEdgeShape.type);
 		assertEquals(0.20054477F, tall.erosionFilters().scale, 1e-6F);
 		assertEquals(9.093523F, tall.erosionFilters().strengthMultiplier, 1e-6F);
-		assertEquals(850, tall.miscellaneous().strataRegionSize);
+		assertEquals(765, tall.miscellaneous().strataRegionSize);
 		assertEquals(552, tall.surface().scree().rockMin);
 		assertEquals(311, tall.surface().scree().dirtMin);
 	}
