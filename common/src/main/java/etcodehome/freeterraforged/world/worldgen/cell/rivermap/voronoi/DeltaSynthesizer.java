@@ -20,6 +20,16 @@ import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 final class DeltaSynthesizer {
 
     private static final int SECTOR_COUNT = 25;
+    /** Physical headwater discharge baseline (at default drainageDensity=1.0) so high drainageDensity never inflates tiny creeks into delta candidates. */
+    private static final float BASE_PHYSICAL_HEAD_Q = 32_000.0F;
+    /** Minimum Strahler stream order required for a coastal river mouth to synthesize a delta. */
+    private static final int MIN_DELTA_STRAHLER_ORDER = 3;
+    /** Minimum physical discharge ratio (qMouth / BASE_PHYSICAL_HEAD_Q) required to form a coastal delta. */
+    private static final float MIN_PHYSICAL_Q_RATIO = 10.0F;
+    /** Minimum incoming channel bed radius at the delta apex so deltas never hang off narrow creeks or tapered headwater tips. */
+    private static final float MIN_APEX_BED_RADIUS = 3.5F;
+    /** Minimum total upstream river network length (blocks) feeding a delta apex. */
+    private static final float MIN_UPSTREAM_NETWORK_LENGTH = 450.0F;
 
     record SynthesisResult(
             HydrologyGraph.RiverReach[] reaches,
@@ -91,12 +101,15 @@ final class DeltaSynthesizer {
         float abyssalStrength = Math.clamp(cfg.abyssalFan, 0.0F, 2.5F);
         float shallowOceanCP = heightmap.controlPoints().shallowOcean;
 
-        // 1. Collect all ocean-terminating reaches eligible to form a delta
+        // 1. Collect all ocean-terminating reaches eligible to form a delta.
+        //    Only mature higher-order rivers (Strahler >= 3) with substantial physical catchment
+        //    discharge qualify, preventing massive deltas from hanging off tiny Order 1-2 coastal creeks
+        //    even when drainageDensity or deltas.chance is cranked up (Issue #430).
         List<MouthCandidate> candidates = new ArrayList<>();
-        float minQRatio = deltaChance >= 0.85F ? 2.0F : 3.2F;
         for (int i = 0; i < reachList.size(); i++) {
             HydrologyGraph.RiverReach r = reachList.get(i);
             if (r.endorheic || r.xs.length < 2) continue;
+            if (r.strahlerOrder < MIN_DELTA_STRAHLER_ORDER) continue;
             int last = r.xs.length - 1;
             if (r.waterY[last] > waterLevel + unit * 2.0F) continue;
 
@@ -104,8 +117,8 @@ final class DeltaSynthesizer {
             if (endNode < 0 || !isOcean[endNode]) continue;
 
             float qMouth = r.discharge[last];
-            float qRatio = qMouth / Math.max(1.0F, streamHeadQ);
-            if (r.strahlerOrder < 2 && qRatio < minQRatio) continue;
+            float physQRatio = qMouth / BASE_PHYSICAL_HEAD_Q;
+            if (physQRatio < MIN_PHYSICAL_Q_RATIO) continue;
 
             candidates.add(new MouthCandidate(i, qMouth, r.strahlerOrder));
         }
@@ -139,9 +152,8 @@ final class DeltaSynthesizer {
             long mouthHash = mixHash(seed, spatialSalt, reach.xs[last], reach.zs[last]);
             float roll = hashFloat01(mouthHash);
             float orderBoost = switch (cand.strahlerOrder) {
-                case 1 -> 0.55F;
-                case 2 -> 1.00F;
-                case 3 -> 1.25F;
+                case 3 -> 1.00F;
+                case 4 -> 1.25F;
                 default -> 1.45F;
             };
             float effectiveChance = Math.min(1.0F, deltaChance * orderBoost);
@@ -166,9 +178,10 @@ final class DeltaSynthesizer {
                 continue;
             }
 
-            // 4. Compute discharge-scaled delta & submarine abyssal fan geometry
-            float qRatio = Math.max(1.0F, cand.mouthDischarge / Math.max(1.0F, streamHeadQ));
-            float qScale = Math.clamp((float) Math.pow(qRatio / 5.5F, 0.27), 0.65F, 2.25F);
+            // 4. Compute physical-discharge-scaled delta & submarine abyssal fan geometry
+            //    (anchored to BASE_PHYSICAL_HEAD_Q so raising drainageDensity never inflates fan size).
+            float physQRatio = Math.max(MIN_PHYSICAL_Q_RATIO, cand.mouthDischarge / BASE_PHYSICAL_HEAD_Q);
+            float qScale = Math.clamp((float) Math.pow(physQRatio / 22.0F, 0.26), 0.72F, 2.25F);
 
             // Attenuate subaerial delta slightly if coastline drops steeply from high coastal cliffs
             float cliffAtten = 1.0F - 0.45F * Math.clamp((shore.inlandElevBlocks - 26.0F) / 36.0F, 0.0F, 1.0F);
@@ -200,7 +213,8 @@ final class DeltaSynthesizer {
             float maxProtrusion = 0.0F;
 
             if (desiredDeltaRadius > 0.001F) {
-                float targetInland = Math.min(desiredDeltaRadius * 0.58F, 200.0F);
+                float inlandCapScale = Math.max(1.0F, 0.25F + 0.75F * fanStrength);
+                float targetInland = Math.min(desiredDeltaRadius * 0.58F, 200.0F * inlandCapScale);
                 InlandApex inland = pullApexInland(
                         heightmap, probe, reach, shore,
                         seaward.dirX, seaward.dirZ,
@@ -244,6 +258,14 @@ final class DeltaSynthesizer {
                 tanX = inland.tanX;
                 tanZ = inland.tanZ;
 
+                // Reject if the inland apex falls on a narrow creek / tapered headwater tip
+                // or lacks a genuine multi-reach upstream river system (Issue #430).
+                if (trunkReach.bedRadius[apexIdx] < MIN_APEX_BED_RADIUS
+                        || trunkReach.strahlerOrder < MIN_DELTA_STRAHLER_ORDER
+                        || !hasSufficientUpstreamLength(outReaches, claimedOriginalReach.length, trunkReachIdx, apexIdx, MIN_UPSTREAM_NETWORK_LENGTH)) {
+                    continue;
+                }
+
                 // Blend seaward axis slightly toward (apex -> shore) so the inland wedge centers cleanly
                 // over the lower river valley while still aiming straight out into the open sea bay.
                 float axDx = shore.shoreX - apexX;
@@ -263,9 +285,10 @@ final class DeltaSynthesizer {
                 // so the delta always sits predominantly on pre-existing land (~55-68% inland)
                 // and pushes the shoreline out organically (~32-45% of total radius) into the sea.
                 float maxProtCap = 140.0F * Math.max(0.85F, fanStrength);
+                float protInlandRatio = 0.68F * Math.clamp(0.45F + 0.55F * fanStrength, 0.55F, 1.40F);
                 float desiredProtrusion = desiredDeltaRadius * 0.38F;
                 maxProtrusion = Math.clamp(
-                        Math.min(desiredProtrusion, inland.inlandAxisDist * 0.68F),
+                        Math.min(desiredProtrusion, inland.inlandAxisDist * protInlandRatio),
                         26.0F,
                         maxProtCap
                 );
@@ -379,8 +402,9 @@ final class DeltaSynthesizer {
                     continue;
                 }
                 float effMaxProtCap = 140.0F * Math.max(0.85F, fanStrength);
+                float effProtInlandRatio = 0.68F * Math.clamp(0.45F + 0.55F * fanStrength, 0.55F, 1.40F);
                 maxProtrusion = Math.clamp(
-                        Math.min(desiredDeltaRadius * 0.38F, effectiveInland * 0.68F),
+                        Math.min(desiredDeltaRadius * 0.38F, effectiveInland * effProtInlandRatio),
                         28.0F,
                         effMaxProtCap
                 );
@@ -633,7 +657,8 @@ final class DeltaSynthesizer {
         float bestWaterY = Math.max(waterLevel, reach.waterY[shore.shoreVertexIdx]);
         float bestInlandDist = 0.0F;
         float walkedArc = 0.0F;
-        float maxWalkArc = Math.min(targetInlandDist * 1.45F + 48.0F, 260.0F);
+        float inlandCapScale = Math.max(1.0F, 0.25F + 0.75F * fanStrength);
+        float maxWalkArc = Math.min(targetInlandDist * 1.45F + 48.0F, 260.0F * inlandCapScale);
         float maxStraightDist = targetInlandDist * 1.12F + 16.0F;
 
         float prevX = shore.shoreX;
@@ -719,7 +744,7 @@ final class DeltaSynthesizer {
         // Verify true inland distance along seaward axis from apex until ocean crossing
         float axisShoreDist = measureFirstShoreCrossing(
                 heightmap, probe, bestX, bestZ, seaDirX, seaDirZ,
-                Math.min(Math.max(bestInlandDist * 1.65F, targetInlandDist * 1.55F) + 72.0F, 280.0F),
+                Math.min(Math.max(bestInlandDist * 1.65F, targetInlandDist * 1.55F) + 72.0F, 280.0F * inlandCapScale),
                 waterLevel, shallowOceanCP);
         if (axisShoreDist < 34.0F) {
             return null;
@@ -769,6 +794,7 @@ final class DeltaSynthesizer {
             if (i == mouthReachIdx || claimedOriginalReach[i]) continue;
             HydrologyGraph.RiverReach r = reaches.get(i);
             if (r.distributary || r.endorheic || r.xs.length < 4) continue;
+            if (r.strahlerOrder < MIN_DELTA_STRAHLER_ORDER) continue;
             int last = r.xs.length - 1;
             float dx = r.xs[last] - cx;
             float dz = r.zs[last] - cz;
@@ -783,6 +809,58 @@ final class DeltaSynthesizer {
             }
         }
         return bestIdx;
+    }
+
+    /**
+     * Checks whether the river network upstream of {@code (trunkReachIdx, apexIdx)} has at least
+     * {@code minLength} blocks of combined channel length so a delta never sits on a short headwater stub.
+     */
+    private static boolean hasSufficientUpstreamLength(
+            List<HydrologyGraph.RiverReach> reaches,
+            int origCount,
+            int trunkReachIdx,
+            int apexIdx,
+            float minLength
+    ) {
+        HydrologyGraph.RiverReach trunk = reaches.get(trunkReachIdx);
+        float total = 0.0F;
+        int lim = Math.min(apexIdx, trunk.xs.length - 1);
+        for (int i = 1; i <= lim; i++) {
+            total += (float) Math.hypot(trunk.xs[i] - trunk.xs[i - 1], trunk.zs[i] - trunk.zs[i - 1]);
+            if (total >= minLength) {
+                return true;
+            }
+        }
+        boolean[] visited = new boolean[origCount];
+        if (trunkReachIdx < origCount) {
+            visited[trunkReachIdx] = true;
+        }
+        List<HydrologyGraph.RiverReach> stack = new ArrayList<>(8);
+        stack.add(trunk);
+        while (!stack.isEmpty()) {
+            HydrologyGraph.RiverReach cur = stack.remove(stack.size() - 1);
+            float sx = cur.xs[0];
+            float sz = cur.zs[0];
+            for (int i = 0; i < origCount; i++) {
+                if (visited[i]) continue;
+                HydrologyGraph.RiverReach cand = reaches.get(i);
+                if (cand.distributary || cand.xs.length < 2) continue;
+                int last = cand.xs.length - 1;
+                float dx = cand.xs[last] - sx;
+                float dz = cand.zs[last] - sz;
+                if (dx * dx + dz * dz <= 36.0F) {
+                    visited[i] = true;
+                    for (int k = 1; k < cand.xs.length; k++) {
+                        total += (float) Math.hypot(cand.xs[k] - cand.xs[k - 1], cand.zs[k] - cand.zs[k - 1]);
+                        if (total >= minLength) {
+                            return true;
+                        }
+                    }
+                    stack.add(cand);
+                }
+            }
+        }
+        return total >= minLength;
     }
 
     private static float measureFirstShoreCrossing(
@@ -1199,8 +1277,8 @@ final class DeltaSynthesizer {
             float endZ = apexZ + (float) Math.sin(absExitAng) * ep.endDist();
 
             float widthScale = (float) Math.pow(primaryFlowFrac[p], 0.42);
-            float startR = Math.max(2.6F, mouthBedR * Math.clamp(widthScale * 1.05F, 0.48F, 0.84F));
-            float endR = Math.max(2.4F, startR * 0.92F);
+            float startR = Math.min(mouthBedR * 0.88F, Math.max(2.6F, mouthBedR * Math.clamp(widthScale * 1.05F, 0.48F, 0.84F)));
+            float endR = Math.max(2.2F, startR * 0.92F);
             float depth = Math.max(2.8F * unit, mouthBedD * Math.clamp(widthScale * 1.05F, 0.65F, 0.96F));
             float maxDistBankW = Math.max(4.5F, Math.min(26.0F, mouthBankW * 0.75F));
             float bankW = Math.clamp(startR * 1.4F + 5.0F, 4.5F, maxDistBankW);
