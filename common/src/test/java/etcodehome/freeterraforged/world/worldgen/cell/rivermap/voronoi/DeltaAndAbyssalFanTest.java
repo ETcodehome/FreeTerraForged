@@ -650,6 +650,356 @@ public class DeltaAndAbyssalFanTest {
     }
 
     @Test
+    @DisplayName("Issue #430: Deltas must only form on major higher-order rivers, never on tiny low-order creeks or headwater stubs")
+    void testIssue430NoDeltasOnLowOrderOrTinyRivers() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+
+        record TestCase(String label, Preset preset, long seed) {}
+
+        Preset defaultMax = Presets.makeFTFDefault();
+        defaultMax.rivers().deltas.chance = 1.0F;
+
+        Preset lowDensity = Presets.makeFTFDefault();
+        lowDensity.rivers().drainageDensity = 0.5F;
+        lowDensity.rivers().deltas.chance = 1.0F;
+
+        Preset highDensity = Presets.makeFTFDefault();
+        highDensity.rivers().drainageDensity = 2.5F;
+        highDensity.rivers().deltas.chance = 1.0F;
+        highDensity.rivers().maxBreachDistance = 0;
+
+        List<TestCase> cases = List.of(
+                new TestCase("default_seed42", defaultMax, 42L),
+                new TestCase("default_seed1337", defaultMax, 1337L),
+                new TestCase("lowDensity0.5_seed42", lowDensity, 42L),
+                new TestCase("highDensity2.5_seed42", highDensity, 42L),
+                new TestCase("highDensity2.5_seed1337", highDensity, 1337L)
+        );
+
+        List<String> failures = new ArrayList<>();
+        int totalDeltasChecked = 0;
+
+        for (TestCase tc : cases) {
+            HolderGetter<Noise> noiseLookup = tc.preset().buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+            try (GeneratorContext ctx = new GeneratorContext(tc.preset(), noiseLookup, tc.seed())) {
+                Rivermap rm = findLandRivermap(ctx);
+                assertNotNull(rm, tc.label() + ": expected land rivermap");
+                HydrologyGraph graph = rm.getHydrologyGraph();
+                assertNotNull(graph, tc.label() + ": expected hydrology graph");
+
+                System.out.printf("[Issue430Audit] === %s (drainageDensity=%.2f, deltas=%d, reaches=%d) ===%n",
+                        tc.label(), tc.preset().rivers().drainageDensity, graph.deltas.length, graph.reaches.length);
+
+                assertTrue(graph.deltas.length > 0, tc.label() + ": expected major rivers to still synthesize deltas");
+
+                for (HydrologyGraph.DeltaFan fan : graph.deltas) {
+                    totalDeltasChecked++;
+
+                    // Match the incoming non-distributary feeder trunk ending at (apexX, apexZ)
+                    HydrologyGraph.RiverReach feeder = findFeederReachAtApex(graph, fan);
+                    float upstreamTotalLen = feeder != null ? computeUpstreamNetworkLength(graph, feeder) : 0.0F;
+                    float feederLen = feeder != null ? computeReachLength(feeder) : 0.0F;
+                    int order = feeder != null ? feeder.strahlerOrder : 0;
+                    float qMouth = feeder != null ? feeder.discharge[feeder.discharge.length - 1] : 0.0F;
+                    float physQRatio = qMouth / 32_000.0F;
+
+                    // Measure widest distributary leaving the apex
+                    float maxDistStartR = 0.0F;
+                    int distCount = 0;
+                    for (HydrologyGraph.RiverReach r : graph.reaches) {
+                        if (!r.distributary || r.xs.length < 2) continue;
+                        float dx = r.xs[0] - fan.apexX;
+                        float dz = r.zs[0] - fan.apexZ;
+                        if (dx * dx + dz * dz <= 9.0F) {
+                            distCount++;
+                            maxDistStartR = Math.max(maxDistStartR, r.bedRadius[0]);
+                        }
+                    }
+
+                    System.out.printf(
+                            "[Issue430Delta] %s delta#%d apex=(%.0f,%.0f) order=%d physQ=%.1fx (Q=%.0f) bedR=%.2f distStartR=%.2f primaryDist=%d feederLen=%.0f upstreamLen=%.0f R=%.0f%n",
+                            tc.label(), fan.id, fan.apexX, fan.apexZ, order, physQRatio, qMouth,
+                            fan.mouthBedRadius, maxDistStartR, distCount, feederLen, upstreamTotalLen, fan.deltaRadius);
+
+                    if (feeder == null) {
+                        failures.add(String.format("%s delta#%d at (%.0f,%.0f) has no connected incoming river reach at apex",
+                                tc.label(), fan.id, fan.apexX, fan.apexZ));
+                        continue;
+                    }
+                    // 1. Deltas must only form on higher-order rivers (Strahler >= 3), never Order 1/2 creeks
+                    if (order < 3) {
+                        failures.add(String.format("%s delta#%d at (%.0f,%.0f) spawned on low-order river (order=%d, physQ=%.1fx, bedR=%.2f, R=%.0f)",
+                                tc.label(), fan.id, fan.apexX, fan.apexZ, order, physQRatio, fan.mouthBedRadius, fan.deltaRadius));
+                    }
+                    // 2. Physical catchment discharge must represent a substantial river system (invariant to drainageDensity)
+                    if (physQRatio < 8.0F) {
+                        failures.add(String.format("%s delta#%d at (%.0f,%.0f) spawned on low-discharge river (physQ=%.1fx, order=%d, bedR=%.2f, R=%.0f)",
+                                tc.label(), fan.id, fan.apexX, fan.apexZ, physQRatio, order, fan.mouthBedRadius, fan.deltaRadius));
+                    }
+                    // 3. Incoming channel at apex must be a true river, not a tiny creek/headwater tip, and have real upstream length
+                    if (fan.mouthBedRadius < 3.5F || upstreamTotalLen < 450.0F) {
+                        failures.add(String.format("%s delta#%d at (%.0f,%.0f) hangs off tiny/stub river (bedR=%.2f, feederLen=%.0f, upstreamLen=%.0f, R=%.0f)",
+                                tc.label(), fan.id, fan.apexX, fan.apexZ, fan.mouthBedRadius, feederLen, upstreamTotalLen, fan.deltaRadius));
+                    }
+                    // 4. Primary distributaries must not be wider than the parent river feeding the apex
+                    if (maxDistStartR > fan.mouthBedRadius * 1.05F) {
+                        failures.add(String.format("%s delta#%d at (%.0f,%.0f) has distributary wider than parent trunk (distStartR=%.2f > mouthBedR=%.2f)",
+                                tc.label(), fan.id, fan.apexX, fan.apexZ, maxDistStartR, fan.mouthBedRadius));
+                    }
+                }
+            }
+        }
+
+        assertTrue(totalDeltasChecked > 0, "Expected at least one delta to audit");
+        assertTrue(failures.isEmpty(), "Issue #430 delta eligibility/proportion violations (" + failures.size() + "):\n" + String.join("\n", failures));
+    }
+
+    private static HydrologyGraph.RiverReach findFeederReachAtApex(HydrologyGraph graph, HydrologyGraph.DeltaFan fan) {
+        HydrologyGraph.RiverReach best = null;
+        float bestDistSq = 16.0F; // within 4 blocks of apex
+        for (HydrologyGraph.RiverReach r : graph.reaches) {
+            if (r.distributary || r.xs.length < 2) continue;
+            int last = r.xs.length - 1;
+            float dx = r.xs[last] - fan.apexX;
+            float dz = r.zs[last] - fan.apexZ;
+            float d2 = dx * dx + dz * dz;
+            if (d2 <= bestDistSq) {
+                if (best == null || r.discharge[last] > best.discharge[best.discharge.length - 1]) {
+                    best = r;
+                    bestDistSq = d2;
+                }
+            }
+        }
+        return best;
+    }
+
+    private static float computeReachLength(HydrologyGraph.RiverReach r) {
+        float len = 0.0F;
+        for (int i = 1; i < r.xs.length; i++) {
+            float dx = r.xs[i] - r.xs[i - 1];
+            float dz = r.zs[i] - r.zs[i - 1];
+            len += (float) Math.hypot(dx, dz);
+        }
+        return len;
+    }
+
+    private static float computeUpstreamNetworkLength(HydrologyGraph graph, HydrologyGraph.RiverReach root) {
+        boolean[] visited = new boolean[graph.reaches.length];
+        List<HydrologyGraph.RiverReach> stack = new ArrayList<>();
+        stack.add(root);
+        for (int i = 0; i < graph.reaches.length; i++) {
+            if (graph.reaches[i] == root) {
+                visited[i] = true;
+                break;
+            }
+        }
+        float total = 0.0F;
+        while (!stack.isEmpty()) {
+            HydrologyGraph.RiverReach cur = stack.remove(stack.size() - 1);
+            total += computeReachLength(cur);
+            float sx = cur.xs[0];
+            float sz = cur.zs[0];
+            for (int i = 0; i < graph.reaches.length; i++) {
+                if (visited[i]) continue;
+                HydrologyGraph.RiverReach cand = graph.reaches[i];
+                if (cand.distributary || cand.xs.length < 2) continue;
+                int last = cand.xs.length - 1;
+                float dx = cand.xs[last] - sx;
+                float dz = cand.zs[last] - sz;
+                if (dx * dx + dz * dz <= 36.0F) {
+                    visited[i] = true;
+                    stack.add(cand);
+                }
+            }
+        }
+        return total;
+    }
+
+    @Test
+    @DisplayName("Issue #430 before/after atlas continent map and impacted delta closeups")
+    void renderIssue430AtlasAndCloseups() throws IOException {
+        String tag = System.getProperty("freeterraforged.issue430.snapshot");
+        if (tag == null || tag.isBlank()) {
+            tag = System.getenv("FTF_ISSUE430_SNAPSHOT");
+        }
+        if (tag == null || tag.isBlank()) {
+            // Only generate heavy full-continent atlas snapshots when explicitly requested via FTF_ISSUE430_SNAPSHOT=before|after
+            return;
+        }
+        Path outDir = resolveOutputDir().resolve("issue430");
+        Files.createDirectories(outDir);
+
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Presets.makeFTFDefault();
+        preset.rivers().deltas.chance = 1.0F;
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        // Also log low-density and default-chance stats so thresholds are well calibrated
+        for (float dd : new float[]{ 0.5F, 1.0F }) {
+            Preset pCheck = Presets.makeFTFDefault();
+            pCheck.rivers().drainageDensity = dd;
+            pCheck.rivers().deltas.chance = dd == 1.0F ? 0.65F : 1.0F;
+            HolderGetter<Noise> lk = pCheck.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+            try (GeneratorContext c = new GeneratorContext(pCheck, lk, 42L)) {
+                HydrologyGraph g = findLandRivermap(c).getHydrologyGraph();
+                int[] byOrd = new int[8];
+                for (HydrologyGraph.DeltaFan d : g.deltas) {
+                    HydrologyGraph.RiverReach f = findFeederReachAtApex(g, d);
+                    int o = f != null ? Math.min(7, f.strahlerOrder) : 0;
+                    byOrd[o]++;
+                }
+                System.out.printf("[Issue430Calib] tag=%s dd=%.1f chance=%.2f totalDeltas=%d byOrder(1..5)=[%d,%d,%d,%d,%d]%n",
+                        tag, dd, pCheck.rivers().deltas.chance, g.deltas.length, byOrd[1], byOrd[2], byOrd[3], byOrd[4], byOrd[5]);
+            }
+        }
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
+            Rivermap rm = findLandRivermap(ctx);
+            assertNotNull(rm);
+            HydrologyGraph graph = rm.getHydrologyGraph();
+            assertNotNull(graph);
+
+            // Compute tight bounding box covering all reaches and deltas on this continent
+            float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
+            float minZ = Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+            for (HydrologyGraph.RiverReach r : graph.reaches) {
+                for (int i = 0; i < r.xs.length; i++) {
+                    if (r.xs[i] < minX) minX = r.xs[i];
+                    if (r.xs[i] > maxX) maxX = r.xs[i];
+                    if (r.zs[i] < minZ) minZ = r.zs[i];
+                    if (r.zs[i] > maxZ) maxZ = r.zs[i];
+                }
+            }
+            int pad = 1600;
+            int centerX = Math.round(0.5F * (minX + maxX));
+            int centerZ = Math.round(0.5F * (minZ + maxZ));
+            int span = Math.max(Math.round(maxX - minX), Math.round(maxZ - minZ)) + pad * 2;
+            int imgSize = 1536;
+            int zoom = Math.max(12, (span + imgSize - 1) / imgSize);
+            int halfWorld = (imgSize * zoom) / 2;
+
+            TerrainMapGenerator.HydrologyOverlay overlay = TerrainMapGenerator.collectHydrologyOverlay(
+                    ctx, centerX - halfWorld, centerZ - halfWorld, centerX + halfWorld, centerZ + halfWorld);
+            TerrainMapGenerator.ZoomedSample atlasSample = TerrainMapGenerator.sampleAreaZoomed(
+                    ctx, centerX, centerZ, zoom, imgSize, imgSize, true, true);
+            BufferedImage atlas = atlasSample.toHydrologyRelief(ctx.levels.water, overlay);
+
+            // Annotate deltas and legend on the continent atlas
+            int[] orderCounts = new int[8];
+            Graphics2D g2 = atlas.createGraphics();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g2.setFont(new java.awt.Font("SansSerif", java.awt.Font.BOLD, 14));
+
+            for (HydrologyGraph.DeltaFan fan : graph.deltas) {
+                HydrologyGraph.RiverReach feeder = findFeederReachAtApex(graph, fan);
+                int order = feeder != null ? feeder.strahlerOrder : 0;
+                orderCounts[Math.min(7, order)]++;
+                float physQ = feeder != null ? feeder.discharge[feeder.discharge.length - 1] / 32_000.0F : 0.0F;
+
+                int px = Math.round((fan.apexX - atlasSample.minX()) / (float) zoom);
+                int pz = Math.round((fan.apexZ - atlasSample.minZ()) / (float) zoom);
+                int rPx = Math.max(12, Math.round(fan.deltaRadius / (float) zoom) + 6);
+                boolean lowOrder = order < 3;
+
+                g2.setStroke(new BasicStroke(lowOrder ? 2.8F : 2.4F));
+                g2.setColor(lowOrder ? new Color(235, 45, 45) : new Color(20, 175, 70));
+                g2.drawOval(px - rPx, pz - rPx, rPx * 2, rPx * 2);
+
+                String lbl = String.format("#%d O%d R=%.0f (%.0fx)", fan.id, order, fan.deltaRadius, physQ);
+                int lx = Math.clamp(px + rPx + 4, 8, imgSize - 170);
+                int lz = Math.clamp(pz + 5, 22, imgSize - 10);
+                g2.setColor(new Color(15, 20, 30, 195));
+                g2.fillRoundRect(lx - 4, lz - 14, g2.getFontMetrics().stringWidth(lbl) + 8, 19, 6, 6);
+                g2.setColor(lowOrder ? new Color(255, 130, 130) : new Color(150, 255, 175));
+                g2.drawString(lbl, lx, lz);
+            }
+
+            // Legend banner
+            String title = String.format("Seed 42 Continent Atlas (%s) | Deltas=%d (O4:%d, O3:%d, O2:%d, O1:%d) | Reaches=%d | Lakes=%d",
+                    tag.toUpperCase(), graph.deltas.length,
+                    orderCounts[4] + orderCounts[5] + orderCounts[6], orderCounts[3], orderCounts[2], orderCounts[1],
+                    graph.reaches.length, graph.lakes.length);
+            g2.setFont(new java.awt.Font("SansSerif", java.awt.Font.BOLD, 18));
+            int tw = g2.getFontMetrics().stringWidth(title);
+            g2.setColor(new Color(15, 22, 34, 215));
+            g2.fillRoundRect(16, 14, tw + 28, 36, 10, 10);
+            g2.setColor(Color.WHITE);
+            g2.drawString(title, 30, 38);
+
+            g2.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 14));
+            String sub = "Green rings = Order 3+ major river deltas | Red rings = Order 1-2 low-order deltas (Issue #430)";
+            int sw = g2.getFontMetrics().stringWidth(sub);
+            g2.setColor(new Color(15, 22, 34, 195));
+            g2.fillRoundRect(16, 54, sw + 24, 26, 8, 8);
+            g2.setColor(new Color(220, 232, 244));
+            g2.drawString(sub, 28, 72);
+            g2.dispose();
+
+            ImageIO.write(atlas, "png", outDir.resolve("continent_atlas_" + tag + ".png").toFile());
+
+            // Fixed-coordinate closeups of specific impacted deltas + preserved major delta on the SAME continent
+            record CloseupSite(String name, String desc, int x, int z, int zoom) {}
+            List<CloseupSite> sites = List.of(
+                    new CloseupSite("siteA_order1_stub_1784_-9983", "Order-1 stub mouth (1784, -9983)", 1784, -9983, 2),
+                    new CloseupSite("siteB_order1_stub_-20086_-8662", "Order-1 stub mouth (-20086, -8662)", -20086, -8662, 2),
+                    new CloseupSite("siteC_order2_small_-13243_-28424", "Order-2 small mouth (-13243, -28424)", -13243, -28424, 2),
+                    new CloseupSite("siteD_order4_major_-12433_-26669", "Order-4 major trunk (-12433, -26669)", -12433, -26669, 2)
+            );
+
+            for (CloseupSite site : sites) {
+                int cSize = 768;
+                int cHalf = (cSize * site.zoom()) / 2;
+                TerrainMapGenerator.HydrologyOverlay cOverlay = TerrainMapGenerator.collectHydrologyOverlay(
+                        ctx, site.x() - cHalf, site.z() - cHalf, site.x() + cHalf, site.z() + cHalf);
+                TerrainMapGenerator.ZoomedSample cSample = TerrainMapGenerator.sampleAreaZoomed(
+                        ctx, site.x(), site.z(), site.zoom(), cSize, cSize, true, true);
+                BufferedImage cImg = cSample.toHydrologyRelief(ctx.levels.water, cOverlay);
+
+                // Check if any delta exists near this site (pick closest to target coordinates)
+                HydrologyGraph.DeltaFan nearby = null;
+                double bestD = 260.0;
+                for (HydrologyGraph.DeltaFan d : graph.deltas) {
+                    double dist = Math.hypot(d.apexX - site.x(), d.apexZ - site.z());
+                    if (dist < bestD) {
+                        bestD = dist;
+                        nearby = d;
+                    }
+                }
+                Graphics2D cg = cImg.createGraphics();
+                cg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                cg.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                String status;
+                if (nearby != null) {
+                    HydrologyGraph.RiverReach f = findFeederReachAtApex(graph, nearby);
+                    int ord = f != null ? f.strahlerOrder : 0;
+                    float pQ = f != null ? f.discharge[f.discharge.length - 1] / 32_000.0F : 0.0F;
+                    status = String.format("%s [%s] | DELTA PRESENT: O%d physQ=%.1fx bedR=%.1f R=%.0f",
+                            site.desc(), tag.toUpperCase(), ord, pQ, nearby.mouthBedRadius, nearby.deltaRadius);
+                    int ax = Math.round((nearby.apexX - cSample.minX()) / (float) site.zoom());
+                    int az = Math.round((nearby.apexZ - cSample.minZ()) / (float) site.zoom());
+                    cg.setColor(Color.YELLOW);
+                    cg.fillOval(ax - 5, az - 5, 10, 10);
+                    cg.setColor(Color.BLACK);
+                    cg.drawOval(ax - 5, az - 5, 10, 10);
+                } else {
+                    status = String.format("%s [%s] | NO DELTA (natural mouth)", site.desc(), tag.toUpperCase());
+                }
+                cg.setFont(new java.awt.Font("SansSerif", java.awt.Font.BOLD, 14));
+                int bw = cg.getFontMetrics().stringWidth(status);
+                cg.setColor(new Color(15, 22, 34, 215));
+                cg.fillRoundRect(12, 12, bw + 20, 28, 8, 8);
+                cg.setColor(Color.WHITE);
+                cg.drawString(status, 22, 31);
+                cg.dispose();
+
+                ImageIO.write(cImg, "png", outDir.resolve(site.name() + "_" + tag + ".png").toFile());
+            }
+            System.out.printf("[Issue430Snapshot] Wrote %s atlas + %d closeups to %s%n", tag, sites.size(), outDir);
+        }
+    }
+
+    @Test
     @DisplayName("Visual heightmap & bathymetry snapshot generator for delta inspection")
     void renderDeltaVisualHeightmaps() throws IOException {
         String tag = System.getProperty("freeterraforged.delta.snapshot");

@@ -28,15 +28,24 @@ class LanguageResourcesTest {
 
 	@Test
 	void chineseMatchesEnglishKeysNonBlankAndFormatArguments() throws IOException {
+		assertLocaleMatchesEnglish("zh_cn");
+	}
+
+	@Test
+	void russianMatchesEnglishKeysNonBlankAndFormatArguments() throws IOException {
+		assertLocaleMatchesEnglish("ru_ru");
+	}
+
+	private static void assertLocaleMatchesEnglish(String locale) throws IOException {
 		JsonObject english = language("en_us");
-		JsonObject chinese = language("zh_cn");
-		assertEquals(english.keySet(), chinese.keySet());
+		JsonObject localized = language(locale);
+		assertEquals(english.keySet(), localized.keySet(), "Key mismatch for " + locale);
 		for (String key : english.keySet()) {
 			String enVal = english.get(key).getAsString();
-			String zhVal = chinese.get(key).getAsString();
+			String locVal = localized.get(key).getAsString();
 			assertFalse(enVal.isBlank(), "Blank English translation: " + key);
-			assertFalse(zhVal.isBlank(), "Blank Chinese translation: " + key);
-			assertEquals(arguments(enVal, "en_us:" + key), arguments(zhVal, "zh_cn:" + key), key);
+			assertFalse(locVal.isBlank(), "Blank " + locale + " translation: " + key);
+			assertEquals(arguments(enVal, "en_us:" + key), arguments(locVal, locale + ":" + key), locale + ":" + key);
 		}
 	}
 

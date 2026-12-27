@@ -32,7 +32,6 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellLookup;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.feature.ScreeFeature.Config;
 import etcodehome.freeterraforged.world.worldgen.geology.GeologySampler;
@@ -217,7 +216,7 @@ public class ScreeFeature extends Feature<Config> {
         BlockState top = chunk.getBlockState(pos);
         if (top.is(FTFBlockTags.ERODIBLE)) {
             float steepness = isSoilCover(top) ? sampleSoilSteepness(context, chunkCells, pos) : cell.gradient;
-            BlockState material = getMaterial(config, levels, rand, clusterNoise, warpX, warpZ, cell, pos, top,
+            BlockState material = resolveMaterial(config, rand, clusterNoise, warpX, warpZ, cell, pos, top,
                 generator instanceof NoiseBasedChunkGenerator noiseChunkGenerator
                     ? noiseChunkGenerator.generatorSettings().value().defaultBlock() : Blocks.STONE.defaultBlockState(),
                 steepness);
@@ -321,7 +320,7 @@ public class ScreeFeature extends Feature<Config> {
                             float slope = isSoilCover(top)
                                 ? soilSteepnessFor(screeTerrain, wx, wz, levels.terrainScaleFactor)
                                 : nCell.gradient;
-                            BlockState material = getMaterial(config, levels, rand, clusterNoise, warpX, warpZ,
+                            BlockState material = resolveMaterial(config, rand, clusterNoise, warpX, warpZ,
                                 nCell, pos.set(wx, surfaceY, wz), top, Blocks.STONE.defaultBlockState(), slope);
                             if (material != top && material.is(FTFBlockTags.ROCK) && !material.is(Blocks.TUFF)) {
                                 ground = false;
@@ -637,38 +636,21 @@ public class ScreeFeature extends Feature<Config> {
         return rock;
     }
 
-    static BlockState getMaterial(Config config, Levels levels, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ,
-                                  Cell cell, MutableBlockPos pos, BlockState top, BlockState middle, float slope) {
+    static BlockState resolveMaterial(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ,
+                                      Cell cell, BlockPos.MutableBlockPos pos, BlockState top, BlockState middle) {
+        return resolveMaterial(config, rand, clusterNoise, warpX, warpZ, cell, pos, top, middle, cell.gradient);
+    }
+
+    static BlockState resolveMaterial(Config config, Noise rand, Noise clusterNoise, Noise warpX, Noise warpZ,
+                                      Cell cell, MutableBlockPos pos, BlockState top, BlockState middle, float slope) {
         int x = pos.getX();
         int z = pos.getZ();
-        float height = cell.height + rand.compute(x, z, 0) * config.heightModifier();
         float steepness = Math.min(slope, cell.gradient) + rand.compute(x, z, 1) * config.slopeModifier();
 
-        // Continental uplift offset in normalized float space
-        float upliftNormalized = ContinentalHydrology.getComplexWaterHeight(
-                cell.waterTable,
-                cell.upliftVerticalScale,
-                cell.continentSizeModifier,
-                levels
-        );
-
-        // Uplift baseline in normalized float space (sea level + uplift)
-        float upliftBaselineNormalized = levels.water + upliftNormalized;
-
-        // Add config relative offsets (converted from 0..255 scale to 0.0..1.0 float scale)
-        float effectiveRockBias = upliftBaselineNormalized + (config.rockMin() / 255.0f);
-        float effectiveDirtBias = upliftBaselineNormalized + (config.dirtMin() / 255.0f);
-
-        float rockVarFloat = config.rockVar() / 255.0f;
-        float dirtVarFloat = config.dirtVar() / 255.0f;
-
-        // Sample noise using the float overload (scale, bias)
-        float rockThreshold = ColumnDecorator.sampleNoise(x, z, rockVarFloat, effectiveRockBias);
-        float dirtThreshold = ColumnDecorator.sampleNoise(x, z, dirtVarFloat, effectiveDirtBias);
-
         // The configured rock slope is the minimum for stripping soil to bare bedrock.
-        boolean exposeRock = isSoilCover(top) ? slope > config.rockSteepness() && steepness > config.rockSteepness()
-            : steepness > config.rockSteepness() || height > rockThreshold;
+        boolean exposeRock = isSoilCover(top)
+            ? slope > config.rockSteepness() && steepness > config.rockSteepness()
+            : steepness > config.rockSteepness();
         if (exposeRock) {
             return rock(middle);
         }
@@ -677,7 +659,7 @@ public class ScreeFeature extends Feature<Config> {
             return Blocks.TUFF.defaultBlockState();
         }
 
-        if (steepness > config.dirtSteepness() && height > dirtThreshold) {
+        if (steepness > config.dirtSteepness()) {
             return ground(config, clusterNoise, warpX, warpZ, rand, pos, top);
         }
 

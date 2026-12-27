@@ -27,19 +27,6 @@ public class ChanceFeature extends Feature<Config> {
 		int entryCount = config.entries.size();
 		ChanceContext chanceCtx = ChanceContext.make(entryCount);
 
-		if (!config.modifiers.isEmpty()) {
-			float overallChance = 1.0F;
-			for (ChanceModifier modifier : config.modifiers) {
-				overallChance *= modifier.getChance(chanceCtx, ctx);
-				if (overallChance <= 0.0F) {
-					return false;
-				}
-			}
-			if (overallChance < 1.0F && random.nextFloat() >= overallChance) {
-				return false;
-			}
-		}
-
         for (int i = 0; i < entryCount; i++) {
             Entry entry = config.entries.get(i);
             float chance = entry.getChance(chanceCtx, ctx);
@@ -69,14 +56,9 @@ public class ChanceFeature extends Feature<Config> {
 		}
 	}
 	
-	public record Config(List<Entry> entries, List<ChanceModifier> modifiers) implements FeatureConfiguration {
-		public Config(List<Entry> entries) {
-			this(entries, List.of());
-		}
-
+	public record Config(List<Entry> entries) implements FeatureConfiguration {
 		public static final Codec<Config> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-			Entry.CODEC.listOf().fieldOf("entries").forGetter(Config::entries),
-			ChanceModifier.CODEC.listOf().optionalFieldOf("modifiers", List.of()).forGetter(Config::modifiers)
+			Entry.CODEC.listOf().fieldOf("entries").forGetter(Config::entries)
 		).apply(instance, Config::new));
 	}
 }

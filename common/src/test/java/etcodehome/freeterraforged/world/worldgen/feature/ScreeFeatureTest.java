@@ -98,7 +98,7 @@ class ScreeFeatureTest {
         var grass = Blocks.GRASS_BLOCK.defaultBlockState();
         var stone = Blocks.STONE.defaultBlockState();
 
-        assertEquals(grass, ScreeFeature.getMaterial(config, levels, zero, zero, zero, zero, cell, pos, grass, stone, 0));
+        assertEquals(grass, ScreeFeature.resolveMaterial(config, zero, zero, zero, zero, cell, pos, grass, stone, 0));
 
         // A sum of absolute neighbor differences can stay high around uneven terrain.
         cell.gradient = 0.8F;
@@ -109,16 +109,16 @@ class ScreeFeatureTest {
         float slope = ScreeFeature.soilSteepness(cell.height - dx, cell.height + dx,
             cell.height - dz, cell.height + dz, levels.terrainScaleFactor);
         assertEquals(grade * 0.625, slope, 0.0001);
-        assertEquals(grass, ScreeFeature.getMaterial(config, levels, zero, zero, zero, zero, cell, pos, grass, stone, slope));
-        assertEquals(stone, ScreeFeature.getMaterial(config, levels, zero, zero, zero, zero, cell, pos,
+        assertEquals(grass, ScreeFeature.resolveMaterial(config, zero, zero, zero, zero, cell, pos, grass, stone, slope));
+        assertEquals(stone, ScreeFeature.resolveMaterial(config, zero, zero, zero, zero, cell, pos,
             Blocks.GRAVEL.defaultBlockState(), stone, cell.gradient));
 
         assertEquals(Blocks.TUFF.defaultBlockState(),
-            ScreeFeature.getMaterial(config, levels, zero, zero, zero, zero, cell, pos, grass, stone, 0.5F));
+            ScreeFeature.resolveMaterial(config, zero, zero, zero, zero, cell, pos, grass, stone, 0.5F));
         cell.height = levels.scale(90);
-        assertEquals(stone, ScreeFeature.getMaterial(config, levels, zero, zero, zero, zero, cell, pos, grass, stone, 0.8F));
+        assertEquals(stone, ScreeFeature.resolveMaterial(config, zero, zero, zero, zero, cell, pos, grass, stone, 0.8F));
         cell.gradient = 0.3F;
-        assertEquals(grass, ScreeFeature.getMaterial(config, levels, zero, zero, zero, zero, cell, pos, grass, stone, 0.8F));
+        assertEquals(grass, ScreeFeature.resolveMaterial(config, zero, zero, zero, zero, cell, pos, grass, stone, 0.8F));
     }
 
     @ParameterizedTest
