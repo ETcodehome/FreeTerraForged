@@ -17,13 +17,16 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.Modifier;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RegionConfig;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.TerrainPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VariedMountainPopulator;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
+import etcodehome.freeterraforged.world.worldgen.util.Seed;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.RegistryAccess;
@@ -121,24 +124,18 @@ public class RegionBlendContinuityTest {
 	}
 
 	@Test
-	@DisplayName("Legacy volcano slopes keep their terrain type and blend consistently with adjacent regions")
-	void legacyVolcanoSlopesKeepTheirTerrainType() {
-		Preset preset = Presets.makeFTFDefault().copy();
-		preset.terrain().stratovolcano.enabled = false;
-		HolderGetter<Noise> noises = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
-		try (GeneratorContext ctx = new GeneratorContext(preset, noises, 42L)) {
-			// Upper slope, volcanic pipe, and a plateau blending with a neighboring volcano.
-			float[] xs = {1296, 1328, -5904};
-			float[] zs = {-2496, -2546, -1392};
-			Terrain[] expected = {TerrainType.VOLCANO, TerrainType.VOLCANO_PIPE, TerrainType.PLATEAU};
-			Cell[] batch = {new Cell(), new Cell(), new Cell()};
-			ctx.heightmap.applyTerrainBatch(batch, xs, zs, batch.length);
-			for (int i = 0; i < batch.length; i++) {
-				Cell scalar = new Cell();
-				ctx.heightmap.applyTerrain(scalar, xs[i], zs[i]);
-				assertEquals(expected[i], scalar.terrain);
-				assertEquals(expected[i], batch[i].terrain);
-				assertEquals(scalar.terrainRegionBlendRgb, batch[i].terrainRegionBlendRgb);
+	@DisplayName("Legacy volcanoes replace the previous terrain type when reusing a cell")
+	void legacyVolcanoesReplacePreviousTerrain() {
+		Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
+		VolcanoPopulator volcano = new VolcanoPopulator(new Seed(42), testRegionConfig(256), levels,
+			Noises.zero(), Noises.zero(), 1.0F);
+		Cell cell = new Cell();
+		for (int z = -256; z <= 256; z += 8) {
+			for (int x = -256; x <= 256; x += 8) {
+				cell.terrain = TerrainType.PLATEAU;
+				volcano.apply(cell, x, z);
+				assertTrue(cell.terrain == TerrainType.VOLCANO || cell.terrain == TerrainType.VOLCANO_PIPE,
+					"Unexpected terrain at (" + x + ", " + z + "): " + cell.terrain);
 			}
 		}
 	}
