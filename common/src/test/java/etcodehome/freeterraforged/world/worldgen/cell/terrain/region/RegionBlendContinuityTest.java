@@ -121,6 +121,29 @@ public class RegionBlendContinuityTest {
 	}
 
 	@Test
+	@DisplayName("Legacy volcano slopes keep their terrain type and blend consistently with adjacent regions")
+	void legacyVolcanoSlopesKeepTheirTerrainType() {
+		Preset preset = Presets.makeFTFDefault().copy();
+		preset.terrain().stratovolcano.enabled = false;
+		HolderGetter<Noise> noises = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = new GeneratorContext(preset, noises, 42L)) {
+			// Upper slope, volcanic pipe, and a plateau blending with a neighboring volcano.
+			float[] xs = {1296, 1328, -5904};
+			float[] zs = {-2496, -2546, -1392};
+			Terrain[] expected = {TerrainType.VOLCANO, TerrainType.VOLCANO_PIPE, TerrainType.PLATEAU};
+			Cell[] batch = {new Cell(), new Cell(), new Cell()};
+			ctx.heightmap.applyTerrainBatch(batch, xs, zs, batch.length);
+			for (int i = 0; i < batch.length; i++) {
+				Cell scalar = new Cell();
+				ctx.heightmap.applyTerrain(scalar, xs[i], zs[i]);
+				assertEquals(expected[i], scalar.terrain);
+				assertEquals(expected[i], batch[i].terrain);
+				assertEquals(scalar.terrainRegionBlendRgb, batch[i].terrainRegionBlendRgb);
+			}
+		}
+	}
+
+	@Test
 	@DisplayName("Multi-cell Voronoi blending maintains C0 and C1 continuity across edges and triple junctions")
 	void multiCellBlendingIsSmoothAcrossEdgesAndTripleJunctions() {
 		RegionModule region = new RegionModule(testRegionConfig(256));
