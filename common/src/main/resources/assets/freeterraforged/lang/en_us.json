@@ -311,7 +311,7 @@
   "freeterraforged.gui.slider.stratovolcano.parasiticCones": "Parasitic Cones",
   "freeterraforged.gui.slider.stratovolcano.parasiticCones.tooltip": "Controls prominence of secondary flank cones and volcanic domes (such as Fanthams Peak).",
   "freeterraforged.gui.slider.stratovolcano.remnantRangeChance": "Remnant Range Chance",
-  "freeterraforged.gui.slider.stratovolcano.remnantRangeChance.tooltip": "Probability that a stratovolcano spawns an adjacent eroded remnant volcanic range separated by a high saddle wetland.",
+  "freeterraforged.gui.slider.stratovolcano.remnantRangeChance.tooltip": "Probability that a stratovolcano spawns an adjacent eroded remnant volcanic range.",
   "freeterraforged.gui.slider.stratovolcano.activeCraterChance": "Active Crater Chance",
   "freeterraforged.gui.slider.stratovolcano.activeCraterChance.tooltip": "Fraction of stratovolcanoes that feature an active volcanic throat instead of a dormant snow-capped summit rim.",
   "freeterraforged.gui.miscellaneousSettings.title": "Miscellaneous Settings",

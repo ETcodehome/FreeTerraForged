@@ -226,7 +226,7 @@
   "freeterraforged.gui.slider.stratovolcano.parasiticCones": "Побочные конусы",
   "freeterraforged.gui.slider.stratovolcano.parasiticCones.tooltip": "Управляет выраженностью вторичных склоновых конусов и вулканических куполов (наподобие пика Фантамс).",
   "freeterraforged.gui.slider.stratovolcano.remnantRangeChance": "Шанс останцового хребта",
-  "freeterraforged.gui.slider.stratovolcano.remnantRangeChance.tooltip": "Вероятность появления рядом со стратовулканом разрушенного эрозией останцового вулканического хребта, отделённого высокогорным седловинным болотом.",
+  "freeterraforged.gui.slider.stratovolcano.remnantRangeChance.tooltip": "Вероятность появления рядом со стратовулканом разрушенного эрозией останцового вулканического хребта.",
   "freeterraforged.gui.slider.stratovolcano.activeCraterChance": "Шанс активного кратера",
   "freeterraforged.gui.slider.stratovolcano.activeCraterChance.tooltip": "Доля стратовулканов с активным вулканическим жерлом вместо спящей заснеженной кромки вершины.",
   "freeterraforged.gui.miscellaneousSettings.title": "Прочие настройки",

@@ -14,6 +14,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
@@ -63,6 +64,10 @@ public final class VolcanoCalderaBuilder {
 	private static final int RIM_PROBE_SAMPLES = 48;
 	private static final float[] RIM_PROBE_FRACS = { 0.80F, 0.94F, 1.08F, 1.24F };
 	private static final float TWO_PI = (float) (Math.PI * 2.0D);
+	private static final int MIN_CALDERA_FREEBOARD = 3;
+	private static final int MIN_ENCLOSED_BOWL_DEPTH = 5;
+	private static final int MIN_FLOODED_BASIN_COLS = 16;
+	private static final int MAX_CALDERA_GRID_RADIUS = 320;
 
 	// 4x4 Bayer ordered-dithering threshold table in [0, 1)
 	private static final float[] BAYER_4X4 = {
@@ -73,7 +78,11 @@ public final class VolcanoCalderaBuilder {
 	};
 
 	private static final ConcurrentHashMap<CalderaKey, CalderaMetrics> METRICS_CACHE = new ConcurrentHashMap<>();
-	private static final int MAX_CACHE_ENTRIES = 512;
+	private static final int MAX_CACHE_ENTRIES = 128;
+	private static final CalderaMetrics NO_CALDERA = new CalderaMetrics(
+		0, 0, 0, 0, 0.0F, 0.0F, 0, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F,
+		new float[0], new float[0], 0, 0, 0, new long[0], 0, 0, 0, new short[0]
+	);
 
 	private VolcanoCalderaBuilder() {}
 
@@ -122,8 +131,9 @@ public final class VolcanoCalderaBuilder {
 	}
 
 	/**
-	 * Probes the full irregular 360-degree caldera rim crest, crater pit floor, focal upwelling vent,
-	 * and dendritic spline network once per volcano and caches the immutable result.
+	 * Probes the real post-river, post-filter 2D terrain heightfield across the caldera footprint,
+	 * computes exact 2D Priority-Flood pour-point containment so lava can never rise above or leak
+	 * past any eroded/river-carved rim saddle, and caches the immutable result once per volcano.
 	 */
 	public static CalderaMetrics getOrComputeMetrics(
 		GeneratorContext genCtx,
@@ -133,86 +143,194 @@ public final class VolcanoCalderaBuilder {
 		CalderaKey key = new CalderaKey(genCtx.cacheGenerationId(), inst.cellX, inst.cellZ);
 		CalderaMetrics cached = METRICS_CACHE.get(key);
 		if (cached != null) {
-			return cached;
+			return cached == NO_CALDERA ? null : cached;
 		}
 		if (METRICS_CACHE.size() > MAX_CACHE_ENTRIES) {
 			METRICS_CACHE.clear();
 		}
 
 		Levels levels = genCtx.levels;
-		Cell probe = new Cell();
-		probe.reset();
-		genCtx.heightmap.applyTerrain(probe, inst.centerX, inst.centerZ);
-		int floorY = levels.scale(probe.height);
-
 		float baseRimR = spec.coneRadius * spec.craterRimU;
-		for (int i = 0; i < 8; i++) {
-			float theta = (i * TWO_PI) / 8.0F;
-			float r = StratovolcanoFeature.evalCalderaRimRadius(spec, theta) * 0.22F;
-			probe.reset();
-			genCtx.heightmap.applyTerrain(probe, inst.centerX + (float) Math.cos(theta) * r, inst.centerZ + (float) Math.sin(theta) * r);
-			int y = levels.scale(probe.height);
-			if (y < floorY) {
-				floorY = y;
+		float maxRimR = baseRimR * 1.42F;
+		int centerBlockX = Math.round(inst.centerX);
+		int centerBlockZ = Math.round(inst.centerZ);
+		int gridRadius = Math.clamp((int) Math.ceil(maxRimR * 1.32F) + 8, 24, MAX_CALDERA_GRID_RADIUS);
+		int originX = centerBlockX - gridRadius;
+		int originZ = centerBlockZ - gridRadius;
+		int gridSize = gridRadius * 2 + 1;
+		int totalCells = gridSize * gridSize;
+
+		short[] terrainH = new short[totalCells];
+		populateFilteredTerrainGrid(genCtx, originX, originZ, gridSize, terrainH);
+
+		// Exact 2D Barnes Priority-Flood from the grid perimeter inward:
+		// spillY[idx] is the exact minimum maximum-elevation along any 4-connected path to the outside.
+		short[] spillY = new short[totalCells];
+		computePriorityFloodSpillHeights(terrainH, spillY, gridSize);
+
+		// Locate the deepest enclosed crater depression inside the caldera rim footprint.
+		int bestSeedIdx = -1;
+		int bestDepth = 0;
+		int bestSeedSpill = Integer.MIN_VALUE;
+		float bestSeedDistSq = Float.MAX_VALUE;
+		for (int gz = 1; gz < gridSize - 1; gz++) {
+			int wz = originZ + gz;
+			float dz = wz - inst.centerZ;
+			int row = gz * gridSize;
+			for (int gx = 1; gx < gridSize - 1; gx++) {
+				int wx = originX + gx;
+				float dx = wx - inst.centerX;
+				float distSq = dx * dx + dz * dz;
+				if (distSq > maxRimR * maxRimR) {
+					continue;
+				}
+				float theta = (float) Math.atan2(dz, dx);
+				float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, theta);
+				if (distSq > (localRimR * 0.88F) * (localRimR * 0.88F)) {
+					continue;
+				}
+				int idx = row + gx;
+				int depth = spillY[idx] - terrainH[idx];
+				if (depth <= 0) {
+					continue;
+				}
+				int sY = spillY[idx];
+				if (depth > bestDepth
+						|| (depth == bestDepth && sY > bestSeedSpill)
+						|| (depth == bestDepth && sY == bestSeedSpill && distSq < bestSeedDistSq)) {
+					bestDepth = depth;
+					bestSeedSpill = sY;
+					bestSeedDistSq = distSq;
+					bestSeedIdx = idx;
+				}
 			}
 		}
 
-		int minRimCrestY = Integer.MAX_VALUE;
+		if (bestSeedIdx < 0 || bestDepth < MIN_ENCLOSED_BOWL_DEPTH || bestSeedSpill < levels.waterLevel + 6) {
+			METRICS_CACHE.put(key, NO_CALDERA);
+			return null;
+		}
+
+		int cradleSpillY = bestSeedSpill;
+		int floorY = terrainH[bestSeedIdx];
+		int bowlDepth = cradleSpillY - floorY;
+
+		// Guarantee a solid rim freeboard strictly above the lava lake even at the lowest 360-degree pour point.
+		int minFreeboard = bowlDepth >= 10 ? 5 : (bowlDepth >= 7 ? 4 : MIN_CALDERA_FREEBOARD);
+		int lavaFillDepth = Math.clamp(Math.round(bowlDepth * 0.56F), 3, 32);
+		int calderaLavaY = Math.min(floorY + lavaFillDepth, cradleSpillY - minFreeboard);
+		if (calderaLavaY < floorY + 2) {
+			calderaLavaY = Math.min(cradleSpillY - MIN_CALDERA_FREEBOARD, floorY + 2);
+		}
+		if (calderaLavaY < floorY + 2 || calderaLavaY > cradleSpillY - MIN_CALDERA_FREEBOARD) {
+			METRICS_CACHE.put(key, NO_CALDERA);
+			return null;
+		}
+
+		// Measure average real rim crest across 48 azimuths for vertical scan bounds & diagnostics.
 		int sumRimCrestY = 0;
 		for (int i = 0; i < RIM_PROBE_SAMPLES; i++) {
 			float theta = (i * TWO_PI) / RIM_PROBE_SAMPLES;
 			float cos = (float) Math.cos(theta);
 			float sin = (float) Math.sin(theta);
 			float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, theta);
-			int rayCrestY = Integer.MIN_VALUE;
+			int rayCrestY = cradleSpillY;
 			for (float frac : RIM_PROBE_FRACS) {
-				probe.reset();
-				genCtx.heightmap.applyTerrain(probe, inst.centerX + cos * localRimR * frac, inst.centerZ + sin * localRimR * frac);
-				int y = levels.scale(probe.height);
-				if (y > rayCrestY) {
-					rayCrestY = y;
+				int gx = Math.round(inst.centerX + cos * localRimR * frac) - originX;
+				int gz = Math.round(inst.centerZ + sin * localRimR * frac) - originZ;
+				if (gx >= 0 && gx < gridSize && gz >= 0 && gz < gridSize) {
+					int y = terrainH[gz * gridSize + gx];
+					if (y > rayCrestY) {
+						rayCrestY = y;
+					}
 				}
-			}
-			if (rayCrestY < minRimCrestY) {
-				minRimCrestY = rayCrestY;
 			}
 			sumRimCrestY += rayCrestY;
 		}
 		int avgRimY = sumRimCrestY / RIM_PROBE_SAMPLES;
-		if (minRimCrestY < levels.waterLevel + 6 || minRimCrestY <= floorY + 6) {
-			return null;
-		}
 
-		int bowlDepth = minRimCrestY - floorY;
-		int lavaFillDepth = Math.clamp(Math.round(bowlDepth * 0.56F), 5, 32);
-		int calderaLavaY = Math.min(floorY + lavaFillDepth, minRimCrestY - 5);
-		if (calderaLavaY <= floorY + 2) {
-			calderaLavaY = Math.min(minRimCrestY - 4, floorY + 3);
-		}
-		if (calderaLavaY >= minRimCrestY - 3) {
-			return null;
-		}
+		// Build exact 4-connected interior basin mask:
+		// By Priority-Flood monotonicity (spillY[p] <= max(terrainH[p], spillY[q])), EVERY boundary cell p
+		// of { p : spillY[p] >= calderaLavaY + basinMargin } satisfies terrainH[p] >= calderaLavaY + basinMargin,
+		// so no flooded column (surfaceY < calderaLavaY) can ever touch or leak across the basin perimeter!
+		int basinMargin = Math.min(3, cradleSpillY - calderaLavaY);
+		int basinSpillThreshold = calderaLavaY + basinMargin;
+		long[] basinBits = new long[(totalCells + 63) >>> 6];
+		int[] queue = new int[totalCells];
+		int qHead = 0;
+		int qTail = 0;
+		setBit(basinBits, bestSeedIdx);
+		queue[qTail++] = bestSeedIdx;
 
-		float sumLakeR = 0.0F;
-		int lakeSamples = 0;
-		for (int i = 0; i < 16; i++) {
-			float theta = (i * TWO_PI) / 16.0F;
-			float cos = (float) Math.cos(theta);
-			float sin = (float) Math.sin(theta);
-			float localRimR = StratovolcanoFeature.evalCalderaRimRadius(spec, theta);
-			for (float frac = 0.16F; frac <= 0.96F; frac += 0.04F) {
-				probe.reset();
-				genCtx.heightmap.applyTerrain(probe, inst.centerX + cos * localRimR * frac, inst.centerZ + sin * localRimR * frac);
-				if (levels.scale(probe.height) >= calderaLavaY) {
-					sumLakeR += localRimR * frac;
-					lakeSamples++;
-					break;
+		long sumFloodX = 0L;
+		long sumFloodZ = 0L;
+		int floodedCols = 0;
+		int minBasinFloorY = floorY;
+
+		while (qHead < qTail) {
+			int cur = queue[qHead++];
+			int gx = cur % gridSize;
+			int gz = cur / gridSize;
+			int h = terrainH[cur];
+			if (h < calderaLavaY) {
+				sumFloodX += (originX + gx);
+				sumFloodZ += (originZ + gz);
+				floodedCols++;
+				if (h < minBasinFloorY) {
+					minBasinFloorY = h;
+				}
+			}
+			if (gx > 1) {
+				int ni = cur - 1;
+				if (!getBit(basinBits, ni) && spillY[ni] >= basinSpillThreshold) {
+					setBit(basinBits, ni);
+					queue[qTail++] = ni;
+				}
+			}
+			if (gx < gridSize - 2) {
+				int ni = cur + 1;
+				if (!getBit(basinBits, ni) && spillY[ni] >= basinSpillThreshold) {
+					setBit(basinBits, ni);
+					queue[qTail++] = ni;
+				}
+			}
+			if (gz > 1) {
+				int ni = cur - gridSize;
+				if (!getBit(basinBits, ni) && spillY[ni] >= basinSpillThreshold) {
+					setBit(basinBits, ni);
+					queue[qTail++] = ni;
+				}
+			}
+			if (gz < gridSize - 2) {
+				int ni = cur + gridSize;
+				if (!getBit(basinBits, ni) && spillY[ni] >= basinSpillThreshold) {
+					setBit(basinBits, ni);
+					queue[qTail++] = ni;
 				}
 			}
 		}
-		float lakeRadius = lakeSamples >= 6
-			? NoiseUtil.clamp(sumLakeR / lakeSamples, baseRimR * 0.30F, baseRimR * 0.68F)
-			: baseRimR * 0.48F;
+
+		if (floodedCols < MIN_FLOODED_BASIN_COLS) {
+			METRICS_CACHE.put(key, NO_CALDERA);
+			return null;
+		}
+		floorY = minBasinFloorY;
+
+		float basinCenterX = (float) (sumFloodX / (double) floodedCols);
+		float basinCenterZ = (float) (sumFloodZ / (double) floodedCols);
+		float lakeRadius = Math.max(4.0F, (float) Math.sqrt(floodedCols / Math.PI));
+
+		// Precompute a compact 5x5 local-minimum terrain ceiling around the subterranean conduit
+		// so deep pipe lava can never breach out of a steep eroded or river-carved flank into air.
+		float chamberRadius = NoiseUtil.clamp(baseRimR * 0.50F, 24.0F, 46.0F);
+		float maxTwistAmp = Math.min(baseRimR * 0.24F, 20.0F);
+		int conduitBoxRadius = Math.min(gridRadius, (int) Math.ceil(chamberRadius + maxTwistAmp + 14.0F));
+		int conduitOriginX = Math.clamp(Math.round(basinCenterX) - conduitBoxRadius, originX, originX + gridSize - 1);
+		int conduitOriginZ = Math.clamp(Math.round(basinCenterZ) - conduitBoxRadius, originZ, originZ + gridSize - 1);
+		int conduitEndX = Math.min(originX + gridSize - 1, Math.round(basinCenterX) + conduitBoxRadius);
+		int conduitEndZ = Math.min(originZ + gridSize - 1, Math.round(basinCenterZ) + conduitBoxRadius);
+		int conduitBoxSize = Math.max(1, Math.min(conduitEndX - conduitOriginX + 1, conduitEndZ - conduitOriginZ + 1));
+		short[] conduitSafeMaxY = buildSafeConduitMaxY(terrainH, originX, originZ, gridSize, conduitOriginX, conduitOriginZ, conduitBoxSize);
 
 		int seed = NoiseUtil.hash2D(0x51A70C0, inst.cellX, inst.cellZ);
 		DeterministicRng rng = new DeterministicRng(seed);
@@ -221,11 +339,11 @@ public final class VolcanoCalderaBuilder {
 		float phaseC = rng.nextFloat() * TWO_PI;
 		float phaseD = rng.nextFloat() * TWO_PI;
 
-		// Slightly off-center blazing open molten pool inside the lake (guaranteed open lava core)
+		// Slightly off-center blazing open molten pool inside the actual enclosed lava basin
 		float focalAngle = rng.nextFloat() * TWO_PI;
-		float focalDist = lakeRadius * rng.nextRange(0.10F, 0.22F);
-		float focalX = inst.centerX + (float) Math.cos(focalAngle) * focalDist;
-		float focalZ = inst.centerZ + (float) Math.sin(focalAngle) * focalDist;
+		float focalDist = lakeRadius * rng.nextRange(0.08F, 0.18F);
+		float focalX = basinCenterX + (float) Math.cos(focalAngle) * focalDist;
+		float focalZ = basinCenterZ + (float) Math.sin(focalAngle) * focalDist;
 
 		// Two-tier branching dendritic magma spline azimuths radiating out from the open molten core
 		int nPrimary = 8 + rng.nextInt(4); // 8..11 bold primary molten channels
@@ -249,7 +367,7 @@ public final class VolcanoCalderaBuilder {
 
 		CalderaMetrics computed = new CalderaMetrics(
 			floorY,
-			minRimCrestY,
+			cradleSpillY,
 			avgRimY,
 			calderaLavaY,
 			baseRimR,
@@ -259,13 +377,226 @@ public final class VolcanoCalderaBuilder {
 			phaseB,
 			phaseC,
 			phaseD,
+			basinCenterX,
+			basinCenterZ,
 			focalX,
 			focalZ,
 			primaryAngles,
-			secondaryAngles
+			secondaryAngles,
+			originX,
+			originZ,
+			gridSize,
+			basinBits,
+			conduitOriginX,
+			conduitOriginZ,
+			conduitBoxSize,
+			conduitSafeMaxY
 		);
 		METRICS_CACHE.put(key, computed);
 		return computed;
+	}
+
+	private static void populateFilteredTerrainGrid(
+		GeneratorContext genCtx,
+		int originX,
+		int originZ,
+		int gridSize,
+		short[] terrainH
+	) {
+		Levels levels = genCtx.levels;
+		int minClampY = -levels.worldDepth;
+		int maxClampY = levels.worldHeight - 1;
+		int endX = originX + gridSize - 1;
+		int endZ = originZ + gridSize - 1;
+
+		if (genCtx.filteredChunkCache != null) {
+			int minCx = originX >> 4;
+			int maxCx = endX >> 4;
+			int minCz = originZ >> 4;
+			int maxCz = endZ >> 4;
+			for (int cz = minCz; cz <= maxCz; cz++) {
+				int chunkMinZ = cz << 4;
+				int lzStart = Math.max(0, originZ - chunkMinZ);
+				int lzEnd = Math.min(15, endZ - chunkMinZ);
+				for (int cx = minCx; cx <= maxCx; cx++) {
+					int chunkMinX = cx << 4;
+					int lxStart = Math.max(0, originX - chunkMinX);
+					int lxEnd = Math.min(15, endX - chunkMinX);
+					Cell[] chunkCells = genCtx.filteredChunkCache.getFilteredChunk(cx, cz);
+					for (int lz = lzStart; lz <= lzEnd; lz++) {
+						int gz = (chunkMinZ + lz) - originZ;
+						int row = gz * gridSize;
+						for (int lx = lxStart; lx <= lxEnd; lx++) {
+							int gx = (chunkMinX + lx) - originX;
+							Cell c = ChunkFilterGrid.getPaddedCell(chunkCells, lx, lz);
+							terrainH[row + gx] = (short) solidSurfaceY(c.height, levels, minClampY, maxClampY);
+						}
+					}
+				}
+			}
+			return;
+		}
+
+		Cell probe = new Cell();
+		for (int gz = 0; gz < gridSize; gz++) {
+			int wz = originZ + gz;
+			int row = gz * gridSize;
+			for (int gx = 0; gx < gridSize; gx++) {
+				int wx = originX + gx;
+				probe.reset();
+				genCtx.heightmap.apply(probe, wx, wz, false);
+				terrainH[row + gx] = (short) solidSurfaceY(probe.height, levels, minClampY, maxClampY);
+			}
+		}
+	}
+
+	private static int solidSurfaceY(float cellHeight, Levels levels, int minClampY, int maxClampY) {
+		int y = (int) Math.ceil(cellHeight * (double) levels.terrainScaleFactor) - 1;
+		return Math.clamp(y, minClampY, maxClampY);
+	}
+
+	private static void computePriorityFloodSpillHeights(short[] terrainH, short[] spillY, int gridSize) {
+		int total = gridSize * gridSize;
+		boolean[] visited = new boolean[total];
+		int[] heapIdx = new int[total];
+		short[] heapVal = new short[total];
+		int heapSize = 0;
+
+		for (int gz = 0; gz < gridSize; gz++) {
+			int row = gz * gridSize;
+			for (int gx = 0; gx < gridSize; gx++) {
+				if (gx == 0 || gz == 0 || gx == gridSize - 1 || gz == gridSize - 1) {
+					int idx = row + gx;
+					visited[idx] = true;
+					short h = terrainH[idx];
+					spillY[idx] = h;
+					heapSize = heapPush(heapIdx, heapVal, heapSize, idx, h);
+				}
+			}
+		}
+
+		while (heapSize > 0) {
+			int curIdx = heapIdx[0];
+			short curSpill = heapVal[0];
+			heapSize--;
+			if (heapSize > 0) {
+				int moveIdx = heapIdx[heapSize];
+				short moveVal = heapVal[heapSize];
+				int pos = 0;
+				while (true) {
+					int left = (pos << 1) + 1;
+					if (left >= heapSize) break;
+					int right = left + 1;
+					int smallest = (right < heapSize && heapVal[right] < heapVal[left]) ? right : left;
+					if (moveVal <= heapVal[smallest]) break;
+					heapIdx[pos] = heapIdx[smallest];
+					heapVal[pos] = heapVal[smallest];
+					pos = smallest;
+				}
+				heapIdx[pos] = moveIdx;
+				heapVal[pos] = moveVal;
+			}
+
+			int gx = curIdx % gridSize;
+			int gz = curIdx / gridSize;
+
+			if (gx > 0) {
+				int ni = curIdx - 1;
+				if (!visited[ni]) {
+					visited[ni] = true;
+					short ns = curSpill > terrainH[ni] ? curSpill : terrainH[ni];
+					spillY[ni] = ns;
+					heapSize = heapPush(heapIdx, heapVal, heapSize, ni, ns);
+				}
+			}
+			if (gx < gridSize - 1) {
+				int ni = curIdx + 1;
+				if (!visited[ni]) {
+					visited[ni] = true;
+					short ns = curSpill > terrainH[ni] ? curSpill : terrainH[ni];
+					spillY[ni] = ns;
+					heapSize = heapPush(heapIdx, heapVal, heapSize, ni, ns);
+				}
+			}
+			if (gz > 0) {
+				int ni = curIdx - gridSize;
+				if (!visited[ni]) {
+					visited[ni] = true;
+					short ns = curSpill > terrainH[ni] ? curSpill : terrainH[ni];
+					spillY[ni] = ns;
+					heapSize = heapPush(heapIdx, heapVal, heapSize, ni, ns);
+				}
+			}
+			if (gz < gridSize - 1) {
+				int ni = curIdx + gridSize;
+				if (!visited[ni]) {
+					visited[ni] = true;
+					short ns = curSpill > terrainH[ni] ? curSpill : terrainH[ni];
+					spillY[ni] = ns;
+					heapSize = heapPush(heapIdx, heapVal, heapSize, ni, ns);
+				}
+			}
+		}
+	}
+
+	private static int heapPush(int[] heapIdx, short[] heapVal, int heapSize, int idx, short val) {
+		int pos = heapSize;
+		while (pos > 0) {
+			int parent = (pos - 1) >>> 1;
+			if (val >= heapVal[parent]) {
+				break;
+			}
+			heapIdx[pos] = heapIdx[parent];
+			heapVal[pos] = heapVal[parent];
+			pos = parent;
+		}
+		heapIdx[pos] = idx;
+		heapVal[pos] = val;
+		return heapSize + 1;
+	}
+
+	private static short[] buildSafeConduitMaxY(
+		short[] terrainH,
+		int originX,
+		int originZ,
+		int gridSize,
+		int boxOriginX,
+		int boxOriginZ,
+		int boxSize
+	) {
+		short[] out = new short[boxSize * boxSize];
+		int r = 2; // 5x5 neighborhood minimum ensures >= 2 blocks of solid horizontal rock around deep conduit lava
+		for (int bz = 0; bz < boxSize; bz++) {
+			int gz = (boxOriginZ + bz) - originZ;
+			int zLo = Math.max(0, gz - r);
+			int zHi = Math.min(gridSize - 1, gz + r);
+			int outRow = bz * boxSize;
+			for (int bx = 0; bx < boxSize; bx++) {
+				int gx = (boxOriginX + bx) - originX;
+				int xLo = Math.max(0, gx - r);
+				int xHi = Math.min(gridSize - 1, gx + r);
+				short minH = Short.MAX_VALUE;
+				for (int nz = zLo; nz <= zHi; nz++) {
+					int row = nz * gridSize;
+					for (int nx = xLo; nx <= xHi; nx++) {
+						short h = terrainH[row + nx];
+						if (h < minH) {
+							minH = h;
+						}
+					}
+				}
+				out[outRow + bx] = (short) (minH - 2);
+			}
+		}
+		return out;
+	}
+
+	private static void setBit(long[] bits, int index) {
+		bits[index >>> 6] |= (1L << (index & 63));
+	}
+
+	private static boolean getBit(long[] bits, int index) {
+		return (bits[index >>> 6] & (1L << (index & 63))) != 0L;
 	}
 
 	private static int applyStratovolcanoCaldera(
@@ -287,7 +618,7 @@ public final class VolcanoCalderaBuilder {
 		// Subterranean conduit narrows strictly below the solid crater floor (guarantees zero hollow overhangs)
 		int conduitTopY = Math.max(minPipeY + 8, Math.min(m.floorY, calderaLavaY - 2));
 		float conduitDepth = Math.max(1.0F, (float) (conduitTopY - minPipeY));
-		float neckRadius = NoiseUtil.clamp(m.rimRadius * 0.24F, 11.0F, 24.0F);
+		float neckRadius = NoiseUtil.clamp(Math.min(m.rimRadius * 0.24F, Math.max(7.0F, m.lakeRadius * 0.70F)), 7.0F, 24.0F);
 		float chamberRadius = NoiseUtil.clamp(m.rimRadius * 0.50F, 24.0F, 46.0F);
 		float maxTwistAmp = Math.min(m.rimRadius * 0.24F, 20.0F);
 		float maxRimRadius = m.rimRadius * 1.42F;
@@ -307,10 +638,10 @@ public final class VolcanoCalderaBuilder {
 
 			float twistRamp = smoothstep(0.04F, 0.24F, depthFrac) * (1.0F - 0.35F * smoothstep(0.84F, 1.0F, depthFrac));
 			float twistAmp = maxTwistAmp * twistRamp;
-			pipeCenterX[yi] = inst.centerX
+			pipeCenterX[yi] = m.basinCenterX
 				+ ((float) Math.sin(dy * 0.021F + m.phaseA) * 0.65F
 					+ (float) Math.sin(dy * 0.0085F + m.phaseB) * 0.35F) * twistAmp;
-			pipeCenterZ[yi] = inst.centerZ
+			pipeCenterZ[yi] = m.basinCenterZ
 				+ ((float) Math.cos(dy * 0.018F + m.phaseC) * 0.65F
 					+ (float) Math.sin(dy * 0.0115F + m.phaseD) * 0.35F) * twistAmp;
 
@@ -357,9 +688,9 @@ public final class VolcanoCalderaBuilder {
 					? evalDendriticMagmaSpline(wx, wz, m, localRimR)
 					: 0.0F;
 
-				// 1. Summit caldera lava lake: guaranteed wide open molten focal cauldron + broad radiating
-				//    molten channels separating thick, 3D-domed floating basalt/obsidian crust rafts!
-				boolean inFloodedBowl = normRimRaw < 0.94F && surfaceY < calderaLavaY;
+				// 1. Summit caldera lava lake: strictly confined to the Priority-Flood enclosed crater basin
+				//    with guaranteed wide open molten focal cauldron + radiating dendritic channels + 3D crust rafts!
+				boolean inFloodedBowl = m.isInBasin(wx, wz) && surfaceY < calderaLavaY;
 				if (inFloodedBowl) {
 					// Line submerged crater bowl floor with volcanic obsidian/basalt/magma
 					int floorLineBottom = Math.max(minPipeY, surfaceY - 3);
@@ -382,7 +713,7 @@ public final class VolcanoCalderaBuilder {
 					float fDz = wz - m.focalZ;
 					float focalDist = NoiseUtil.sqrt(fDx * fDx + fDz * fDz);
 					// Generous open central lava cauldron (~34% of lake radius) so the center ALWAYS stays blazing open!
-					float openCoreR = NoiseUtil.clamp(m.lakeRadius * 0.34F, 10.0F, 18.0F);
+					float openCoreR = NoiseUtil.clamp(m.lakeRadius * 0.34F, 4.0F, 18.0F);
 					float coreWarp = coherentField(wx * 0.14F + m.phaseA, wz * 0.14F + m.phaseB) * 3.0F;
 					float inOpenCenter = 1.0F - smoothstep(openCoreR * 0.72F, openCoreR * 1.18F, focalDist + coreWarp);
 
@@ -413,10 +744,12 @@ public final class VolcanoCalderaBuilder {
 						float edgeLip = smoothstep(0.02F, 0.62F, plateInterior);
 
 						// Height ABOVE lava surface: +0 at glowing rim, rising smoothly to +2..+3 on domed plate cores
+						// (clamped strictly below the lowest enclosing rim lip)
+						int maxPlateRise = Math.max(1, Math.min(3, (m.minRimY - calderaLavaY) - 1));
 						float shoreBoost = lakeDepthHere <= 3 ? 0.55F * edgeLip : 0.0F;
 						float plateReliefF = (0.30F + raftDome * 2.25F + shoreBoost) * edgeLip
 							+ coherentField(wx * 0.24F + m.phaseD, wz * 0.24F) * 0.35F * edgeLip;
-						int plateTopOffset = Math.clamp(Math.round(plateReliefF), 0, 3);
+						int plateTopOffset = Math.clamp(Math.round(plateReliefF), 0, maxPlateRise);
 
 						// Substantial submerged keel depth BELOW calderaLavaY (1..4 blocks deep -> 2..7 blocks total slab depth!)
 						int keelDepth = Math.min(
@@ -505,6 +838,7 @@ public final class VolcanoCalderaBuilder {
 				int undergroundTopY = Math.min(surfaceY, calderaLavaY);
 				if (undergroundTopY >= minPipeY) {
 					float lobeAspect = localRimR / Math.max(1.0F, m.rimRadius);
+					int safeBuriedY = m.safeConduitLavaMaxY(wx, wz, Math.min(surfaceY - 2, conduitTopY));
 					for (int y = undergroundTopY; y >= minPipeY; y--) {
 						int yi = y - minPipeY;
 						float dx = wx - pipeCenterX[yi];
@@ -537,10 +871,11 @@ public final class VolcanoCalderaBuilder {
 
 						pos.set(wx, y, wz);
 						if (dist < effCoreR) {
-							if (y <= conduitTopY || inFloodedBowl || (y <= calderaLavaY - 2 && normRimRaw < 0.82F)) {
+							boolean canPlaceConduitLava = inFloodedBowl || (y <= conduitTopY && y <= safeBuriedY);
+							if (canPlaceConduitLava) {
 								if (y < calderaLavaY && !chunk.getBlockState(pos).is(Blocks.LAVA)) {
-									// Preserve submerged floating plate keels right below calderaLavaY (up to 4 blocks deep)
-									if (!(inFloodedBowl && y >= calderaLavaY - 4)) {
+									// Preserve submerged floating plate keels right below calderaLavaY (strictly above crater floor)
+									if (!(inFloodedBowl && y > surfaceY && y >= calderaLavaY - 4)) {
 										chunk.setBlockState(pos, LAVA, false);
 										lavaPlaced++;
 									}
@@ -1066,11 +1401,39 @@ public final class VolcanoCalderaBuilder {
 		float phaseB,
 		float phaseC,
 		float phaseD,
+		float basinCenterX,
+		float basinCenterZ,
 		float focalX,
 		float focalZ,
 		float[] primarySplineAngles,
-		float[] secondarySplineAngles
-	) {}
+		float[] secondarySplineAngles,
+		int gridOriginX,
+		int gridOriginZ,
+		int gridSize,
+		long[] basinBits,
+		int conduitOriginX,
+		int conduitOriginZ,
+		int conduitBoxSize,
+		short[] conduitSafeMaxY
+	) {
+		public boolean isInBasin(int wx, int wz) {
+			int gx = wx - this.gridOriginX;
+			int gz = wz - this.gridOriginZ;
+			if (gx < 0 || gz < 0 || gx >= this.gridSize || gz >= this.gridSize) {
+				return false;
+			}
+			return getBit(this.basinBits, gz * this.gridSize + gx);
+		}
+
+		public int safeConduitLavaMaxY(int wx, int wz, int fallbackMaxY) {
+			int bx = wx - this.conduitOriginX;
+			int bz = wz - this.conduitOriginZ;
+			if (bx < 0 || bz < 0 || bx >= this.conduitBoxSize || bz >= this.conduitBoxSize) {
+				return fallbackMaxY;
+			}
+			return Math.min(fallbackMaxY, this.conduitSafeMaxY[bz * this.conduitBoxSize + bx]);
+		}
+	}
 
 	private static final class DeterministicRng {
 		private int state;

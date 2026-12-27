@@ -343,6 +343,19 @@ public class StratovolcanoMetaRegionTest {
             assertTrue(cSpec.parasiticCones.length >= 2, "Expected primary parasitic cone plus minor flank domes");
             assertNotNull(cSpec.remnant, "Expected older eroded remnant range");
 
+            // Verify saddle between main cone and remnant range does not inject artificial alluvialWetland
+            Cell saddleProbe = new Cell();
+            float dxRem = cSpec.remnant.centerX - contWithRemnant.centerX;
+            float dzRem = cSpec.remnant.centerZ - contWithRemnant.centerZ;
+            for (float t = 0.25F; t <= 0.75F; t += 0.05F) {
+                float sx = contWithRemnant.centerX + dxRem * t;
+                float sz = contWithRemnant.centerZ + dzRem * t;
+                saddleProbe.reset();
+                hm.applyTerrain(saddleProbe, sx, sz);
+                assertEquals(0.0F, saddleProbe.alluvialWetland, 1e-6F,
+                        "Stratovolcano saddle must not force alluvialWetland; biome assignment should follow topology");
+            }
+
             // Check summit elevation and prominence
             int cx = Math.round(contWithRemnant.centerX);
             int cz = Math.round(contWithRemnant.centerZ);

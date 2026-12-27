@@ -565,8 +565,11 @@ public class Erosion implements Filter {
         if (change > 0.0f && Float.isFinite(positiveCeilingNorm) && baseHeight <= positiveCeilingNorm && nextHeight > positiveCeilingNorm) {
             nextHeight = positiveCeilingNorm;
         }
-        if (cell.lakeRimFloor > 0.0F && nextHeight < cell.lakeRimFloor) {
-            nextHeight = cell.lakeRimFloor;
+        if (cell.lakeRimFloor > 0.0F) {
+            final float effectiveFloor = Math.min(baseHeight, cell.lakeRimFloor);
+            if (nextHeight < effectiveFloor) {
+                nextHeight = effectiveFloor;
+            }
         }
         return nextHeight;
     }
