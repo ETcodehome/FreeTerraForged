@@ -28,12 +28,32 @@ public class Preview3D extends Button implements IPreviewHandler {
     private final PreviewController page;
     private final PreviewState state = new PreviewState();
 
-    private RenderMode currentMode = RenderMode.BIOME;
+    private RenderMode currentMode = RenderMode.ATLAS;
 
     private boolean needsTextureRefresh = false;
     private volatile int[] pendingTexturePixels;
     private volatile int pendingTextureWidth;
     private volatile int pendingTextureHeight;
+
+    private int[] basePixels;
+    private int baseWidth;
+    private int baseHeight;
+    private double baseZoomValue;
+    private short[] atlasBiomeMask;
+    private PreviewGrid atlasMaskGrid;
+    private BiomePreview.Sidecar atlasMaskBiomes;
+    private int atlasMaskWidth;
+    private int atlasMaskHeight;
+    private double atlasMaskZoom;
+    private int[] highlightScratch;
+    private int highlightedBiomeIndex = -1;
+    private long lastShimmerUpdateMillis = 0L;
+    private int[] cachedBorderRects;
+    private int[] cachedShadowRects;
+    private short[] cachedBorderMask;
+    private int cachedBorderBiomeIndex = -1;
+    private int cachedBorderScreenW = -1;
+    private int cachedBorderScreenH = -1;
 
     private int lastHoveredIx = -1;
     private int lastHoveredIz = -1;
@@ -157,6 +177,10 @@ public class Preview3D extends Button implements IPreviewHandler {
                 if (levels.scale(cell.height) > cellHeightLimit) {
                     color = 0xFFFF00FF;
                     effectiveHeight = Math.min(cell.height, maxCellHeight);
+                } else if (mode == RenderMode.ATLAS && activeBiomes != null) {
+                    color = BiomeAtlasRenderer.shadeSingleCell(
+                            cell, levels, activeBiomes.atlasColor(ix, iz), activeBiomes.atlasKind(ix, iz)
+                    );
                 } else {
                     color = mode.getColor(cell, levels, activeBiomes == null ? 0xFFFF00FF : activeBiomes.color(ix, iz));
                 }
@@ -177,7 +201,7 @@ public class Preview3D extends Button implements IPreviewHandler {
                 int isoX = centerVisualX + (dx - dz) * halfW;
                 int isoY = centerVisualY + (dx + dz) * halfH;
                 int renderY = isoY - Math.round(effectiveHeight * heightScale);
-                boolean showOverride = mode == RenderMode.BIOME && activeBiomes != null
+                boolean showOverride = mode.usesBiomePipeline() && activeBiomes != null
                         && activeBiomes.hasOverride(ix, iz);
                 int topColor = jitteredColor;
                 int sideBaseColor = showOverride
@@ -202,6 +226,12 @@ public class Preview3D extends Button implements IPreviewHandler {
     @Override
     public void applyGeneratedFrame(FrameResult result) {
         if (result.rasterWidth == this.width && result.rasterHeight == this.height) {
+            this.basePixels = result.rasterPayload;
+            this.baseWidth = result.rasterWidth;
+            this.baseHeight = result.rasterHeight;
+            this.baseZoomValue = this.page.zoom3D() == null ? 95.0D : this.page.zoom3D().getLerpedValue();
+            this.highlightedBiomeIndex = -1;
+            this.lastShimmerUpdateMillis = 0L;
             this.pendingTexturePixels = result.rasterPayload;
             this.pendingTextureWidth = result.rasterWidth;
             this.pendingTextureHeight = result.rasterHeight;
@@ -213,6 +243,12 @@ public class Preview3D extends Button implements IPreviewHandler {
 
     @Override
     public void applyRasterizedPixels(int[] pixels, RasterParams params) {
+        this.basePixels = pixels;
+        this.baseWidth = params.width;
+        this.baseHeight = params.height;
+        this.baseZoomValue = params.zoom;
+        this.highlightedBiomeIndex = -1;
+        this.lastShimmerUpdateMillis = 0L;
         this.pendingTexturePixels = pixels;
         this.pendingTextureWidth = params.width;
         this.pendingTextureHeight = params.height;
@@ -298,6 +334,17 @@ public class Preview3D extends Button implements IPreviewHandler {
 
     @Override
     public void closeResources() {
+        this.basePixels = null;
+        this.atlasBiomeMask = null;
+        this.atlasMaskGrid = null;
+        this.atlasMaskBiomes = null;
+        this.highlightScratch = null;
+        this.highlightedBiomeIndex = -1;
+        this.lastShimmerUpdateMillis = 0L;
+        this.cachedBorderRects = null;
+        this.cachedShadowRects = null;
+        this.cachedBorderMask = null;
+        this.cachedBorderBiomeIndex = -1;
         // Keep STATIC_TEXTURE_CACHE alive across page rebuilds.
     }
 
@@ -337,6 +384,8 @@ public class Preview3D extends Button implements IPreviewHandler {
             return;
         }
 
+        updateLegend(mx, my);
+
         if (this.state.grid != null && this.needsTextureRefresh) {
             this.uploadPendingTexture();
         }
@@ -347,8 +396,9 @@ public class Preview3D extends Button implements IPreviewHandler {
             guiGraphics.fill(x, y, x + this.width, y + this.height, 0xFF000000);
         }
 
+        renderAtlasHoverBorder(guiGraphics, x, y);
+
         renderCenterMarker(guiGraphics);
-        updateLegend(mx, my);
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
         int visibleWidth = Math.min(this.width, this.page.previewViewportWidth(this.width));
         renderLegend(guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,
@@ -436,6 +486,7 @@ public class Preview3D extends Button implements IPreviewHandler {
                 this.state.hoveredCoords = "";
                 this.lastHoveredIx = -1;
                 this.lastHoveredIz = -1;
+                syncAtlasHoverHighlight(-1);
                 return false;
             }
 
@@ -482,14 +533,186 @@ public class Preview3D extends Button implements IPreviewHandler {
                     this.state.hoveredCoordX = activeCX + worldOffsetX;
                     this.state.hoveredCoordZ = activeCZ + worldOffsetZ;
                 }
+                int desiredHighlight = (getRenderMode() == RenderMode.ATLAS && activeBiomes != null)
+                        ? activeBiomes.paletteIndex(ix, iz)
+                        : -1;
+                syncAtlasHoverHighlight(desiredHighlight);
                 return true;
             } else {
                 this.state.hoveredCoords = "";
                 this.lastHoveredIx = -1;
                 this.lastHoveredIz = -1;
+                syncAtlasHoverHighlight(-1);
             }
+        } else {
+            syncAtlasHoverHighlight(-1);
         }
         return false;
+    }
+
+    private void syncAtlasHoverHighlight(int desiredBiomeIndex) {
+        int[] base = this.basePixels;
+        if (base == null || this.baseWidth <= 0 || this.baseHeight <= 0) {
+            this.highlightedBiomeIndex = -1;
+            return;
+        }
+        if (desiredBiomeIndex < 0) {
+            if (this.highlightedBiomeIndex >= 0) {
+                this.highlightedBiomeIndex = -1;
+                this.lastShimmerUpdateMillis = 0L;
+                this.pendingTexturePixels = base;
+                this.pendingTextureWidth = this.baseWidth;
+                this.pendingTextureHeight = this.baseHeight;
+                this.needsTextureRefresh = true;
+            }
+            return;
+        }
+        long now = net.minecraft.Util.getMillis();
+        boolean biomeChanged = desiredBiomeIndex != this.highlightedBiomeIndex;
+        if (!biomeChanged && (now - this.lastShimmerUpdateMillis) < BiomeAtlasRenderer.SHIMMER_FRAME_INTERVAL_MILLIS) {
+            return;
+        }
+        PreviewGrid activeTile = this.state.grid;
+        BiomePreview.Sidecar activeBiomes = this.state.biomes;
+        Levels levels = this.state.frameLevels;
+        WorldSettings.Properties properties = this.state.frameProperties;
+        if (activeTile == null || activeBiomes == null || levels == null || properties == null) {
+            this.highlightedBiomeIndex = -1;
+            return;
+        }
+        short[] mask = ensureAtlasBiomeMask(activeTile, activeBiomes, levels, properties);
+        if (mask.length != base.length) {
+            this.highlightedBiomeIndex = -1;
+            return;
+        }
+        this.highlightedBiomeIndex = desiredBiomeIndex;
+        this.lastShimmerUpdateMillis = now;
+        this.highlightScratch = BiomeAtlasRenderer.applyBiomeShimmer3D(
+                base, mask, desiredBiomeIndex, this.baseWidth, this.baseHeight, now, this.highlightScratch
+        );
+        this.pendingTexturePixels = this.highlightScratch;
+        this.pendingTextureWidth = this.baseWidth;
+        this.pendingTextureHeight = this.baseHeight;
+        this.needsTextureRefresh = true;
+    }
+
+    private void renderAtlasHoverBorder(GuiGraphics guiGraphics, int xPos, int yPos) {
+        if (getRenderMode() != RenderMode.ATLAS || this.highlightedBiomeIndex < 0) {
+            return;
+        }
+        short[] mask = this.atlasBiomeMask;
+        if (mask == null || this.baseWidth <= 0 || this.baseHeight <= 0) {
+            return;
+        }
+        double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
+        if (guiScale <= 0.0D) {
+            return;
+        }
+        int sx0 = (int) Math.round(xPos * guiScale);
+        int sy0 = (int) Math.round(yPos * guiScale);
+        int screenW = Math.max(1, (int) Math.round(this.width * guiScale));
+        int screenH = Math.max(1, (int) Math.round(this.height * guiScale));
+
+        if (this.cachedBorderRects == null
+                || this.cachedBorderMask != mask
+                || this.cachedBorderBiomeIndex != this.highlightedBiomeIndex
+                || this.cachedBorderScreenW != screenW
+                || this.cachedBorderScreenH != screenH) {
+            this.cachedBorderRects = BiomeAtlasRenderer.buildBiomeBorderRects3D(
+                    mask, this.baseWidth, this.baseHeight, this.highlightedBiomeIndex, screenW, screenH
+            );
+            this.cachedShadowRects = BiomeAtlasRenderer.buildBorderShadowRects(
+                    this.cachedBorderRects, 0, 0, screenW, screenH
+            );
+            this.cachedBorderMask = mask;
+            this.cachedBorderBiomeIndex = this.highlightedBiomeIndex;
+            this.cachedBorderScreenW = screenW;
+            this.cachedBorderScreenH = screenH;
+        }
+
+        BiomeAtlasRenderer.renderGoldBorderWithShadow(
+                guiGraphics, this.cachedShadowRects, this.cachedBorderRects, sx0, sy0, guiScale
+        );
+    }
+
+    private short[] ensureAtlasBiomeMask(
+            PreviewGrid activeTile,
+            BiomePreview.Sidecar activeBiomes,
+            Levels levels,
+            WorldSettings.Properties properties
+    ) {
+        if (this.atlasBiomeMask != null
+                && this.atlasMaskGrid == activeTile
+                && this.atlasMaskBiomes == activeBiomes
+                && this.atlasMaskWidth == this.baseWidth
+                && this.atlasMaskHeight == this.baseHeight
+                && this.atlasMaskZoom == this.baseZoomValue) {
+            return this.atlasBiomeMask;
+        }
+        int width = this.baseWidth;
+        int height = this.baseHeight;
+        short[] mask = new short[width * height];
+        java.util.Arrays.fill(mask, (short) -1);
+
+        int tileSize = activeTile.size();
+        float rawBlockW = calculateBlockWidth(width, height, tileSize);
+        int halfW = Math.max(1, (int) (rawBlockW / 2.0f));
+        int halfH = Math.max(1, halfW / 2);
+        int blockW = halfW * 2;
+        int blockH = halfH * 2;
+        int centerVisualX = width / 2;
+        int centerVisualY = height / 2;
+        float heightScale = getHeightScale((float) blockW, this.baseZoomValue);
+        int halfTile = tileSize / 2;
+        float maxCellHeight = properties.worldHeight * levels.unit;
+        int heightLimit = TerrainCeiling.buildLimitHeight(properties, this.state.frameTerrainCeilingEnabled);
+
+        for (int iz = 0; iz < tileSize; iz++) {
+            for (int ix = 0; ix < tileSize; ix++) {
+                Cell cell = activeTile.lookup(ix, iz);
+                float effectiveHeight = cell.height;
+                int cellHeightLimit = TerrainCeiling.cellBuildLimitHeight(heightLimit, properties.worldHeight, cell.postCeilingHeight);
+                if (levels.scale(cell.height) > cellHeightLimit) {
+                    effectiveHeight = Math.min(cell.height, maxCellHeight);
+                }
+                int dx = ix - halfTile;
+                int dz = iz - halfTile;
+                int isoX = centerVisualX + (dx - dz) * halfW;
+                int isoY = centerVisualY + (dx + dz) * halfH;
+                int renderY = isoY - Math.round(effectiveHeight * heightScale);
+                short paletteIdx = (short) activeBiomes.paletteIndex(ix, iz);
+                fillShortRect(mask, width, height, isoX, renderY, isoX + blockW, isoY + blockH, paletteIdx);
+            }
+        }
+        this.atlasBiomeMask = mask;
+        this.atlasMaskGrid = activeTile;
+        this.atlasMaskBiomes = activeBiomes;
+        this.atlasMaskWidth = width;
+        this.atlasMaskHeight = height;
+        this.atlasMaskZoom = this.baseZoomValue;
+        return mask;
+    }
+
+    private static void fillShortRect(
+            short[] mask,
+            int width,
+            int height,
+            int xStart,
+            int yStart,
+            int xEnd,
+            int yEnd,
+            short value
+    ) {
+        int startX = Math.max(0, xStart);
+        int endX = Math.min(width, xEnd);
+        int startY = Math.max(0, yStart);
+        int endY = Math.min(height, yEnd);
+        for (int y = startY; y < endY; y++) {
+            int row = y * width;
+            for (int x = startX; x < endX; x++) {
+                mask[row + x] = value;
+            }
+        }
     }
 
     public static void resetToBlack() {

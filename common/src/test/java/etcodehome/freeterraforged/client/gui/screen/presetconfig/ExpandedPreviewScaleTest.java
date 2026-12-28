@@ -85,7 +85,7 @@ class ExpandedPreviewScaleTest {
         state.reset();
         assertEquals(68.0D, state.zoom2D());
         assertEquals(95.0D, state.zoom3D());
-        assertEquals(RenderMode.BIOME, state.renderMode2D());
+        assertEquals(RenderMode.ATLAS, state.renderMode2D());
         assertEquals(RenderMode.HYPSOMETRIC, state.renderMode3D());
         assertEquals(0, state.expandedPreview());
     }

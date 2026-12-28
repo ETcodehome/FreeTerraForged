@@ -47,6 +47,17 @@ public class Preview2D extends Button implements IPreviewHandler {
     private PendingSearch pendingSearch;
     private PreviewCancellation searchCancellation;
     private CompletableFuture<SearchResult> searchFuture;
+    private int[] basePixels;
+    private int[] highlightScratch;
+    private int highlightedBiomeIndex = -1;
+    private long lastShimmerUpdateMillis = 0L;
+    private int[] cachedBorderRects;
+    private int[] cachedShadowRects;
+    private BiomePreview.Sidecar cachedBorderBiomes;
+    private int cachedBorderBiomeIndex = -1;
+    private int cachedBorderScreenW = -1;
+    private int cachedBorderScreenH = -1;
+    private int cachedBorderStroke = -1;
 
     public Preview2D(PreviewController parent, int x, int y, int width, int height) {
         super(x, y, width, height, CommonComponents.EMPTY, IPreviewHandler.onPress(), DEFAULT_NARRATION);
@@ -151,6 +162,9 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     static int[] rasterize(PreviewGrid tile, BiomePreview.Sidecar biomes, RenderMode mode, Levels levels, WorldSettings.Properties properties, boolean terrainCeilingEnabled, RasterParams params) {
+        if (mode == RenderMode.ATLAS && biomes != null) {
+            return BiomeAtlasRenderer.rasterize2D(tile, biomes, levels, properties, terrainCeilingEnabled, params);
+        }
         int stroke = params.border;
         int tileWidth = tile.size();
         int heightLimit = TerrainCeiling.buildLimitHeight(properties, terrainCeilingEnabled);
@@ -176,11 +190,17 @@ public class Preview2D extends Button implements IPreviewHandler {
 
     @Override
     public void applyGeneratedFrame(FrameResult result) {
+        this.basePixels = result.rasterPayload;
+        this.highlightedBiomeIndex = -1;
+        this.lastShimmerUpdateMillis = 0L;
         uploadPixelData(result.rasterPayload);
     }
 
     @Override
     public void applyRasterizedPixels(int[] pixels, RasterParams params) {
+        this.basePixels = pixels;
+        this.highlightedBiomeIndex = -1;
+        this.lastShimmerUpdateMillis = 0L;
         uploadPixelData(pixels);
     }
 
@@ -221,6 +241,14 @@ public class Preview2D extends Button implements IPreviewHandler {
     @Override
     public void closeResources() {
         this.cancelPendingSearch();
+        this.basePixels = null;
+        this.highlightScratch = null;
+        this.highlightedBiomeIndex = -1;
+        this.lastShimmerUpdateMillis = 0L;
+        this.cachedBorderRects = null;
+        this.cachedShadowRects = null;
+        this.cachedBorderBiomes = null;
+        this.cachedBorderBiomeIndex = -1;
         // Keep STATIC_TEXTURE alive across page rebuilds.
     }
 
@@ -250,6 +278,8 @@ public class Preview2D extends Button implements IPreviewHandler {
             return;
         }
 
+        updateLegend(mx, my);
+
         // Always blit the static texture (preserves the previous page's rendered frame
         // while the new page tile generates in the background)
         RenderSystem.enableBlend();
@@ -257,8 +287,9 @@ public class Preview2D extends Button implements IPreviewHandler {
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         guiGraphics.blit(getOrCreateTexture(), xPos, yPos, 0, 0, this.width, this.height, this.width, this.height);
 
+        renderAtlasHoverBorder(guiGraphics, xPos, yPos);
+
         drawCrosshair(guiGraphics, xPos + this.width / 2, yPos + this.height / 2);
-        updateLegend(mx, my);
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
         renderLegend(
             guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,
@@ -561,12 +592,97 @@ public class Preview2D extends Button implements IPreviewHandler {
                 this.state.hoveredCoords = (this.state.centerX + dx) + ":" + (this.state.centerZ + dz);
                 this.state.hoveredCoordX = this.state.centerX + dx;
                 this.state.hoveredCoordZ = this.state.centerZ + dz;
+                int desiredHighlight = (getRenderMode() == RenderMode.ATLAS && this.state.biomes != null)
+                        ? this.state.biomes.paletteIndex(ix, iz)
+                        : -1;
+                syncAtlasHoverHighlight(desiredHighlight);
                 return true;
             } else {
                 this.state.hoveredCoords = "";
+                syncAtlasHoverHighlight(-1);
             }
+        } else {
+            syncAtlasHoverHighlight(-1);
         }
         return false;
+    }
+
+    private void syncAtlasHoverHighlight(int desiredBiomeIndex) {
+        int[] base = this.basePixels;
+        BiomePreview.Sidecar biomes = this.state.biomes;
+        if (base == null || biomes == null || base.length != biomes.pixelCount()) {
+            this.highlightedBiomeIndex = -1;
+            return;
+        }
+        if (desiredBiomeIndex < 0) {
+            if (this.highlightedBiomeIndex >= 0) {
+                this.highlightedBiomeIndex = -1;
+                this.lastShimmerUpdateMillis = 0L;
+                uploadPixelData(base);
+            }
+            return;
+        }
+        long now = net.minecraft.Util.getMillis();
+        boolean biomeChanged = desiredBiomeIndex != this.highlightedBiomeIndex;
+        if (!biomeChanged && (now - this.lastShimmerUpdateMillis) < BiomeAtlasRenderer.SHIMMER_FRAME_INTERVAL_MILLIS) {
+            return;
+        }
+        this.highlightedBiomeIndex = desiredBiomeIndex;
+        this.lastShimmerUpdateMillis = now;
+        int tileWidth = this.state.grid != null ? this.state.grid.size() : (int) Math.sqrt(base.length);
+        this.highlightScratch = BiomeAtlasRenderer.applyBiomeShimmer2D(
+                base, biomes, desiredBiomeIndex, tileWidth, now, this.highlightScratch
+        );
+        uploadPixelData(this.highlightScratch);
+    }
+
+    private void renderAtlasHoverBorder(GuiGraphics guiGraphics, int xPos, int yPos) {
+        if (getRenderMode() != RenderMode.ATLAS || this.highlightedBiomeIndex < 0) {
+            return;
+        }
+        BiomePreview.Sidecar biomes = this.state.biomes;
+        PreviewGrid grid = this.state.grid;
+        if (biomes == null || grid == null) {
+            return;
+        }
+        double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
+        if (guiScale <= 0.0D) {
+            return;
+        }
+        int sx0 = (int) Math.round(xPos * guiScale);
+        int sy0 = (int) Math.round(yPos * guiScale);
+        int screenW = Math.max(1, (int) Math.round(this.width * guiScale));
+        int screenH = Math.max(1, (int) Math.round(this.height * guiScale));
+        boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
+        int stroke = expanded ? 0 : 2;
+
+        if (this.cachedBorderRects == null
+                || this.cachedBorderBiomes != biomes
+                || this.cachedBorderBiomeIndex != this.highlightedBiomeIndex
+                || this.cachedBorderScreenW != screenW
+                || this.cachedBorderScreenH != screenH
+                || this.cachedBorderStroke != stroke) {
+            int tileSize = grid.size();
+            this.cachedBorderRects = BiomeAtlasRenderer.buildBiomeBorderRects2D(
+                    biomes, tileSize, stroke, this.highlightedBiomeIndex, screenW, screenH
+            );
+            int clipMinX = stroke <= 0 ? 0 : (int) Math.round((long) stroke * screenW / (double) tileSize);
+            int clipMinY = stroke <= 0 ? 0 : (int) Math.round((long) stroke * screenH / (double) tileSize);
+            int clipMaxX = stroke <= 0 ? screenW : (int) Math.round((long) (tileSize - stroke) * screenW / (double) tileSize);
+            int clipMaxY = stroke <= 0 ? screenH : (int) Math.round((long) (tileSize - stroke) * screenH / (double) tileSize);
+            this.cachedShadowRects = BiomeAtlasRenderer.buildBorderShadowRects(
+                    this.cachedBorderRects, clipMinX, clipMinY, clipMaxX, clipMaxY
+            );
+            this.cachedBorderBiomes = biomes;
+            this.cachedBorderBiomeIndex = this.highlightedBiomeIndex;
+            this.cachedBorderScreenW = screenW;
+            this.cachedBorderScreenH = screenH;
+            this.cachedBorderStroke = stroke;
+        }
+
+        BiomeAtlasRenderer.renderGoldBorderWithShadow(
+                guiGraphics, this.cachedShadowRects, this.cachedBorderRects, sx0, sy0, guiScale
+        );
     }
 
     static String formatAreaLegend(

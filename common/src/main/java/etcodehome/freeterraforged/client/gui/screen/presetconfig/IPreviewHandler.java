@@ -144,9 +144,9 @@ public interface IPreviewHandler {
     default void refreshRenderMode(RenderMode mode) {
         onRenderModeChanged(mode);
         PreviewState state = state();
-        boolean biomePipeline = mode == RenderMode.BIOME;
+        boolean biomePipeline = mode.usesBiomePipeline();
         if (state.grid == null
-                || (mode == RenderMode.BIOME && state.biomes == null)
+                || (biomePipeline && state.biomes == null)
                 || state.generatedWithBiomePipeline != biomePipeline) {
             regenerate();
             return;
@@ -177,7 +177,7 @@ public interface IPreviewHandler {
         try {
             requestedInput = page.capturePreviewInput();
             mode = getRenderMode();
-            biomePipeline = mode == RenderMode.BIOME;
+            biomePipeline = mode.usesBiomePipeline();
         } catch (RuntimeException | LinkageError error) {
             state.isRunning = false;
             state.previewFailure = PreviewFailure.log("Failed to prepare " + getFailureLabel() + " preview provider", error);

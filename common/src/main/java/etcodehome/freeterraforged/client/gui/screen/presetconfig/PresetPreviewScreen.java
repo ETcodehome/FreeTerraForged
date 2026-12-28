@@ -729,7 +729,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	static final class SessionState {
 		private double zoom2D = 68.0D;
 		private double zoom3D = 95.0D;
-		private RenderMode renderMode2D = RenderMode.BIOME;
+		private RenderMode renderMode2D = RenderMode.ATLAS;
 		private RenderMode renderMode3D = RenderMode.HYPSOMETRIC;
 		private int expandedPreview = 0;
 
@@ -753,7 +753,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		void reset() {
 			this.zoom2D = 68.0D;
 			this.zoom3D = 95.0D;
-			this.renderMode2D = RenderMode.BIOME;
+			this.renderMode2D = RenderMode.ATLAS;
 			this.renderMode3D = RenderMode.HYPSOMETRIC;
 			this.expandedPreview = 0;
 		}

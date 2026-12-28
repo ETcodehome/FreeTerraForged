@@ -34,7 +34,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 	public static int maxZoom = 100;
 	public static double staticZoom2D = 68.0D;
 	public static double staticZoom3D = 95.0D;
-	public static RenderMode staticMode2D = RenderMode.BIOME;
+	public static RenderMode staticMode2D = RenderMode.ATLAS;
 	public static RenderMode staticMode3D = RenderMode.HYPSOMETRIC;
 
 	private EditBox seedEdit;
@@ -327,9 +327,9 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 				@Override
 				public void biome(String id) {
 					PresetEditorPage.this.previewNavigation.pending();
-					if (PresetEditorPage.this.renderMode2D.getValue() != RenderMode.BIOME) {
-						PresetEditorPage.this.renderMode2D.setValue(RenderMode.BIOME);
-						PresetEditorPage.this.preview2D.refreshRenderMode(RenderMode.BIOME);
+					if (!PresetEditorPage.this.renderMode2D.getValue().usesBiomePipeline()) {
+						PresetEditorPage.this.renderMode2D.setValue(RenderMode.ATLAS);
+						PresetEditorPage.this.preview2D.refreshRenderMode(RenderMode.ATLAS);
 					}
 					PresetEditorPage.this.preview2D.navigateToBiome(id, PresetEditorPage.this::completePreviewSearch);
 				}

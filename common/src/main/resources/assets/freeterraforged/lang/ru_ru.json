@@ -563,6 +563,7 @@
   "freeterraforged.gui.button.climateNoiseType.VARIED_RADIAL": "Изменч. радиальный градиент",
   "freeterraforged.gui.button.climateNoiseType.MODULO_RADIAL": "Концентрические пояса",
   "freeterraforged.gui.button.climateNoiseType.MODULO_VARIED_RADIAL": "Изменч. концентрические пояса",
+  "freeterraforged.gui.preview.mode.ATLAS": "Атлас",
   "freeterraforged.gui.preview.mode.BIOME": "Биомы",
   "freeterraforged.gui.preview.mode.TEMPERATURE": "Температура",
   "freeterraforged.gui.preview.mode.MOISTURE": "Влажность",
