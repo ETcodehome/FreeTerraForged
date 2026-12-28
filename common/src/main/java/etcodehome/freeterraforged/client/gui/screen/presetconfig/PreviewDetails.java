@@ -15,7 +15,7 @@ public final class PreviewDetails {
 
     public static Detail forCell(RenderMode mode, Cell cell, Levels levels, String biomeId) {
         return switch (mode) {
-            case BIOME -> new Detail(
+            case ATLAS, BIOME -> new Detail(
                     Component.translatable("freeterraforged.gui.label.previewBiome"),
                     biomeId == null ? "" : biomeId
             );

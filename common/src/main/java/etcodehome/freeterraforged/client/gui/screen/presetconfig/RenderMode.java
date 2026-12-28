@@ -14,10 +14,47 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainRegionColor
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 public enum RenderMode {
+	ATLAS {
+        @Override
+        public boolean handlesWater() {
+            return true;
+        }
+
+        @Override
+        public boolean usesBiomePipeline() {
+            return true;
+        }
+
+		@Override
+		public int getColor(Cell cell, Levels levels, int biomeColor) {
+			BiomeAtlasColors.BiomeKind kind = cell.height < levels.water
+				? BiomeAtlasColors.BiomeKind.OCEAN
+				: BiomeAtlasColors.BiomeKind.LAND;
+			return BiomeAtlasRenderer.shadeSingleCell(cell, levels, biomeColor, kind);
+		}
+
+        @Override
+        public int getColor(Cell cell, Levels levels, float scale, float bias) {
+			return 0xFFFF00FF;
+		}
+
+		@Override
+		public int getColor(Cell cell, Levels levels, float scale, float bias, int biomeColor) {
+			int red = Math.clamp(Math.round((biomeColor & 0xFF) * scale + bias * 255.0F), 0, 255);
+			int green = Math.clamp(Math.round(((biomeColor >>> 8) & 0xFF) * scale + bias * 255.0F), 0, 255);
+			int blue = Math.clamp(Math.round(((biomeColor >>> 16) & 0xFF) * scale + bias * 255.0F), 0, 255);
+			return rgba(red, green, blue);
+		}
+	},
 	BIOME {
     	
         @Override
         public boolean handlesWater() {
+            return true;
+        }
+
+        @Override
+        public boolean usesBiomePipeline() {
             return true;
         }
 
@@ -448,6 +485,10 @@ public enum RenderMode {
     public abstract int getColor(Cell cell, Levels levels, float scale, float bias);
 
 	public boolean handlesWater() {
+		return false;
+	}
+
+	public boolean usesBiomePipeline() {
 		return false;
 	}
 

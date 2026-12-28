@@ -563,6 +563,7 @@
   "freeterraforged.gui.button.climateNoiseType.VARIED_RADIAL": "径向渐变（含区域变化）",
   "freeterraforged.gui.button.climateNoiseType.MODULO_RADIAL": "同心环带",
   "freeterraforged.gui.button.climateNoiseType.MODULO_VARIED_RADIAL": "同心环带（含区域变化）",
+  "freeterraforged.gui.preview.mode.ATLAS": "地图集",
   "freeterraforged.gui.preview.mode.BIOME": "群系",
   "freeterraforged.gui.preview.mode.TEMPERATURE": "温度",
   "freeterraforged.gui.preview.mode.MOISTURE": "湿度",

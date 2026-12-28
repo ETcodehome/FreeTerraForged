@@ -563,6 +563,7 @@
   "freeterraforged.gui.button.climateNoiseType.VARIED_RADIAL": "Varied Radial Gradient",
   "freeterraforged.gui.button.climateNoiseType.MODULO_RADIAL": "Concentric Bands",
   "freeterraforged.gui.button.climateNoiseType.MODULO_VARIED_RADIAL": "Varied Concentric Bands",
+  "freeterraforged.gui.preview.mode.ATLAS": "Atlas",
   "freeterraforged.gui.preview.mode.BIOME": "Biomes",
   "freeterraforged.gui.preview.mode.TEMPERATURE": "Temperature",
   "freeterraforged.gui.preview.mode.MOISTURE": "Moisture",
