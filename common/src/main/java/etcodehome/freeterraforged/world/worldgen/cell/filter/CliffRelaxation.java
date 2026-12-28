@@ -101,7 +101,10 @@ public class CliffRelaxation implements Filter {
             final float h = cell.height;
             heights[i] = h;
             mods[i] = (cell.erosionMask || !Float.isFinite(h)) ? 0.0f : this.modifier.modify(cell, 1.0F);
-            final float rf = cell.lakeRimFloor;
+            // A lake-rim floor only prevents downward relaxation; never lift a cell above its pre-filter height.
+            final float rf = (cell.lakeRimFloor > 0.0f && Float.isFinite(h))
+                    ? Math.max(0.0f, Math.min(h, cell.lakeRimFloor))
+                    : 0.0f;
             rimFloors[i] = rf;
             if (rf > 0.0f) {
                 hasRimFloor = true;

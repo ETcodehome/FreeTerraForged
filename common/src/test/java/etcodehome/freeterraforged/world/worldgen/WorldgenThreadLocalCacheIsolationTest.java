@@ -25,6 +25,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.ClimateDepthFunction;
+import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -49,6 +50,21 @@ class WorldgenThreadLocalCacheIsolationTest {
 	@AfterEach
 	void cleanCurrentThreadCaches() {
 		UndergroundBiomeBanding.clearThreadCaches();
+	}
+
+	@Test
+	void noiseCacheKeepsSeedsSeparateAcrossSingleAndBatchSamples() {
+		var noise = Noises.white(0, 1);
+		var cached = Noises.cache2d(noise);
+		float first = noise.compute(13, -17, 1);
+		float second = noise.compute(13, -17, 2);
+		assertEquals(first, cached.compute(13, -17, 1));
+		assertEquals(second, cached.compute(13, -17, 2));
+
+		float[] out = new float[2];
+		cached.computeBatch(new float[] {0, 13}, new float[] {0, -17}, out, 2, 1);
+		assertEquals(first, out[1]);
+		assertEquals(second, cached.compute(13, -17, 2));
 	}
 
 	@Test

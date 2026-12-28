@@ -85,6 +85,7 @@ public class VolcanoPopulator implements CellPopulator, WeightedPopulator {
                 : NoiseUtil.interpHermite(NoiseUtil.clamp((value - this.blendLower) / this.blendRange, 0.0F, 1.0F));
         cell.erosion = NoiseUtil.lerp(this.baseErosion.compute(x, z, 0), Erosion.LEVEL_4.mid(), influence);
         cell.weirdness = this.baseWeirdness.compute(x, z, 0);
+        cell.terrain = this.outer;
 
         if (value > maxHeight) {
             float steepnessModifier = 1.0F;
@@ -97,11 +98,9 @@ public class VolcanoPopulator implements CellPopulator, WeightedPopulator {
             value = maxHeight - maxHeight / 5.0F * alpha;
         } else if (value < this.blendLower) {
             value += this.lowlands.compute(x, z, 0);
-            cell.terrain = this.outer;
         } else if (value < this.blendUpper) {
             float alpha2 = 1.0F - (value - this.blendLower) / this.blendRange;
             value += this.lowlands.compute(x, z, 0) * alpha2;
-            cell.terrain = this.outer;
         }
         cell.height = this.bias + value;
     }
