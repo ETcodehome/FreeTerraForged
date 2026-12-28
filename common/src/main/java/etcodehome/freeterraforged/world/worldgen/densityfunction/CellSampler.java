@@ -120,7 +120,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		Cell[] grid
 	) {
 		Cache2d cache = WorldgenThreadCaches.current().cellSampler2d;
-		cache.ensureOwner(lookup);
+		cache.beginGridUpdate(lookup);
 		int minBorder = border - 1;
 		int maxBorder = border + chunkSize;
 		for (int dz = 0; dz < totalSize; dz++) {
@@ -191,11 +191,12 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			java.util.Arrays.fill(this.tableValid, false);
 		}
 
-		void ensureOwner(WorldLookup lookup) {
+		void beginGridUpdate(WorldLookup lookup) {
+			// Grid writes can reuse the last lookup's mutable cell. Recheck its table key on the next read.
+			this.valid = false;
 			long lookupId = lookup.cacheGenerationId();
 			if (this.lastLookupId != lookupId) {
 				this.lastLookupId = lookupId;
-				this.valid = false;
 				java.util.Arrays.fill(this.tableValid, false);
 			}
 		}

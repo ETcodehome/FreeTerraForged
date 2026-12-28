@@ -140,6 +140,26 @@ class WorldgenThreadLocalCacheIsolationTest {
 	}
 
 	@Test
+	void gridRefreshCannotReturnAnotherColumnForTheLastSample() {
+		Preset preset = Presets.makeFTFDefault();
+		var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+		var noises = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = new GeneratorContext(preset, noises, 1337L)) {
+			// The grid writes (1728, 2980) into the same cache slot later in the same pass.
+			int x = 1760;
+			int z = 2948;
+			CellSampler.getCachedOrLookup(ctx.lookup, x, z, true);
+			ctx.filteredChunkCache.getFilteredChunk(x >> 4, z >> 4);
+
+			Cell expected = ctx.filteredChunkCache.getExistingFilteredCell(x, z);
+			assertNotNull(expected);
+			Cell actual = CellSampler.getCachedOrLookup(ctx.lookup, x, z, true);
+			assertEquals(expected.height, actual.height);
+			assertEquals(expected.temperature, actual.temperature);
+		}
+	}
+
+	@Test
 	void clearInvalidatesOtherWorkerThreadsMru() throws Exception {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try (GeneratorContext ctx = plateau(220, 42L)) {
