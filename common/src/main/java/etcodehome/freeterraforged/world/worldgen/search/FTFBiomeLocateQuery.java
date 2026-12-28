@@ -13,6 +13,7 @@ import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -319,14 +320,15 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 				return null;
 			}
 		}
+		long packed = this.context.heightmap.climate().resolveProviderCell(blockX, blockZ);
 		Holder<Biome> biome = this.selection.resolveSampledInCell(
 			quartX,
 			quartY,
 			quartZ,
 			this.climateSampler,
 			climate,
-			cell.biomeRegionX,
-			cell.biomeRegionZ
+			PosUtil.unpackLeft(packed),
+			PosUtil.unpackRight(packed)
 		);
 		this.requireValid();
 		return biome;
@@ -543,13 +545,14 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 	}
 
 	private Holder<Biome> resolveAt(Cell cell, int blockX, int blockY, int blockZ) {
+		long packed = this.context.heightmap.climate().resolveProviderCell(blockX, blockZ);
 		Holder<Biome> biome = this.selection.resolveInCell(
 			QuartPos.fromBlock(blockX),
 			QuartPos.fromBlock(blockY),
 			QuartPos.fromBlock(blockZ),
 			this.climateSampler,
-			cell.biomeRegionX,
-			cell.biomeRegionZ
+			PosUtil.unpackLeft(packed),
+			PosUtil.unpackRight(packed)
 		);
 		this.requireValid();
 		return biome;

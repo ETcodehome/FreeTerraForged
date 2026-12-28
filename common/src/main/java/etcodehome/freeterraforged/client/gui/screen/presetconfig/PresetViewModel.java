@@ -42,7 +42,7 @@ final class PresetViewModel {
 		Map.entry("world", List.of("continent", "controlPoints", "properties")),
 		Map.entry("surface", List.of("erosion")),
 		Map.entry("caves", List.of("noiseCaves", "carvers")),
-		Map.entry("climate", List.of("temperature", "moisture", "biomeShape", "biomeEdgeShape", "climateEffects")),
+		Map.entry("climate", List.of("temperature", "moisture", "biomeShape", "climateEffects")),
 		Map.entry("terrain", List.of(
 			"general", "mountains", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "volcano", "stratovolcano"
 		)),
@@ -79,7 +79,6 @@ final class PresetViewModel {
 		Map.entry("temperature", "freeterraforged.gui.label.temperature"),
 		Map.entry("moisture", "freeterraforged.gui.label.moisture"),
 		Map.entry("biomeShape", "freeterraforged.gui.label.biomeShape"),
-		Map.entry("biomeEdgeShape", "freeterraforged.gui.label.biomeEdgeShape"),
 		Map.entry("steppe", "freeterraforged.gui.label.steppe"),
 		Map.entry("plains", "freeterraforged.gui.label.plains"),
 		Map.entry("hills", "freeterraforged.gui.label.hills"),
@@ -255,8 +254,6 @@ final class PresetViewModel {
 				} else {
 					candidates.add(GUI + "slider." + prefix + capitalize(key));
 				}
-			} else if (section.equals("biomeEdgeShape")) {
-				candidates.add(GUI + (key.equals("type") ? "button.biomeEdgeType" : "slider.biomeEdge" + capitalize(key)));
 			}
 		}
 		if (category.equals("terrain") && !section.equals("general")) {

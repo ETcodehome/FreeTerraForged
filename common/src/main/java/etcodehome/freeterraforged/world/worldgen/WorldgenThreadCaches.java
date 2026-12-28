@@ -2,7 +2,6 @@ package etcodehome.freeterraforged.world.worldgen;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-import etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache;
 import etcodehome.freeterraforged.world.worldgen.biome.BiomeSurfaceEnvelope;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
@@ -74,7 +73,6 @@ public final class WorldgenThreadCaches {
 		public final ChunkMru rawChunkMru = new ChunkMru();
 		public final ChunkMru filteredChunkMru = new ChunkMru();
 		public final ClimateDepthMru climateDepthMru = new ClimateDepthMru();
-		public final BiomeColumnCache biomeColumnCache = new BiomeColumnCache();
 		public final BiomeSurfaceEnvelope.ThreadCache biomeSurfaceEnvelope = new BiomeSurfaceEnvelope.ThreadCache();
 		public final Cell biomeEnvelopeScratchCell = new Cell();
 		public final CellSampler.Cache2d cellSampler2d = new CellSampler.Cache2d();
@@ -84,7 +82,6 @@ public final class WorldgenThreadCaches {
 			this.rawChunkMru.clear();
 			this.filteredChunkMru.clear();
 			this.climateDepthMru.clear();
-			this.biomeColumnCache.clear();
 			this.biomeSurfaceEnvelope.clear();
 			this.biomeEnvelopeScratchCell.reset();
 			this.cellSampler2d.clear();

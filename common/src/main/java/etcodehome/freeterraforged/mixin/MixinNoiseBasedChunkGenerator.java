@@ -39,7 +39,6 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
-import etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.IFlowFieldHolder;
 import etcodehome.freeterraforged.world.worldgen.IAquiferCellFastCheck;
@@ -929,27 +928,8 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 			GeneratorContext generatorContext = rtfRandomState.generatorContext();
 			final int chunkQuartX = chunk.getPos().x << 2;
 			final int chunkQuartZ = chunk.getPos().z << 2;
-			final long[] internalRegionX = new long[16];
-			final long[] internalRegionZ = new long[16];
-			final boolean hasInternalCells;
-			if (chunk instanceof IChunkCellsHolder holder) {
-				Cell[] chunkCells = holder.freeterraforged$getOrCreateChunkCells(generatorContext);
-				if (chunkCells != null) {
-					for (int qz = 0; qz < 4; qz++) {
-						for (int qx = 0; qx < 4; qx++) {
-							Cell cell = chunkCells[(qz * 4) * 16 + (qx * 4)];
-							int idx = qz * 4 + qx;
-							internalRegionX[idx] = cell.biomeRegionX;
-							internalRegionZ[idx] = cell.biomeRegionZ;
-						}
-					}
-					hasInternalCells = true;
-				} else {
-					hasInternalCells = false;
-				}
-			} else {
-				hasInternalCells = false;
-			}
+			final boolean hasInternalCells = chunk instanceof IChunkCellsHolder holder
+				&& holder.freeterraforged$getOrCreateChunkCells(generatorContext) != null;
 
 			final boolean unifiedSource = generator.isUnifiedBiomeSource(source);
 			final etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.ColumnResolver[] columnResolverRef =
@@ -957,30 +937,23 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 					? new etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.ColumnResolver[1]
 					: null;
 			final boolean[] columnResolverInit = unifiedSource ? new boolean[1] : null;
+			final var climate = generatorContext.heightmap.climate();
 
 			return blender.getBiomeResolver((quartX, quartY, quartZ, sampler) -> {
-				int localQx = quartX - chunkQuartX;
-				int localQz = quartZ - chunkQuartZ;
-				long regionX;
-				long regionZ;
-				boolean isInternal = hasInternalCells && localQx >= 0 && localQx < 4 && localQz >= 0 && localQz < 4;
-				int idx = -1;
-				if (isInternal) {
-					idx = localQz * 4 + localQx;
-					regionX = internalRegionX[idx];
-					regionZ = internalRegionZ[idx];
-				} else {
-					BiomeColumnCache colCache = BiomeColumnCache.get();
-					colCache.resolveRegion(generatorContext, quartX, quartZ);
-					regionX = colCache.regionX;
-					regionZ = colCache.regionZ;
-				}
 				if (!unifiedSource) {
-					BiomeColumnCache colCache = BiomeColumnCache.get();
-					colCache.store(generatorContext.cacheGenerationId(), quartX, quartZ, regionX, regionZ);
 					return source.getNoiseBiome(quartX, quartY, quartZ, sampler);
 				}
+				long packed = climate.resolveProviderCell(
+					net.minecraft.core.QuartPos.toBlock(quartX),
+					net.minecraft.core.QuartPos.toBlock(quartZ)
+				);
+				long tileX = etcodehome.freeterraforged.world.worldgen.util.PosUtil.unpackLeft(packed);
+				long tileZ = etcodehome.freeterraforged.world.worldgen.util.PosUtil.unpackRight(packed);
+				int localQx = quartX - chunkQuartX;
+				int localQz = quartZ - chunkQuartZ;
+				boolean isInternal = hasInternalCells && localQx >= 0 && localQx < 4 && localQz >= 0 && localQz < 4;
 				if (isInternal) {
+					int idx = localQz * 4 + localQx;
 					etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection.ColumnResolver colResolver = columnResolverRef[0];
 					if (!columnResolverInit[0]) {
 						columnResolverInit[0] = true;
@@ -988,11 +961,11 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 						columnResolverRef[0] = colResolver;
 					}
 					if (colResolver != null && colResolver.matchesSampler(sampler)) {
-						return colResolver.resolveInternal(idx, quartX, quartY, quartZ, regionX, regionZ);
+						return colResolver.resolveInternal(idx, quartX, quartY, quartZ, tileX, tileZ);
 					}
 				}
 				return generator.resolveBiomeInCell(
-					quartX, quartY, quartZ, sampler, regionX, regionZ
+					quartX, quartY, quartZ, sampler, tileX, tileZ
 				);
 			});
 		}
@@ -1029,22 +1002,10 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 			if (colResolver != null) {
 				Cell[] chunkCells = holder.freeterraforged$getOrCreateChunkCells(generatorContext);
 				if (chunkCells != null) {
-					long[] internalRegionX = new long[16];
-					long[] internalRegionZ = new long[16];
-					for (int qz = 0; qz < 4; qz++) {
-						for (int qx = 0; qx < 4; qx++) {
-							Cell cell = chunkCells[(qz * 4) * 16 + (qx * 4)];
-							int idx = qz * 4 + qx;
-							internalRegionX[idx] = cell.biomeRegionX;
-							internalRegionZ[idx] = cell.biomeRegionZ;
-						}
-					}
 					colResolver.fillChunkBiomes(
 						targetChunk,
 						targetChunk.getPos().x << 2,
-						targetChunk.getPos().z << 2,
-						internalRegionX,
-						internalRegionZ
+						targetChunk.getPos().z << 2
 					);
 					return;
 				}

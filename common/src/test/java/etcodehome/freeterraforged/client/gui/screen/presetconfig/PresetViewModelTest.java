@@ -33,7 +33,7 @@ class PresetViewModelTest {
 			.map(PresetViewModel.Section::key)
 			.toList();
 		assertEquals(
-			List.of("temperature", "moisture", "biomeShape", "biomeEdgeShape", "climateEffects"),
+			List.of("temperature", "moisture", "biomeShape", "climateEffects"),
 			sectionKeys
 		);
 

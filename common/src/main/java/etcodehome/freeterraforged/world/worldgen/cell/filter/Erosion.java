@@ -195,9 +195,23 @@ public class Erosion implements Filter {
     private final float strength;
     private final float gullyWeight;
     private final float detail;
+    private final boolean detailIsCube;
     private final int octaves;
     private final float lacunarity;
     private final float gain;
+    private final float slopeGateRange;
+    private final float phacelleFreqTau;
+    private final float phacelleInvScale;
+    private final float phacelleOffsetTau;
+    private final float phacelleMinMag;
+    private final float baseFreq;
+    private final float baseStrength;
+    private final float groundLevel;
+    private final float slopeOnsetBase;
+    private final float slopeOnsetRidge;
+    private final float slopeOnsetOctave;
+    private final float roundingMin;
+    private final float roundingMax;
     private final ErosionFilterSettings s;
     private final Levels levels;
     private final float ceilingMaxNorm;
@@ -234,9 +248,23 @@ public class Erosion implements Filter {
         this.strength = 0.20F * s.strengthMultiplier;
         this.gullyWeight = s.gullySharpness;
         this.detail = 3.00F;
+        this.detailIsCube = this.detail == 3.0f;
         this.octaves = s.flowOctaves;
         this.lacunarity = s.lacunarity;
         this.gain = s.gain;
+        this.slopeGateRange = Math.max(1e-5f, FLAT_SLOPE_FULL - FLAT_SLOPE_START);
+        this.phacelleFreqTau = s.phacelleScale * TAU;
+        this.phacelleInvScale = this.phacelleFreqTau / (this.phacelleFreqTau + 1e-5f);
+        this.phacelleOffsetTau = s.phacelleOffset * TAU;
+        this.phacelleMinMag = 1.0f - s.phacelleNormalization;
+        this.baseFreq = 1.0f / (this.scaleBlocks * s.phacelleScale);
+        this.baseStrength = this.strength * this.scaleBlocks;
+        this.groundLevel = levels.ground;
+        this.slopeOnsetBase = s.slopeOnsetBase;
+        this.slopeOnsetRidge = s.slopeOnsetRidge;
+        this.slopeOnsetOctave = s.slopeOnsetOctave;
+        this.roundingMin = s.roundingMin;
+        this.roundingMax = s.roundingMax;
     }
 
     public int getSize() {
@@ -279,36 +307,7 @@ public class Erosion implements Filter {
         final float slopeScale = this.worldHeight / cellSpacing;
         final int last = tileSize - 1;
         for (int z = 0; z < tileSize; ++z) {
-            final int row = z * tileSize;
-
-            // slopeX: border cells first, then the interior.
-            slopeX[row] = (heights[row + 1] - heights[row]) * slopeScale;
-            for (int x = 1; x < last; ++x) {
-                final int idx = row + x;
-                final float c = heights[idx];
-                slopeX[idx] = minmod(c - heights[idx - 1], heights[idx + 1] - c) * slopeScale;
-            }
-            slopeX[row + last] = (heights[row + last] - heights[row + last - 1]) * slopeScale;
-
-            // slopeZ: the z border test is loop-invariant, so pick the loop once per row.
-            if (z == 0) {
-                final int nextRow = row + tileSize;
-                for (int x = 0; x < tileSize; ++x) {
-                    slopeZ[row + x] = (heights[nextRow + x] - heights[row + x]) * slopeScale;
-                }
-            } else if (z == last) {
-                final int prevRow = row - tileSize;
-                for (int x = 0; x < tileSize; ++x) {
-                    slopeZ[row + x] = (heights[row + x] - heights[prevRow + x]) * slopeScale;
-                }
-            } else {
-                final int prevRow = row - tileSize;
-                final int nextRow = row + tileSize;
-                for (int x = 0; x < tileSize; ++x) {
-                    final float c = heights[row + x];
-                    slopeZ[row + x] = minmod(c - heights[prevRow + x], heights[nextRow + x] - c) * slopeScale;
-                }
-            }
+            computeSlopeRow(heights, slopeX, slopeZ, z, tileSize, last, slopeScale);
         }
 
         // Step 2b: Build both raw and smoothed slope magnitude fields in a single sqrt pass.
@@ -328,190 +327,288 @@ public class Erosion implements Filter {
         final int worldBlockX = map.getBlockX();
         final int worldBlockZ = map.getBlockZ();
 
-        final float slopeGateRange = Math.max(1e-5f, FLAT_SLOPE_FULL - FLAT_SLOPE_START);
-        final float phacelleFreqTau = s.phacelleScale * TAU;
-        final float phacelleInvScale = phacelleFreqTau / (phacelleFreqTau + 1e-5f);
-        final float phacelleOffsetTau = s.phacelleOffset * TAU;
-        final float phacelleMinMag = 1.0f - s.phacelleNormalization;
-        final float baseFreq = 1.0f / (this.scaleBlocks * s.phacelleScale);
-        final float baseStrength = this.strength * this.scaleBlocks;
-        final float groundLevel = this.levels.ground;
-        final float worldH = this.worldHeight;
+        // Step 3: Single procedural, ADDITIVE pass over all cells (extracted per-row/cell so HotSpot C2
+        // compiles the hot kernel via normal invocation within the first few grids instead of relying on
+        // cold-JVM OSR of a giant monolithic apply() frame).
+        for (int z = 0; z < tileSize; ++z) {
+            final int row = z * tileSize;
+            final float worldZ = (float) (worldBlockZ + z * cellSpacing);
+            this.erodeRow(cells, scratch, row, tileSize, worldBlockX, worldZ, cellSpacing);
+        }
+
+        // Keep land that was carved below the waterline at ground level, and keep heightErosion consistent.
+        final float waterLevelGlobal = this.levels.water;
+        final float groundLevelGlobal = this.levels.ground;
+        for (int z = 0; z < tileSize; ++z) {
+            finalizeRow(cells, z * tileSize, tileSize, waterLevelGlobal, groundLevelGlobal);
+        }
+    }
+
+    private static void computeSlopeRow(
+            final float[] heights,
+            final float[] slopeX,
+            final float[] slopeZ,
+            final int z,
+            final int tileSize,
+            final int last,
+            final float slopeScale
+    ) {
+        final int row = z * tileSize;
+        slopeX[row] = (heights[row + 1] - heights[row]) * slopeScale;
+        for (int x = 1; x < last; ++x) {
+            final int idx = row + x;
+            final float c = heights[idx];
+            slopeX[idx] = minmod(c - heights[idx - 1], heights[idx + 1] - c) * slopeScale;
+        }
+        slopeX[row + last] = (heights[row + last] - heights[row + last - 1]) * slopeScale;
+
+        if (z == 0) {
+            final int nextRow = row + tileSize;
+            for (int x = 0; x < tileSize; ++x) {
+                slopeZ[row + x] = (heights[nextRow + x] - heights[row + x]) * slopeScale;
+            }
+        } else if (z == last) {
+            final int prevRow = row - tileSize;
+            for (int x = 0; x < tileSize; ++x) {
+                slopeZ[row + x] = (heights[row + x] - heights[prevRow + x]) * slopeScale;
+            }
+        } else {
+            final int prevRow = row - tileSize;
+            final int nextRow = row + tileSize;
+            for (int x = 0; x < tileSize; ++x) {
+                final float c = heights[row + x];
+                slopeZ[row + x] = minmod(c - heights[prevRow + x], heights[nextRow + x] - c) * slopeScale;
+            }
+        }
+    }
+
+    private void erodeRow(
+            final Cell[] cells,
+            final Scratch scratch,
+            final int row,
+            final int tileSize,
+            final int worldBlockX,
+            final float worldZ,
+            final float cellSpacing
+    ) {
+        final float[] heights = scratch.heights;
+        final float[] envHi = scratch.envHi;
+        final float[] slopeX = scratch.slopeX;
+        final float[] slopeZ = scratch.slopeZ;
+        final float[] rawSlopeLen = scratch.rawSlopeLen;
+        final float[] gateSlope = scratch.gateSlope;
+        final PhacelleOctaveCache[] octaveCaches = scratch.octaveCaches;
+        final float groundLvl = this.groundLevel;
+        final float slopeGateRng = this.slopeGateRange;
+        final float slopeOnsetR = this.slopeOnsetRidge;
+
+        for (int x = 0; x < tileSize; ++x) {
+            final int idx = row + x;
+            final Cell cell = cells[idx];
+
+            if (cell.erosionMask || cell.height <= groundLvl) {
+                continue;
+            }
+
+            final float baseHeight = heights[idx];
+            if (!Float.isFinite(baseHeight)) {
+                continue;
+            }
+
+            final float slopeLen = rawSlopeLen[idx];
+
+            // Used ONLY for masking / sediment seeding, never as a height offset.
+            final float heightFade = NoiseUtil.clamp((baseHeight - HEIGHT_MIDPOINT) * 2.0f, -1.0f, 1.0f);
+
+            // Initial ridge mask, capped so it can't saturate (see RIDGE_MASK_MAX).
+            final float initialRidgeMask = Math.min(RIDGE_MASK_MAX,
+                    easeOut(slopeLen * RIDGE_SLOPE_SCALE * slopeOnsetR));
+
+            final float rawT = NoiseUtil.clamp((slopeLen - FLAT_SLOPE_START) / slopeGateRng, 0.0f, 1.0f);
+            if (rawT <= 0.0f) {
+                cell.sediment = NoiseUtil.clamp(
+                        cell.sediment + heightFade * (1.0f - initialRidgeMask), -1.0f, 1.0f);
+                cell.weirdness = ReferenceWeirdness.forLandCell(
+                        cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
+                continue;
+            }
+
+            final float worldX = (float) (worldBlockX + x * cellSpacing);
+            this.erodeSlopedCell(
+                    cell,
+                    baseHeight,
+                    envHi[idx],
+                    slopeX[idx],
+                    slopeZ[idx],
+                    slopeLen,
+                    gateSlope[idx],
+                    heightFade,
+                    initialRidgeMask,
+                    worldX,
+                    worldZ,
+                    octaveCaches
+            );
+        }
+    }
+
+    private void erodeSlopedCell(
+            final Cell cell,
+            final float baseHeight,
+            final float envMaxHeight,
+            final float curSlopeX,
+            final float curSlopeZ,
+            final float slopeLen,
+            final float smoothSlope,
+            final float heightFade,
+            final float initialRidgeMask,
+            final float worldX,
+            final float worldZ,
+            final PhacelleOctaveCache[] octaveCaches
+    ) {
+        final float ampT = NoiseUtil.clamp((smoothSlope - FLAT_SLOPE_START) / this.slopeGateRange, 0.0f, 1.0f);
+        final float flatGate = ampT * ampT * (3.0f - 2.0f * ampT);
+
+        final float erosionFactor = this.modifier.modify(cell, 1.0F);
+        final float phacelleFreqT = this.phacelleFreqTau;
+        final float phacelleInvS = this.phacelleInvScale;
+        final float phacelleOffT = this.phacelleOffsetTau;
+        final float phacelleMinM = this.phacelleMinMag;
         final float gullyW = this.gullyWeight;
         final float lac = this.lacunarity;
         final float g = this.gain;
         final float detailPow = this.detail;
-        final boolean detailIsCube = detailPow == 3.0f;
+        final boolean detailCube = this.detailIsCube;
         final int numOctaves = this.octaves;
-        final float slopeOnsetBase = s.slopeOnsetBase;
-        final float slopeOnsetRidge = s.slopeOnsetRidge;
-        final float slopeOnsetOctave = s.slopeOnsetOctave;
-        final float roundingMin = s.roundingMin;
-        final float roundingMax = s.roundingMax;
-        final PhacelleOctaveCache[] octaveCaches = scratch.octaveCaches;
+        final float slopeOnsetB = this.slopeOnsetBase;
+        final float slopeOnsetO = this.slopeOnsetOctave;
+        final float roundMin = this.roundingMin;
+        final float roundMax = this.roundingMax;
         final float[] expLut = EXP_WEIGHT_LUT;
 
-        // Step 3: Single procedural, ADDITIVE pass over all cells
-        for (int z = 0; z < tileSize; ++z) {
-            final int row = z * tileSize;
-            final float worldZ = (float) (worldBlockZ + z * cellSpacing);
+        float currentStrength = this.baseStrength;
+        float freq = this.baseFreq;
 
-            for (int x = 0; x < tileSize; ++x) {
-                final int idx = row + x;
-                final Cell cell = cells[idx];
+        float roundingForInput = lerp(
+                roundMin,
+                roundMax,
+                NoiseUtil.clamp(heightFade + 0.5f, 0.0f, 1.0f));
 
-                if (cell.erosionMask || cell.height <= groundLevel) {
-                    continue;
-                }
+        float combiMask = easeOut(smoothStart(
+                slopeLen * slopeOnsetB,
+                roundingForInput * slopeOnsetB));
 
-                final float baseHeight = heights[idx];
-                if (!Float.isFinite(baseHeight)) {
-                    continue;
-                }
+        float ridgeMapFadeTarget = heightFade;
+        float ridgeMapCombiMask = initialRidgeMask;
 
-                final float curSlopeX = slopeX[idx];
-                final float curSlopeZ = slopeZ[idx];
-                final float slopeLen = rawSlopeLen[idx];
+        float gullySlopeX = curSlopeX;
+        float gullySlopeZ = curSlopeZ;
 
-                // Used ONLY for masking / sediment seeding, never as a height offset.
-                final float heightFade = NoiseUtil.clamp((baseHeight - HEIGHT_MIDPOINT) * 2.0f, -1.0f, 1.0f);
+        float accumulatedHeightDelta = 0.0f; // blocks
+        float roundingMult = 1.0f;
+        float fadeTarget = 0.0f;
 
-                // Initial ridge mask, capped so it can't saturate (see RIDGE_MASK_MAX).
-                float ridgeMapCombiMask = Math.min(RIDGE_MASK_MAX,
-                        easeOut(slopeLen * RIDGE_SLOPE_SCALE * slopeOnsetRidge));
+        // Multi-octave flow erosion iteration
+        for (int octave = 0; octave < numOctaves; ++octave) {
+            float gullyLen = (float) Math.sqrt(gullySlopeX * gullySlopeX + gullySlopeZ * gullySlopeZ);
+            float normGullyX = gullyLen > 1e-10f ? gullySlopeX / gullyLen : 0.0f;
+            float normGullyZ = gullyLen > 1e-10f ? gullySlopeZ / gullyLen : 0.0f;
 
-                final float rawT = NoiseUtil.clamp((slopeLen - FLAT_SLOPE_START) / slopeGateRange, 0.0f, 1.0f);
-                if (rawT <= 0.0f) {
-                    cell.sediment = NoiseUtil.clamp(
-                            cell.sediment + heightFade * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
-                    cell.weirdness = ReferenceWeirdness.forLandCell(
-                            cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
-                    continue;
-                }
+            float sideDirX = -normGullyZ * phacelleFreqT;
+            float sideDirZ = normGullyX * phacelleFreqT;
+            float px = worldX * freq;
+            float pz = worldZ * freq;
+            int pIntX = px >= 0.0f ? (int) px : ((int) px == px ? (int) px : (int) px - 1);
+            int pIntZ = pz >= 0.0f ? (int) pz : ((int) pz == pz ? (int) pz : (int) pz - 1);
 
-                final float smoothSlope = gateSlope[idx];
-                final float ampT = NoiseUtil.clamp((smoothSlope - FLAT_SLOPE_START) / slopeGateRange, 0.0f, 1.0f);
-                final float flatGate = ampT * ampT * (3.0f - 2.0f * ampT);
+            PhacelleOctaveCache oc = octaveCaches[octave];
+            int latBase = oc.getOrPopulate(pIntX, pIntZ, this.seed + octave);
+            long packedXY = samplePhacelleCached(
+                    px - pIntX, pz - pIntZ,
+                    sideDirX, sideDirZ,
+                    phacelleOffT, phacelleMinM,
+                    oc.offX, oc.offZ, latBase, expLut
+            );
+            float phacelleX = Float.intBitsToFloat((int) (packedXY >>> 32));
+            float phacelleY = Float.intBitsToFloat((int) packedXY);
+            float phacelleZ = -normGullyZ * phacelleInvS;
+            float phacelleW = normGullyX * phacelleInvS;
 
-                final float erosionFactor = this.modifier.modify(cell, 1.0F);
-                final float worldX = (float) (worldBlockX + x * cellSpacing);
+            float sloping = Math.abs(phacelleY);
+            float gradient = currentStrength * phacelleFreqT * freq;
+            float gullySign = Math.signum(phacelleY);
+            gullySlopeX += gullySign * phacelleZ * gradient * gullyW;
+            gullySlopeZ += gullySign * phacelleW * gradient * gullyW;
 
-                float currentStrength = baseStrength;
-                float freq = baseFreq;
-
-                float roundingForInput = lerp(
-                        roundingMin,
-                        roundingMax,
-                        NoiseUtil.clamp(heightFade + 0.5f, 0.0f, 1.0f));
-
-                float combiMask = easeOut(smoothStart(
-                        slopeLen * slopeOnsetBase,
-                        roundingForInput * slopeOnsetBase));
-
-                float ridgeMapFadeTarget = heightFade;
-
-                float gullySlopeX = curSlopeX;
-                float gullySlopeZ = curSlopeZ;
-
-                float accumulatedHeightDelta = 0.0f; // blocks
-                float roundingMult = 1.0f;
-                float fadeTarget = 0.0f;
-
-                // Multi-octave flow erosion iteration
-                for (int octave = 0; octave < numOctaves; ++octave) {
-                    float gullyLen = (float) Math.sqrt(gullySlopeX * gullySlopeX + gullySlopeZ * gullySlopeZ);
-                    float normGullyX = gullyLen > 1e-10f ? gullySlopeX / gullyLen : 0.0f;
-                    float normGullyZ = gullyLen > 1e-10f ? gullySlopeZ / gullyLen : 0.0f;
-
-                    float sideDirX = -normGullyZ * phacelleFreqTau;
-                    float sideDirZ = normGullyX * phacelleFreqTau;
-                    float px = worldX * freq;
-                    float pz = worldZ * freq;
-                    int pIntX = px >= 0.0f ? (int) px : ((int) px == px ? (int) px : (int) px - 1);
-                    int pIntZ = pz >= 0.0f ? (int) pz : ((int) pz == pz ? (int) pz : (int) pz - 1);
-
-                    PhacelleOctaveCache oc = octaveCaches[octave];
-                    int latBase = oc.getOrPopulate(pIntX, pIntZ, this.seed + octave);
-                    long packedXY = samplePhacelleCached(
-                            px - pIntX, pz - pIntZ,
-                            sideDirX, sideDirZ,
-                            phacelleOffsetTau, phacelleMinMag,
-                            oc.offX, oc.offZ, latBase, expLut
-                    );
-                    float phacelleX = Float.intBitsToFloat((int) (packedXY >>> 32));
-                    float phacelleY = Float.intBitsToFloat((int) packedXY);
-                    float phacelleZ = -normGullyZ * phacelleInvScale;
-                    float phacelleW = normGullyX * phacelleInvScale;
-
-                    float sloping = Math.abs(phacelleY);
-                    float gradient = currentStrength * phacelleFreqTau * freq;
-                    float gullySign = Math.signum(phacelleY);
-                    gullySlopeX += gullySign * phacelleZ * gradient * gullyW;
-                    gullySlopeZ += gullySign * phacelleW * gradient * gullyW;
-
-                    float noiseTerm = phacelleX * gullyW;
-                    if (NON_NEGATIVE_NOISE) {
-                        noiseTerm = 0.5f * (noiseTerm + 1.0f);
-                    }
-                    float fadedGullyVal = lerp(fadeTarget, noiseTerm, combiMask);
-                    accumulatedHeightDelta += fadedGullyVal * currentStrength;
-                    fadeTarget = fadedGullyVal;
-
-                    float roundingOctave = lerp(
-                            roundingMin,
-                            roundingMax,
-                            NoiseUtil.clamp(phacelleX + 0.5f, 0.0f, 1.0f)) * roundingMult;
-                    float newMask = easeOut(smoothStart(sloping * slopeOnsetBase, roundingOctave * slopeOnsetBase));
-                    float invCombi = 1.0f - NoiseUtil.clamp(combiMask, 0.0f, 1.0f);
-                    float powed = detailIsCube ? (1.0f - invCombi * invCombi * invCombi) : powInv(combiMask, detailPow);
-                    combiMask = powed * newMask;
-
-                    ridgeMapFadeTarget = lerp(ridgeMapFadeTarget, phacelleX, ridgeMapCombiMask);
-                    ridgeMapCombiMask = Math.min(RIDGE_MASK_MAX,
-                            ridgeMapCombiMask * easeOut(sloping * slopeOnsetOctave));
-
-                    currentStrength *= g;
-                    freq *= lac;
-                    roundingMult *= ROUNDING_DECAY_PER_OCTAVE;
-                }
-
-                if (!Float.isFinite(accumulatedHeightDelta)) {
-                    continue;
-                }
-
-                cell.sediment = NoiseUtil.clamp(cell.sediment + ridgeMapFadeTarget * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
-                cell.weirdness = ReferenceWeirdness.forLandCell(
-                        cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
-
-                if (flatGate <= 0.0f || erosionFactor <= 0.0f) {
-                    continue;
-                }
-
-                final float sedimentModifier = Math.max(MIN_SEDIMENT_MODIFIER, 1.0F - cell.sediment);
-                final float capSlope = Math.min(smoothSlope, MAX_SLOPE_FOR_CAP);
-                final float maxDepth = MAX_DEPTH_PER_SLOPE * capSlope * this.scaleBlocks;
-                final float gatedBlocks = NoiseUtil.clamp(
-                        accumulatedHeightDelta * flatGate * sedimentModifier,
-                        -maxDepth, maxDepth);
-
-                final float nextHeight = this.applyBoundedHeightDelta(
-                        cell, baseHeight, envHi[idx], gatedBlocks, erosionFactor, worldH);
-                cell.heightErosion += (nextHeight - cell.height);
-                cell.height = nextHeight;
+            float noiseTerm = phacelleX * gullyW;
+            if (NON_NEGATIVE_NOISE) {
+                noiseTerm = 0.5f * (noiseTerm + 1.0f);
             }
+            float fadedGullyVal = lerp(fadeTarget, noiseTerm, combiMask);
+            accumulatedHeightDelta += fadedGullyVal * currentStrength;
+            fadeTarget = fadedGullyVal;
+
+            float roundingOctave = lerp(
+                    roundMin,
+                    roundMax,
+                    NoiseUtil.clamp(phacelleX + 0.5f, 0.0f, 1.0f)) * roundingMult;
+            float newMask = easeOut(smoothStart(sloping * slopeOnsetB, roundingOctave * slopeOnsetB));
+            float invCombi = 1.0f - NoiseUtil.clamp(combiMask, 0.0f, 1.0f);
+            float powed = detailCube ? (1.0f - invCombi * invCombi * invCombi) : powInv(combiMask, detailPow);
+            combiMask = powed * newMask;
+
+            ridgeMapFadeTarget = lerp(ridgeMapFadeTarget, phacelleX, ridgeMapCombiMask);
+            ridgeMapCombiMask = Math.min(RIDGE_MASK_MAX,
+                    ridgeMapCombiMask * easeOut(sloping * slopeOnsetO));
+
+            currentStrength *= g;
+            freq *= lac;
+            roundingMult *= ROUNDING_DECAY_PER_OCTAVE;
         }
 
-        // Keep land that was carved below the waterline at ground level, and keep heightErosion consistent.
-        for (Cell cell : cells) {
-            boolean wasLand = cell.preErosionHeight > this.levels.water;
-            boolean afterIsWater = cell.height <= this.levels.water;
+        if (!Float.isFinite(accumulatedHeightDelta)) {
+            return;
+        }
+
+        cell.sediment = NoiseUtil.clamp(cell.sediment + ridgeMapFadeTarget * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
+        cell.weirdness = ReferenceWeirdness.forLandCell(
+                cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
+
+        if (flatGate <= 0.0f || erosionFactor <= 0.0f) {
+            return;
+        }
+
+        final float sedimentModifier = Math.max(MIN_SEDIMENT_MODIFIER, 1.0F - cell.sediment);
+        final float capSlope = Math.min(smoothSlope, MAX_SLOPE_FOR_CAP);
+        final float maxDepth = MAX_DEPTH_PER_SLOPE * capSlope * this.scaleBlocks;
+        final float gatedBlocks = NoiseUtil.clamp(
+                accumulatedHeightDelta * flatGate * sedimentModifier,
+                -maxDepth, maxDepth);
+
+        final float nextHeight = this.applyBoundedHeightDelta(
+                cell, baseHeight, envMaxHeight, gatedBlocks, erosionFactor, this.worldHeight);
+        cell.heightErosion += (nextHeight - cell.height);
+        cell.height = nextHeight;
+    }
+
+    private static void finalizeRow(
+            final Cell[] cells,
+            final int row,
+            final int tileSize,
+            final float waterLevelGlobal,
+            final float groundLevelGlobal
+    ) {
+        final int end = row + tileSize;
+        for (int i = row; i < end; ++i) {
+            final Cell cell = cells[i];
+            boolean wasLand = cell.preErosionHeight > waterLevelGlobal;
+            boolean afterIsWater = cell.height <= waterLevelGlobal;
             if (wasLand && afterIsWater) {
-                cell.heightErosion += this.levels.ground - cell.height;
-                cell.height = this.levels.ground;
+                cell.heightErosion += groundLevelGlobal - cell.height;
+                cell.height = groundLevelGlobal;
             }
-            float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : this.levels.water;
+            float waterLevel = cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : waterLevelGlobal;
             boolean isHydrology = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
-            boolean isWater = cell.erosionMask || cell.height <= this.levels.ground
+            boolean isWater = cell.erosionMask || cell.height <= groundLevelGlobal
                     || (isHydrology && cell.height <= waterLevel);
             if (isWater) {
                 cell.sediment = -0.5f;
@@ -521,11 +618,11 @@ public class Erosion implements Filter {
                         cell.erosion = -0.37F;
                     }
                 } else {
-                    cell.weirdness = ReferenceWeirdness.forOcean(cell.macroBiomeId);
+                    cell.weirdness = ReferenceWeirdness.forOcean(cell.weirdnessVariant);
                 }
             } else {
                 cell.weirdness = ReferenceWeirdness.forLandCell(
-                        cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
+                        cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
             }
         }
     }

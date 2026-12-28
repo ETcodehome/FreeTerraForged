@@ -262,8 +262,7 @@ class RealChunkgenBenchmarkTest {
 							assertEquals(Float.floatToIntBits(expected.erosion), Float.floatToIntBits(got.erosion));
 							assertEquals(Float.floatToIntBits(expected.weirdness), Float.floatToIntBits(got.weirdness));
 							assertEquals(Float.floatToIntBits(expected.continentalness), Float.floatToIntBits(got.continentalness));
-							assertEquals(expected.biomeRegionX, got.biomeRegionX);
-							assertEquals(expected.biomeRegionZ, got.biomeRegionZ);
+							assertEquals(Float.floatToIntBits(expected.weirdnessVariant), Float.floatToIntBits(got.weirdnessVariant));
 							checked++;
 						}
 					}

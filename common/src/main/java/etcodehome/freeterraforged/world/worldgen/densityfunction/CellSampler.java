@@ -505,7 +505,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 						);
 						float cliffMag = NoiseUtil.lerp(0.42F, ReferenceWeirdness.PEAK_MAGNITUDE, cliffT);
 						float mag = Math.min(Math.max(Math.abs(w), cliffMag), ReferenceWeirdness.PEAK_MAGNITUDE);
-						float sign = w != 0.0F ? Math.signum(w) : (cell.macroBiomeId >= 0.5F ? 1.0F : -1.0F);
+						float sign = w != 0.0F ? Math.signum(w) : (cell.weirdnessVariant >= 0.0F ? 1.0F : -1.0F);
 						return sign * mag;
 					}
 					boolean isCoast = !isMountain && cell.terrain != TerrainType.MUSHROOM_FIELDS && (
@@ -524,13 +524,6 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 					}
 				}
 				return w;
-			}
-		},
-		BIOME_REGION("biome_region") {
-			
-			@Override
-			public float read(Cell cell, Heightmap heightmap) {
-				return cell.biomeRegionId;
 			}
 		},
 		TEMPERATURE("temperature") {

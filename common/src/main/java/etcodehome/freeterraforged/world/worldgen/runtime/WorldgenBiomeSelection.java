@@ -19,7 +19,6 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.concurrent.Resource;
 import etcodehome.freeterraforged.world.worldgen.biome.FTFClimateSampler;
 import etcodehome.freeterraforged.world.worldgen.biome.ClimateQuerySemantics;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
@@ -28,6 +27,7 @@ import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeTags;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.ClimateDepthFunction;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 public final class WorldgenBiomeSelection {
 	private static final Class<?> CONSTANT_DENSITY_CLASS = DensityFunctions.zero().getClass();
@@ -200,6 +200,7 @@ public final class WorldgenBiomeSelection {
 		private final BiomeReplacementPlan replacement;
 		private final WorldgenExecution execution;
 		private final boolean isolatedParallelRead;
+		private final boolean usesSpatialCells;
 		private final Set<Holder<Biome>> possibleBiomes;
 		@org.jetbrains.annotations.Nullable
 		private final MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator columnPolicy;
@@ -230,6 +231,7 @@ public final class WorldgenBiomeSelection {
 			this.replacement = plan.biomeReplacement().plan();
 			this.execution = plan.execution();
 			this.isolatedParallelRead = this.execution.supportsIsolatedParallelRead(QUERY_FACETS);
+			this.usesSpatialCells = requiresSpatialCells(this.providers, this.decoration);
 			this.possibleBiomes = Set.copyOf(possibleBiomes);
 			this.columnPolicy = detectColumnPolicy(
 				this.directInput,
@@ -239,6 +241,21 @@ public final class WorldgenBiomeSelection {
 				this.providers,
 				this.replacement
 			);
+		}
+
+		private static boolean requiresSpatialCells(
+			WorldgenPlans.ProviderSelection providers,
+			WorldgenPlans.SelectionDecoration decoration
+		) {
+			if (providers.providers().size() > 1) {
+				return true;
+			}
+			for (WorldgenPlans.SelectionDecoratorStage stage : decoration.stages()) {
+				if (!(stage.decorator() instanceof MinecraftWorldgenPlanCompiler.FtfUndergroundPolicyDecorator)) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		@org.jetbrains.annotations.Nullable
@@ -393,6 +410,10 @@ public final class WorldgenBiomeSelection {
 			return this.isolatedParallelRead;
 		}
 
+		public boolean usesSpatialCells() {
+			return this.usesSpatialCells;
+		}
+
 		public Set<Holder<Biome>> possibleBiomes() {
 			return this.possibleBiomes;
 		}
@@ -432,20 +453,15 @@ public final class WorldgenBiomeSelection {
 			WorldgenPlans.SpatialResult spatial = rtfSampler.getBiomeCellCache()
 				.find(this.plan, quartX, quartZ);
 			if (spatial == null) {
-				etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache colCache =
-					etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache.get();
-				if (colCache.matches(generatorContext.cacheGenerationId(), quartX, quartZ)) {
-					spatial = this.requireSpatialResolver().resolve(
-						colCache.regionX, colCache.regionZ
-					);
-				} else try (Resource<Cell> resource = Cell.getResource()) {
-					Cell cell = resource.get().reset();
-					generatorContext.lookup.applyBiomeRegion(
-						cell, QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ)
+				if (this.usesSpatialCells) {
+					long packed = generatorContext.heightmap.climate().resolveProviderCell(
+						QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ)
 					);
 					spatial = this.requireSpatialResolver().resolve(
-						cell.biomeRegionX, cell.biomeRegionZ
+						PosUtil.unpackLeft(packed), PosUtil.unpackRight(packed)
 					);
+				} else {
+					spatial = this.requireSpatialResolver().resolve(0L, 0L);
 				}
 				rtfSampler.getBiomeCellCache().store(this.plan, quartX, quartZ, spatial);
 			}
@@ -735,9 +751,7 @@ public final class WorldgenBiomeSelection {
 		public void fillChunkBiomes(
 			ChunkAccess chunk,
 			int chunkQuartX,
-			int chunkQuartZ,
-			long[] internalRegionX,
-			long[] internalRegionZ
+			int chunkQuartZ
 		) {
 			boolean perfActive = etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker.ACTIVE;
 			long tInit0 = perfActive ? System.nanoTime() : 0L;
@@ -745,15 +759,29 @@ public final class WorldgenBiomeSelection {
 			int minCoverageZeroThresholdY = Integer.MAX_VALUE;
 			boolean allAlwaysBgUnderground = true;
 			boolean allUndergroundEqualsSurface = true;
+			var climate = this.generatorContext.heightmap.climate();
+			boolean needsSpatial = this.executable.usesSpatialCells();
+			long[] internalTileX = new long[16];
+			long[] internalTileZ = new long[16];
 
 			for (int qz = 0; qz < 4; qz++) {
+				int blockZ = QuartPos.toBlock(chunkQuartZ + qz);
 				for (int qx = 0; qx < 4; qx++) {
 					int slot = qz * 4 + qx;
+					long tileX = 0L;
+					long tileZ = 0L;
+					if (needsSpatial) {
+						long packed = climate.resolveProviderCell(QuartPos.toBlock(chunkQuartX + qx), blockZ);
+						tileX = PosUtil.unpackLeft(packed);
+						tileZ = PosUtil.unpackRight(packed);
+					}
+					internalTileX[slot] = tileX;
+					internalTileZ[slot] = tileZ;
 					ColumnState state = this.slots[slot];
 					if (state == null) {
 						state = this.initColumn(
 							chunkQuartX + qx, chunkQuartZ + qz,
-							internalRegionX[slot], internalRegionZ[slot]
+							tileX, tileZ
 						);
 						this.slots[slot] = state;
 					}
@@ -823,8 +851,8 @@ public final class WorldgenBiomeSelection {
 							int slot = qz * 4 + qx;
 							ColumnState state = this.slots[slot];
 							int quartZ = chunkQuartZ + qz;
-							long rx = internalRegionX[slot];
-							long rz = internalRegionZ[slot];
+							long rx = internalTileX[slot];
+							long rz = internalTileZ[slot];
 							for (int qy = 0; qy < 4; qy++) {
 								container.getAndSetUnchecked(
 									qx, qy, qz,

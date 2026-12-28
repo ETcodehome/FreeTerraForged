@@ -25,12 +25,12 @@ public class FTFPlacementModifiers {
     	return new BlacklistDimensionFilter(ImmutableList.copyOf(levels));
     }
 	
-    public static FastPoissonModifier poisson(int radius, float scale, float biomeFade, int densityVariationScale, float densityVariation) {
-		 return poisson(radius, scale, 0.8F, biomeFade, densityVariationScale, densityVariation);
+    public static FastPoissonModifier poisson(int radius, float scale, int densityVariationScale, float densityVariation) {
+		 return poisson(radius, scale, 0.8F, densityVariationScale, densityVariation);
 	}
 	
-    public static FastPoissonModifier poisson(int radius, float scale, float jitter, float biomeFade, int densityVariationScale, float densityVariation) {
-		 return new FastPoissonModifier(radius, scale, jitter, biomeFade, densityVariationScale, densityVariation);
+    public static FastPoissonModifier poisson(int radius, float scale, float jitter, int densityVariationScale, float densityVariation) {
+		 return new FastPoissonModifier(radius, scale, jitter, densityVariationScale, densityVariation);
 	}
     
     @Deprecated

@@ -129,8 +129,6 @@ public final class WorldgenPerfTracker {
 		public long biomesColumnInitNanos;
 		public long biomesSectionFillNanos;
 		public long biomesColumnInitCount;
-		public long applyBiomeRegionCount;
-		public long applyBiomeRegionNanos;
 		public long resolveBiomeCount;
 		public long resolveBiomeNanos;
 		public int resolveBiomeDepth;
@@ -218,8 +216,6 @@ public final class WorldgenPerfTracker {
 			this.biomesColumnInitNanos = 0L;
 			this.biomesSectionFillNanos = 0L;
 			this.biomesColumnInitCount = 0L;
-			this.applyBiomeRegionCount = 0L;
-			this.applyBiomeRegionNanos = 0L;
 			this.resolveBiomeCount = 0L;
 			this.resolveBiomeNanos = 0L;
 			this.resolveBiomeDepth = 0;
@@ -517,7 +513,6 @@ public final class WorldgenPerfTracker {
 		long standaloneApplyCount = 0, standaloneApplyNanos = 0;
 		long[] callerCounts = new long[ApplyCellCaller.values().length];
 		long[] callerNanos = new long[ApplyCellCaller.values().length];
-		long applyBiomeRegionCount = 0, applyBiomeRegionNanos = 0;
 		long biomesNoiseChunkNanos = 0, biomesFlowFieldNanos = 0, biomesColumnInitNanos = 0, biomesSectionFillNanos = 0, biomesColumnInitCount = 0;
 		long resolveBiomeCount = 0, resolveBiomeNanos = 0;
 		long climateSamplerCount = 0, climateSamplerNanos = 0;
@@ -597,8 +592,6 @@ public final class WorldgenPerfTracker {
 			biomesColumnInitNanos += s.biomesColumnInitNanos;
 			biomesSectionFillNanos += s.biomesSectionFillNanos;
 			biomesColumnInitCount += s.biomesColumnInitCount;
-			applyBiomeRegionCount += s.applyBiomeRegionCount;
-			applyBiomeRegionNanos += s.applyBiomeRegionNanos;
 			resolveBiomeCount += s.resolveBiomeCount;
 			resolveBiomeNanos += s.resolveBiomeNanos;
 			climateSamplerCount += s.climateSamplerCount;
@@ -868,9 +861,6 @@ public final class WorldgenPerfTracker {
 			"   resolveBiome / resolveInCell       : %,10d calls | %8.1f ms (%.2f us/call)",
 			resolveBiomeCount, resolveBiomeNanos / 1_000_000.0,
 			resolveBiomeCount > 0 ? (resolveBiomeNanos / 1_000.0) / resolveBiomeCount : 0.0));
-		lines.add(String.format(Locale.ROOT,
-			"   WorldLookup.applyBiomeRegion       : %,10d calls | %8.1f ms",
-			applyBiomeRegionCount, applyBiomeRegionNanos / 1_000_000.0));
 		lines.add(String.format(Locale.ROOT,
 			"   Climate.Sampler.sample             : %,10d calls | %8.1f ms",
 			climateSamplerCount, climateSamplerNanos / 1_000_000.0));

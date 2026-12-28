@@ -51,13 +51,9 @@ public class Cell {
     /// Packed 0x00RRGGBB preview color blended from all contributing Voronoi terrain regions
     /// (and mountain-chain transitions), or -1 when unblended.
     public int terrainRegionBlendRgb = -1;
-    public float biomeRegionId;
-    public float biomeRegionEdge;
-    public float biomeRegionCenterX;
-    public float biomeRegionCenterZ;
-    public long biomeRegionX;
-    public long biomeRegionZ;
-    public float macroBiomeId;
+    /// Signed [-1.0F, +1.0F] pure noise field driving weirdness variant sign on land and
+    /// continuous signed weirdness over open ocean.
+    public float weirdnessVariant;
     public float riverMask;
     public float riverWaterLevel = 0.0F;
     /// Minimum normalized height floor for dry lake-rim cells so TerrainFilters (CliffRelaxation
@@ -100,7 +96,6 @@ public class Cell {
     public int batchIndex = -1;
 
     public Cell() {
-        this.biomeRegionEdge = 1.0F;
         this.riverMask = 1.0F;
         this.erosionMask = false;
         this.terrain = TerrainType.NONE;
@@ -121,13 +116,7 @@ public class Cell {
         this.terrainRegionCenterX = other.terrainRegionCenterX;
         this.terrainRegionCenterZ = other.terrainRegionCenterZ;
         this.terrainRegionBlendRgb = other.terrainRegionBlendRgb;
-        this.biomeRegionId = other.biomeRegionId;
-        this.biomeRegionEdge = other.biomeRegionEdge;
-        this.biomeRegionCenterX = other.biomeRegionCenterX;
-        this.biomeRegionCenterZ = other.biomeRegionCenterZ;
-        this.biomeRegionX = other.biomeRegionX;
-        this.biomeRegionZ = other.biomeRegionZ;
-        this.macroBiomeId = other.macroBiomeId;
+        this.weirdnessVariant = other.weirdnessVariant;
         this.riverMask = other.riverMask;
         this.continentX = other.continentX;
         this.continentZ = other.continentZ;
