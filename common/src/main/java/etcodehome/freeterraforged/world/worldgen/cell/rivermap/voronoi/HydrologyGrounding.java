@@ -1362,13 +1362,23 @@ final class HydrologyGrounding {
      *   <li>Pass D: Targeted post-carve verification of elevated lake shorelines.</li>
      * </ol>
      */
+    record FloodplainSynthContext(
+            JitteredDelaunayMesh mesh,
+            float[] rawH,
+            boolean[] isOcean,
+            boolean[] isLakeCell,
+            boolean[] isRiverNode,
+            float streamHeadQ,
+            long fpSeed
+    ) {}
+
     static GroundedResult groundNetwork(
             Heightmap heightmap,
             HydrologyGraph.RiverReach[] reaches,
             HydrologyGraph.LakeBasin[] lakes,
             BasinGridCache[] lakeGridCaches,
             HydrologyGraph.DeltaFan[] deltas,
-            HydrologyGraph.FloodplainZone[] floodplains,
+            FloodplainSynthContext fpCtx,
             int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
             boolean enforceOwnerCluster,
             long ownerClusterKey,
@@ -1380,7 +1390,7 @@ final class HydrologyGrounding {
     ) {
         int count = reaches.length;
         if (count == 0) {
-            return new GroundedResult(reaches, lakes, lakeGridCaches, floodplains);
+            return new GroundedResult(reaches, lakes, lakeGridCaches, new HydrologyGraph.FloodplainZone[0], 0L);
         }
 
         float waterLevel = levels.water;
@@ -1395,17 +1405,18 @@ final class HydrologyGrounding {
         HydrologyGraph.RiverReach[] working = new HydrologyGraph.RiverReach[count];
         final HydrologyGraph.RiverReach[] passADst = working;
         float[][] bankCeils = new float[count][];
+        final float[][] passACeils = bankCeils;
         boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
 
         if (count < 24 || onHydroPool) {
             AtomicInteger seqCursor = new AtomicInteger(0);
-            groundPassAWorkStealing(heightmap, reaches, lakes, passADst, bankCeils, seqCursor,
+            groundPassAWorkStealing(heightmap, reaches, lakes, passADst, passACeils, seqCursor,
                     waterLevel, unit, shallowOceanCP, minElevY, passACache);
         } else {
             int workers = Math.min(ThreadPools.availableProcessors(), Math.max(2, count / 8));
             AtomicInteger nextReach = new AtomicInteger(0);
             ThreadPools.runParallel(ThreadPools.HYDROLOGY, workers, w ->
-                    groundPassAWorkStealing(heightmap, reaches, lakes, passADst, bankCeils, nextReach,
+                    groundPassAWorkStealing(heightmap, reaches, lakes, passADst, passACeils, nextReach,
                             waterLevel, unit, shallowOceanCP, minElevY, passACache));
         }
 
@@ -1415,20 +1426,76 @@ final class HydrologyGrounding {
         // PASS B: Exact Monotonic Upstream -> Downstream DAG Propagation + Grade Limiting
         // ---------------------------------------------------------------------
         propagateMonotonicDag(working, bankCeils, confGraph, waterLevel, unit, null);
+        if (lakes != null && lakes.length > 0 && clampReachesToLoweredLakes(working, lakes, waterLevel)) {
+            propagateMonotonicDag(working, bankCeils, confGraph, waterLevel, unit, null);
+        }
+
+        // ---------------------------------------------------------------------
+        // POST-PASS-B FLOODPLAIN, BRAID & OXBOW SYNTHESIS ON TRUE GROUNDED REACHES
+        // Synthesizing after Pass A/B ensures canyons and high plateaus never steal regional
+        // spacing slots from genuine flat alluvial valleys and prevents orphaned mountain braids.
+        // ---------------------------------------------------------------------
+        long tFpStart = System.nanoTime();
+        HydrologyGraph.FloodplainZone[] floodplains;
+        if (fpCtx != null) {
+            FloodplainSynthesizer.SynthesisResult fpRes = FloodplainSynthesizer.synthesize(
+                    heightmap,
+                    fpCtx.mesh(), fpCtx.rawH(), fpCtx.isOcean(), fpCtx.isLakeCell(), fpCtx.isRiverNode(),
+                    working, deltas,
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                    enforceOwnerCluster, ownerClusterKey,
+                    settings, levels, fpCtx.streamHeadQ(), fpCtx.fpSeed()
+            );
+            floodplains = fpRes.floodplains();
+            HydrologyGraph.RiverReach[] expandedSrc = fpRes.reaches();
+            if (expandedSrc.length > count) {
+                int newCount = expandedSrc.length;
+                HydrologyGraph.RiverReach[] expandedWorking = Arrays.copyOf(working, newCount);
+                float[][] expandedCeils = Arrays.copyOf(bankCeils, newCount);
+                int addedBraids = newCount - count;
+                AtomicInteger braidCursor = new AtomicInteger(count);
+                if (addedBraids < 24 || onHydroPool) {
+                    groundPassAWorkStealing(heightmap, expandedSrc, lakes, expandedWorking, expandedCeils,
+                            braidCursor, waterLevel, unit, shallowOceanCP, minElevY, passACache);
+                } else {
+                    int bWorkers = Math.min(ThreadPools.availableProcessors(), Math.max(2, addedBraids / 8));
+                    ThreadPools.runParallel(ThreadPools.HYDROLOGY, bWorkers, w ->
+                            groundPassAWorkStealing(heightmap, expandedSrc, lakes, expandedWorking, expandedCeils,
+                                    braidCursor, waterLevel, unit, shallowOceanCP, minElevY, passACache));
+                }
+                working = expandedWorking;
+                bankCeils = expandedCeils;
+                confGraph = buildConfluenceGraph(working);
+                propagateMonotonicDag(working, bankCeils, confGraph, waterLevel, unit, null);
+            }
+        } else {
+            floodplains = new HydrologyGraph.FloodplainZone[0];
+        }
+        long fpNanos = System.nanoTime() - tFpStart;
 
         // ---------------------------------------------------------------------
         // PASS C: Exact Zone-4 Valley-Cone Grounding bounded by each reach's true maxInfluenceRadius
         // ---------------------------------------------------------------------
         working = rebuildInfluenceRadii(working, unit, slopeRatio);
-        HydrologyGraph.FloodplainZone[] syncedFps = syncFloodplains(heightmap, floodplains, working,
+        HydrologyGraph.FloodplainZone[] activeTemplateFps = floodplains;
+        HydrologyGraph.FloodplainZone[] syncedFps = syncFloodplains(heightmap, activeTemplateFps, working,
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
                 waterLevel, unit, shallowOceanCP, slopeRatio);
+        // Prune braided distributaries belonging to rejected floodplains immediately so orphaned
+        // mountain braids never carve degenerate hillside offshoots or distort Pass C/D grounding.
+        PrunedBraidsResult preCPruned = pruneOrphanedFloodplainBraids(working, syncedFps, activeTemplateFps);
+        if (preCPruned.pruned()) {
+            working = preCPruned.reaches();
+            syncedFps = preCPruned.survivingFps();
+            activeTemplateFps = preCPruned.templateFps();
+            confGraph = buildConfluenceGraph(working);
+        }
         relaxValleyCones(working, syncedFps, lakes, confGraph,
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                 waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 12);
 
         working = rebuildInfluenceRadii(working, unit, slopeRatio);
-        HydrologyGraph.FloodplainZone[] groundedFps = syncFloodplains(heightmap, floodplains, working,
+        HydrologyGraph.FloodplainZone[] groundedFps = syncFloodplains(heightmap, activeTemplateFps, working,
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
                 waterLevel, unit, shallowOceanCP, slopeRatio);
 
@@ -1490,7 +1557,7 @@ final class HydrologyGrounding {
                                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                                 waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 6);
                         working = rebuildInfluenceRadii(working, unit, slopeRatio);
-                        groundedFps = syncFloodplains(heightmap, floodplains, working,
+                        groundedFps = syncFloodplains(heightmap, activeTemplateFps, working,
                                 domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
                                 waterLevel, unit, shallowOceanCP, slopeRatio);
                     }
@@ -1556,7 +1623,7 @@ final class HydrologyGrounding {
                             domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                             waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 6);
                     working = rebuildInfluenceRadii(working, unit, slopeRatio);
-                    groundedFps = syncFloodplains(heightmap, floodplains, working,
+                    groundedFps = syncFloodplains(heightmap, activeTemplateFps, working,
                             domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
                             waterLevel, unit, shallowOceanCP, slopeRatio);
                 }
@@ -1567,7 +1634,7 @@ final class HydrologyGrounding {
                         domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                         waterLevel, unit, slopeRatio, settings.channels.bankHeight, minElevY, 6);
                 working = rebuildInfluenceRadii(working, unit, slopeRatio);
-                groundedFps = syncFloodplains(heightmap, floodplains, working,
+                groundedFps = syncFloodplains(heightmap, activeTemplateFps, working,
                         domainMinX, domainMinZ, domainMaxX, domainMaxZ, enforceOwnerCluster, ownerClusterKey,
                         waterLevel, unit, shallowOceanCP, slopeRatio);
             }
@@ -1677,6 +1744,12 @@ final class HydrologyGrounding {
                 }
             }
         }
+        // Prune any braids whose owning floodplain was rejected during Pass C or Pass D.
+        PrunedBraidsResult postDPruned = pruneOrphanedFloodplainBraids(working, groundedFps, activeTemplateFps);
+        if (postDPruned.pruned()) {
+            working = postDPruned.reaches();
+            groundedFps = postDPruned.survivingFps();
+        }
         // Final 1:1 terrain + carved-valley grounding and verification for every oxbow lake
         // across all surviving floodplains after Pass C & Pass D have converged.
         groundedFps = groundAndVerifyOxbows(
@@ -1684,14 +1757,15 @@ final class HydrologyGrounding {
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                 enforceOwnerCluster, ownerClusterKey,
                 waterLevel, unit, shallowOceanCP, slopeRatio, settings.channels.bankHeight);
-        return new GroundedResult(working, finalLakes, finalCaches, groundedFps);
+        return new GroundedResult(working, finalLakes, finalCaches, groundedFps, fpNanos);
     }
 
     record GroundedResult(
             HydrologyGraph.RiverReach[] reaches,
             HydrologyGraph.LakeBasin[] lakes,
             BasinGridCache[] lakeCaches,
-            HydrologyGraph.FloodplainZone[] floodplains
+            HydrologyGraph.FloodplainZone[] floodplains,
+            long floodplainNanos
     ) {}
 
     private static int countLowlandLakes(HydrologyGraph.LakeBasin[] lakes, float minElevY) {
@@ -3448,8 +3522,7 @@ final class HydrologyGrounding {
             HydrologyGraph.RiverReach parent = reaches[fp.reachId];
             float[] newWy = Arrays.copyOf(fp.waterY, fp.waterY.length);
             int pn = parent.xs.length;
-            float maxExcessBlocks = 0.0F;
-            float sumExcessBlocks = 0.0F;
+            float parentMaxExcess = 0.0F;
             for (int i = 0; i < fp.xs.length; i++) {
                 float bestD2 = Float.MAX_VALUE;
                 float parentWy = newWy[i];
@@ -3470,74 +3543,20 @@ final class HydrologyGrounding {
                 if (i > 0 && newWy[i] > newWy[i - 1]) {
                     newWy[i] = newWy[i - 1];
                 }
-                float hCenter = sampleTerrainH(heightmap, probe, fp.xs[i], fp.zs[i], shallowOceanCP, waterLevel);
-                float ex = Math.max(0.0F, (hCenter - newWy[i]) * invUnit);
-                sumExcessBlocks += ex;
-                float rimEx = Math.max(ex, (parentTy - newWy[i]) * invUnit);
-                if (rimEx > maxExcessBlocks) {
-                    maxExcessBlocks = rimEx;
+                float rimEx = Math.max(0.0F, (parentTy - newWy[i]) * invUnit);
+                if (rimEx > parentMaxExcess) {
+                    parentMaxExcess = rimEx;
                 }
             }
-            // Alluvial floodplains only belong in gentle low-relief valleys, never carved deep into flat high plateaus.
-            float meanExcessBlocks = sumExcessBlocks / Math.max(1, fp.xs.length);
-            if (meanExcessBlocks > MAX_FLOODPLAIN_MEAN_INCISION_BLOCKS) {
+            float geomMaxExcess = validateFloodplainGeometry(
+                    heightmap, probe, uplift, fp.xs, fp.zs, newWy, fp.halfWidth,
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                    enforceOwnerCluster, ownerClusterKey, waterLevel, unit, shallowOceanCP
+            );
+            if (geomMaxExcess < 0.0F) {
                 continue;
             }
-            // Verify lateral bench edges don't excavate a deep flat-plateau sinkhole (> 16.5 blk below flat plain)
-            boolean cutsFlatPlateauSinkhole = false;
-            int checkStride = Math.max(1, fp.xs.length / 18);
-            for (int i = 1; i < fp.xs.length - 1 && !cutsFlatPlateauSinkhole; i += checkStride) {
-                float dx = fp.xs[i + 1] - fp.xs[i - 1];
-                float dz = fp.zs[i + 1] - fp.zs[i - 1];
-                float len = (float) Math.sqrt(dx * dx + dz * dz);
-                if (len < 1.0e-3F) continue;
-                float nx = -dz / len;
-                float nz = dx / len;
-                float hw = fp.halfWidth[i];
-                float h0 = sampleTerrainH(heightmap, probe, fp.xs[i], fp.zs[i], shallowOceanCP, waterLevel);
-                for (int side = -1; side <= 1; side += 2) {
-                    float mx = fp.xs[i] + nx * side * hw;
-                    float mz = fp.zs[i] + nz * side * hw;
-                    float ox = fp.xs[i] + nx * side * (hw * 1.9F + 40.0F);
-                    float oz = fp.zs[i] + nz * side * (hw * 1.9F + 40.0F);
-                    float fx = fp.xs[i] + nx * side * (hw * 2.6F + 90.0F);
-                    float fz = fp.zs[i] + nz * side * (hw * 2.6F + 90.0F);
-                    if (fx <= domainMinX + 48.0F || fx >= domainMaxX - 48.0F
-                            || fz <= domainMinZ + 48.0F || fz >= domainMaxZ - 48.0F) {
-                        cutsFlatPlateauSinkhole = true;
-                        break;
-                    }
-                    float hMid = sampleTerrainH(heightmap, probe, mx, mz, shallowOceanCP, waterLevel);
-                    if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
-                        cutsFlatPlateauSinkhole = true;
-                        break;
-                    }
-                    float hOut = sampleTerrainH(heightmap, probe, ox, oz, shallowOceanCP, waterLevel);
-                    if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
-                        cutsFlatPlateauSinkhole = true;
-                        break;
-                    }
-                    float hFar = sampleTerrainH(heightmap, probe, fx, fz, shallowOceanCP, waterLevel);
-                    if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
-                        cutsFlatPlateauSinkhole = true;
-                        break;
-                    }
-                    float latMax = Math.max(hMid, Math.max(hOut, hFar));
-                    float latEx = Math.max(0.0F, (latMax - newWy[i]) * invUnit);
-                    if (latEx > maxExcessBlocks) {
-                        maxExcessBlocks = latEx;
-                    }
-                    float relief = (Math.max(h0, Math.max(hMid, hOut)) - Math.min(h0, Math.min(hMid, hOut))) * invUnit;
-                    float inc = (hOut - newWy[i]) * invUnit;
-                    if (relief <= 10.5F && inc > 16.5F) {
-                        cutsFlatPlateauSinkhole = true;
-                        break;
-                    }
-                }
-            }
-            if (cutsFlatPlateauSinkhole) {
-                continue;
-            }
+            float maxExcessBlocks = Math.max(parentMaxExcess, geomMaxExcess);
             HydrologyGraph.OxbowLake[] newOxbows = new HydrologyGraph.OxbowLake[fp.oxbows.length];
             for (int oi = 0; oi < fp.oxbows.length; oi++) {
                 HydrologyGraph.OxbowLake ox = fp.oxbows[oi];
@@ -3573,6 +3592,268 @@ final class HydrologyGrounding {
             ));
         }
         return surviving.toArray(new HydrologyGraph.FloodplainZone[0]);
+    }
+
+    /**
+     * Evaluates a single floodplain centerline station for domain/cluster containment, lateral relief,
+     * and flat-plateau sinkholes. Returns the local maximum lateral excess in blocks ({@code >= 0}),
+     * or {@code -1} if this station fails containment or cuts a flat-plateau sinkhole.
+     */
+    static float validateFloodplainStation(
+            Heightmap heightmap,
+            Cell probe,
+            UpliftContinentGenerator uplift,
+            float cx,
+            float cz,
+            float nx,
+            float nz,
+            float wy,
+            float hw,
+            int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
+            float waterLevel,
+            float unit,
+            float shallowOceanCP
+    ) {
+        float invUnit = 1.0F / unit;
+        float h0 = sampleTerrainH(heightmap, probe, cx, cz, shallowOceanCP, waterLevel);
+        float maxEx = Math.max(0.0F, (h0 - wy) * invUnit);
+        float outDist = hw * 1.45F + 40.0F;
+        float farDist = Math.min(460.0F, hw * 1.95F + 70.0F);
+        float realismDist = Math.min(260.0F, hw * 2.2F + 80.0F);
+
+        for (int side = -1; side <= 1; side += 2) {
+            float mx = cx + nx * side * hw;
+            float mz = cz + nz * side * hw;
+            float ox = cx + nx * side * outDist;
+            float oz = cz + nz * side * outDist;
+            float fx = cx + nx * side * farDist;
+            float fz = cz + nz * side * farDist;
+            if (fx <= domainMinX + 48.0F || fx >= domainMaxX - 48.0F
+                    || fz <= domainMinZ + 48.0F || fz >= domainMaxZ - 48.0F) {
+                return -1.0F;
+            }
+            float hMid = sampleTerrainH(heightmap, probe, mx, mz, shallowOceanCP, waterLevel);
+            if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
+                return -1.0F;
+            }
+            float hOut = sampleTerrainH(heightmap, probe, ox, oz, shallowOceanCP, waterLevel);
+            if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
+                return -1.0F;
+            }
+            float hFar = sampleTerrainH(heightmap, probe, fx, fz, shallowOceanCP, waterLevel);
+            if (enforceOwnerCluster && !isSameOwnerOrOcean(probe, uplift, ownerClusterKey, shallowOceanCP)) {
+                return -1.0F;
+            }
+            float latMax = Math.max(hMid, Math.max(hOut, hFar));
+            float latEx = Math.max(0.0F, (latMax - wy) * invUnit);
+            if (latEx > maxEx) {
+                maxEx = latEx;
+            }
+
+            // Check flat-plateau sinkhole at both the bluff shoulder (outDist) and the 260-block
+            // topology-realism probe radius so narrow and wide floodplains alike never carve deep
+            // craters into gentle surrounding plains.
+            if (outDist <= 280.0F) {
+                float relief = (Math.max(h0, Math.max(hMid, hOut)) - Math.min(h0, Math.min(hMid, hOut))) * invUnit;
+                float inc = (hOut - wy) * invUnit;
+                if (relief <= 11.0F && inc > 17.0F) {
+                    return -1.0F;
+                }
+            }
+            float hRealism;
+            if (Math.abs(realismDist - outDist) < 12.0F) {
+                hRealism = hOut;
+            } else if (Math.abs(realismDist - farDist) < 12.0F) {
+                hRealism = hFar;
+            } else {
+                float rx = cx + nx * side * realismDist;
+                float rz = cz + nz * side * realismDist;
+                hRealism = sampleTerrainH(heightmap, probe, rx, rz, shallowOceanCP, waterLevel);
+            }
+            float realMin = Math.min(h0, Math.min(hMid, hRealism));
+            float realMax = Math.max(h0, Math.max(hMid, hRealism));
+            if (outDist < realismDist) {
+                realMin = Math.min(realMin, hOut);
+                realMax = Math.max(realMax, hOut);
+            }
+            float realRelief = (realMax - realMin) * invUnit;
+            float realInc = (hRealism - wy) * invUnit;
+            if (realRelief <= 11.0F && realInc > 17.0F) {
+                return -1.0F;
+            }
+        }
+        return maxEx;
+    }
+
+    /**
+     * Validates a candidate or grounded floodplain spine against 1:1 terrain incision, domain/cluster
+     * containment, and flat-plateau sinkhole criteria. Shared by {@link FloodplainSynthesizer}
+     * (before claiming a regional spacing slot) and {@link #syncFloodplains} (after Pass C/D).
+     *
+     * @return maximum observed lateral/center excess in blocks ({@code >= 0}), or {@code -1} if rejected.
+     */
+    static float validateFloodplainGeometry(
+            Heightmap heightmap,
+            Cell probe,
+            UpliftContinentGenerator uplift,
+            float[] xs,
+            float[] zs,
+            float[] wy,
+            float[] halfWidth,
+            int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
+            float waterLevel,
+            float unit,
+            float shallowOceanCP
+    ) {
+        int n = xs.length;
+        if (n < 3) {
+            return -1.0F;
+        }
+        float invUnit = 1.0F / unit;
+        float sumExcessBlocks = 0.0F;
+        float maxExcessBlocks = 0.0F;
+
+        for (int i = 0; i < n; i++) {
+            float hCenter = sampleTerrainH(heightmap, probe, xs[i], zs[i], shallowOceanCP, waterLevel);
+            float ex = Math.max(0.0F, (hCenter - wy[i]) * invUnit);
+            sumExcessBlocks += ex;
+            if (ex > maxExcessBlocks) {
+                maxExcessBlocks = ex;
+            }
+        }
+        float meanExcessBlocks = sumExcessBlocks / n;
+        if (meanExcessBlocks > MAX_FLOODPLAIN_MEAN_INCISION_BLOCKS) {
+            return -1.0F;
+        }
+
+        // Verify domain/owner-cluster containment within actual floodplain influence and reject any
+        // floodplain transect that cuts a flat-plateau sinkhole below gentle surrounding terrain.
+        int checkStride = Math.max(1, n / 20);
+
+        for (int i = 1; i < n - 1; i += checkStride) {
+            float dx = xs[i + 1] - xs[i - 1];
+            float dz = zs[i + 1] - zs[i - 1];
+            float len = (float) Math.sqrt(dx * dx + dz * dz);
+            if (len < 1.0e-3F) continue;
+            float nx = -dz / len;
+            float nz = dx / len;
+            float stEx = validateFloodplainStation(
+                    heightmap, probe, uplift, xs[i], zs[i], nx, nz, wy[i], halfWidth[i],
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                    enforceOwnerCluster, ownerClusterKey, waterLevel, unit, shallowOceanCP
+            );
+            if (stEx < 0.0F) {
+                return -1.0F;
+            }
+            if (stEx > maxExcessBlocks) {
+                maxExcessBlocks = stEx;
+            }
+        }
+        return maxExcessBlocks;
+    }
+
+    private record PrunedBraidsResult(
+            boolean pruned,
+            HydrologyGraph.RiverReach[] reaches,
+            HydrologyGraph.FloodplainZone[] survivingFps,
+            HydrologyGraph.FloodplainZone[] templateFps
+    ) {}
+
+    /**
+     * Removes any {@code floodplainBraid} reaches whose owning {@link HydrologyGraph.FloodplainZone}
+     * was rejected during grounding, then reindexes all remaining reaches and remaps every
+     * {@code reachId} and {@code floodplainReachId} reference so array indices stay strictly aligned.
+     */
+    private static PrunedBraidsResult pruneOrphanedFloodplainBraids(
+            HydrologyGraph.RiverReach[] reaches,
+            HydrologyGraph.FloodplainZone[] survivingFps,
+            HydrologyGraph.FloodplainZone[] templateFps
+    ) {
+        int n = reaches.length;
+        if (n == 0) {
+            return new PrunedBraidsResult(false, reaches, survivingFps, templateFps);
+        }
+        boolean[] hasSurvivingFp = new boolean[n];
+        if (survivingFps != null) {
+            for (HydrologyGraph.FloodplainZone fp : survivingFps) {
+                if (fp.reachId >= 0 && fp.reachId < n) {
+                    hasSurvivingFp[fp.reachId] = true;
+                }
+            }
+        }
+        int orphanCount = 0;
+        for (int i = 0; i < n; i++) {
+            HydrologyGraph.RiverReach r = reaches[i];
+            if (r.floodplainBraid) {
+                int owner = r.floodplainReachId;
+                if (owner < 0 || owner >= n || !hasSurvivingFp[owner]) {
+                    orphanCount++;
+                }
+            }
+        }
+        if (orphanCount == 0) {
+            return new PrunedBraidsResult(false, reaches, survivingFps, templateFps);
+        }
+
+        int[] oldToNew = new int[n];
+        Arrays.fill(oldToNew, -1);
+        int keptCount = 0;
+        for (int i = 0; i < n; i++) {
+            HydrologyGraph.RiverReach r = reaches[i];
+            if (r.floodplainBraid) {
+                int owner = r.floodplainReachId;
+                if (owner < 0 || owner >= n || !hasSurvivingFp[owner]) {
+                    continue;
+                }
+            }
+            oldToNew[i] = keptCount++;
+        }
+
+        HydrologyGraph.RiverReach[] kept = new HydrologyGraph.RiverReach[keptCount];
+        for (int i = 0; i < n; i++) {
+            int newId = oldToNew[i];
+            if (newId < 0) continue;
+            HydrologyGraph.RiverReach r = reaches[i];
+            int newFpOwner = (r.floodplainReachId >= 0 && r.floodplainReachId < n)
+                    ? oldToNew[r.floodplainReachId]
+                    : -1;
+            if (r.id == newId && r.floodplainReachId == newFpOwner) {
+                kept[newId] = r;
+            } else {
+                kept[newId] = new HydrologyGraph.RiverReach(
+                        newId, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, newFpOwner,
+                        r.xs, r.zs, r.waterY, r.terrainY, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
+                        r.vertexInfluence, r.maxInfluenceRadius
+                );
+            }
+        }
+
+        HydrologyGraph.FloodplainZone[] remappedSurviving = remapFloodplainReachIds(survivingFps, oldToNew, n);
+        HydrologyGraph.FloodplainZone[] remappedTemplate = remapFloodplainReachIds(templateFps, oldToNew, n);
+        return new PrunedBraidsResult(true, kept, remappedSurviving, remappedTemplate);
+    }
+
+    private static HydrologyGraph.FloodplainZone[] remapFloodplainReachIds(
+            HydrologyGraph.FloodplainZone[] fps, int[] oldToNew, int n
+    ) {
+        if (fps == null || fps.length == 0) {
+            return fps;
+        }
+        List<HydrologyGraph.FloodplainZone> out = new ArrayList<>(fps.length);
+        for (HydrologyGraph.FloodplainZone fp : fps) {
+            if (fp.reachId >= 0 && fp.reachId < n && oldToNew[fp.reachId] >= 0) {
+                int newReachId = oldToNew[fp.reachId];
+                out.add(new HydrologyGraph.FloodplainZone(
+                        out.size(), newReachId, fp.xs, fp.zs, fp.waterY, fp.halfWidth, fp.bedRadius,
+                        fp.oxbows, fp.braidCount, fp.peakHalfWidth, fp.maxInfluenceRadius
+                ));
+            }
+        }
+        return out.toArray(new HydrologyGraph.FloodplainZone[0]);
     }
 
     /**
@@ -4102,7 +4383,7 @@ final class HydrologyGrounding {
                 if (vInf[k] > maxInf) maxInf = vInf[k];
             }
             out[i] = new HydrologyGraph.RiverReach(
-                    r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                    r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, r.floodplainReachId,
                     r.xs, r.zs, r.waterY, r.terrainY, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
                     vInf, maxInf
             );
@@ -4177,7 +4458,7 @@ final class HydrologyGrounding {
                         PassACacheEntry hit = passACache.get(lowKey);
                         if (hit != null && hit.ty.length == n) {
                             dst[ri] = new HydrologyGraph.RiverReach(
-                                    r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                                    r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, r.floodplainReachId,
                                     r.xs, r.zs, r.waterY, Arrays.copyOf(hit.ty, n),
                                     r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
                                     r.vertexInfluence, r.maxInfluenceRadius
@@ -4191,7 +4472,7 @@ final class HydrologyGrounding {
                     float[] ty = Arrays.copyOf(r.terrainY, n);
                     sampleLowlandHillFlanks(heightmap, probe, r.xs, r.zs, r.bedRadius, ty, 0, n, shallowOceanCP, waterLevel);
                     HydrologyGraph.RiverReach outLow = new HydrologyGraph.RiverReach(
-                            r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                            r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, r.floodplainReachId,
                             r.xs, r.zs, r.waterY, ty, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
                             r.vertexInfluence, r.maxInfluenceRadius
                     );
@@ -4223,7 +4504,7 @@ final class HydrologyGrounding {
                     PassACacheEntry hit = passACache.get(cacheKey);
                     if (hit != null && hit.xs.length == n) {
                         dst[ri] = new HydrologyGraph.RiverReach(
-                                r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                                r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, r.floodplainReachId,
                                 hit.xs, hit.zs, Arrays.copyOf(r.waterY, n), Arrays.copyOf(hit.ty, n),
                                 r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
                                 r.vertexInfluence, r.maxInfluenceRadius
@@ -4419,7 +4700,7 @@ final class HydrologyGrounding {
                 }
 
                 HydrologyGraph.RiverReach outReach = new HydrologyGraph.RiverReach(
-                        r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                        r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, r.floodplainReachId,
                         xs, zs, wy, ty, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
                         r.vertexInfluence, r.maxInfluenceRadius
                 );

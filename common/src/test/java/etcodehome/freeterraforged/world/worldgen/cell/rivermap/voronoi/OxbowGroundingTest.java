@@ -309,6 +309,28 @@ public class OxbowGroundingTest {
                     label + ": fp#" + fp.id + " waterY desynced above parent by +" + desyncBlocks + " blocks");
         }
 
+        // 1b. Verify ZERO orphaned floodplain braids remain after rejected floodplains are pruned
+        boolean[] hasSurvivingFp = new boolean[g.reaches.length];
+        int totalDeclaredBraids = 0;
+        for (HydrologyGraph.FloodplainZone fp : g.floodplains) {
+            hasSurvivingFp[fp.reachId] = true;
+            totalDeclaredBraids += fp.braidCount;
+        }
+        int survivingBraidReaches = 0;
+        int orphanedBraidReaches = 0;
+        for (HydrologyGraph.RiverReach r : g.reaches) {
+            if (!r.floodplainBraid) continue;
+            survivingBraidReaches++;
+            if (r.floodplainReachId < 0 || r.floodplainReachId >= g.reaches.length
+                    || !hasSurvivingFp[r.floodplainReachId]) {
+                orphanedBraidReaches++;
+            }
+        }
+        assertEquals(0, orphanedBraidReaches,
+                label + ": found " + orphanedBraidReaches + " orphaned floodplain braids with no surviving FloodplainZone");
+        assertEquals(totalDeclaredBraids, survivingBraidReaches,
+                label + ": surviving floodplainBraid reach count must match declared braids across surviving floodplains");
+
         // 2. Audit every oxbow lake under full filtered worldgen (CliffRelaxation + Erosion + CliffRelaxation2)
         Cell pre = new Cell();
         Cell filt = new Cell();
@@ -407,9 +429,60 @@ public class OxbowGroundingTest {
             }
         }
 
+        // 3. Verify floodplain benches never stamp legacy WETLAND water columns (which flood to
+        //    ContinentalHydrology uplift height) and coastal river mouths never float above sea-level bays.
+        int bogusFloodplainWetlands = 0;
+        for (HydrologyGraph.FloodplainZone fp : g.floodplains) {
+            int stride = Math.max(1, fp.xs.length / 8);
+            for (int i = 1; i < fp.xs.length - 1; i += stride) {
+                float dx = fp.xs[i + 1] - fp.xs[i - 1];
+                float dz = fp.zs[i + 1] - fp.zs[i - 1];
+                float len = (float) Math.hypot(dx, dz);
+                if (len < 1.0e-3F) continue;
+                float nx = -dz / len;
+                float nz = dx / len;
+                for (float frac : new float[] { -0.70F, -0.55F, 0.55F, 0.70F }) {
+                    hm.apply(pre.reset(), fp.xs[i] + nx * fp.halfWidth[i] * frac, fp.zs[i] + nz * fp.halfWidth[i] * frac, false);
+                    if (pre.terrain.isWetland()) {
+                        bogusFloodplainWetlands++;
+                    }
+                }
+            }
+        }
+        assertEquals(0, bogusFloodplainWetlands,
+                label + ": floodplain benches must not stamp TerrainType.WETLAND (causes legacy uplift flooding)");
+
+        int raisedRiverOverBay = 0;
+        int oceanY = levels.scale(levels.water);
+        for (HydrologyGraph.RiverReach r : g.reaches) {
+            int n = r.xs.length;
+            if (n < 2 || r.waterY[n - 1] > levels.water + levels.unit * 4.0F) continue;
+            int mx = Math.round(r.xs[n - 1]);
+            int mz = Math.round(r.zs[n - 1]);
+            for (int dz = -24; dz <= 24; dz += 4) {
+                for (int dx = -24; dx <= 24; dx += 4) {
+                    int wx = mx + dx;
+                    int wz = mz + dz;
+                    hm.apply(pre.reset(), wx, wz, false);
+                    if (!pre.terrain.isRiver() || pre.riverWaterLevel <= 0.0F) continue;
+                    int rWy = Math.max(oceanY, levels.scale(pre.riverWaterLevel));
+                    if (rWy <= oceanY || rWy <= levels.scale(pre.height)) continue;
+                    for (int[] d : d4) {
+                        hm.apply(nbFilt.reset(), wx + d[0], wz + d[1], false);
+                        if (!nbFilt.terrain.isRiver() && !nbFilt.terrain.isLake()
+                                && !nbFilt.terrain.isWetland() && levels.scale(nbFilt.height) < oceanY) {
+                            raisedRiverOverBay++;
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(0, raisedRiverOverBay,
+                label + ": coastal rivers must not paint raised water surfaces floating above submerged sea-level bays");
+
         String summary = String.format(Locale.ROOT,
-                "[OxbowGrounding %s] fps=%d oxbows=%d (elevated=%d) | floating=%d | maxGasket=%d maxValleyDrop=%d maxWaterStep=%d worst=%s",
-                label, g.floodplains.length, totalOxbows, elevatedOxbows,
+                "[OxbowGrounding %s] fps=%d braids=%d oxbows=%d (elevated=%d) | floating=%d | maxGasket=%d maxValleyDrop=%d maxWaterStep=%d worst=%s",
+                label, g.floodplains.length, survivingBraidReaches, totalOxbows, elevatedOxbows,
                 floatingViolations, maxGasket, maxValleyDrop, maxWaterStep, worst);
         System.out.println(summary);
 

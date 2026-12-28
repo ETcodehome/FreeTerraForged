@@ -740,13 +740,11 @@ public final class VoronoiRiverCarver {
                     cell.moisture = Math.max(cell.moisture, 0.80F + 0.18F * (backswamp > 0.22F * unit ? 1.0F : 0.0F));
                     if (!cell.terrain.isRiver() && !cell.terrain.isLake()
                             && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
-                        // Use coherent macro + medium noise so backswamp wetlands form natural 40-100 block meadows
-                        float marshField = macro * 0.70F + warpUnitZ * 0.30F;
-                        if (backswamp > 0.28F * unit && marshField < -0.06F) {
-                            cell.terrain = TerrainType.WETLAND;
-                        } else {
-                            cell.terrain = TerrainType.FLATS;
-                        }
+                        // Keep dry alluvial benches and backswamp swales as FLATS rather than WETLAND:
+                        // MixinSurfaceSystem treats TerrainType.WETLAND as a flooded water body, which
+                        // would otherwise flood dry banks above/below adjacent channels and oxbows.
+                        // Swamp/wetland biome affinity is driven smoothly by cell.alluvialWetland below.
+                        cell.terrain = TerrainType.FLATS;
                     }
                 }
             } else {
@@ -1337,14 +1335,18 @@ public final class VoronoiRiverCarver {
             int i0 = bestSeg;
             int i1 = bestSeg + 1;
 
-            // At the seaward mouth of a delta distributary where surrounding seabed (after delta plain
-            // deposition, before river carving) is already open water, keep carving the submerged
-            // mouth-bar trough while leaving terrain and riverZone as open ocean so channels open
-            // cleanly at the delta shoreline without painting blue river ribbons out across the sea.
-            boolean openSeaMouthTip = reach.distributary
+            // At the seaward mouth of a delta distributary or any river entering already-submerged
+            // open ocean/coastal bay/lagoon (preReachHeight < waterLevel), keep carving the submerged
+            // channel trough without painting elevated Y > seaLevel river ribbons floating above
+            // the sea surface (note: submerged coastal shelves may still carry inland terrain tags
+            // before CellSampler.classifySubmergedInland runs, so check preReachHeight directly).
+            boolean submergedOpenSea = preReachHeight < waterLevel && !cell.terrain.isLake();
+            boolean openSeaMouthTip = (reach.distributary
                     && bestSeg >= Math.max(1, n / 4)
-                    && preReachHeight < waterLevel
-                    && !cell.terrain.isLake();
+                    && submergedOpenSea)
+                    || (submergedOpenSea && wyA > waterLevel
+                    && (cell.terrain.isDeepOcean() || cell.terrain.isShallowOcean()));
+            float effWy = submergedOpenSea ? Math.min(wyA, waterLevel) : wyA;
 
             if (carvedHeight < cell.height) {
                 cell.height = carvedHeight;
@@ -1352,13 +1354,14 @@ public final class VoronoiRiverCarver {
                     cell.riverZone = pickStrongerZone(cell.riverZone, zoneTag);
                 }
 
-                if (distA < z1A && carvedHeight < wyA && !openSeaMouthTip) {
+                if (distA < z1A && carvedHeight < effWy && !openSeaMouthTip) {
                     boolean keepLake = cell.terrain.isLake()
-                            && (reach.endorheic || wyA >= cell.riverWaterLevel - levels.unit * 1.5F);
+                            && (reach.endorheic || effWy >= cell.riverWaterLevel - levels.unit * 1.5F);
                     if (!keepLake) {
+                        boolean wasChannel = cell.terrain.isRiver() || cell.terrain.isLake();
                         cell.terrain = TerrainType.RIVER;
-                        if (cell.riverWaterLevel <= 0.0F || wyA < cell.riverWaterLevel) {
-                            cell.riverWaterLevel = wyA;
+                        if (!wasChannel || cell.riverWaterLevel <= 0.0F || effWy < cell.riverWaterLevel) {
+                            cell.riverWaterLevel = effWy;
                         }
                     }
                     cell.erosionMask = true;
@@ -1366,16 +1369,17 @@ public final class VoronoiRiverCarver {
                     bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0],
                             scratch.projX[a] - scratch.rwx[a], scratch.projZ[a] - scratch.rwz[a], distA, z1A);
                 }
-            } else if (distA < z1A && cell.height < wyA
+            } else if (distA < z1A && cell.height < effWy
                     && !openSeaMouthTip
                     && !cell.terrain.isDeepOcean() && !cell.terrain.isShallowOcean()) {
                 // Existing valley floor is already below targetWaterY (e.g., entering a lake or confluence)
                 boolean keepLake = cell.terrain.isLake()
-                        && (reach.endorheic || wyA >= cell.riverWaterLevel - levels.unit * 1.5F);
+                        && (reach.endorheic || effWy >= cell.riverWaterLevel - levels.unit * 1.5F);
                 if (!keepLake) {
+                    boolean wasChannel = cell.terrain.isRiver() || cell.terrain.isLake();
                     cell.terrain = TerrainType.RIVER;
-                    if (cell.riverWaterLevel <= 0.0F || wyA < cell.riverWaterLevel) {
-                        cell.riverWaterLevel = wyA;
+                    if (!wasChannel || cell.riverWaterLevel <= 0.0F || effWy < cell.riverWaterLevel) {
+                        cell.riverWaterLevel = effWy;
                     }
                 }
                 cell.erosionMask = true;
