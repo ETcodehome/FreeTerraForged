@@ -161,7 +161,7 @@ public class ClimateModule {
 		// convert from normalised 0-1 range to -1 to 1 range
 		cell.temperature = temp * 2.0F - 1.0F;
 		float moistureVal = moist * 2.0F - 1.0F;
-		float alluvialW = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
+		float alluvialW = effectiveAlluvialWetlandWeight(cell);
 		if (alluvialW > 0.0F) {
 			// Alluvial braided floodplains sit on a shallow saturated water table:
 			// smoothly raise local humidity toward H3/H4 without erasing macro climate variation.
@@ -230,7 +230,7 @@ public class ClimateModule {
 			float temp = this.modifyTemp(cell.height, tempArr[i]);
 			cell.temperature = temp * 2.0F - 1.0F;
 			float moistureVal = moist * 2.0F - 1.0F;
-			float alluvialW = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
+			float alluvialW = effectiveAlluvialWetlandWeight(cell);
 			if (alluvialW > 0.0F) {
 				float wetTarget = Math.max(moistureVal, ALLUVIAL_WETLAND_MOISTURE_TARGET);
 				moistureVal = NoiseUtil.lerp(moistureVal, wetTarget, alluvialW * ALLUVIAL_WETLAND_MOISTURE_BLEND);
@@ -291,7 +291,7 @@ public class ClimateModule {
 		// Blend smoothly toward an E6-centered target that retains macro variation so the region around
 		// alluvial braids strongly favors swamps/wetlands while keeping organic margins and occasional
 		// drier levee patches instead of a rigid biome stamp.
-		float alluvialW = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
+		float alluvialW = effectiveAlluvialWetlandWeight(cell);
 		if (alluvialW > 0.0F) {
 			float alluvialTarget = ALLUVIAL_WETLAND_EROSION_CENTER + macroNoise * ALLUVIAL_WETLAND_EROSION_VARIATION;
 			if (alluvialTarget > hybrid) {
@@ -317,6 +317,16 @@ public class ClimateModule {
 		maxE = NoiseUtil.lerp(maxE, ALPINE_MAX_EROSION, alpineCap);
 
 		return NoiseUtil.clamp(hybrid, minE, maxE);
+	}
+
+	private static float effectiveAlluvialWetlandWeight(Cell cell) {
+		float w = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
+		if (w <= 0.0F || cell.temperature <= -0.45F) {
+			return 0.0F;
+		}
+		// Fade smoothly across the frozen T0/T1 boundary (-0.45) so frozen floodplains stay
+		// snowy/frozen and never tie-break into temperate swamps at quantized T = -4500.
+		return w * smoothstep(-0.45F, -0.41F, cell.temperature);
 	}
 
 	private static float smoothstep(float edge0, float edge1, float x) {

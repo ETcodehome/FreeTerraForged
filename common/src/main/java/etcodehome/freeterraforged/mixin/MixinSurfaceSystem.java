@@ -435,12 +435,21 @@ abstract class MixinSurfaceSystem {
 
 							var neighborCell = cellGetter.apply(nx, nz);
 
-							// Only consider the neighbor's water height if it is actually a water cell
+							// Consider both hydrology water cells and submerged vanilla ocean/coastal-bay cells
+							// so a river stepping down into sea-level water transitions smoothly via flowingWater
+							// instead of ending in a flat suspended source-water wall.
 							boolean nIsWaterCell = neighborCell.terrain.isWetland()
 									|| ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake()) && neighborCell.riverWaterLevel > 0);
+							int nWaterY = Integer.MIN_VALUE;
 							if (nIsWaterCell) {
-								int nWaterY = freeterraforged$resolveWaterY(neighborCell, levels, levels.water, oceanY);
-
+								int resolved = freeterraforged$resolveWaterY(neighborCell, levels, levels.water, oceanY);
+								if (resolved > levels.scale(neighborCell.height)) {
+									nWaterY = resolved;
+								}
+							} else if (levels.scale(neighborCell.height) < oceanY) {
+								nWaterY = oceanY;
+							}
+							if (nWaterY != Integer.MIN_VALUE) {
 								if (nWaterY < waterY) {
 									isTransitionColumn = true;
 									lowestNeighborWaterY = Math.min(lowestNeighborWaterY, nWaterY);
