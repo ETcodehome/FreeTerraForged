@@ -850,8 +850,14 @@ public final class VoronoiRiverCarver {
 
         float dist = (float) Math.sqrt(bestDistSq);
         float targetWaterY = Math.max(waterLevel, ox.waterY);
+        boolean elevatedOxbow = targetWaterY > waterLevel + levels.unit * 0.5F;
 
         if (dist < effRad) {
+            // Never stamp elevated oxbow water over terrain that is already below targetWaterY
+            // (which would otherwise hang above the valley floor behind vertical stone gasket walls).
+            if (elevatedOxbow && cell.height < targetWaterY - levels.unit * 0.25F) {
+                return;
+            }
             float rNorm = dist / effRad;
             float bowl = 1.0F - rNorm * rNorm;
             float bedY = targetWaterY - ox.bedDepth * tipTaper * (0.25F + 0.75F * bowl);
@@ -875,6 +881,16 @@ public final class VoronoiRiverCarver {
                 cell.height = blended;
                 cell.moisture = Math.max(cell.moisture, 0.92F);
                 cell.riverZone = pickStrongerZone(cell.riverZone, RiverZone.Banks);
+            }
+            // Protect elevated dry oxbow rims from post-carve CliffRelaxation/Erosion dropping the
+            // immediate shoreline below targetWaterY, smoothly fading to 0 by rimRad with zero lifting.
+            if (elevatedOxbow && cell.height >= targetWaterY) {
+                float uFloor = NoiseUtil.clamp((1.0F - t) / 0.55F, 0.0F, 1.0F);
+                float sFloor = uFloor * uFloor * (3.0F - 2.0F * uFloor);
+                float safeRimFloor = Math.min(cell.height, (targetWaterY + levels.unit * 0.85F) * sFloor);
+                if (safeRimFloor > cell.lakeRimFloor) {
+                    cell.lakeRimFloor = safeRimFloor;
+                }
             }
         }
     }

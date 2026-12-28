@@ -175,7 +175,7 @@ final class FloodplainSynthesizer {
             if (tooClose) continue;
 
             HydrologyGraph.FloodplainZone zone = buildFloodplainZone(
-                    result.size(), r, outReaches, mesh, rawH, isOcean, isLakeCell, isRiverNode,
+                    result.size(), cand.reachIdx, r, outReaches, mesh, rawH, isOcean, isLakeCell, isRiverNode,
                     waterLevel, unit, streamHeadQ, widthScale, bifurcationChance, slopeRatio, h
             );
             if (zone != null) {
@@ -192,6 +192,7 @@ final class FloodplainSynthesizer {
 
     private static HydrologyGraph.FloodplainZone buildFloodplainZone(
             int id,
+            int reachIdx,
             HydrologyGraph.RiverReach reach,
             List<HydrologyGraph.RiverReach> outReaches,
             JitteredDelaunayMesh mesh,
@@ -340,7 +341,7 @@ final class FloodplainSynthesizer {
         float maxInf = Math.min(430.0F, actualPeak * 1.24F + maxBluffRun);
 
         return new HydrologyGraph.FloodplainZone(
-                id, reach.id, xs, zs, wy, halfW, bedR, oxbows, localBraids.size(), actualPeak, maxInf
+                id, reachIdx, xs, zs, wy, halfW, bedR, oxbows, localBraids.size(), actualPeak, maxInf
         );
     }
 
@@ -859,6 +860,7 @@ final class FloodplainSynthesizer {
                 float wobblePhase = hashFloat01(oh ^ 0xDEADL) * (float) (Math.PI * 2.0);
 
                 boolean valid = true;
+                float finalOxWaterY = oxWaterY;
                 for (int sideAttempt = 0; sideAttempt < 2; sideAttempt++) {
                     if (sideAttempt == 1) {
                         nx = -nx;
@@ -869,6 +871,7 @@ final class FloodplainSynthesizer {
                         cz = zs[idx] + nz * centerOffset;
                     }
                     valid = true;
+                    float minSpanWy = oxWaterY;
                     for (int p = 0; p < pts; p++) {
                         float frac = (p / (float) (pts - 1)) - 0.5F;
                         float a = frac * sweep;
@@ -881,6 +884,22 @@ final class FloodplainSynthesizer {
                         float pz = cz + rnz * localOut + rtz * localAlong;
                         oxs[p] = px;
                         ozs[p] = pz;
+
+                        // Clamp oxbow water level to the lowest floodplain spine elevation along its crescent
+                        float bestSpineD2 = Float.MAX_VALUE;
+                        float localSpineWy = oxWaterY;
+                        for (int si = 0; si < n; si++) {
+                            float sdx = px - xs[si];
+                            float sdz = pz - zs[si];
+                            float sd2 = sdx * sdx + sdz * sdz;
+                            if (sd2 < bestSpineD2) {
+                                bestSpineD2 = sd2;
+                                localSpineWy = wy[si];
+                            }
+                        }
+                        if (localSpineWy < minSpanWy) {
+                            minSpanWy = localSpineWy;
+                        }
 
                         float minRiverDist = minDistToPolyline(px, pz, activeReach.xs, activeReach.zs);
                         if (minRiverDist < bedR[idx] + oxRad + 12.0F) {
@@ -896,7 +915,8 @@ final class FloodplainSynthesizer {
                         if (!valid) break;
 
                         int ni = mesh.findNearestNode(px, pz);
-                        if (ni < 0 || isOcean[ni] || isLakeCell[ni] || rawH[ni] <= waterLevel) {
+                        if (ni < 0 || isOcean[ni] || isLakeCell[ni] || rawH[ni] <= waterLevel
+                                || rawH[ni] < minSpanWy - 2.0F * unit) {
                             valid = false;
                             break;
                         }
@@ -908,11 +928,14 @@ final class FloodplainSynthesizer {
                             }
                         }
                     }
-                    if (valid) break;
+                    if (valid) {
+                        finalOxWaterY = Math.max(waterLevel, minSpanWy);
+                        break;
+                    }
                 }
 
                 if (valid) {
-                    oxbows.add(new HydrologyGraph.OxbowLake(oxs, ozs, oxWaterY, oxRad, oxDepth));
+                    oxbows.add(new HydrologyGraph.OxbowLake(oxs, ozs, finalOxWaterY, oxRad, oxDepth));
                     sideSign = -sideSign;
                     break;
                 }

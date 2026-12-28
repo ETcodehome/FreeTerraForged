@@ -2102,6 +2102,20 @@ public final class VoronoiHydrologySolver {
             }
             result.add(cur);
         }
+        // Reindex sequentially so result.get(i).id == i holds strictly for every reach after inline
+        // splits (required by FloodplainZone.reachId, HydrologyGrounding.syncFloodplains,
+        // relaxValleyCones, and pruneOrphanedDryTerminals).
+        for (int i = 0; i < result.size(); i++) {
+            HydrologyGraph.RiverReach r = result.get(i);
+            if (r.id != i) {
+                result.set(i, new HydrologyGraph.RiverReach(
+                        i, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                        r.xs, r.zs, r.waterY, r.terrainY, r.discharge,
+                        r.bedRadius, r.bedDepth, r.bankWidth,
+                        r.vertexInfluence, r.maxInfluenceRadius
+                ));
+            }
+        }
         return result;
     }
 
