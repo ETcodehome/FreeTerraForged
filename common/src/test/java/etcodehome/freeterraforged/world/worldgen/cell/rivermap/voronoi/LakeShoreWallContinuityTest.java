@@ -2,8 +2,14 @@ package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.MapCodec;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
@@ -11,6 +17,7 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.CliffRelaxation;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.Erosion;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
@@ -356,6 +363,243 @@ public class LakeShoreWallContinuityTest {
                                     x, z, c.height, lowRimY));
                 }
             }
+        }
+    }
+
+    @Test
+    @DisplayName("Issue #458: river adjacent to elevated lake does not produce a vertical retaining wall")
+    void testIssue458RiverAdjacentElevatedLakeNoRetainingWall() throws IOException {
+        Preset preset;
+        try (InputStream in = LakeShoreWallContinuityTest.class.getResourceAsStream("/presets/issue458_preset.json")) {
+            assertNotNull(in, "Missing test resource /presets/issue458_preset.json");
+            String jsonStr = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            JsonElement json = JsonParser.parseString(jsonStr);
+            preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, json)
+                    .getOrThrow(msg -> new IllegalStateException("Failed to parse issue458_preset.json: " + msg));
+        }
+
+        long seed = "e".hashCode(); // Seed "e" -> 101L
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, seed)) {
+            Levels levels = ctx.levels;
+
+            // Covers both the lower river valley (x ~ 1140) and elevated lake basin (x ~ 1250..1360, waterY ~ 108)
+            int x0 = 1120;
+            int x1 = 1380;
+            int z0 = -3620;
+            int z1 = -3430;
+            int w = x1 - x0 + 1;
+            int h = z1 - z0 + 1;
+
+            float[] rawH = new float[w * h];
+            float[] filtH = new float[w * h];
+            boolean[] isLake = new boolean[w * h];
+            boolean[] isAnyWater = new boolean[w * h];
+            int[] lakeWaterY = new int[w * h];
+
+            Cell cell = new Cell();
+            int lakeCells = 0;
+            int riverCells = 0;
+            int staleFloorViolations = 0;
+            String worstStaleDesc = "none";
+
+            for (int gz = 0; gz < h; gz++) {
+                int wz = z0 + gz;
+                int row = gz * w;
+                for (int gx = 0; gx < w; gx++) {
+                    int wx = x0 + gx;
+                    int idx = row + gx;
+
+                    // Raw post-river/lake state
+                    ctx.heightmap.apply(cell.reset(), wx, wz, false);
+                    rawH[idx] = cell.height;
+                    if (cell.lakeRimFloor > cell.height + 1e-6F) {
+                        staleFloorViolations++;
+                        if (staleFloorViolations == 1) {
+                            worstStaleDesc = String.format(Locale.ROOT,
+                                    "at (%d,%d) rawY=%.2f lakeRimFloor=%.2f",
+                                    wx, wz, cell.height / levels.unit, cell.lakeRimFloor / levels.unit);
+                        }
+                    }
+
+                    // Final filtered state (CliffRelaxation + Erosion + CliffRelaxation2)
+                    ctx.lookup.applyCell(cell.reset(), wx, wz, true, false);
+                    filtH[idx] = cell.height;
+                    boolean lake = cell.terrain.isLake() && cell.riverWaterLevel > 0.0F;
+                    boolean river = cell.terrain.isRiver();
+                    isLake[idx] = lake;
+                    isAnyWater[idx] = lake || river || cell.terrain.isWetland() || cell.riverWaterLevel > 0.0F;
+                    lakeWaterY[idx] = lake ? levels.scale(cell.riverWaterLevel) : 0;
+                    if (lake) {
+                        lakeCells++;
+                    }
+                    if (river) {
+                        riverCells++;
+                    }
+                }
+            }
+
+            assertTrue(lakeCells > 500, "Expected elevated lake basin in Issue #458 region, found " + lakeCells);
+            assertTrue(riverCells > 50, "Expected adjacent river reach in Issue #458 region, found " + riverCells);
+            assertEquals(0, staleFloorViolations,
+                    "Post-carve cell.lakeRimFloor must never exceed cell.height (first: " + worstStaleDesc + ")");
+
+            // 1. Audit the river-to-lake corridor where the ~37-block retaining wall occurred (x=1135..1245, z=-3610..-3480)
+            float maxCorridorStep = 0.0F;
+            float maxCorridorLift = 0.0F;
+            String worstStepDesc = "none";
+            String worstLiftDesc = "none";
+            int[] dx4 = { 1, -1, 0, 0 };
+            int[] dz4 = { 0, 0, 1, -1 };
+
+            for (int wz = -3610; wz <= -3480; wz++) {
+                int gz = wz - z0;
+                for (int wx = 1135; wx <= 1245; wx++) {
+                    int gx = wx - x0;
+                    int idx = gz * w + gx;
+                    float liftBlocks = (filtH[idx] - rawH[idx]) / levels.unit;
+                    if (liftBlocks > maxCorridorLift) {
+                        maxCorridorLift = liftBlocks;
+                        worstLiftDesc = String.format(Locale.ROOT, "at (%d,%d) raw=%.1f filt=%.1f",
+                                wx, wz, rawH[idx] / levels.unit, filtH[idx] / levels.unit);
+                    }
+                    for (int d = 0; d < 4; d++) {
+                        int nIdx = (gz + dz4[d]) * w + (gx + dx4[d]);
+                        float stepBlocks = Math.abs(filtH[idx] - filtH[nIdx]) / levels.unit;
+                        if (stepBlocks > maxCorridorStep) {
+                            maxCorridorStep = stepBlocks;
+                            worstStepDesc = String.format(Locale.ROOT,
+                                    "at (%d,%d)->(%d,%d) filt=%.1f->%.1f raw=%.1f->%.1f",
+                                    wx, wz, wx + dx4[d], wz + dz4[d],
+                                    filtH[idx] / levels.unit, filtH[nIdx] / levels.unit,
+                                    rawH[idx] / levels.unit, rawH[nIdx] / levels.unit);
+                        }
+                    }
+                }
+            }
+
+            // 2. Verify the elevated lake itself still has zero floating/gasket walls and no sheer shore walls
+            int maxGasket = 0;
+            int maxShoreAboveWater = 0;
+            String worstGasketDesc = "none";
+            String worstShoreDesc = "none";
+            for (int gz = 1; gz < h - 1; gz++) {
+                for (int gx = 1; gx < w - 1; gx++) {
+                    int idx = gz * w + gx;
+                    if (!isLake[idx]) {
+                        continue;
+                    }
+                    int wy = lakeWaterY[idx];
+                    for (int d = 0; d < 4; d++) {
+                        int nIdx = (gz + dz4[d]) * w + (gx + dx4[d]);
+                        if (isAnyWater[nIdx]) {
+                            continue;
+                        }
+                        int dryY = levels.scale(filtH[nIdx]);
+                        int gasket = wy - dryY;
+                        if (gasket > maxGasket) {
+                            maxGasket = gasket;
+                            worstGasketDesc = String.format(Locale.ROOT, "at (%d,%d) dryY=%d lakeWaterY=%d",
+                                    x0 + gx + dx4[d], z0 + gz + dz4[d], dryY, wy);
+                        }
+                        int above = dryY - wy;
+                        if (above > maxShoreAboveWater) {
+                            maxShoreAboveWater = above;
+                            worstShoreDesc = String.format(Locale.ROOT, "at (%d,%d) dryY=%d lakeWaterY=%d",
+                                    x0 + gx + dx4[d], z0 + gz + dz4[d], dryY, wy);
+                        }
+                    }
+                }
+            }
+
+            System.out.printf(Locale.ROOT,
+                    "[Issue458] lakeCells=%d riverCells=%d maxCorridorStep=%.2f (%s) maxCorridorLift=%.2f (%s) maxGasket=%d (%s) maxShoreAboveWater=%d (%s)%n",
+                    lakeCells, riverCells, maxCorridorStep, worstStepDesc, maxCorridorLift, worstLiftDesc,
+                    maxGasket, worstGasketDesc, maxShoreAboveWater, worstShoreDesc);
+
+            assertTrue(maxCorridorStep <= 5.0F,
+                    "River-to-lake corridor must not form a retaining wall (was 37+ blocks): maxCorridorStep="
+                            + maxCorridorStep + " " + worstStepDesc);
+            assertTrue(maxCorridorLift <= 3.0F,
+                    "Filters must not snap river-valley terrain upward to a stale lakeRimFloor (was +37.9 blocks): maxCorridorLift="
+                            + maxCorridorLift + " " + worstLiftDesc);
+            assertTrue(maxGasket <= 2,
+                    "Elevated lake must remain enclosed without floating / stone gasket walls: maxGasket="
+                            + maxGasket + " " + worstGasketDesc);
+            assertTrue(maxShoreAboveWater <= 10,
+                    "Elevated lake shoreline must remain smooth without sheer vertical steps: maxShoreAboveWater="
+                            + maxShoreAboveWater + " " + worstShoreDesc);
+        }
+    }
+
+    @Test
+    @DisplayName("CliffRelaxation and Erosion never lift terrain upward to a stale lakeRimFloor above cell.height")
+    void testFiltersNeverLiftBelowLakeRimFloor() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Presets.makeTallMountains();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, REPORTED_SEED)) {
+            Levels levels = ctx.levels;
+            int size = 24;
+            Cell[] backing = new Cell[size * size];
+
+            float lowValleyY = levels.scale(70);
+            float staleRimFloorY = levels.scale(110);
+            float protectedRimY = levels.scale(112);
+
+            for (int z = 0; z < size; z++) {
+                for (int x = 0; x < size; x++) {
+                    Cell c = new Cell();
+                    c.terrain = TerrainType.HILLS;
+                    c.erosionMask = false;
+                    c.riverMask = 0.50F;
+                    if (x < 12) {
+                        // Flat low valley with a stale lakeRimFloor 40 blocks above cell.height
+                        c.height = lowValleyY;
+                        c.lakeRimFloor = staleRimFloorY;
+                    } else {
+                        // Elevated dry rim legitimately above lakeRimFloor
+                        c.height = protectedRimY;
+                        c.lakeRimFloor = staleRimFloorY;
+                    }
+                    backing[z * size + x] = c;
+                }
+            }
+
+            FilterGrid grid = new FilterGrid() {
+                @Override public int getBlockX() { return 0; }
+                @Override public int getBlockZ() { return 0; }
+                @Override public int getSize() { return size; }
+                @Override public int getBorder() { return 0; }
+                @Override public int getTotalSize() { return size; }
+                @Override public Cell[] getBacking() { return backing; }
+                @Override public Cell getCellRaw(int x, int z) { return backing[z * size + x]; }
+            };
+
+            CliffRelaxation cliff1 = CliffRelaxation.factory(ctx, 1).apply(size);
+            Erosion erosion = Erosion.factory(ctx).apply(size);
+            CliffRelaxation cliff2 = CliffRelaxation.factory(ctx, 2).apply(size);
+            cliff1.apply(grid, 0, 0, 1);
+            erosion.apply(grid, 0, 0, 1);
+            cliff2.apply(grid, 0, 0, 1);
+
+            // Flat interior valley cell (x=4, z=12) had zero relief and stale lakeRimFloor=+40 blocks:
+            // must stay at lowValleyY rather than snapping up to staleRimFloorY.
+            float flatValleyAfter = grid.getCellRaw(4, 12).height;
+            assertEquals(lowValleyY, flatValleyAfter, levels.unit * 0.5F,
+                    String.format(Locale.ROOT,
+                            "Flat valley cell with stale lakeRimFloor must not be lifted upward: expected ~%.2f, got %.2f",
+                            lowValleyY / levels.unit, flatValleyAfter / levels.unit));
+
+            // Elevated dry rim interior (x=18, z=12) started >= lakeRimFloor and must stay >= lakeRimFloor.
+            float protectedRimAfter = grid.getCellRaw(18, 12).height;
+            assertTrue(protectedRimAfter >= staleRimFloorY - 1e-6F,
+                    String.format(Locale.ROOT,
+                            "Protected dry rim cell dropped below lakeRimFloor: %.2f < %.2f",
+                            protectedRimAfter / levels.unit, staleRimFloorY / levels.unit));
         }
     }
 }

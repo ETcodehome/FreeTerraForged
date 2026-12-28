@@ -27,7 +27,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
  *   <li>Jagged multi-peak summit rim with asymmetric breach and dormant snow-filled or active lava caldera</li>
  *   <li>3-tier bifurcating radial barranco drainage valleys and sharp interfluve ridges (seam-free across 2pi)</li>
  *   <li>Primary parasitic flank stratocone (Fanthams Peak / Panitahi) + 3–4 smaller lava domes (Beehives)</li>
- *   <li>Optional older deeply-eroded satellite remnant range (Pouakai Range) separated by an elevated saddle wetland (Ahukawakawa)</li>
+ *   <li>Optional older deeply-eroded satellite remnant range (Pouakai Range)</li>
  * </ul>
  */
 public final class StratovolcanoFeature implements MetaRegionFeature {
@@ -161,7 +161,7 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         float fanthamAngle = rng.nextFloat() * TWO_PI;
         ParasiticCone[] cones = buildParasiticCones(rng, coneRadius, peakHeight, fanthamAngle, this.settings.parasiticCones);
 
-        // Older deeply-eroded satellite remnant volcanic range (Pouakai Range) + Ahukawakawa saddle
+        // Older deeply-eroded satellite remnant volcanic range (Pouakai Range)
         boolean hasRemnant = rng.nextFloat() < this.settings.remnantRangeChance;
         RemnantRange remnant = null;
         if (hasRemnant) {
@@ -172,17 +172,15 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             float remPeakH = peakHeight * rng.nextRange(0.50F, 0.62F);
             int remValleys = 8 + rng.nextInt(4);
             float[] remAngles = generateJitteredAngles(rng, remValleys, rng.nextFloat() * TWO_PI, 0.36F);
-            float saddleFrac = rng.nextRange(0.44F, 0.52F);
-            float saddleRadius = coneRadius * rng.nextRange(0.14F, 0.18F);
+            // Preserve legacy RNG consumption order so remnant noiseOffset and cone meanderOffset remain deterministic
+            rng.nextFloat();
+            rng.nextFloat();
             remnant = new RemnantRange(
                     centerX + (float) Math.cos(remAngle) * remDist,
                     centerZ + (float) Math.sin(remAngle) * remDist,
                     remRadius,
                     remPeakH,
                     remAngles,
-                    centerX + (float) Math.cos(remAngle) * (remDist * saddleFrac),
-                    centerZ + (float) Math.sin(remAngle) * (remDist * saddleFrac),
-                    saddleRadius,
                     rng.nextRange(0.0F, 1000.0F)
             );
         }
@@ -389,8 +387,7 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             combinedEnvelope = Math.max(combinedEnvelope, pEnv);
         }
 
-        // 4. Older deeply-eroded satellite remnant volcanic range (Pouakai Range) + Ahukawakawa saddle
-        float saddleWetland = 0.0F;
+        // 4. Older deeply-eroded satellite remnant volcanic range (Pouakai Range)
         RemnantRange rem = spec.remnant;
         if (rem != null) {
             float rdx = worldX - rem.centerX;
@@ -412,19 +409,6 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
                         * (1.0F - 0.34F * remValley);
                 combinedRelief = smoothMax(combinedRelief, remRelief, spec.peakHeight * 0.065F);
                 combinedEnvelope = Math.max(combinedEnvelope, 1.0F - smoothstep(0.45F, 1.0F, ru));
-            }
-
-            // Elevated Ahukawakawa saddle plateau / alpine wetland between main cone and remnant range
-            float sdx = worldX - rem.saddleX;
-            float sdz = worldZ - rem.saddleZ;
-            float sDistSq = sdx * sdx + sdz * sdz;
-            if (sDistSq < rem.saddleRadiusSq) {
-                float su = NoiseUtil.sqrt(sDistSq) / rem.saddleRadius;
-                float sWeight = 1.0F - smoothstep(0.0F, 1.0F, su);
-                // Gently flatten saddle basin into a high marshy meadow bench without digging below surrounding relief
-                float saddleTarget = spec.peakHeight * 0.16F;
-                combinedRelief = NoiseUtil.lerp(combinedRelief, Math.min(combinedRelief, saddleTarget + (combinedRelief - saddleTarget) * 0.35F), sWeight * 0.72F);
-                saddleWetland = sWeight * 0.85F;
             }
         }
 
@@ -522,7 +506,7 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         }
 
         // 7. Update terrain identity, erosion zones (ring plain -> alpine slopes -> jagged summit),
-        //    saddle wetland affinity, prominence, and Terrain Region preview blend color.
+        //    geothermal heat, prominence, and Terrain Region preview blend color.
         if (cell.height > this.levels.water) {
             float normH = NoiseUtil.clamp(combinedRelief / Math.max(0.05F, spec.peakHeight), 0.0F, 1.0F);
             float targetErosion;
@@ -544,9 +528,6 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             float erosionBlend = NoiseUtil.clamp(Math.max(volcanoBlend, normH * 1.6F), 0.0F, 1.0F);
             cell.erosion = NoiseUtil.lerp(cell.erosion, targetErosion, erosionBlend);
 
-            if (saddleWetland > cell.alluvialWetland) {
-                cell.alluvialWetland = saddleWetland;
-            }
             if (calderaGeothermalHeat > cell.geothermalHeat) {
                 cell.geothermalHeat = calderaGeothermalHeat;
             }
@@ -855,10 +836,6 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         public final float radiusSq;
         public final float peakHeight;
         public final float[] valleyAngles;
-        public final float saddleX;
-        public final float saddleZ;
-        public final float saddleRadius;
-        public final float saddleRadiusSq;
         public final float noiseOffset;
 
         RemnantRange(
@@ -867,9 +844,6 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
                 float radius,
                 float peakHeight,
                 float[] valleyAngles,
-                float saddleX,
-                float saddleZ,
-                float saddleRadius,
                 float noiseOffset
         ) {
             this.centerX = centerX;
@@ -878,10 +852,6 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             this.radiusSq = radius * radius;
             this.peakHeight = peakHeight;
             this.valleyAngles = valleyAngles;
-            this.saddleX = saddleX;
-            this.saddleZ = saddleZ;
-            this.saddleRadius = saddleRadius;
-            this.saddleRadiusSq = saddleRadius * saddleRadius;
             this.noiseOffset = noiseOffset;
         }
     }
