@@ -170,13 +170,13 @@ class CustomTreeElevationPlacementTest {
             makeCountingPlacedFeature(firLargeCount)
         );
 
-        runTrials(firConfig, 0.05F, 0.5F, 500, firSmallCount, firLargeCount);
+        runTrials(firConfig, 0.05F, 500, firSmallCount, firLargeCount);
         assertEquals(500, firSmallCount.get() + firLargeCount.get(), "Lowland FIR_TREES must place 100% of attempts");
         assertTrue(firLargeCount.get() > 200, "Lowland FIR_TREES should include large spruces");
         assertTrue(firSmallCount.get() > 50, "Lowland FIR_TREES should include small spruces");
 
         for (float highElevation : new float[] { 0.35F, 0.55F, 0.75F, 1.00F }) {
-            runTrials(firConfig, highElevation, 0.5F, 200, firSmallCount, firLargeCount);
+            runTrials(firConfig, highElevation, 200, firSmallCount, firLargeCount);
             assertEquals(200, firSmallCount.get(),
                 "FIR_TREES at elevation " + highElevation + " must keep placing small spruces (6D climate owns treeline)");
             assertEquals(0, firLargeCount.get(),
@@ -195,13 +195,13 @@ class CustomTreeElevationPlacementTest {
             makeCountingPlacedFeature(rwSpruceSmallCount)
         );
 
-        runTrials(redwoodConfig, 0.05F, 0.5F, 500, rwHugeCount, rwLargeCount, rwSpruceLargeCount, rwSpruceSmallCount);
+        runTrials(redwoodConfig, 0.05F, 500, rwHugeCount, rwLargeCount, rwSpruceLargeCount, rwSpruceSmallCount);
         assertEquals(500, rwHugeCount.get() + rwLargeCount.get() + rwSpruceLargeCount.get() + rwSpruceSmallCount.get(),
             "Lowland REDWOOD_TREES must place 100% of attempts");
         assertTrue(rwHugeCount.get() > 50, "Lowland REDWOOD_TREES should include huge redwoods");
 
         for (float highElevation : new float[] { 0.40F, 0.55F, 0.75F, 1.00F }) {
-            runTrials(redwoodConfig, highElevation, 0.5F, 200, rwHugeCount, rwLargeCount, rwSpruceLargeCount, rwSpruceSmallCount);
+            runTrials(redwoodConfig, highElevation, 200, rwHugeCount, rwLargeCount, rwSpruceLargeCount, rwSpruceSmallCount);
             assertEquals(200, rwSpruceSmallCount.get(),
                 "REDWOOD_TREES at elevation " + highElevation + " must keep placing small spruces (6D climate owns treeline)");
             assertEquals(0, rwHugeCount.get() + rwLargeCount.get() + rwSpruceLargeCount.get(),
@@ -219,7 +219,7 @@ class CustomTreeElevationPlacementTest {
         );
 
         for (float elevation : new float[] { 0.10F, 0.28F, 0.55F, 0.90F }) {
-            runTrials(birchConfig, elevation, 0.5F, 200, birchLargeCount, birchForestCount, birchSmallCount);
+            runTrials(birchConfig, elevation, 200, birchLargeCount, birchForestCount, birchSmallCount);
             assertEquals(200, birchLargeCount.get() + birchForestCount.get() + birchSmallCount.get(),
                 "BIRCH_TREES at elevation " + elevation + " must never drop to 0");
         }
@@ -243,14 +243,13 @@ class CustomTreeElevationPlacementTest {
     private static void runTrials(
         ChanceFeature.Config presetConfig,
         float elevation,
-        float biomeEdge,
         int trials,
         AtomicInteger... counters
     ) {
         for (AtomicInteger c : counters) {
             c.set(0);
         }
-        ChanceFeature.Config boundConfig = bindModifiers(presetConfig, elevation, biomeEdge);
+        ChanceFeature.Config boundConfig = bindModifiers(presetConfig, elevation);
         ChanceFeature feature = new ChanceFeature(ChanceFeature.Config.CODEC);
         WorldGenLevel dummyLevel = createDummyLevel();
         ChunkGenerator dummyGenerator = createDummyGenerator();
@@ -264,23 +263,20 @@ class CustomTreeElevationPlacementTest {
         }
     }
 
-    private static ChanceFeature.Config bindModifiers(ChanceFeature.Config config, float elevation, float biomeEdge) {
+    private static ChanceFeature.Config bindModifiers(ChanceFeature.Config config, float elevation) {
         List<ChanceFeature.Entry> boundEntries = config.entries().stream()
             .map(e -> new ChanceFeature.Entry(
                 e.feature(),
                 e.chance(),
-                e.modifiers().stream().map(m -> bindModifier(m, elevation, biomeEdge)).toList()
+                e.modifiers().stream().map(m -> bindModifier(m, elevation)).toList()
             ))
             .toList();
         return new ChanceFeature.Config(boundEntries);
     }
 
-    private static ChanceModifier bindModifier(ChanceModifier modifier, float elevation, float biomeEdge) {
+    private static ChanceModifier bindModifier(ChanceModifier modifier, float elevation) {
         if (modifier instanceof ElevationChanceModifier e) {
             return constantRange(e.from, e.to, e.exclusive, elevation);
-        }
-        if (modifier instanceof BiomeEdgeChanceModifier b) {
-            return constantRange(b.from, b.to, b.exclusive, biomeEdge);
         }
         return modifier;
     }

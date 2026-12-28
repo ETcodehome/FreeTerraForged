@@ -36,8 +36,8 @@ class BiomeParameterRangeTest {
 		float prevMag = 0.0F;
 		for (int i = -100; i <= 100; i++) {
 			float sediment = i / 100.0F;
-			float neg = ReferenceWeirdness.fromSediment(sediment, 0.25F);
-			float pos = ReferenceWeirdness.fromSediment(sediment, 0.75F);
+			float neg = ReferenceWeirdness.fromSediment(sediment, -0.5F);
+			float pos = ReferenceWeirdness.fromSediment(sediment, 0.5F);
 			assertEquals(-neg, pos, 1e-6F, "Normal and variant magnitudes must be symmetric");
 			assertTrue(pos >= ReferenceWeirdness.MIN_LAND_MAGNITUDE - 1e-6F, "Land weirdness must stay outside valley");
 			assertTrue(pos <= ReferenceWeirdness.PEAK_MAGNITUDE + 1e-6F, "Land weirdness must never invert past peak (2/3)");
@@ -45,11 +45,15 @@ class BiomeParameterRangeTest {
 			prevMag = pos;
 		}
 		// Peak alignment at sediment = +1.0 -> +-0.6667 (center of vanilla PEAK [0.567, 0.767])
-		assertEquals(-2.0F / 3.0F, ReferenceWeirdness.fromSediment(1.0F, 0.0F), 1e-5F);
+		assertEquals(-2.0F / 3.0F, ReferenceWeirdness.fromSediment(1.0F, -1.0F), 1e-5F);
 		assertEquals(2.0F / 3.0F, ReferenceWeirdness.fromSediment(1.0F, 1.0F), 1e-5F);
-		// Sign-only macroBiomeId must not compress magnitude near 0.5
-		assertEquals(2.0F / 3.0F, ReferenceWeirdness.fromSediment(1.0F, 0.51F), 1e-5F);
-		assertEquals(-2.0F / 3.0F, ReferenceWeirdness.fromSediment(1.0F, 0.49F), 1e-5F);
+		// Sign-only weirdnessVariant must not compress magnitude near 0.0
+		assertEquals(2.0F / 3.0F, ReferenceWeirdness.fromSediment(1.0F, 0.01F), 1e-5F);
+		assertEquals(-2.0F / 3.0F, ReferenceWeirdness.fromSediment(1.0F, -0.01F), 1e-5F);
+		// Ocean weirdness maps signed [-1, +1] linearly across [-0.65, +0.65]
+		assertEquals(-ReferenceWeirdness.OCEAN_MAX_MAGNITUDE, ReferenceWeirdness.forOcean(-1.0F), 1e-5F);
+		assertEquals(0.0F, ReferenceWeirdness.forOcean(0.0F), 1e-5F);
+		assertEquals(ReferenceWeirdness.OCEAN_MAX_MAGNITUDE, ReferenceWeirdness.forOcean(1.0F), 1e-5F);
 	}
 
 	@Test
@@ -149,38 +153,38 @@ class BiomeParameterRangeTest {
 	@DisplayName("Targeted weirdness extensions cover outer caldera wing, dry E0/E1 valleys, and open-ocean skylands")
 	void testWeirdnessTargetedExtensions() {
 		// 3A: Outer folded wing on VOLCANO_PIPE and extreme high-sediment E0/E1 mountain crests
-		float pipeNeg = ReferenceWeirdness.forLandCell(0.0F, 0.25F, 0.25F, TerrainType.VOLCANO_PIPE);
-		float pipePos = ReferenceWeirdness.forLandCell(0.0F, 0.75F, 0.25F, TerrainType.VOLCANO_PIPE);
+		float pipeNeg = ReferenceWeirdness.forLandCell(0.0F, -0.5F, 0.25F, TerrainType.VOLCANO_PIPE);
+		float pipePos = ReferenceWeirdness.forLandCell(0.0F, 0.5F, 0.25F, TerrainType.VOLCANO_PIPE);
 		assertTrue(pipeNeg <= -0.77F && pipeNeg >= -0.95F, "VOLCANO_PIPE negative outer wing expected, got " + pipeNeg);
 		assertTrue(pipePos >= 0.77F && pipePos <= 0.95F, "VOLCANO_PIPE positive outer wing expected, got " + pipePos);
 
-		float extremeCrestNeg = ReferenceWeirdness.forLandCell(0.88F, 0.25F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
-		float extremeCrestPos = ReferenceWeirdness.forLandCell(0.88F, 0.75F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
+		float extremeCrestNeg = ReferenceWeirdness.forLandCell(0.88F, -0.5F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
+		float extremeCrestPos = ReferenceWeirdness.forLandCell(0.88F, 0.5F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
 		assertTrue(extremeCrestNeg <= -0.77F && extremeCrestNeg >= -0.95F, "Extreme E0/E1 crest must reach negative outer wing, got " + extremeCrestNeg);
 		assertTrue(extremeCrestPos >= 0.77F && extremeCrestPos <= 0.95F, "Extreme E0/E1 crest must reach positive outer wing, got " + extremeCrestPos);
 
 		// Normal non-E0/E1 terrain stays strictly <= 2/3
-		float normalCrest = ReferenceWeirdness.forLandCell(0.95F, 0.75F, 0.0F, TerrainType.HILLS);
+		float normalCrest = ReferenceWeirdness.forLandCell(0.95F, 0.5F, 0.0F, TerrainType.HILLS);
 		assertEquals(ReferenceWeirdness.PEAK_MAGNITUDE, normalCrest, 1e-5F);
 
 		// 3A: Dry E0/E1 mountain valley floors (sediment <= 0.25) dip cleanly into [-0.05, 0.05] while summits stay at PEAK
-		float dryMountainValley = ReferenceWeirdness.forLandCell(0.22F, 0.75F, -0.50F, TerrainType.MOUNTAIN_CHAIN);
+		float dryMountainValley = ReferenceWeirdness.forLandCell(0.22F, 0.5F, -0.50F, TerrainType.MOUNTAIN_CHAIN);
 		assertTrue(Math.abs(dryMountainValley) <= 0.05F, "Dry E0/E1 mountain valley floor must reach |W| <= 0.05, got " + dryMountainValley);
-		float mountainSummit = ReferenceWeirdness.forLandCell(0.60F, 0.75F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
+		float mountainSummit = ReferenceWeirdness.forLandCell(0.60F, 0.5F, -0.55F, TerrainType.MOUNTAIN_CHAIN);
 		assertEquals(ReferenceWeirdness.PEAK_MAGNITUDE, mountainSummit, 1e-5F, "E0/E1 summit at sediment=0.60 must stay at PEAK (2/3)");
 
 		// Lowlands (E > -0.38) stay strictly outside [-0.05, 0.05] to prevent phantom rivers
-		float lowlandFloor = ReferenceWeirdness.forLandCell(-0.90F, 0.75F, 0.10F, TerrainType.PLAINS);
+		float lowlandFloor = ReferenceWeirdness.forLandCell(-0.90F, 0.5F, 0.10F, TerrainType.PLAINS);
 		assertTrue(Math.abs(lowlandFloor) >= ReferenceWeirdness.MIN_LAND_MAGNITUDE - 1e-5F,
 			"Lowland must never enter river valley weirdness band, got " + lowlandFloor);
 
 		// 3B: Open-ocean weirdness spans [-0.65, +0.65] cleanly (reaching W >= 0.19 for skylands)
-		float oceanHigh = ReferenceWeirdness.forOcean(0.80F);
-		float oceanLow = ReferenceWeirdness.forOcean(0.20F);
+		float oceanHigh = ReferenceWeirdness.forOcean(0.60F);
+		float oceanLow = ReferenceWeirdness.forOcean(-0.60F);
 		assertTrue(oceanHigh >= 0.19F && oceanHigh <= ReferenceWeirdness.OCEAN_MAX_MAGNITUDE + 1e-5F,
-			"High macroBiomeId ocean must reach skylands weirdness (>= 0.19), got " + oceanHigh);
+			"Positive weirdnessVariant ocean must reach skylands weirdness (>= 0.19), got " + oceanHigh);
 		assertTrue(oceanLow <= -0.19F && oceanLow >= -ReferenceWeirdness.OCEAN_MAX_MAGNITUDE - 1e-5F,
-			"Low macroBiomeId ocean must reach negative weirdness, got " + oceanLow);
+			"Negative weirdnessVariant ocean must reach negative weirdness, got " + oceanLow);
 	}
 
 	@Test
@@ -205,7 +209,7 @@ class BiomeParameterRangeTest {
 		cliff.terrain = TerrainType.MOUNTAIN_CHAIN;
 		cliff.controlPoint = 0.28F;
 		cliff.erosion = -0.55F;
-		cliff.macroBiomeId = 0.80F;
+		cliff.weirdnessVariant = 0.60F;
 		cliff.weirdness = 0.35F;
 		cliff.height = levels.water + 26.0F * levels.unit;
 
@@ -267,5 +271,37 @@ class BiomeParameterRangeTest {
 		assertTrue(mushroomCells > 0, "Expected to sample MUSHROOM_FIELDS islands");
 		assertTrue(ruggedMushroom > 0, "Expected rugged MUSHROOM_FIELDS cells (E <= -0.22) for mirage_isles/warped_mesa, total=" + mushroomCells);
 		assertTrue(gentleMushroom > 0, "Expected gentle MUSHROOM_FIELDS cells (E >= 0.10) for mushroom_fields/alpha_islands, total=" + mushroomCells);
+	}
+
+	@Test
+	@DisplayName("Climate.resolveProviderCell produces organic non-rectangular spatial ownership boundaries")
+	void testProviderCellsAreOrganicNotAxisAlignedSquares() {
+		RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+		Preset preset = Presets.makeFTFDefault();
+		PresetManager.PM.ingestFromPreset(preset);
+		HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+		try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 1337L)) {
+			var climate = ctx.heightmap.climate();
+			int biomeSize = preset.climate().biomeShape.biomeSize();
+			java.util.Set<Integer> transitionXs = new java.util.HashSet<>();
+			// Scan horizontal transects across several Z offsets; an axis-aligned square grid would always
+			// transition at the exact same X = k * biomeSize regardless of Z.
+			for (int z = -2000; z <= 2000; z += 160) {
+				long prev = climate.resolveProviderCell(-2000, z);
+				for (int x = -1984; x <= 2000; x += 16) {
+					long cur = climate.resolveProviderCell(x, z);
+					if (cur != prev) {
+						transitionXs.add(Math.floorMod(x, biomeSize));
+						prev = cur;
+					}
+				}
+			}
+			assertTrue(
+				transitionXs.size() >= 15,
+				"Provider cell boundaries must meander organically across X offsets, not snap to a square grid; distinct mod offsets="
+					+ transitionXs.size()
+			);
+		}
 	}
 }

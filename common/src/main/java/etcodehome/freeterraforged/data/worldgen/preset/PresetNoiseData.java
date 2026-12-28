@@ -13,7 +13,6 @@ public class PresetNoiseData {
 
 	public static void bootstrap(Preset preset, BootstrapContext<Noise> ctx) {
 		PresetTerrainNoise.bootstrap(preset, ctx);
-		PresetClimateNoise.bootstrap(preset, ctx);
 		PresetSurfaceNoise.bootstrap(preset, ctx);
 		PresetStrataNoise.bootstrap(preset, ctx);
 	}

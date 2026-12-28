@@ -236,9 +236,6 @@ final class BiomeLocateCellOptimization {
 
 	void assertEquivalent(Cell raw, Cell filtered, int blockX, int blockZ) {
 		assertEqual(blockX, blockZ, "height", raw.height, filtered.height);
-		if (raw.biomeRegionX != filtered.biomeRegionX || raw.biomeRegionZ != filtered.biomeRegionZ) {
-			throw mismatch(blockX, blockZ, "biome-region ownership", raw, filtered);
-		}
 		if (raw.terrain.isRiver() != filtered.terrain.isRiver()) {
 			throw mismatch(blockX, blockZ, "river terrain role", raw.terrain, filtered.terrain);
 		}
@@ -539,12 +536,12 @@ final class BiomeLocateCellOptimization {
 				cMax = Math.max(-1850L, qC);
 			}
 
-			float w1 = ReferenceWeirdness.forLandCell(-1.0F, raw.macroBiomeId, raw.erosion, raw.terrain);
-			float w2 = ReferenceWeirdness.forLandCell(1.0F, raw.macroBiomeId, raw.erosion, raw.terrain);
+			float w1 = ReferenceWeirdness.forLandCell(-1.0F, raw.weirdnessVariant, raw.erosion, raw.terrain);
+			float w2 = ReferenceWeirdness.forLandCell(1.0F, raw.weirdnessVariant, raw.erosion, raw.terrain);
 			long wMin = Climate.quantizeCoord(Math.min(w1, w2));
 			long wMax = Climate.quantizeCoord(Math.max(w1, w2));
 			if (raw.height <= this.context.levels.water) {
-				long oceanW = Climate.quantizeCoord(ReferenceWeirdness.forOcean(raw.macroBiomeId));
+				long oceanW = Climate.quantizeCoord(ReferenceWeirdness.forOcean(raw.weirdnessVariant));
 				wMin = Math.min(wMin, oceanW);
 				wMax = Math.max(wMax, oceanW);
 			}

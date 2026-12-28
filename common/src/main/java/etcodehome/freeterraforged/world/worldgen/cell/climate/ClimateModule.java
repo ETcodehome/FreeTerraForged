@@ -1,30 +1,28 @@
 package etcodehome.freeterraforged.world.worldgen.cell.climate;
 
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
-import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil.Vec2f;
-import etcodehome.freeterraforged.world.worldgen.noise.function.DistanceFunction;
-import etcodehome.freeterraforged.world.worldgen.noise.function.EdgeFunction;
 import etcodehome.freeterraforged.world.worldgen.noise.module.LegacyMoisture;
 import etcodehome.freeterraforged.world.worldgen.noise.module.LegacyTemperature;
+import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.noise.module.NoiseBatchScratch;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings.ControlPoints;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
 public class ClimateModule {
 	private static final int INTERNAL_EROSION_SEED_OFFSET = 0;
 	private static final int INTERNAL_EROSION_SCALE = 4;
 	private static final int INTERNAL_EROSION_FALLOFF = 1;
+	private static final int INTERNAL_WEIRDNESS_VARIANT_SCALE = 4;
 	private static final float MACRO_EROSION_AMPLITUDE = 0.30F;
 	private static final float LOW_BASIN_LIFT = 0.28F;
 	private static final float LOWLAND_MIN_EROSION = -0.35F;
@@ -35,55 +33,55 @@ public class ClimateModule {
 	private static final float ALLUVIAL_WETLAND_MOISTURE_TARGET = 0.65F;
 	private static final float ALLUVIAL_WETLAND_MOISTURE_BLEND = 0.85F;
 
-	private int seed;
-	private float biomeFreq;
-	private float warpStrength;
-	private Noise warpX;
-	private Noise warpZ;
-	private Noise moisture;
-	private Noise temperature;
-	private Noise erosion;
+	private final float biomeFreq;
+	private final float warpStrength;
+	private final Noise warpX;
+	private final Noise warpZ;
+	private final Noise moisture;
+	private final Noise temperature;
+	private final Noise erosion;
+	private final Noise weirdnessVariant;
 	private final boolean moistureUnwarped;
 	private final boolean temperatureUnwarped;
-	private Noise macroBiomeNoise;
-	private Continent continent;
-	private ControlPoints controlPoints;
-	private Levels levels;
-	
+	private final ControlPoints controlPoints;
+	private final Levels levels;
+
 	public ClimateModule(Seed seed, Continent continent, WorldSettings.ControlPoints controlPoints, ClimateSettings climateSettings, Levels levels) {
 		int biomeSize = climateSettings.biomeShape.biomeSize();
-		
+
 		float tempScaler = (float) climateSettings.temperature.scale;
 		float moistScaler = climateSettings.moisture.scale * 2.5F;
 		float biomeFreq = 1.0F / biomeSize;
 		float moistureSize = moistScaler * biomeSize;
 		float temperatureSize = tempScaler * biomeSize;
 		float erosionSize = INTERNAL_EROSION_SCALE * (float) biomeSize;
-		
+
 		int moistScale = Math.max(1, NoiseUtil.round(moistureSize * biomeFreq));
 		int tempScale = Math.max(1, NoiseUtil.round(temperatureSize * biomeFreq));
 		int erosionScale = Math.max(1, NoiseUtil.round(erosionSize * biomeFreq));
 		int warpScale = climateSettings.biomeShape.biomeWarpScale;
 		this.moistureUnwarped = climateSettings.moisture.type.isUnwarped();
 		this.temperatureUnwarped = climateSettings.temperature.type.isUnwarped();
-		
-		this.continent = continent;
-		this.seed = seed.next();
-		this.biomeFreq = 1.0F / biomeSize;
+
+		this.biomeFreq = biomeFreq;
 		this.controlPoints = controlPoints;
 		this.warpStrength = (float) climateSettings.biomeShape.biomeWarpStrength;
 		this.levels = levels;
-		
+
+		// Preserve the seed draw formerly consumed by legacy Voronoi biome regions so climate,
+		// ocean, and archipelago noise seeds remain unchanged for existing world seeds.
+		seed.next();
+
 		Noise warpX = Noises.simplex(seed.next(), warpScale, 2);
 		warpX = Noises.add(warpX, -0.5F);
 		this.warpX = warpX;
-		
+
 		Noise warpZ = Noises.simplex(seed.next(), warpScale, 2);
 		warpZ = Noises.add(warpZ, -0.5F);
 		this.warpZ = warpZ;
-		
+
 		Seed moistureSeed = seed.offset(climateSettings.moisture.seedOffset);
-		
+
 		Noise moistureSource;
 		if (climateSettings.moisture.type == ClimateSettings.RangeValue.NoiseType.SIMPLEX) {
 			moistureSource = Noises.simplex(moistureSeed.next(), moistScale, 1);
@@ -95,7 +93,7 @@ public class ClimateModule {
 		} else {
 			moistureSource = climateSettings.moisture.type.buildSource(moistureSeed.next(), moistScale, 1);
 		}
-		
+
 		Noise moisture = new LegacyMoisture(moistureSource, climateSettings.moisture.falloff);
 		moisture = climateSettings.moisture.apply(moisture);
 		if (!climateSettings.moisture.type.skipsExternalWarp()) {
@@ -103,7 +101,7 @@ public class ClimateModule {
 			moisture = Noises.warpPerlin(moisture, moistureSeed.next(), Math.max(1, moistScale / 6), 2, moistScale / 12.0F);
 		}
 		this.moisture = moisture;
-		
+
 		Seed tempSeed = seed.offset(climateSettings.temperature.seedOffset);
 		Noise temperature;
 		if (climateSettings.temperature.type == ClimateSettings.RangeValue.NoiseType.SIN) {
@@ -118,9 +116,12 @@ public class ClimateModule {
 			temperature = Noises.warpPerlin(temperature, tempSeed.next(), tempScale, 1, tempScale);
 		}
 		this.temperature = temperature;
-		
-		Noise macroBiomeNoise = Noises.perlin(seed.next(), climateSettings.biomeShape.macroNoiseSize, 2);
-		this.macroBiomeNoise = macroBiomeNoise;
+
+		// Pure signed [-1, +1] noise field driving land weirdness variant sign and open-ocean weirdness.
+		Noise variantNoise = Noises.perlin(seed.next(), INTERNAL_WEIRDNESS_VARIANT_SCALE, 2);
+		variantNoise = Noises.clamp(variantNoise, 0.15F, 0.85F);
+		variantNoise = Noises.map(variantNoise, -1.0F, 1.0F);
+		this.weirdnessVariant = variantNoise;
 
 		Seed erosionSeed = seed.offset(INTERNAL_EROSION_SEED_OFFSET);
 		Noise erosionSource = Noises.simplex(erosionSeed.next(), erosionScale, 3);
@@ -132,124 +133,79 @@ public class ClimateModule {
 		this.erosion = erosion;
 	}
 
-	public void apply(Cell cell, float x, float z, float originalX, float originalZ) {
-		this.apply(cell, x, z, originalX, originalZ, true, true);
+	public void apply(Cell cell, float x, float z, boolean sampleClimate) {
+		this.modifyTerrain(cell, cell.controlPoint);
+		if (!sampleClimate) {
+			return;
+		}
+		float bx = (x + this.warpX.compute(x, z, 0) * this.warpStrength) * this.biomeFreq;
+		float bz = (z + this.warpZ.compute(x, z, 0) * this.warpStrength) * this.biomeFreq;
+
+		cell.weirdnessVariant = this.weirdnessVariant.compute(bx, bz, 0);
+
+		float unwarpedX = x * this.biomeFreq;
+		float unwarpedZ = z * this.biomeFreq;
+
+		float rawMoist = this.moistureUnwarped
+			? this.moisture.compute(unwarpedX, unwarpedZ, 0)
+			: this.moisture.compute(bx, bz, 0);
+		float moist = this.modifyMoisture(cell.height, rawMoist);
+
+		float rawTemp = this.temperatureUnwarped
+			? this.temperature.compute(unwarpedX, unwarpedZ, 0)
+			: this.temperature.compute(bx, bz, 0);
+		float temp = this.modifyTemp(cell.height, rawTemp);
+
+		float rawErosion = this.erosion.compute(bx, bz, 0);
+
+		// convert from normalised 0-1 range to -1 to 1 range
+		cell.temperature = temp * 2.0F - 1.0F;
+		float moistureVal = moist * 2.0F - 1.0F;
+		float alluvialW = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
+		if (alluvialW > 0.0F) {
+			// Alluvial braided floodplains sit on a shallow saturated water table:
+			// smoothly raise local humidity toward H3/H4 without erasing macro climate variation.
+			float wetTarget = Math.max(moistureVal, ALLUVIAL_WETLAND_MOISTURE_TARGET);
+			moistureVal = NoiseUtil.lerp(moistureVal, wetTarget, alluvialW * ALLUVIAL_WETLAND_MOISTURE_BLEND);
+		}
+		cell.moisture = moistureVal;
+		cell.erosion = this.computeHybridErosion(cell, rawErosion * 2.0F - 1.0F);
 	}
 
-	public void apply(Cell cell, float x, float z, float originalX, float originalZ, boolean mask) {
-		this.apply(cell, x, z, originalX, originalZ, mask, true);
-	}
-
-	public void apply(Cell cell, float x, float z, float originalX, float originalZ, boolean mask, boolean sampleClimate) {
-		float warpedX = x + this.warpX.compute(x, z, 0) * this.warpStrength;
-		float warpedZ = z + this.warpZ.compute(x, z, 0) * this.warpStrength;
-		x = warpedX * this.biomeFreq;
-		z = warpedZ * this.biomeFreq;
-		this.resolveRegion(cell, x, z, mask);
-		int cellX = (int) cell.biomeRegionX;
-		int cellZ = (int) cell.biomeRegionZ;
-		cell.biomeRegionId = this.cellValue(this.seed, cellX, cellZ);
-
-		if (mask) {
+	void applyTerrainClassBatch(Cell[] cells, int count) {
+		for (int i = 0; i < count; i++) {
+			Cell cell = cells[i];
 			this.modifyTerrain(cell, cell.controlPoint);
 		}
-
-		if (sampleClimate) {
-			cell.macroBiomeId = this.macroBiomeNoise.compute(x, z, 0);
-
-			float unwarpedX = originalX * this.biomeFreq;
-			float unwarpedZ = originalZ * this.biomeFreq;
-
-			float rawMoist = this.moistureUnwarped
-				? this.moisture.compute(unwarpedX, unwarpedZ, 0)
-				: this.moisture.compute(x, z, 0);
-			float moist = this.modifyMoisture(cell.height, rawMoist);
-
-			float rawTemp = this.temperatureUnwarped
-				? this.temperature.compute(unwarpedX, unwarpedZ, 0)
-				: this.temperature.compute(x, z, 0);
-			float temp = this.modifyTemp(cell.height, rawTemp);
-
-			float rawErosion = this.erosion.compute(x, z, 0);
-
-			// convert from normalised 0-1 range to -1 to 1 range
-			cell.temperature = temp * 2.0F - 1.0F;
-			float moistureVal = moist * 2.0F - 1.0F;
-			float alluvialW = NoiseUtil.clamp(cell.alluvialWetland, 0.0F, 1.0F);
-			if (alluvialW > 0.0F) {
-				// Alluvial braided floodplains sit on a shallow saturated water table:
-				// smoothly raise local humidity toward H3/H4 without erasing macro climate variation.
-				float wetTarget = Math.max(moistureVal, ALLUVIAL_WETLAND_MOISTURE_TARGET);
-				moistureVal = NoiseUtil.lerp(moistureVal, wetTarget, alluvialW * ALLUVIAL_WETLAND_MOISTURE_BLEND);
-			}
-			cell.moisture = moistureVal;
-			cell.erosion = this.computeHybridErosion(cell, rawErosion * 2.0F - 1.0F);
-		}
 	}
 
-	void applyInitialBatch(Cell[] cells, float[] xs, float[] zs, float[] outBx, float[] outBz, int count) {
+	void applyClimateSampleBatch(Cell[] cells, float[] origXs, float[] origZs, int count) {
 		NoiseBatchScratch scratch = NoiseBatchScratch.get();
 		int mark = scratch.mark();
 		float[] wx = scratch.alloc(count);
 		float[] wz = scratch.alloc(count);
-		this.warpX.computeBatch(xs, zs, wx, count, 0);
-		this.warpZ.computeBatch(xs, zs, wz, count, 0);
-		float strength = this.warpStrength;
-		float freq = this.biomeFreq;
-		int s = this.seed;
-		for (int i = 0; i < count; i++) {
-			float bx = (xs[i] + wx[i] * strength) * freq;
-			float bz = (zs[i] + wz[i] * strength) * freq;
-			outBx[i] = bx;
-			outBz[i] = bz;
-			Cell cell = cells[i];
-			this.resolveRegion(cell, bx, bz, true);
-			cell.biomeRegionId = this.cellValue(s, (int) cell.biomeRegionX, (int) cell.biomeRegionZ);
-			this.modifyTerrain(cell, cell.controlPoint);
-		}
-		scratch.reset(mark);
-	}
-
-	void applyEdgeRegionBatch(Cell[] cells, float[] ex, float[] ez, float[] outBx, float[] outBz, int[] origIdx, int edgeCount, boolean updateRegionId) {
-		NoiseBatchScratch scratch = NoiseBatchScratch.get();
-		int mark = scratch.mark();
-		float[] wx = scratch.alloc(edgeCount);
-		float[] wz = scratch.alloc(edgeCount);
-		this.warpX.computeBatch(ex, ez, wx, edgeCount, 0);
-		this.warpZ.computeBatch(ex, ez, wz, edgeCount, 0);
-		float strength = this.warpStrength;
-		float freq = this.biomeFreq;
-		int s = this.seed;
-		for (int k = 0; k < edgeCount; k++) {
-			int i = origIdx[k];
-			float bx = (ex[k] + wx[k] * strength) * freq;
-			float bz = (ez[k] + wz[k] * strength) * freq;
-			outBx[i] = bx;
-			outBz[i] = bz;
-			Cell cell = cells[i];
-			this.resolveRegion(cell, bx, bz, false);
-			if (updateRegionId) {
-				cell.biomeRegionId = this.cellValue(s, (int) cell.biomeRegionX, (int) cell.biomeRegionZ);
-			}
-		}
-		scratch.reset(mark);
-	}
-
-	void applyClimateSampleBatch(Cell[] cells, float[] bx, float[] bz, float[] origXs, float[] origZs, int count) {
-		NoiseBatchScratch scratch = NoiseBatchScratch.get();
-		int mark = scratch.mark();
-		float[] macroArr = scratch.alloc(count);
+		float[] bx = scratch.alloc(count);
+		float[] bz = scratch.alloc(count);
+		float[] variantArr = scratch.alloc(count);
 		float[] moistArr = scratch.alloc(count);
 		float[] tempArr = scratch.alloc(count);
 		float[] eroArr = scratch.alloc(count);
 
-		this.macroBiomeNoise.computeBatch(bx, bz, macroArr, count, 0);
+		this.warpX.computeBatch(origXs, origZs, wx, count, 0);
+		this.warpZ.computeBatch(origXs, origZs, wz, count, 0);
+		float strength = this.warpStrength;
+		float freq = this.biomeFreq;
+		for (int i = 0; i < count; i++) {
+			bx[i] = (origXs[i] + wx[i] * strength) * freq;
+			bz[i] = (origZs[i] + wz[i] * strength) * freq;
+		}
+
+		this.weirdnessVariant.computeBatch(bx, bz, variantArr, count, 0);
 		float[] unwarpedX = null;
 		float[] unwarpedZ = null;
 		if (this.moistureUnwarped || this.temperatureUnwarped) {
 			unwarpedX = scratch.alloc(count);
 			unwarpedZ = scratch.alloc(count);
-			float freq = this.biomeFreq;
 			for (int i = 0; i < count; i++) {
 				unwarpedX[i] = origXs[i] * freq;
 				unwarpedZ[i] = origZs[i] * freq;
@@ -269,7 +225,7 @@ public class ClimateModule {
 
 		for (int i = 0; i < count; i++) {
 			Cell cell = cells[i];
-			cell.macroBiomeId = macroArr[i];
+			cell.weirdnessVariant = variantArr[i];
 			float moist = this.modifyMoisture(cell.height, moistArr[i]);
 			float temp = this.modifyTemp(cell.height, tempArr[i]);
 			cell.temperature = temp * 2.0F - 1.0F;
@@ -389,8 +345,8 @@ public class ClimateModule {
 	}
 
 	/**
-	 * Fast moisture-only sampler for Voronoi hydrology (Level 0), avoiding biome region Voronoi,
-	 * redundant continent lookups, macro-biome noise, temperature, and erosion evaluations.
+	 * Fast moisture-only sampler for Voronoi hydrology (Level 0), avoiding redundant continent,
+	 * temperature, weirdness-variant, and erosion evaluations.
 	 */
 	public float sampleHydrologyMoisture(float x, float z, float height) {
 		float sampleX;
@@ -434,74 +390,10 @@ public class ClimateModule {
 		return (float) Math.pow(moisture, exponent);
 	}
 
-
-	public void applyRegion(Cell cell, float x, float z, boolean mask) {
-		float warpedX = x + this.warpX.compute(x, z, 0) * this.warpStrength;
-		float warpedZ = z + this.warpZ.compute(x, z, 0) * this.warpStrength;
-		this.resolveRegion(
-			cell, warpedX * this.biomeFreq, warpedZ * this.biomeFreq, mask
-		);
-	}
-
-	private void resolveRegion(Cell cell, float x, float z, boolean mask) {
-		int xr = NoiseUtil.floor(x);
-		int zr = NoiseUtil.floor(z);
-		int cellX = xr;
-		int cellZ = zr;
-		float centerX = x;
-		float centerZ = z;
-		float edgeDistance = 999999.0F;
-		float edgeDistance2 = 999999.0F;
-		float[] cellXs = NoiseUtil.CELL_2D_X;
-		float[] cellYs = NoiseUtil.CELL_2D_Y;
-		int s = this.seed;
-		for (int dz = -1; dz <= 1; ++dz) {
-			int cz = zr + dz;
-			for (int dx = -1; dx <= 1; ++dx) {
-				int cx = xr + dx;
-				int h = NoiseUtil.hash2D(s, cx, cz) & 0xFF;
-				float cxf = cx + cellXs[h];
-				float czf = cz + cellYs[h];
-				float ddx = cxf - x;
-				float ddz = czf - z;
-				float distance = ddx * ddx + ddz * ddz;
-				if (distance < edgeDistance) {
-					edgeDistance2 = edgeDistance;
-					edgeDistance = distance;
-					centerX = cxf;
-					centerZ = czf;
-					cellX = cx;
-					cellZ = cz;
-				} else if (distance < edgeDistance2) {
-					edgeDistance2 = distance;
-				}
-			}
-		}
-		cell.biomeRegionCenterX = centerX;
-		cell.biomeRegionCenterZ = centerZ;
-		cell.biomeRegionX = cellX;
-		cell.biomeRegionZ = cellZ;
-		if (mask) {
-			cell.biomeRegionEdge = this.edgeValue(edgeDistance, edgeDistance2);
-		}
-	}
-
 	private void modifyTerrain(Cell cell, float controlPoint) {
 		if (cell.terrain.isOverground() && !cell.terrain.overridesCoast() && controlPoint <= this.controlPoints.coast
 			&& cell.terrain.getCategory() != TerrainCategory.ISLAND) {
 			cell.terrain = TerrainType.COAST;
 		}
-	}
-
-	private float cellValue(int seed, int cellX, int cellY) {
-		float value = NoiseUtil.valCoord2D(seed, cellX, cellY);
-		return NoiseUtil.map(value, -1.0F, 1.0F, 2.0F);
-	}
-
-	private float edgeValue(float distance, float distance2) {
-		EdgeFunction edge = EdgeFunction.DISTANCE_2_DIV;
-		float value = edge.apply(distance, distance2);
-		value = 1.0F - NoiseUtil.map(value, edge.min(), edge.max(), edge.range());
-		return value;
 	}
 }

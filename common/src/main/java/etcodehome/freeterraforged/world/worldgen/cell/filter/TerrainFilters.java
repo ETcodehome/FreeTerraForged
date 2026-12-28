@@ -129,7 +129,7 @@ public class TerrainFilters {
 					}
 				}
 				case HEIGHT, CONTROL_POINT, EROSION, TERRAIN_EROSION, WEIRDNESS,
-					BIOME_REGION, TEMPERATURE, MOISTURE -> {
+					TEMPERATURE, MOISTURE -> {
 				}
 			}
 		}

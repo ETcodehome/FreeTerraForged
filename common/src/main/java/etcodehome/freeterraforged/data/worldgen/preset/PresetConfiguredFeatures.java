@@ -299,9 +299,9 @@ public class PresetConfiguredFeatures {
 		Holder<PlacedFeature> birchSmall
 	) {
 		return makeChance(
-			makeChanceEntry(birchLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F), FTFChanceModifiers.biomeEdge(0.1F, 0.3F)),
-			makeChanceEntry(birchForest, 0.2F, FTFChanceModifiers.elevation(0.3F, 0.0F), FTFChanceModifiers.biomeEdge(0.05F, 0.2F)),
-			makeChanceEntry(birchSmall, 0.1F, FTFChanceModifiers.biomeEdge(0.25F, 0.0F)),
+			makeChanceEntry(birchLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F)),
+			makeChanceEntry(birchForest, 0.2F, FTFChanceModifiers.elevation(0.3F, 0.0F)),
+			makeChanceEntry(birchSmall, 0.1F),
 			makeChanceEntry(birchSmall, 0.1F, FTFChanceModifiers.elevation(0.25F, 0.65F))
 		);
 	}
@@ -323,8 +323,8 @@ public class PresetConfiguredFeatures {
 		Holder<PlacedFeature> spruceSmall
 	) {
 		return makeChance(
-			makeChanceEntry(redwoodHuge, 0.4F, FTFChanceModifiers.elevation(0.15F, 0.0F), FTFChanceModifiers.biomeEdge(0.1F, 0.3F)),
-			makeChanceEntry(redwoodLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F), FTFChanceModifiers.biomeEdge(0.05F, 0.25F)),
+			makeChanceEntry(redwoodHuge, 0.4F, FTFChanceModifiers.elevation(0.15F, 0.0F)),
+			makeChanceEntry(redwoodLarge, 0.2F, FTFChanceModifiers.elevation(0.25F, 0.0F)),
 			makeChanceEntry(spruceLarge, 0.4F, FTFChanceModifiers.elevation(0.35F, 0.15F)),
 			makeChanceEntry(spruceSmall, 0.2F)
 		);

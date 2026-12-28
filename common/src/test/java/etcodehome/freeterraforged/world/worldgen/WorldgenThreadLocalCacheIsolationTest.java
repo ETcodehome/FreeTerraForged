@@ -18,7 +18,6 @@ import java.util.concurrent.TimeUnit;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
-import etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
@@ -241,59 +240,6 @@ class WorldgenThreadLocalCacheIsolationTest {
 
 			// Switching back to the high world must return the original positive depth again.
 			assertEquals(highDepth, depthHigh.compute(probe), 1e-9D);
-		}
-	}
-
-	@Test
-	void clearThreadCachesResetsBiomeColumnCache() {
-		BiomeColumnCache colCache = BiomeColumnCache.get();
-		colCache.quartX = 12;
-		colCache.quartZ = 34;
-		colCache.regionX = 56L;
-		colCache.regionZ = 78L;
-
-		UndergroundBiomeBanding.clearThreadCaches();
-
-		BiomeColumnCache after = BiomeColumnCache.get();
-		assertEquals(Integer.MIN_VALUE, after.quartX, "clearThreadCaches() must reset BiomeColumnCache");
-		assertEquals(Integer.MIN_VALUE, after.quartZ, "clearThreadCaches() must reset BiomeColumnCache");
-	}
-
-	@Test
-	void biomeColumnCacheIsolatesRegionsAcrossContextsAndInvalidatesOnClose() throws Exception {
-		ExecutorService worker = Executors.newSingleThreadExecutor();
-		try (GeneratorContext ctxA = plateau(220, 42L); GeneratorContext ctxB = plateau(100, 9999L)) {
-			BiomeColumnCache colCache = BiomeColumnCache.get();
-			colCache.store(ctxA.cacheGenerationId(), 5, 7, 111L, 222L);
-
-			assertTrue(colCache.matches(ctxA.cacheGenerationId(), 5, 7));
-			assertFalse(colCache.matches(ctxB.cacheGenerationId(), 5, 7), "BiomeColumnCache must not match a different GeneratorContext");
-
-			// Resolving on ctxB must compute new region coordinates instead of reusing cached values from ctxA.
-			colCache.resolveRegion(ctxB, 5, 7);
-			assertTrue(colCache.matches(ctxB.cacheGenerationId(), 5, 7));
-			assertFalse(colCache.matches(ctxA.cacheGenerationId(), 5, 7));
-
-			// Closing a generator context on the main thread must invalidate cached biome columns on worker threads.
-			GeneratorContext transientCtx = plateau(150, 1234L);
-			worker.submit(() -> {
-				BiomeColumnCache workerCache = BiomeColumnCache.get();
-				workerCache.store(transientCtx.cacheGenerationId(), 3, 4, 77L, 88L);
-				assertTrue(workerCache.matches(transientCtx.cacheGenerationId(), 3, 4));
-			}).get(10, TimeUnit.SECONDS);
-
-			transientCtx.close();
-
-			worker.submit(() -> {
-				BiomeColumnCache workerCache = BiomeColumnCache.get();
-				assertFalse(
-					workerCache.matches(transientCtx.cacheGenerationId(), 3, 4),
-					"Closing GeneratorContext on another thread must invalidate worker BiomeColumnCache"
-				);
-			}).get(10, TimeUnit.SECONDS);
-		} finally {
-			worker.shutdown();
-			assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
 		}
 	}
 

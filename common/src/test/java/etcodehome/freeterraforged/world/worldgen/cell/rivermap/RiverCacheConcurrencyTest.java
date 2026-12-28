@@ -122,7 +122,7 @@ public class RiverCacheConcurrencyTest {
         );
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
-            // Simulate concurrent C2ME stronghold ring searches hitting UnifiedBiomeSource -> applyBiomeRegion
+            // Simulate concurrent C2ME stronghold ring searches hitting applyCell + rivermap lookups
             List<Future<?>> futures = new ArrayList<>();
             for (int w = 0; w < 4; w++) {
                 final int baseX = (w - 2) * 512;
@@ -131,7 +131,7 @@ public class RiverCacheConcurrencyTest {
                             int wx = baseX + (idx % 16) * 32;
                             int wz = (idx / 16) * 32;
                             Cell cell = new Cell();
-                            ctx.lookup.applyBiomeRegion(cell, wx, wz);
+                            ctx.lookup.applyCell(cell, wx, wz, false, true);
                             assertTrue(Float.isFinite(cell.height));
                         })
                 ));

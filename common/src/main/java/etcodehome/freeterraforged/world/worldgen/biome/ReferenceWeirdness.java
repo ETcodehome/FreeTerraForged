@@ -56,10 +56,10 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	 *     to invert the tallest peaks back into HIGH_SLICE and MID_SLICE biomes. Mapping monotonically
 	 *     onto [0.055, 2/3] covers 100% of vanilla Overworld biomes (the outer wings beyond +-0.767
 	 *     contain no unique biomes) while keeping mountain crests aligned with PEAK (+-0.667).
-	 *  2. Do NOT multiply magnitude by |macroBiomeId - 0.5|. macroBiomeId is 2-octave Perlin noise
-	 *     clustered near 0.5; coupling it into magnitude compresses land weirdness into [-0.4, +0.4]
-	 *     and starves jagged_peaks, stony_peaks, and frozen_peaks. macroBiomeId must only select the
-	 *     sign (normal w < 0 vs. variant w > 0).
+	 *  2. Do NOT multiply magnitude by |weirdnessVariant|. Coupling the variant noise amplitude into
+	 *     magnitude compresses land weirdness into [-0.4, +0.4] and starves jagged_peaks, stony_peaks,
+	 *     and frozen_peaks. weirdnessVariant must only select the sign on land (normal w < 0 vs.
+	 *     variant w > 0).
 	 */
 
 	/** Minimum non-valley weirdness magnitude (just outside vanilla VALLEY [-0.05, 0.05]). */
@@ -90,9 +90,9 @@ public enum ReferenceWeirdness implements BiomeParameter {
 		return -magnitudeFromSediment(sediment);
 	}
 
-	public static float fromSediment(float sediment, float macroBiomeId) {
+	public static float fromSediment(float sediment, float weirdnessVariant) {
 		float magnitude = magnitudeFromSediment(sediment);
-		return macroBiomeId >= 0.5F ? magnitude : -magnitude;
+		return weirdnessVariant >= 0.0F ? magnitude : -magnitude;
 	}
 
 	/**
@@ -110,8 +110,8 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	 *       {@code PEAK} ({@code +-2/3}) summits at {@code sediment >= 0.55}.</li>
 	 * </ol>
 	 */
-	public static float forLandCell(float sediment, float macroBiomeId, float erosion, Terrain terrain) {
-		float sign = macroBiomeId >= 0.5F ? 1.0F : -1.0F;
+	public static float forLandCell(float sediment, float weirdnessVariant, float erosion, Terrain terrain) {
+		float sign = weirdnessVariant >= 0.0F ? 1.0F : -1.0F;
 		if (terrain == TerrainType.VOLCANO_PIPE) {
 			return sign * 0.85F;
 		}
@@ -140,7 +140,7 @@ public enum ReferenceWeirdness implements BiomeParameter {
 			);
 			return sign * NoiseUtil.lerp(0.05F, PEAK_MAGNITUDE, t);
 		}
-		return fromSediment(sediment, macroBiomeId);
+		return fromSediment(sediment, weirdnessVariant);
 	}
 
 	/**
@@ -149,8 +149,7 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	 * resolve naturally while all standard ocean biomes (which span {@code W in [-1, +1]}) remain unaffected.
 	 * Rivers, lakes, and wetlands must continue using {@code 0.0F} (VALLEY).
 	 */
-	public static float forOcean(float macroBiomeId) {
-		float signed = NoiseUtil.clamp((macroBiomeId - 0.5F) * 3.0F, -1.0F, 1.0F);
-		return signed * OCEAN_MAX_MAGNITUDE;
+	public static float forOcean(float weirdnessVariant) {
+		return NoiseUtil.clamp(weirdnessVariant, -1.0F, 1.0F) * OCEAN_MAX_MAGNITUDE;
 	}
 }

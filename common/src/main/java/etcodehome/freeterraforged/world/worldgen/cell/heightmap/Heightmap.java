@@ -226,10 +226,10 @@ public record Heightmap(
 						cell.erosion = -0.37F;
 					}
 				} else {
-					cell.weirdness = ReferenceWeirdness.forOcean(cell.macroBiomeId);
+					cell.weirdness = ReferenceWeirdness.forOcean(cell.weirdnessVariant);
 				}
 			} else {
-				cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
+				cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
 			}
 			cell.continentalness = CellSampler.computeContinentalness(cell, lvls, cps);
 		}
@@ -291,10 +291,10 @@ public record Heightmap(
                     cell.erosion = -0.37F;
                 }
             } else {
-                cell.weirdness = ReferenceWeirdness.forOcean(cell.macroBiomeId);
+                cell.weirdness = ReferenceWeirdness.forOcean(cell.weirdnessVariant);
             }
         } else {
-            cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.macroBiomeId, cell.erosion, cell.terrain);
+            cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
         }
         cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
 	}
@@ -354,17 +354,6 @@ public record Heightmap(
         cell.moisture = NoiseUtil.clamp(NoiseUtil.lerp(cell.moisture, dryTarget, heat * heat * 0.45F), -1.0F, 1.0F);
     }
 
-	public void applyBiomeRegion(Cell cell, float x, float z) {
-		if (!this.climate.applyInitialRegion(cell, x, z)) {
-			return;
-		}
-		this.applyTerrain(cell, x, z);
-		this.applyRivers(cell, x, z, this.continent.getRivermap(cell));
-		if (cell.height > this.levels.water) {
-			this.climate.applyEdgeRegion(cell, x, z);
-		}
-	}
-	
 	public static Heightmap make(GeneratorContext ctx) {
     	HolderGetter<Noise> noiseLookup = ctx.noiseLookup;
     	

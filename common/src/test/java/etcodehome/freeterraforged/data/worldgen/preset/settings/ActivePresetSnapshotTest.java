@@ -32,6 +32,9 @@ public class ActivePresetSnapshotTest {
 			JsonObject continentJson = snapshotJson.getAsJsonObject("world").getAsJsonObject("continent");
 			assertFalse(continentJson.has("continentType"), "Snapshot must not expose removed continentType setting");
 			assertFalse(continentJson.has("continentShape"), "Snapshot must not expose removed continentShape setting");
+			JsonObject climateJson = snapshotJson.getAsJsonObject("climate");
+			assertFalse(climateJson.has("biomeEdgeShape"), "Snapshot must not expose removed biomeEdgeShape setting");
+			assertFalse(climateJson.getAsJsonObject("biomeShape").has("macroNoiseSize"), "Snapshot must not expose removed macroNoiseSize setting");
 
 			Preset parsed = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, snapshotJson)
 				.resultOrPartial(err -> fail("Failed to parse snapshot: " + err))
@@ -83,7 +86,6 @@ public class ActivePresetSnapshotTest {
 		assertEquals(1.6927084F, tall.terrain().mountains.verticalScale, 1e-6F);
 		assertEquals(1.6927084F, tall.terrain().general.mountainChainScale, 1e-6F);
 		assertEquals(1280, tall.climate().biomeShape.biomeSize);
-		assertEquals(ClimateSettings.BiomeNoise.EdgeType.BILLOW, tall.climate().biomeEdgeShape.type);
 		assertEquals(0.20054477F, tall.erosionFilters().scale, 1e-6F);
 		assertEquals(9.093523F, tall.erosionFilters().strengthMultiplier, 1e-6F);
 		assertEquals(850, tall.miscellaneous().strataRegionSize);

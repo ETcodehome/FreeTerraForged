@@ -690,8 +690,8 @@ class RealChunkgenHotPathParityTest {
 							"Gradient bit mismatch at chunk " + i + " cell " + c);
 						assertEquals(expected[c].terrain, actual[c].terrain,
 							"Terrain mismatch at chunk " + i + " cell " + c);
-						assertEquals(expected[c].biomeRegionX, actual[c].biomeRegionX);
-						assertEquals(expected[c].biomeRegionZ, actual[c].biomeRegionZ);
+						assertEquals(Float.floatToIntBits(expected[c].weirdnessVariant), Float.floatToIntBits(actual[c].weirdnessVariant),
+							"WeirdnessVariant bit mismatch at chunk " + i + " cell " + c);
 					}
 				}
 			} finally {
