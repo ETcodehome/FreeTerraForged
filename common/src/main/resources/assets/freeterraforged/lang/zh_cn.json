@@ -226,7 +226,7 @@
   "freeterraforged.gui.slider.stratovolcano.parasiticCones": "寄生火山锥",
   "freeterraforged.gui.slider.stratovolcano.parasiticCones.tooltip": "控制山坡上次生火山锥和熔岩穹丘的突出程度。",
   "freeterraforged.gui.slider.stratovolcano.remnantRangeChance": "残余山脉生成概率",
-  "freeterraforged.gui.slider.stratovolcano.remnantRangeChance.tooltip": "成层火山旁生成受侵蚀的残余火山山脉的概率。两者之间隔着一片高鞍部湿地。",
+  "freeterraforged.gui.slider.stratovolcano.remnantRangeChance.tooltip": "成层火山旁生成受侵蚀的残余火山山脉的概率。",
   "freeterraforged.gui.slider.stratovolcano.activeCraterChance": "活火山口概率",
   "freeterraforged.gui.slider.stratovolcano.activeCraterChance.tooltip": "山顶具有活跃火山口的成层火山占比。其余为火山口边缘覆雪的休眠火山。",
   "freeterraforged.gui.miscellaneousSettings.title": "杂项设置",
