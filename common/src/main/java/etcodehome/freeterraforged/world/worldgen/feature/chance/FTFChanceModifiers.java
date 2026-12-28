@@ -8,6 +8,7 @@ public class FTFChanceModifiers {
 
 	public static void bootstrap() {
 		register("elevation", ElevationChanceModifier.CODEC);
+		register("biome_edge", BiomeEdgeChanceModifier.CODEC);
 	}
 	
 	public static ElevationChanceModifier elevation(float from, float to) {
