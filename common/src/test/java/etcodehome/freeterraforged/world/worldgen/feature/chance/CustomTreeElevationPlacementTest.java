@@ -11,17 +11,22 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.MapCodec;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetConfiguredFeatures;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
+import etcodehome.freeterraforged.registries.FTFBuiltInRegistries;
 import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
+import etcodehome.freeterraforged.world.worldgen.feature.placement.poisson.FastPoissonModifier;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -69,6 +74,10 @@ class CustomTreeElevationPlacementTest {
     static void bootstrapMinecraft() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        if (FTFBuiltInRegistries.CHANCE_MODIFIER_TYPE.keySet().isEmpty()) {
+            FTFChanceModifiers.bootstrap();
+            FTFBuiltInRegistries.CHANCE_MODIFIER_TYPE.freeze();
+        }
         vanillaLookup = VanillaRegistries.createLookup();
     }
 
@@ -238,6 +247,206 @@ class CustomTreeElevationPlacementTest {
         ChanceFeature.Config decoded = ChanceFeature.Config.CODEC.parse(JsonOps.INSTANCE, obj)
             .getOrThrow(msg -> new IllegalStateException("Decode failed: " + msg));
         assertTrue(decoded.entries().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Legacy freeterraforged:biome_edge modifier decodes cleanly as a neutral 1.0 multiplier")
+    void legacyBiomeEdgeChanceModifierDecodesAsNeutralNoOp() {
+        String pre0079ModifierJson = """
+            {
+              "type": "freeterraforged:biome_edge",
+              "from": 0.1,
+              "to": 0.3,
+              "exclusive": false
+            }
+            """;
+        ChanceModifier decoded = ChanceModifier.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(pre0079ModifierJson))
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode legacy biome_edge modifier: " + msg));
+        assertInstanceOf(BiomeEdgeChanceModifier.class, decoded);
+        assertEquals(1.0F, decoded.getChance(ChanceContext.make(1), null), 1.0e-6F,
+            "Legacy biome_edge modifier must act as multiplicative identity (1.0F)");
+
+        // Round-trip encode -> decode preserves modifier cleanly
+        JsonElement reencoded = ChanceModifier.CODEC.encodeStart(JsonOps.INSTANCE, decoded)
+            .getOrThrow(msg -> new IllegalStateException("Failed to re-encode legacy biome_edge modifier: " + msg));
+        ChanceModifier roundTripped = ChanceModifier.CODEC.parse(JsonOps.INSTANCE, reencoded)
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode round-tripped biome_edge modifier: " + msg));
+        assertEquals(decoded, roundTripped);
+
+        // Minimal payload without optional fields also decodes cleanly
+        ChanceModifier minimal = ChanceModifier.CODEC.parse(
+                JsonOps.INSTANCE,
+                JsonParser.parseString("{\"type\":\"freeterraforged:biome_edge\"}")
+            )
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode minimal biome_edge modifier: " + msg));
+        assertEquals(1.0F, minimal.getChance(null, null), 1.0e-6F);
+    }
+
+    @Test
+    @DisplayName("Pre-1.0.0079 birch_trees and redwood_trees ChanceFeature configs decode and match 1.0.0079+ chances")
+    void pre0079BirchAndRedwoodConfigsDecodeAndMatchModernChances() {
+        String inlineNoOpFeature = """
+            {
+              "feature": {
+                "type": "minecraft:no_op",
+                "config": {}
+              },
+              "placement": []
+            }
+            """;
+
+        // Exact pre-0079 birch_trees.json modifier layout (ascending + descending biome_edge ranges)
+        String legacyBirchJson = """
+            {
+              "entries": [
+                {
+                  "chance": 0.2,
+                  "feature": %s,
+                  "modifiers": [
+                    { "type": "freeterraforged:elevation", "exclusive": false, "from": 0.25, "to": 0.0 },
+                    { "type": "freeterraforged:biome_edge", "exclusive": false, "from": 0.1, "to": 0.3 }
+                  ]
+                },
+                {
+                  "chance": 0.2,
+                  "feature": %s,
+                  "modifiers": [
+                    { "type": "freeterraforged:elevation", "exclusive": false, "from": 0.3, "to": 0.0 },
+                    { "type": "freeterraforged:biome_edge", "exclusive": false, "from": 0.05, "to": 0.2 }
+                  ]
+                },
+                {
+                  "chance": 0.1,
+                  "feature": %s,
+                  "modifiers": [
+                    { "type": "freeterraforged:biome_edge", "exclusive": false, "from": 0.25, "to": 0.0 }
+                  ]
+                },
+                {
+                  "chance": 0.1,
+                  "feature": %s,
+                  "modifiers": [
+                    { "type": "freeterraforged:elevation", "exclusive": false, "from": 0.25, "to": 0.65 }
+                  ]
+                }
+              ]
+            }
+            """.formatted(inlineNoOpFeature, inlineNoOpFeature, inlineNoOpFeature, inlineNoOpFeature);
+
+        // Exact pre-0079 redwood_trees.json modifier layout
+        String legacyRedwoodJson = """
+            {
+              "entries": [
+                {
+                  "chance": 0.4,
+                  "feature": %s,
+                  "modifiers": [
+                    { "type": "freeterraforged:elevation", "exclusive": false, "from": 0.15, "to": 0.0 },
+                    { "type": "freeterraforged:biome_edge", "exclusive": false, "from": 0.1, "to": 0.3 }
+                  ]
+                },
+                {
+                  "chance": 0.2,
+                  "feature": %s,
+                  "modifiers": [
+                    { "type": "freeterraforged:elevation", "exclusive": false, "from": 0.25, "to": 0.0 },
+                    { "type": "freeterraforged:biome_edge", "exclusive": false, "from": 0.05, "to": 0.25 }
+                  ]
+                },
+                {
+                  "chance": 0.4,
+                  "feature": %s,
+                  "modifiers": [
+                    { "type": "freeterraforged:elevation", "exclusive": false, "from": 0.35, "to": 0.15 }
+                  ]
+                },
+                {
+                  "chance": 0.2,
+                  "feature": %s,
+                  "modifiers": []
+                }
+              ]
+            }
+            """.formatted(inlineNoOpFeature, inlineNoOpFeature, inlineNoOpFeature, inlineNoOpFeature);
+
+        ChanceFeature.Config decodedBirch = ChanceFeature.Config.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(legacyBirchJson))
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode legacy birch_trees config: " + msg));
+        ChanceFeature.Config decodedRedwood = ChanceFeature.Config.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(legacyRedwoodJson))
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode legacy redwood_trees config: " + msg));
+
+        Holder<PlacedFeature> dummy = makeCountingPlacedFeature(new AtomicInteger());
+        ChanceFeature.Config modernBirch = PresetConfiguredFeatures.createBirchTreesConfig(dummy, dummy, dummy);
+        ChanceFeature.Config modernRedwood = PresetConfiguredFeatures.createRedwoodTreesConfig(dummy, dummy, dummy, dummy);
+
+        // Newly generated presets must not emit legacy biome_edge modifiers
+        assertTrue(modernBirch.entries().stream().flatMap(e -> e.modifiers().stream()).noneMatch(BiomeEdgeChanceModifier.class::isInstance));
+        assertTrue(modernRedwood.entries().stream().flatMap(e -> e.modifiers().stream()).noneMatch(BiomeEdgeChanceModifier.class::isInstance));
+
+        // Legacy configs evaluate to identical per-entry chances as modern configs across all elevations
+        for (float elevation : new float[] { 0.0F, 0.10F, 0.25F, 0.50F, 0.90F }) {
+            ChanceFeature.Config boundLegacyBirch = bindModifiers(decodedBirch, elevation);
+            ChanceFeature.Config boundModernBirch = bindModifiers(modernBirch, elevation);
+            assertEquals(boundModernBirch.entries().size(), boundLegacyBirch.entries().size());
+            for (int i = 0; i < boundModernBirch.entries().size(); i++) {
+                float expected = boundModernBirch.entries().get(i).getChance(ChanceContext.make(1), null);
+                float actual = boundLegacyBirch.entries().get(i).getChance(ChanceContext.make(1), null);
+                assertEquals(expected, actual, 1.0e-6F,
+                    "Legacy birch_trees entry " + i + " must match modern chance at elevation " + elevation);
+            }
+
+            ChanceFeature.Config boundLegacyRedwood = bindModifiers(decodedRedwood, elevation);
+            ChanceFeature.Config boundModernRedwood = bindModifiers(modernRedwood, elevation);
+            assertEquals(boundModernRedwood.entries().size(), boundLegacyRedwood.entries().size());
+            for (int i = 0; i < boundModernRedwood.entries().size(); i++) {
+                float expected = boundModernRedwood.entries().get(i).getChance(ChanceContext.make(1), null);
+                float actual = boundLegacyRedwood.entries().get(i).getChance(ChanceContext.make(1), null);
+                assertEquals(expected, actual, 1.0e-6F,
+                    "Legacy redwood_trees entry " + i + " must match modern chance at elevation " + elevation);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Pre-1.0.0079 fast_poission, cell biome_region, and ClimateSettings JSONs decode cleanly")
+    void pre0079WorldgenPackArtifactsDecodeCleanly() {
+        // 1. Pre-0079 placed feature fast_poission modifier with removed biome_fade field
+        String legacyPoissonJson = """
+            {
+              "radius": 6,
+              "scale": 0.25,
+              "jitter": 0.8,
+              "biome_fade": 0.25,
+              "density_variance_scale": 175,
+              "density_variation": 0.9
+            }
+            """;
+        FastPoissonModifier poisson = FastPoissonModifier.CODEC.codec().parse(JsonOps.INSTANCE, JsonParser.parseString(legacyPoissonJson))
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode legacy fast_poission modifier: " + msg));
+        assertNotNull(poisson);
+
+        // 2. Legacy terrablender/uniqueness.json density function field "biome_region"
+        CellSampler.Field legacyField = CellSampler.Field.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString("\"biome_region\""))
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode legacy CellSampler field biome_region: " + msg));
+        assertEquals(CellSampler.Field.BIOME_REGION, legacyField);
+        assertEquals(0.0F, legacyField.readFinite(new Cell(), null), 1.0e-6F);
+
+        // 3. Pre-0079 ClimateSettings with removed biomeEdgeShape and biomeShape.macroNoiseSize fields
+        JsonObject climateObj = ClimateSettings.CODEC.encodeStart(JsonOps.INSTANCE, ClimateSettings.makeDefault())
+            .getOrThrow(msg -> new IllegalStateException("Failed to encode ClimateSettings: " + msg))
+            .getAsJsonObject();
+        climateObj.getAsJsonObject("biomeShape").addProperty("macroNoiseSize", 4);
+        JsonObject biomeEdgeShape = new JsonObject();
+        biomeEdgeShape.addProperty("type", "SIMPLEX");
+        biomeEdgeShape.addProperty("scale", 137);
+        biomeEdgeShape.addProperty("octaves", 5);
+        biomeEdgeShape.addProperty("gain", 1.601F);
+        biomeEdgeShape.addProperty("lacunarity", 10.5F);
+        biomeEdgeShape.addProperty("strength", 300);
+        climateObj.add("biomeEdgeShape", biomeEdgeShape);
+
+        ClimateSettings decodedClimate = ClimateSettings.CODEC.parse(JsonOps.INSTANCE, climateObj)
+            .getOrThrow(msg -> new IllegalStateException("Failed to decode pre-0079 ClimateSettings: " + msg));
+        assertNotNull(decodedClimate);
     }
 
     private static void runTrials(

@@ -526,6 +526,18 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				return w;
 			}
 		},
+		/**
+		 * Legacy compatibility field kept for pre-1.0.0079 datapacks that still define
+		 * {@code freeterraforged:cell} density functions referencing {@code "biome_region"}.
+		 */
+		@Deprecated
+		BIOME_REGION("biome_region") {
+
+			@Override
+			public float read(Cell cell, Heightmap heightmap) {
+				return 0.0F;
+			}
+		},
 		TEMPERATURE("temperature") {
 			
 			@Override
