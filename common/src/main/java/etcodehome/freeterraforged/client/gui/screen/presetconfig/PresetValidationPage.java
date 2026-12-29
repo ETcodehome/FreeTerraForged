@@ -210,6 +210,7 @@ public final class PresetValidationPage implements Page {
 		this.persistViewState();
 		// Pure viewport pan (same as right-click preview navigation): never mutates spawn or preset.
 		// Defer page switch until after mouseClicked finishes so the click cannot bleed into Preview2D.
+		this.screen.previewSearch().cancelActiveSearch();
 		this.screen.setPreviewNavigation(foundPos.getX(), foundPos.getZ());
 		Minecraft.getInstance().execute(() -> {
 			if (this.navigatingAway) {

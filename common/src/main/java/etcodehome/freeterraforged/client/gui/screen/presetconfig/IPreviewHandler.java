@@ -690,22 +690,17 @@ public interface IPreviewHandler {
 
     default String getSpawnCoords() {
         PreviewState state = state();
-        WorldSettings.Properties frameProps = state.frameProperties;
-        if (frameProps != null && frameProps.spawnType == SpawnType.CONTINENT_CENTER) {
-            return getSpawnCoords(frameProps.spawnX, frameProps.spawnZ);
+        PreviewController.SpawnPoint spawn = page().resolveActiveSpawn(state.frameProperties);
+        if (page().hasFixedWorldSpawn()) {
+            return "x" + spawn.x() + " z" + spawn.z();
         }
-        return getSpawnCoords(state.centerX, state.centerZ);
-    }
-
-    default String getSpawnCoords(int cx, int cz) {
-        WorldSettings.Properties props = page().preset().world().properties;
-        if (props.spawnType == SpawnType.USER_SELECTED) {
-            return "x" + props.spawnX + " z" + props.spawnZ;
-        }
+        WorldSettings.Properties props = state.frameProperties != null
+                ? state.frameProperties
+                : page().preset().world().properties;
         if (props.spawnType == SpawnType.CONTINENT_CENTER || props.spawnType == SpawnType.ISLANDS) {
-            return "~x" + cx + " ~z" + cz;
+            return "~x" + spawn.x() + " ~z" + spawn.z();
         }
-        return "x0 z0";
+        return "x" + spawn.x() + " z" + spawn.z();
     }
 
     static String getTerrainName(Cell cell) {

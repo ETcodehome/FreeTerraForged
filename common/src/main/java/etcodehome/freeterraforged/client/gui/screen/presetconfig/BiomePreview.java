@@ -220,6 +220,16 @@ final class BiomePreview implements AutoCloseable {
 		);
 	}
 
+	MultiBiomeOutwardSweep.SingleResult findFirstBiome(
+		java.util.function.Predicate<Holder<Biome>> target,
+		BlockPos origin,
+		long timeoutMillis,
+		int workerThreads,
+		BooleanSupplier valid
+	) {
+		return this.resolver.findFirstBiome(target, origin, timeoutMillis, workerThreads, valid);
+	}
+
 	etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan plan() {
 		return this.resolver.plan();
 	}

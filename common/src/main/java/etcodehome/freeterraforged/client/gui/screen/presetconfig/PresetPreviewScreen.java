@@ -13,10 +13,13 @@ import com.google.gson.JsonParser;
 import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.JsonOps;
 
+import org.jetbrains.annotations.Nullable;
+
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.gui.widget.Slider;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ActivePresetSnapshot;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.network.PreviewLocateRequestPayload;
 import etcodehome.freeterraforged.network.PreviewLocationPayload;
 import etcodehome.freeterraforged.network.PreviewTeleportRequestPayload;
@@ -700,7 +703,16 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.navigated = true;
 	}
 	@Override public void navigatePreviewPoint(int x, int z) { this.navigateTo(x, z); }
-	@Override public void resetPreviewNavigation() { this.navigated = false; }
+	@Override public void resetPreviewNavigation() {
+		this.navigationX = this.snapshot.spawnX();
+		this.navigationZ = this.snapshot.spawnZ();
+		this.navigationY = null;
+		this.navigated = true;
+	}
+	@Override public boolean hasFixedWorldSpawn() { return true; }
+	@Override public SpawnPoint resolveActiveSpawn(@Nullable WorldSettings.Properties frameProperties) {
+		return new SpawnPoint(this.snapshot.spawnX(), this.snapshot.spawnZ());
+	}
 	@Override public void selectPreviewPoint(int x, int z) {
 		this.cancelLocate();
 		this.navigationX = x;
