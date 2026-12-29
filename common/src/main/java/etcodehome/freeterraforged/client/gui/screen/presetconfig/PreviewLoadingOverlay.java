@@ -7,9 +7,10 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
 /**
- * Renders a FreeTerraForged-themed loading screen (pure black background, metallic gold
- * hexagonal crest progress spinner, and faceted mountain peak emblem) while a preview
- * pane is regenerating or rasterizing.
+ * Renders a FreeTerraForged-themed loading overlay (an 85% opacity black hexagonal backdrop
+ * padded around a metallic gold hexagonal crest progress spinner and faceted mountain peak
+ * emblem, plus a full-width 85% opacity black band behind the status label) on top of the
+ * existing preview image while a pane is regenerating or rasterizing.
  */
 final class PreviewLoadingOverlay {
     static final long CYCLE_MILLIS = 1600L;
@@ -17,7 +18,10 @@ final class PreviewLoadingOverlay {
     static final double TRAIL_FRACTION = 0.42D;
 
     // Palette sampled from the FreeTerraForged logo emblem (matching WorldIconBorderRenderer).
-    static final int BACKGROUND_BLACK = 0xFF000000;
+    static final int BACKDROP_BLACK_85 = 0xD9000000;
+    static final int LABEL_BAND_GOLD_LINE = BiomeAtlasRenderer.HOVER_BORDER_GOLD_ARGB;
+    static final int LABEL_BAND_PADDING_TOP = 4;
+    static final int LABEL_BAND_PADDING_BOTTOM = 3;
     static final int TRACK_DARK_BRONZE = 0x33200D;
     static final int TRACK_VERTEX_BRONZE = 0x623F18;
     static final int OUTER_DARK_TL = 0x4D3215;
@@ -39,41 +43,83 @@ final class PreviewLoadingOverlay {
     }
 
     static void render(GuiGraphics graphics, int x, int y, int width, int height) {
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        graphics.fill(x, y, x + width, y + height, BACKGROUND_BLACK);
-
         if (width < 28 || height < 28) {
             return;
         }
 
         long nowMillis = Util.getMillis();
-        boolean showLabel = height >= 72 && width >= 64;
         int radius = computeRadius(width, height);
+        int backdropRadius = computeBackdropRadius(radius, width, height);
+        Font font = Minecraft.getInstance().font;
+        int labelGap = computeLabelGap(font.lineHeight);
+        boolean showLabel = height >= backdropRadius * 2 + labelGap + font.lineHeight + 10 && width >= 64;
         int cx = x + width / 2;
-        int cy = y + height / 2 - (showLabel ? 6 : 0);
+        int cy = y + height / 2 - (showLabel ? 8 : 0);
 
         // Gently pulsing metallic sheen synced to the spinner cycle.
         double cyclePhase = ((nowMillis % CYCLE_MILLIS) + CYCLE_MILLIS) % CYCLE_MILLIS / (double) CYCLE_MILLIS;
         float emblemSheen = (float) (0.5D + 0.5D * Math.sin(cyclePhase * Math.PI * 2.0D));
 
+        renderHexagonBackdrop(graphics, cx, cy, backdropRadius);
         renderMountainEmblem(graphics, cx, cy, radius, emblemSheen);
         renderHexagonSpinner(graphics, cx, cy, radius, cyclePhase);
 
         if (showLabel) {
-            Font font = Minecraft.getInstance().font;
             Component label = Component.translatable("freeterraforged.gui.preset_preview.updating");
-            int labelY = cy + radius + 8;
-            if (labelY + font.lineHeight <= y + height - 2) {
+            int labelY = cy + backdropRadius + labelGap;
+            int bandTop = labelY - LABEL_BAND_PADDING_TOP;
+            int bandBottom = labelY + font.lineHeight + LABEL_BAND_PADDING_BOTTOM;
+            if (bandBottom <= y + height) {
+                graphics.fill(x, bandTop, x + width, bandBottom, BACKDROP_BLACK_85);
+                graphics.fill(x, bandTop + 1, x + width, bandTop + 2, LABEL_BAND_GOLD_LINE);
                 graphics.drawCenteredString(font, label, cx, labelY, LABEL_COLOR);
             }
         }
     }
 
+    static int computeLabelGap(int lineHeight) {
+        return 5 + Math.round(lineHeight * 0.5F);
+    }
+
     static int computeRadius(int width, int height) {
         int minDim = Math.min(width, height);
-        return Math.max(12, Math.min(26, minDim / 6));
+        return Math.max(12, Math.min(24, minDim / 6));
+    }
+
+    static int computeBackdropRadius(int spinnerRadius, int width, int height) {
+        int padding = Math.max(8, (int) Math.round(spinnerRadius * 0.45D));
+        int desired = spinnerRadius + padding;
+        int maxRadius = Math.max(spinnerRadius + 4, (Math.min(width, height) - 4) / 2);
+        return Math.min(desired, maxRadius);
+    }
+
+    /**
+     * Exact half-width of a vertical-pointy hexagon of {@code radius} at vertical offset
+     * {@code absDy} from its center. Returns {@code -1.0} outside {@code [0, radius]}.
+     */
+    static double hexagonHalfWidthAt(double radius, double absDy) {
+        if (radius <= 0.0D || absDy < 0.0D || absDy > radius) {
+            return -1.0D;
+        }
+        double apothem = radius * COS_30;
+        double halfR = radius * 0.5D;
+        if (absDy <= halfR) {
+            return apothem;
+        }
+        return apothem * Math.max(0.0D, (radius - absDy) / halfR);
+    }
+
+    private static void renderHexagonBackdrop(GuiGraphics graphics, int cx, int cy, int radius) {
+        for (int dy = -radius; dy <= radius; dy++) {
+            double halfWidth = hexagonHalfWidthAt(radius, Math.abs(dy));
+            if (halfWidth < 0.0D) {
+                continue;
+            }
+            int halfSpan = (int) Math.round(halfWidth);
+            int rowY = cy + dy;
+            // Disjoint 1px scanlines ensure every pixel gets strictly one 85% alpha pass with no seams.
+            graphics.fill(cx - halfSpan, rowY, cx + halfSpan + 1, rowY + 1, BACKDROP_BLACK_85);
+        }
     }
 
     static Point hexagonPoint(double cx, double cy, double radius, double progress) {

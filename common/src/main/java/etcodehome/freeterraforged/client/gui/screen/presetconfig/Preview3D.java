@@ -393,14 +393,15 @@ public class Preview3D extends Button implements IPreviewHandler {
             return;
         }
 
-        if (this.isUpdating()) {
+        boolean updating = this.isUpdating();
+        if (updating) {
             this.state.hoveredCoords = "";
-            this.highlightedBiomeIndex = -1;
-            PreviewLoadingOverlay.render(guiGraphics, x, y, this.width, this.height);
-            return;
+            if (this.highlightedBiomeIndex >= 0) {
+                syncAtlasHoverHighlight(-1);
+            }
+        } else {
+            updateLegend(mx, my);
         }
-
-        updateLegend(mx, my);
 
         if (this.state.grid != null && this.needsTextureRefresh) {
             this.uploadPendingTexture();
@@ -412,9 +413,13 @@ public class Preview3D extends Button implements IPreviewHandler {
             guiGraphics.fill(x, y, x + this.width, y + this.height, 0xFF000000);
         }
 
-        renderAtlasHoverBorder(guiGraphics, x, y);
+        if (updating) {
+            PreviewLoadingOverlay.render(guiGraphics, x, y, this.width, this.height);
+        } else {
+            renderAtlasHoverBorder(guiGraphics, x, y);
+            renderCenterMarker(guiGraphics);
+        }
 
-        renderCenterMarker(guiGraphics);
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
         int visibleWidth = Math.min(this.width, this.page.previewViewportWidth(this.width));
         renderLegend(guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,

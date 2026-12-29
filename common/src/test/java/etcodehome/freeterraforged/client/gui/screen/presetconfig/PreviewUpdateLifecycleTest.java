@@ -102,11 +102,30 @@ class PreviewUpdateLifecycleTest {
     }
 
     @Test
-    @DisplayName("PreviewLoadingOverlay computes valid hexagon spinner geometry and FTF gold palette colors")
+    @DisplayName("PreviewLoadingOverlay computes valid hexagon spinner geometry, padded 85% backdrop, and FTF gold palette colors")
     void loadingOverlayGeometryAndPalette() {
+        assertEquals(0xD9000000, PreviewLoadingOverlay.BACKDROP_BLACK_85);
+        assertEquals(BiomeAtlasRenderer.HOVER_BORDER_GOLD_ARGB, PreviewLoadingOverlay.LABEL_BAND_GOLD_LINE);
+        assertEquals(4, PreviewLoadingOverlay.LABEL_BAND_PADDING_TOP);
+        assertEquals(3, PreviewLoadingOverlay.LABEL_BAND_PADDING_BOTTOM);
+        assertEquals(10, PreviewLoadingOverlay.computeLabelGap(9));
         assertEquals(12, PreviewLoadingOverlay.computeRadius(40, 40));
-        assertEquals(25, PreviewLoadingOverlay.computeRadius(150, 150));
-        assertEquals(26, PreviewLoadingOverlay.computeRadius(800, 600));
+        assertEquals(24, PreviewLoadingOverlay.computeRadius(150, 150));
+        assertEquals(24, PreviewLoadingOverlay.computeRadius(800, 600));
+
+        // Backdrop hexagon always surrounds the spinner with padding while staying inside the pane.
+        int radius = PreviewLoadingOverlay.computeRadius(150, 150);
+        int backdropRadius = PreviewLoadingOverlay.computeBackdropRadius(radius, 150, 150);
+        assertTrue(backdropRadius >= radius + 8, "Expected padded backdrop around spinner");
+        assertTrue(backdropRadius * 2 < 150, "Backdrop must stay well inside preview bounds");
+
+        // Scanline half-width matches a vertical-pointy hexagon at center, shoulder, and apex.
+        double expectedApothem = 20.0D * Math.sqrt(3.0D) * 0.5D;
+        assertEquals(expectedApothem, PreviewLoadingOverlay.hexagonHalfWidthAt(20.0D, 0.0D), 1e-6);
+        assertEquals(expectedApothem, PreviewLoadingOverlay.hexagonHalfWidthAt(20.0D, 10.0D), 1e-6);
+        assertEquals(expectedApothem * 0.5D, PreviewLoadingOverlay.hexagonHalfWidthAt(20.0D, 15.0D), 1e-6);
+        assertEquals(0.0D, PreviewLoadingOverlay.hexagonHalfWidthAt(20.0D, 20.0D), 1e-6);
+        assertTrue(PreviewLoadingOverlay.hexagonHalfWidthAt(20.0D, 21.0D) < 0.0D);
 
         // Top vertex (progress = 0.0) and bottom vertex (progress = 0.5) align on the vertical axis.
         PreviewLoadingOverlay.Point top = PreviewLoadingOverlay.hexagonPoint(100.0D, 100.0D, 20.0D, 0.0D);

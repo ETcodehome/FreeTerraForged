@@ -287,25 +287,30 @@ public class Preview2D extends Button implements IPreviewHandler {
             return;
         }
 
-        if (this.isUpdating()) {
+        boolean updating = this.isUpdating();
+        if (updating) {
             this.state.hoveredCoords = "";
-            this.highlightedBiomeIndex = -1;
-            PreviewLoadingOverlay.render(guiGraphics, xPos, yPos, this.width, this.height);
-            return;
+            if (this.highlightedBiomeIndex >= 0) {
+                syncAtlasHoverHighlight(-1);
+            }
+        } else {
+            updateLegend(mx, my);
         }
 
-        updateLegend(mx, my);
-
-        // Always blit the static texture (preserves the previous page's rendered frame
-        // while the new page tile generates in the background)
+        // Always blit the static texture (preserves the previous rendered frame
+        // while the new tile generates in the background)
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         guiGraphics.blit(getOrCreateTexture(), xPos, yPos, 0, 0, this.width, this.height, this.width, this.height);
 
-        renderAtlasHoverBorder(guiGraphics, xPos, yPos);
+        if (updating) {
+            PreviewLoadingOverlay.render(guiGraphics, xPos, yPos, this.width, this.height);
+        } else {
+            renderAtlasHoverBorder(guiGraphics, xPos, yPos);
+            drawCrosshair(guiGraphics, xPos + this.width / 2, yPos + this.height / 2);
+        }
 
-        drawCrosshair(guiGraphics, xPos + this.width / 2, yPos + this.height / 2);
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
         renderLegend(
             guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,
