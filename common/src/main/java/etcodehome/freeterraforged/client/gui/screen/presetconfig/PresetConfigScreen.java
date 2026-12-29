@@ -36,6 +36,8 @@ import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.mixin.CreateWorldScreenAccessor;
 
 public class PresetConfigScreen extends LinkedPageScreen {
@@ -44,6 +46,7 @@ public class PresetConfigScreen extends LinkedPageScreen {
 	private final PreviewRequestPool previewRequests = new PreviewRequestPool();
 	private final PreviewRequestKeyFactory previewRequestKeys = new PreviewRequestKeyFactory();
 	private final PresetValidationCache validationCache = new PresetValidationCache();
+	private final PreviewSearchSession previewSearch = new PreviewSearchSession(this::applySearchMatch);
 	private int previewNavigationX;
 	private int previewNavigationZ;
 	private boolean previewNavigated;
@@ -202,13 +205,34 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		return this.validationCache;
 	}
 
+	PreviewSearchSession previewSearch() {
+		return this.previewSearch;
+	}
+
 	void invalidateValidation() {
 		this.validationCache.invalidate();
 	}
 
 	void onPresetMutated() {
+		this.previewSearch.cancelActiveSearch();
 		this.previewRequestKeys.invalidatePreset();
 		this.validationCache.invalidate();
+	}
+
+	private void applySearchMatch(int x, int z) {
+		if (this.currentPage instanceof PresetEditorPage editorPage) {
+			editorPage.selectPreviewPoint(x, z);
+			return;
+		}
+		PresetEntry cached = PresetManager.PM.cachedPreset;
+		if (cached != null) {
+			WorldSettings.Properties props = cached.getPreset().world().properties;
+			props.spawnType = SpawnType.USER_SELECTED;
+			props.spawnX = x;
+			props.spawnZ = z;
+		}
+		this.setPreviewNavigation(x, z);
+		this.onPresetMutated();
 	}
 
 	int previewNavigationX() {
@@ -423,6 +447,7 @@ public class PresetConfigScreen extends LinkedPageScreen {
 		}
 		this.resourcesClosed = true;
 		closeAll(
+			this.previewSearch::close,
 			this.currentPage::onCancel,
 			this.validationCache::close,
 			this.previewRequests::close,

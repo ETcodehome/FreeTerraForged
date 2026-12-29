@@ -117,96 +117,41 @@ public class CliffRelaxation implements Filter {
         final float reliefSpan = Math.max(1e-5f, maxRelief - minRelief);
 
         // Per-cell lateral variation, computed once (constant across passes). World-space so chunks match.
-        // Only cells that can change need it.
+        // Only cells that can change need it. Extracted per-row so HotSpot C2 compiles the hot loops
+        // via normal invocation within the first few grids instead of waiting for cold-JVM OSR.
         final int worldBlockX = map.getBlockX();
         final int worldBlockZ = map.getBlockZ();
         final float broadFreq = 1.0f / Math.max(1.0f, VARIATION_WAVELENGTH_BLOCKS);
         final float detailFreq = 1.0f / Math.max(1.0f, DETAIL_WAVELENGTH_BLOCKS);
         for (int z = 0; z < tileSize; ++z) {
-            final int row = z * tileSize;
-            final float wz = (float) (worldBlockZ + z * cellSpacing);
-            for (int x = 0; x < tileSize; ++x) {
-                final int idx = row + x;
-                if (mods[idx] == 0.0f) {
-                    rateMul[idx] = 1.0f;
-                    reliefMul[idx] = 1.0f;
-                    continue;
-                }
-                final float wx = (float) (worldBlockX + x * cellSpacing);
-                final float strengthN = centeredNoise(wx, wz, broadFreq, detailFreq, this.seed);
-                final float thresholdN = centeredNoise(wx, wz, broadFreq, detailFreq, this.seed + 6007);
-                rateMul[idx] = 1.0f + STRENGTH_VARIATION * strengthN;
-                reliefMul[idx] = 1.0f + THRESHOLD_VARIATION * thresholdN;
-            }
+            computeVariationRow(
+                    mods, rateMul, reliefMul, z * tileSize, tileSize,
+                    worldBlockX, (float) (worldBlockZ + z * cellSpacing),
+                    cellSpacing, broadFreq, detailFreq, this.seed
+            );
         }
 
         final int last = tileSize - 1;
         for (int pass = 0; pass < CLIFF_PASSES; ++pass) {
-            for (int z = 0; z < tileSize; ++z) {
-                final int row = z * tileSize;
-                final int zPrevRow = (z > 0 ? z - 1 : 0) * tileSize;
-                final int zNextRow = (z < last ? z + 1 : last) * tileSize;
-
-                // Left border (x = 0)
-                relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, hasRimFloor,
-                        row, row, row + Math.min(last, 1), zPrevRow, zNextRow, minRelief, reliefSpan);
-
-                // Interior (x = 1 .. last - 1): zero index clamping branches
-                if (!hasRimFloor) {
-                    for (int x = 1; x < last; ++x) {
-                        final int idx = row + x;
-                        final float c = heights[idx];
-                        final float m = mods[idx];
-                        if (m == 0.0f) {
-                            next[idx] = c;
-                            continue;
-                        }
-                        final float l = heights[idx - 1];
-                        final float r = heights[idx + 1];
-                        final float d = heights[zPrevRow + x];
-                        final float u = heights[zNextRow + x];
-                        final float avg = 0.25f * (l + r + d + u);
-                        final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
-                        final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
-                        final float rm = reliefMul[idx];
-                        final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
-                        final float mask = t * t * (3.0f - 2.0f * t);
-                        final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
-                        next[idx] = c + m * ((avg - c) * mask * rate);
-                    }
-                } else {
-                    for (int x = 1; x < last; ++x) {
-                        final int idx = row + x;
-                        final float c = heights[idx];
-                        final float m = mods[idx];
-                        if (m == 0.0f) {
-                            next[idx] = c;
-                            continue;
-                        }
-                        final float l = heights[idx - 1];
-                        final float r = heights[idx + 1];
-                        final float d = heights[zPrevRow + x];
-                        final float u = heights[zNextRow + x];
-                        final float avg = 0.25f * (l + r + d + u);
-                        final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
-                        final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
-                        final float rm = reliefMul[idx];
-                        final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
-                        final float mask = t * t * (3.0f - 2.0f * t);
-                        final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
-                        float updated = c + m * ((avg - c) * mask * rate);
-                        final float rimFloor = rimFloors[idx];
-                        if (rimFloor > 0.0f && updated < rimFloor) {
-                            updated = rimFloor;
-                        }
-                        next[idx] = updated;
-                    }
+            if (!hasRimFloor) {
+                for (int z = 0; z < tileSize; ++z) {
+                    relaxRowNoRimFloor(
+                            heights, next, mods, rimFloors, rateMul, reliefMul,
+                            z * tileSize,
+                            (z > 0 ? z - 1 : 0) * tileSize,
+                            (z < last ? z + 1 : last) * tileSize,
+                            last, minRelief, reliefSpan
+                    );
                 }
-
-                // Right border (x = last)
-                if (last > 0) {
-                    relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, hasRimFloor,
-                            row + last, row + last - 1, row + last, zPrevRow + last, zNextRow + last, minRelief, reliefSpan);
+            } else {
+                for (int z = 0; z < tileSize; ++z) {
+                    relaxRowWithRimFloor(
+                            heights, next, mods, rimFloors, rateMul, reliefMul,
+                            z * tileSize,
+                            (z > 0 ? z - 1 : 0) * tileSize,
+                            (z < last ? z + 1 : last) * tileSize,
+                            last, minRelief, reliefSpan
+                    );
                 }
             }
             // Swap buffers instead of copying 7,744 floats per pass
@@ -227,6 +172,136 @@ public class CliffRelaxation implements Filter {
             final Cell cell = cells[i];
             cell.heightErosion += (h - cell.height);
             cell.height = h;
+        }
+    }
+
+    private static void computeVariationRow(
+            final float[] mods,
+            final float[] rateMul,
+            final float[] reliefMul,
+            final int row,
+            final int tileSize,
+            final int worldBlockX,
+            final float wz,
+            final float cellSpacing,
+            final float broadFreq,
+            final float detailFreq,
+            final int seed
+    ) {
+        final int thresholdSeed = seed + 6007;
+        for (int x = 0; x < tileSize; ++x) {
+            final int idx = row + x;
+            if (mods[idx] == 0.0f) {
+                rateMul[idx] = 1.0f;
+                reliefMul[idx] = 1.0f;
+                continue;
+            }
+            final float wx = (float) (worldBlockX + x * cellSpacing);
+            final float strengthN = centeredNoise(wx, wz, broadFreq, detailFreq, seed);
+            final float thresholdN = centeredNoise(wx, wz, broadFreq, detailFreq, thresholdSeed);
+            rateMul[idx] = 1.0f + STRENGTH_VARIATION * strengthN;
+            reliefMul[idx] = 1.0f + THRESHOLD_VARIATION * thresholdN;
+        }
+    }
+
+    private static void relaxRowNoRimFloor(
+            final float[] heights,
+            final float[] next,
+            final float[] mods,
+            final float[] rimFloors,
+            final float[] rateMul,
+            final float[] reliefMul,
+            final int row,
+            final int zPrevRow,
+            final int zNextRow,
+            final int last,
+            final float minRelief,
+            final float reliefSpan
+    ) {
+        // Left border (x = 0)
+        relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, false,
+                row, row, row + Math.min(last, 1), zPrevRow, zNextRow, minRelief, reliefSpan);
+
+        // Interior (x = 1 .. last - 1): zero index clamping branches
+        for (int x = 1; x < last; ++x) {
+            final int idx = row + x;
+            final float c = heights[idx];
+            final float m = mods[idx];
+            if (m == 0.0f) {
+                next[idx] = c;
+                continue;
+            }
+            final float l = heights[idx - 1];
+            final float r = heights[idx + 1];
+            final float d = heights[zPrevRow + x];
+            final float u = heights[zNextRow + x];
+            final float avg = 0.25f * (l + r + d + u);
+            final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
+            final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
+            final float rm = reliefMul[idx];
+            final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
+            final float mask = t * t * (3.0f - 2.0f * t);
+            final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
+            next[idx] = c + m * ((avg - c) * mask * rate);
+        }
+
+        // Right border (x = last)
+        if (last > 0) {
+            relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, false,
+                    row + last, row + last - 1, row + last, zPrevRow + last, zNextRow + last, minRelief, reliefSpan);
+        }
+    }
+
+    private static void relaxRowWithRimFloor(
+            final float[] heights,
+            final float[] next,
+            final float[] mods,
+            final float[] rimFloors,
+            final float[] rateMul,
+            final float[] reliefMul,
+            final int row,
+            final int zPrevRow,
+            final int zNextRow,
+            final int last,
+            final float minRelief,
+            final float reliefSpan
+    ) {
+        // Left border (x = 0)
+        relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, true,
+                row, row, row + Math.min(last, 1), zPrevRow, zNextRow, minRelief, reliefSpan);
+
+        // Interior (x = 1 .. last - 1): zero index clamping branches
+        for (int x = 1; x < last; ++x) {
+            final int idx = row + x;
+            final float c = heights[idx];
+            final float m = mods[idx];
+            if (m == 0.0f) {
+                next[idx] = c;
+                continue;
+            }
+            final float l = heights[idx - 1];
+            final float r = heights[idx + 1];
+            final float d = heights[zPrevRow + x];
+            final float u = heights[zNextRow + x];
+            final float avg = 0.25f * (l + r + d + u);
+            final float hi = Math.max(Math.max(c, l), Math.max(Math.max(r, d), u));
+            final float lo = Math.min(Math.min(c, l), Math.min(Math.min(r, d), u));
+            final float rm = reliefMul[idx];
+            final float t = NoiseUtil.clamp((hi - lo - minRelief * rm) / (reliefSpan * rm), 0.0f, 1.0f);
+            final float mask = t * t * (3.0f - 2.0f * t);
+            final float rate = Math.min(MAX_RATE, CLIFF_RELAX_RATE * rateMul[idx]);
+            float updated = c + m * ((avg - c) * mask * rate);
+            final float rimFloor = rimFloors[idx];
+            if (rimFloor > 0.0f && updated < rimFloor) {
+                updated = rimFloor;
+            }
+            next[idx] = updated;
+        }
+
+        // Right border (x = last)
+        if (last > 0) {
+            relaxCell(heights, next, mods, rimFloors, rateMul, reliefMul, true,
+                    row + last, row + last - 1, row + last, zPrevRow + last, zNextRow + last, minRelief, reliefSpan);
         }
     }
 

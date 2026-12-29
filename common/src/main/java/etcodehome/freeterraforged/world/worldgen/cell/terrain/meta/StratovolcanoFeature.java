@@ -33,6 +33,7 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 public final class StratovolcanoFeature implements MetaRegionFeature {
     public static final String ID = "stratovolcano";
     private static final float TWO_PI = (float) (Math.PI * 2.0D);
+    private static final float REF_CONE_RADIUS = 800.0F;
 
     private final TerrainSettings.Stratovolcano settings;
     private final Levels levels;
@@ -48,6 +49,8 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
     private final Noise cragRidgeNoise;
     private final Noise remnantRidgeNoise;
     private final Noise fineTextureNoise;
+    private final Noise physicalCragNoise;
+    private final float flankDetailScale;
 
     public StratovolcanoFeature(
             int seed,
@@ -79,12 +82,15 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         int remnantScale = Math.max(64, Math.round(this.baseConeRadius * 0.14F));
         int fineScale = Math.max(24, Math.round(this.baseConeRadius * 0.035F));
 
-        this.footprintWarpX = Noises.simplex(seed ^ 0x13579BDF, warpScale, 2);
-        this.footprintWarpZ = Noises.simplex(seed ^ 0x2468ACE1, warpScale, 2);
-        this.meanderNoise = Noises.simplex(seed ^ 0x369CF258, meanderScale, 2);
-        this.cragRidgeNoise = Noises.perlinRidge(seed ^ 0x48AD1369, cragScale, 3);
-        this.remnantRidgeNoise = Noises.perlinRidge(seed ^ 0x59BE247A, remnantScale, 4);
-        this.fineTextureNoise = Noises.perlin(seed ^ 0x6ACF358B, fineScale, 2);
+        float radiusScale = Math.max(1.0F, this.baseConeRadius / REF_CONE_RADIUS);
+        this.footprintWarpX = Noises.enhanceSubOctaves(Noises.simplex(seed ^ 0x13579BDF, warpScale, 2), 1.0F, radiusScale);
+        this.footprintWarpZ = Noises.enhanceSubOctaves(Noises.simplex(seed ^ 0x2468ACE1, warpScale, 2), 1.0F, radiusScale);
+        this.meanderNoise = Noises.enhanceSubOctaves(Noises.simplex(seed ^ 0x369CF258, meanderScale, 2), 1.0F, radiusScale);
+        this.cragRidgeNoise = Noises.enhanceSubOctaves(Noises.perlinRidge(seed ^ 0x48AD1369, cragScale, 3), 1.0F, radiusScale);
+        this.remnantRidgeNoise = Noises.enhanceSubOctaves(Noises.perlinRidge(seed ^ 0x59BE247A, remnantScale, 4), 1.0F, radiusScale);
+        this.fineTextureNoise = Noises.enhanceSubOctaves(Noises.perlin(seed ^ 0x6ACF358B, fineScale, 2), 1.0F, radiusScale);
+        this.physicalCragNoise = Noises.perlinRidge(seed ^ 0x7B1D4E92, 56, 3, 2.15F, 0.85F);
+        this.flankDetailScale = smoothstep(REF_CONE_RADIUS, REF_CONE_RADIUS * 3.5F, this.baseConeRadius);
     }
 
     @Override
@@ -302,11 +308,30 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             }
 
             // Fine flank texture & subtle volcanic ribs across the ring plain
-            float fineDetail = (this.fineTextureNoise.compute(worldX, worldZ, 0) - 0.5F) * 0.014F * (1.0F - uClamped);
+            float fineCentered = this.fineTextureNoise.compute(worldX, worldZ, 0) - 0.5F;
+            float fineDetail = fineCentered * 0.014F * (1.0F - uClamped);
 
             float carvedProfile = Math.max(0.0F,
                     coneProfile * (1.0F - totalCutFrac + cragBoost) - ringPlainChannelCut + fineDetail * coneProfile);
             mainRelief = carvedProfile * spec.peakHeight;
+
+            // Physical-scale basalt rock ribs, scree ledges, and craggy barranco walls for large cones
+            // (fades cleanly to zero approaching both the caldera rim and the outer apron perimeter).
+            if (this.flankDetailScale > 0.001F) {
+                float rockMask = smoothstep(spec.craterRimU * 1.35F, spec.craterRimU * 2.40F, uRaw)
+                        * (1.0F - smoothstep(0.62F, 0.88F, uClamped));
+                if (rockMask > 0.001F) {
+                    float physCrag = this.physicalCragNoise.compute(
+                            worldX + fineCentered * 28.0F,
+                            worldZ - fineCentered * 28.0F,
+                            0
+                    );
+                    float slopeWeight = 0.42F + 0.58F * (float) Math.sqrt(Math.max(0.0F, coneProfile));
+                    float wallWeight = 0.72F + 0.28F * (1.0F - valleyIncision);
+                    float rockBlocks = (physCrag - 0.42F) * 16.0F * this.flankDetailScale * rockMask * slopeWeight * wallWeight;
+                    mainRelief = Math.max(0.0F, mainRelief + rockBlocks * this.levels.unit);
+                }
+            }
 
             // Summit irregular organic caldera rim, asymmetric breach saddle, and recessed crater pit
             if (uRaw < spec.craterRimU * 2.8F) {

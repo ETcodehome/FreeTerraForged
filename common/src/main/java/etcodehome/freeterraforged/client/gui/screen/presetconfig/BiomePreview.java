@@ -35,10 +35,12 @@ final class BiomePreview implements AutoCloseable {
 
     private final BiomePreviewResolver resolver;
     private final CacheKey cacheKey;
+    private final BiomeAtlasColors.ClimatePalette atlasPalette;
 
     private BiomePreview(BiomePreviewResolver resolver, CacheKey cacheKey) {
         this.resolver = resolver;
         this.cacheKey = cacheKey;
+        this.atlasPalette = BiomeAtlasColors.forPlan(resolver.plan());
     }
 
     static BiomePreview create(
@@ -85,6 +87,8 @@ final class BiomePreview implements AutoCloseable {
         ArrayList<OverrideInfo> overrides = new ArrayList<>();
         overrides.add(null);
         int[] paletteColors = new int[32];
+        int[] atlasColors = new int[32];
+        byte[] atlasKinds = new byte[32];
         IdentityHashMap<Holder<Biome>, Entry> entries = new IdentityHashMap<>();
         Map<OverrideKey, Integer> overrideEntries = new HashMap<>();
         BiomePreviewResolver.ResolvedTile resolved = this.resolver.resolveSurfaceTile(
@@ -101,13 +105,20 @@ final class BiomePreview implements AutoCloseable {
                 Entry entry = entries.get(biome);
                 if (entry == null) {
                     ResourceLocation id = biome.unwrapKey().map(ResourceKey::location).orElse(UNREGISTERED);
-                    entry = new Entry(palette.size(), BiomePreviewColors.color(biome, id));
+                    int disparateColor = BiomePreviewColors.color(biome, id);
+                    BiomeAtlasColors.ColorEntry atlasColor = this.atlasPalette.resolve(biome, id);
+                    entry = new Entry(palette.size(), disparateColor);
                     entries.put(biome, entry);
                     palette.add(id.toString());
                     if (entry.paletteIndex() >= paletteColors.length) {
-                        paletteColors = Arrays.copyOf(paletteColors, paletteColors.length * 2);
+                        int grown = paletteColors.length * 2;
+                        paletteColors = Arrays.copyOf(paletteColors, grown);
+                        atlasColors = Arrays.copyOf(atlasColors, grown);
+                        atlasKinds = Arrays.copyOf(atlasKinds, grown);
                     }
-                    paletteColors[entry.paletteIndex()] = entry.color();
+                    paletteColors[entry.paletteIndex()] = disparateColor;
+                    atlasColors[entry.paletteIndex()] = atlasColor.nativeColor();
+                    atlasKinds[entry.paletteIndex()] = (byte) atlasColor.kind().ordinal();
                 }
                 int index = rowOffset + x;
                 if (entry.paletteIndex() > 0xFFFF) {
@@ -155,6 +166,8 @@ final class BiomePreview implements AutoCloseable {
             palette.toArray(String[]::new),
             indices,
             Arrays.copyOf(paletteColors, palette.size()),
+            Arrays.copyOf(atlasColors, palette.size()),
+            Arrays.copyOf(atlasKinds, palette.size()),
             overrideIndices,
             hatchPhases,
             overrides.toArray(OverrideInfo[]::new)
@@ -205,6 +218,16 @@ final class BiomePreview implements AutoCloseable {
 		return this.resolver.sweepOverworldBiomes(
 			origin, targetBiomes, expectedBiomes, subsurfaceBiomes, timeoutMillis, workerThreads, valid, listener
 		);
+	}
+
+	MultiBiomeOutwardSweep.SingleResult findFirstBiome(
+		java.util.function.Predicate<Holder<Biome>> target,
+		BlockPos origin,
+		long timeoutMillis,
+		int workerThreads,
+		BooleanSupplier valid
+	) {
+		return this.resolver.findFirstBiome(target, origin, timeoutMillis, workerThreads, valid);
 	}
 
 	etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan plan() {
@@ -362,10 +385,14 @@ final class BiomePreview implements AutoCloseable {
 	}
 
     static final class Sidecar {
+        private static final BiomeAtlasColors.BiomeKind[] BIOME_KINDS = BiomeAtlasColors.BiomeKind.values();
+
         private final int size;
         private final String[] palette;
         private final short[] indices;
         private final int[] paletteColors;
+        private final int[] atlasColors;
+        private final byte[] atlasKinds;
         private final short[] overrideIndices;
         private final byte[] hatchPhases;
         private final OverrideInfo[] overrides;
@@ -379,10 +406,37 @@ final class BiomePreview implements AutoCloseable {
             byte[] hatchPhases,
             OverrideInfo[] overrides
         ) {
+            this(
+                size,
+                palette,
+                indices,
+                paletteColors,
+                paletteColors,
+                new byte[palette.length],
+                overrideIndices,
+                hatchPhases,
+                overrides
+            );
+        }
+
+        Sidecar(
+            int size,
+            String[] palette,
+            short[] indices,
+            int[] paletteColors,
+            int[] atlasColors,
+            byte[] atlasKinds,
+            short[] overrideIndices,
+            byte[] hatchPhases,
+            OverrideInfo[] overrides
+        ) {
             if (size <= 0 || indices.length != Math.multiplyExact(size, size)) {
                 throw new IllegalArgumentException("Preview biome indices do not match the tile dimensions");
             }
-            if (palette.length != paletteColors.length || palette.length > 0x10000) {
+            if (palette.length != paletteColors.length
+                || palette.length != atlasColors.length
+                || palette.length != atlasKinds.length
+                || palette.length > 0x10000) {
                 throw new IllegalArgumentException("Preview biome palette IDs and colors must share a valid index space");
             }
             if (overrideIndices.length != indices.length || hatchPhases.length != indices.length
@@ -393,9 +447,15 @@ final class BiomePreview implements AutoCloseable {
             this.palette = palette;
             this.indices = indices;
             this.paletteColors = paletteColors;
+            this.atlasColors = atlasColors;
+            this.atlasKinds = atlasKinds;
             this.overrideIndices = overrideIndices;
             this.hatchPhases = hatchPhases;
             this.overrides = overrides;
+        }
+
+        int pixelCount() {
+            return this.indices.length;
         }
 
         String id(int x, int z) {
@@ -413,6 +473,23 @@ final class BiomePreview implements AutoCloseable {
 
         int color(int x, int z) {
             return this.paletteColors[this.paletteIndex(x, z)];
+        }
+
+        int atlasColor(int x, int z) {
+            return this.atlasColors[this.paletteIndex(x, z)];
+        }
+
+        BiomeAtlasColors.BiomeKind atlasKind(int x, int z) {
+            int ordinal = Byte.toUnsignedInt(this.atlasKinds[this.paletteIndex(x, z)]);
+            return ordinal < BIOME_KINDS.length ? BIOME_KINDS[ordinal] : BiomeAtlasColors.BiomeKind.LAND;
+        }
+
+        int paletteIndex(int x, int z) {
+            return Short.toUnsignedInt(this.indices[this.index(x, z)]);
+        }
+
+        int rawPaletteIndex(int flatIndex) {
+            return Short.toUnsignedInt(this.indices[flatIndex]);
         }
 
         boolean hasOverride(int x, int z) {
@@ -433,10 +510,6 @@ final class BiomePreview implements AutoCloseable {
             int clampedX = Math.max(0, Math.min(this.size - 1, x));
             int clampedZ = Math.max(0, Math.min(this.size - 1, z));
             return clampedZ * this.size + clampedX;
-        }
-
-        private int paletteIndex(int x, int z) {
-            return Short.toUnsignedInt(this.indices[this.index(x, z)]);
         }
 
         private int overrideIndex(int x, int z) {

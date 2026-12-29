@@ -106,18 +106,6 @@ public class WorldLookup implements CellLookup {
 		return res;
 	}
 
-	public void applyBiomeRegion(Cell cell, int x, int z) {
-		if (!WorldgenPerfTracker.ACTIVE) {
-			this.heightmap.applyBiomeRegion(cell, x, z);
-			return;
-		}
-		WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
-		long t0 = System.nanoTime();
-		this.heightmap.applyBiomeRegion(cell, x, z);
-		ts.applyBiomeRegionCount++;
-		ts.applyBiomeRegionNanos += (System.nanoTime() - t0);
-	}
-
 	public void computeSteepness(Cell cell, int cx, int cz) {
 		float totalHeightDif = 0.0F;
 		Cell neighbour = SCRATCH_NEIGHBOR.get();

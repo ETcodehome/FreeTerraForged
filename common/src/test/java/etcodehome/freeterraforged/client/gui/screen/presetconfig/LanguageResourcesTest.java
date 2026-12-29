@@ -53,7 +53,6 @@ class LanguageResourcesTest {
 	void editorAndPreviewOptionsHaveTranslations() throws IOException {
 		JsonObject english = language("en_us");
 		checkOptions(english, "climateNoiseType", ClimateSettings.RangeValue.NoiseType.values());
-		checkOptions(english, "biomeEdgeType", ClimateSettings.BiomeNoise.EdgeType.values());
 		checkOptions(english, "spawnType", SpawnType.values());
 		for (RenderMode mode : RenderMode.values()) {
 			String key = "freeterraforged.gui.preview.mode." + mode.name();
@@ -77,6 +76,8 @@ class LanguageResourcesTest {
 			assertTrue(english.has(key), key);
 		}
 		assertTrue(english.has("freeterraforged.gui.preset_preview.unavailable_title"));
+		assertTrue(english.has("freeterraforged.gui.preset_preview.updating"));
+		assertTrue(english.has("freeterraforged.gui.preset_preview.search_updating"));
 	}
 
 	private static void checkOptions(JsonObject english, String button, StringRepresentable[] options) {

@@ -5,6 +5,7 @@ import etcodehome.freeterraforged.world.worldgen.biome.Erosion;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.OceanPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.TerrainPopulator;
+import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.noise.domain.Domain;
 import etcodehome.freeterraforged.world.worldgen.noise.domain.Domains;
 import etcodehome.freeterraforged.world.worldgen.noise.function.DistanceFunction;
@@ -37,6 +38,10 @@ public class Populators {
 	}
 
 	public static CellPopulator makeDeepOcean(int seed, Levels levels, int oceanDepth, ClimateParameterSampler climate) {
+		return makeDeepOcean(seed, levels, oceanDepth, climate, 1.0F);
+	}
+
+	public static CellPopulator makeDeepOcean(int seed, Levels levels, int oceanDepth, ClimateParameterSampler climate, float globalHorizontalScale) {
 		int minDepth = Math.max(8, oceanDepth / 3);
 		int canyonMinDepth = minDepth + Math.max(1, (oceanDepth - minDepth) / 2);
 
@@ -63,6 +68,21 @@ public class Populators {
 
 		Noise height = Noises.blend(selector, hills, canyons, 0.6F, 0.65F);
 		height = Noises.warpPerlin(height, ++seed, warpScale, 2, warpStrength);
+		height = Noises.enhanceSubOctaves(height, globalHorizontalScale, Math.max(1.0F, depthScale));
+		float safeGlobal = Math.max(1.0F, globalHorizontalScale);
+		float totalStretch = safeGlobal * Math.max(1.0F, depthScale);
+		if (totalStretch > 1.25F && upper > lower) {
+			// Inject a physical-scale abyssal ridge & trench detail band so strongly stretched
+			// deep ocean floors retain rocky underwater topography rather than 0.5^k-damped waves.
+			float stretchT = NoiseUtil.clamp((float) (Math.log(totalStretch) / Math.log(2.0D)) / 3.5F, 0.0F, 1.0F);
+			int abyssalScale = Math.max(1, Math.round(84.0F / safeGlobal));
+			int abyssalWarpScale = Math.max(1, Math.round(42.0F / safeGlobal));
+			int abyssalSeed = seed ^ 0x6B2E91C5;
+			Noise abyssal = Noises.perlinRidge(abyssalSeed, abyssalScale, 3, 2.15F, 0.84F);
+			abyssal = Noises.warpPerlin(abyssal, abyssalSeed ^ 0x19E3779B, abyssalWarpScale, 2, 22.0F / safeGlobal);
+			float amp = (upper - lower) * 0.22F * stretchT;
+			height = Noises.add(height, Noises.map(abyssal, -amp, amp));
+		}
 		height = Noises.clamp(height, lower, upper);
 		return new OceanPopulator(TerrainType.DEEP_OCEAN, height, levels.min, climate);
 	}

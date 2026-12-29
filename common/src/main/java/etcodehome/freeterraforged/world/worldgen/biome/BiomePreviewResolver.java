@@ -50,6 +50,7 @@ import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenFingerprints;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenFacet;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenProviderCatalog;
 import etcodehome.freeterraforged.world.worldgen.search.BiomeLocateSearch;
 import etcodehome.freeterraforged.world.worldgen.search.FTFBiomeLocateQuery;
@@ -328,9 +329,13 @@ public final class BiomePreviewResolver implements AutoCloseable {
 				this.generatorContext.lookup,
 				(bx, bz, sampleClimate) -> preparedCell
 			)) {
+				long packed = this.generatorContext.heightmap.climate().resolveProviderCell(
+					QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ)
+				);
 				Holder<Biome> selected = this.biomeSelection.resolveInCell(
 					quartX, quartY, quartZ, sampler,
-					preparedCell.biomeRegionX, preparedCell.biomeRegionZ
+					PosUtil.unpackLeft(packed),
+					PosUtil.unpackRight(packed)
 				);
 				if (selected == null) {
 					throw new IllegalStateException("Selected biome source returned null for request-owned preview plan");
@@ -487,8 +492,13 @@ public final class BiomePreviewResolver implements AutoCloseable {
 				BiomePreviewResolver.this.generatorContext.lookup,
 				(bx, bz, sampleClimate) -> cell
 			)) {
+				long packed = BiomePreviewResolver.this.generatorContext.heightmap.climate().resolveProviderCell(
+					QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ)
+				);
 				return BiomePreviewResolver.this.biomeSelection.resolveDetailedInCell(
-					quartX, quartY, quartZ, this.sampler, cell.biomeRegionX, cell.biomeRegionZ
+					quartX, quartY, quartZ, this.sampler,
+					PosUtil.unpackLeft(packed),
+					PosUtil.unpackRight(packed)
 				);
 			} finally {
 				this.tileLookup.setActiveCell(null);
@@ -508,8 +518,13 @@ public final class BiomePreviewResolver implements AutoCloseable {
 				BiomePreviewResolver.this.generatorContext.lookup,
 				(bx, bz, sampleClimate) -> cell
 			)) {
+				long packed = BiomePreviewResolver.this.generatorContext.heightmap.climate().resolveProviderCell(
+					QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ)
+				);
 				return BiomePreviewResolver.this.inspectProviderSelectionInCell(
-					quartX, quartY, quartZ, this.sampler, cell.biomeRegionX, cell.biomeRegionZ
+					quartX, quartY, quartZ, this.sampler,
+					PosUtil.unpackLeft(packed),
+					PosUtil.unpackRight(packed)
 				);
 			} finally {
 				this.tileLookup.setActiveCell(null);
@@ -587,6 +602,30 @@ public final class BiomePreviewResolver implements AutoCloseable {
 			workerThreads,
 			valid,
 			listener
+		);
+	}
+
+	public MultiBiomeOutwardSweep.SingleResult findFirstBiome(
+		java.util.function.Predicate<Holder<Biome>> target,
+		BlockPos origin,
+		long timeoutMillis,
+		int workerThreads,
+		BooleanSupplier valid
+	) {
+		Objects.requireNonNull(target, "target");
+		Objects.requireNonNull(origin, "origin");
+		Objects.requireNonNull(valid, "valid");
+		LocateRuntime runtime = this.ensureLocateRuntime(valid);
+		return MultiBiomeOutwardSweep.findFirst(
+			runtime.selection(),
+			this.generatorContext,
+			runtime.sampler(),
+			runtime.placement(),
+			target,
+			origin,
+			timeoutMillis,
+			workerThreads,
+			valid
 		);
 	}
 
@@ -686,12 +725,13 @@ public final class BiomePreviewResolver implements AutoCloseable {
 		int quartZ,
 		Climate.Sampler sampler
 	) {
-		Cell cell = new Cell();
-		this.generatorContext.lookup.applyCell(
-			cell, QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ), false, true
+		long packed = this.generatorContext.heightmap.climate().resolveProviderCell(
+			QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ)
 		);
 		return this.inspectProviderSelectionInCell(
-			quartX, quartY, quartZ, sampler, cell.biomeRegionX, cell.biomeRegionZ
+			quartX, quartY, quartZ, sampler,
+			PosUtil.unpackLeft(packed),
+			PosUtil.unpackRight(packed)
 		);
 	}
 

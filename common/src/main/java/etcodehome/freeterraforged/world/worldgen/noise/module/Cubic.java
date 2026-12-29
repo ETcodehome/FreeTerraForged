@@ -89,16 +89,23 @@ public record Cubic(float frequency, int octaves, float lacunarity, float gain, 
 	}
 	
     public static float sample(float x, float y, int seed) {
-        int x2 = NoiseUtil.floor(x);
-        int y2 = NoiseUtil.floor(y);
+        if (NoiseLattice.needsWrapping(x, y)) {
+            int ix = NoiseLattice.wrappedIndex(x);
+            int iy = NoiseLattice.wrappedIndex(y);
+            return interpolate(ix, iy, NoiseLattice.offset(x, ix), NoiseLattice.offset(y, iy), seed);
+        }
+        int ix = NoiseUtil.floor(x);
+        int iy = NoiseUtil.floor(y);
+        return interpolate(ix, iy, x - ix, y - iy, seed);
+    }
+
+    private static float interpolate(int x2, int y2, float xs, float ys, int seed) {
         int x3 = x2 - 1;
         int y3 = y2 - 1;
         int x4 = x2 + 1;
         int y4 = y2 + 1;
         int x5 = x2 + 2;
         int y5 = y2 + 2;
-        float xs = x - x2;
-        float ys = y - y2;
         return NoiseUtil.cubicLerp(NoiseUtil.cubicLerp(NoiseUtil.valCoord2D(seed, x3, y3), NoiseUtil.valCoord2D(seed, x2, y3), NoiseUtil.valCoord2D(seed, x4, y3), NoiseUtil.valCoord2D(seed, x5, y3), xs), NoiseUtil.cubicLerp(NoiseUtil.valCoord2D(seed, x3, y2), NoiseUtil.valCoord2D(seed, x2, y2), NoiseUtil.valCoord2D(seed, x4, y2), NoiseUtil.valCoord2D(seed, x5, y2), xs), NoiseUtil.cubicLerp(NoiseUtil.valCoord2D(seed, x3, y4), NoiseUtil.valCoord2D(seed, x2, y4), NoiseUtil.valCoord2D(seed, x4, y4), NoiseUtil.valCoord2D(seed, x5, y4), xs), NoiseUtil.cubicLerp(NoiseUtil.valCoord2D(seed, x3, y5), NoiseUtil.valCoord2D(seed, x2, y5), NoiseUtil.valCoord2D(seed, x4, y5), NoiseUtil.valCoord2D(seed, x5, y5), xs), ys) * 0.44444445f;
     }
     

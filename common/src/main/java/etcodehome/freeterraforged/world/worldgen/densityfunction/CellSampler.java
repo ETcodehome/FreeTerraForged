@@ -134,7 +134,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 		Cell[] grid
 	) {
 		Cache2d cache = WorldgenThreadCaches.current().cellSampler2d;
-		cache.ensureOwner(lookup);
+		cache.beginGridUpdate(lookup);
 		int minBorder = border - 1;
 		int maxBorder = border + chunkSize;
 		for (int dz = 0; dz < totalSize; dz++) {
@@ -205,11 +205,12 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			java.util.Arrays.fill(this.tableValid, false);
 		}
 
-		void ensureOwner(WorldLookup lookup) {
+		void beginGridUpdate(WorldLookup lookup) {
+			// Grid writes can reuse the last lookup's mutable cell. Recheck its table key on the next read.
+			this.valid = false;
 			long lookupId = lookup.cacheGenerationId();
 			if (this.lastLookupId != lookupId) {
 				this.lastLookupId = lookupId;
-				this.valid = false;
 				java.util.Arrays.fill(this.tableValid, false);
 			}
 		}
@@ -518,7 +519,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 						);
 						float cliffMag = NoiseUtil.lerp(0.42F, ReferenceWeirdness.PEAK_MAGNITUDE, cliffT);
 						float mag = Math.min(Math.max(Math.abs(w), cliffMag), ReferenceWeirdness.PEAK_MAGNITUDE);
-						float sign = w != 0.0F ? Math.signum(w) : (cell.macroBiomeId >= 0.5F ? 1.0F : -1.0F);
+						float sign = w != 0.0F ? Math.signum(w) : (cell.weirdnessVariant >= 0.0F ? 1.0F : -1.0F);
 						return sign * mag;
 					}
 					boolean isCoast = !isMountain && cell.terrain != TerrainType.MUSHROOM_FIELDS && (
@@ -539,11 +540,16 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				return w;
 			}
 		},
+		/**
+		 * Legacy compatibility field kept for pre-1.0.0079 datapacks that still define
+		 * {@code freeterraforged:cell} density functions referencing {@code "biome_region"}.
+		 */
+		@Deprecated
 		BIOME_REGION("biome_region") {
-			
+
 			@Override
 			public float read(Cell cell, Heightmap heightmap) {
-				return cell.biomeRegionId;
+				return 0.0F;
 			}
 		},
 		TEMPERATURE("temperature") {

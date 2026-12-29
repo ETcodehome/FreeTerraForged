@@ -1198,14 +1198,6 @@ public final class VoronoiHydrologySolver {
                 enforceOwnerCluster, ownerClusterKey);
         tDeltaEnd = System.nanoTime();
 
-        tFpStart = System.nanoTime();
-        // Reuse activeLakeNodes (surviving grounded lake nodes) so lowland valleys whose
-        // candidate depressions retired remain eligible for alluvial floodplains and oxbow lakes.
-        FloodplainSynthesizer.SynthesisResult fpRes = FloodplainSynthesizer.synthesize(
-                mesh, rawH, isOcean, activeLakeNodes, isRiverNode,
-                deltaRes.reaches(), deltaRes.deltas(), settings, levels, streamHeadQ, seed);
-        tFpEnd = System.nanoTime();
-
         if (attempt > 0 && prevDischarge != null) {
             // Invalidate Pass-A and Pass-D caches along every node whose discharge/routing changed
             // downstream of the newly reconnected endorheic spillway
@@ -1219,13 +1211,19 @@ public final class VoronoiHydrologySolver {
         }
         prevDischarge = Arrays.copyOf(activeDischarge, n);
 
+        // Reuse activeLakeNodes (surviving grounded lake nodes) so lowland valleys whose
+        // candidate depressions retired remain eligible for alluvial floodplains and oxbow lakes;
+        // synthesize floodplains, braids, and oxbows inside groundNetwork right after Pass A/B
+        // grounding so incised gorges never steal spacing slots from genuine flat valleys.
+        HydrologyGrounding.FloodplainSynthContext fpCtx = new HydrologyGrounding.FloodplainSynthContext(
+                mesh, rawH, isOcean, activeLakeNodes, isRiverNode, streamHeadQ, seed);
         grounded = HydrologyGrounding.groundNetwork(
                 heightmap,
-                fpRes.reaches(),
+                deltaRes.reaches(),
                 activeLakes,
                 activeLakeCaches,
                 deltaRes.deltas(),
-                fpRes.floodplains(),
+                fpCtx,
                 domainMinX, domainMinZ, domainMaxX, domainMaxZ,
                 enforceOwnerCluster, ownerClusterKey,
                 settings,
@@ -1234,6 +1232,8 @@ public final class VoronoiHydrologySolver {
                 passACache,
                 passDCache
         );
+        tFpStart = 0L;
+        tFpEnd = grounded.floodplainNanos();
 
         // If Pass D retired or peeled any active endorheic lake off its pit node, reconnect that
         // basin to its natural exorheic spillway and re-ground reusing already-verified surviving lakes.
@@ -2102,6 +2102,20 @@ public final class VoronoiHydrologySolver {
             }
             result.add(cur);
         }
+        // Reindex sequentially so result.get(i).id == i holds strictly for every reach after inline
+        // splits (required by FloodplainZone.reachId, HydrologyGrounding.syncFloodplains,
+        // relaxValleyCones, and pruneOrphanedDryTerminals).
+        for (int i = 0; i < result.size(); i++) {
+            HydrologyGraph.RiverReach r = result.get(i);
+            if (r.id != i) {
+                result.set(i, new HydrologyGraph.RiverReach(
+                        i, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                        r.xs, r.zs, r.waterY, r.terrainY, r.discharge,
+                        r.bedRadius, r.bedDepth, r.bankWidth,
+                        r.vertexInfluence, r.maxInfluenceRadius
+                ));
+            }
+        }
         return result;
     }
 
@@ -2533,9 +2547,12 @@ public final class VoronoiHydrologySolver {
         for (int i = 0; i < n; i++) {
             HydrologyGraph.RiverReach r = reaches[i];
             if (r.xs.length < 2) continue;
-            if (r.isSecondaryChannel()) {
+            if (r.distributary) {
                 valid[i] = true;
                 queue[tail++] = i;
+                continue;
+            }
+            if (r.floodplainBraid) {
                 continue;
             }
             if (hasDownstream[i]) continue;
@@ -2589,20 +2606,40 @@ public final class VoronoiHydrologySolver {
             }
         }
 
+        // Keep floodplain braids only if their owning parent river reach survived pruning
+        for (int i = 0; i < n; i++) {
+            HydrologyGraph.RiverReach r = reaches[i];
+            if (r.floodplainBraid && r.xs.length >= 2) {
+                int owner = r.floodplainReachId;
+                if (owner >= 0 && owner < n && valid[owner]) {
+                    valid[i] = true;
+                    tail++;
+                }
+            }
+        }
+
         if (tail == n) {
             return new PrunedPostGround(reaches, floodplains);
         }
 
         int[] oldToNew = new int[n];
         Arrays.fill(oldToNew, -1);
-        List<HydrologyGraph.RiverReach> kept = new ArrayList<>(tail);
+        int keptCount = 0;
+        for (int i = 0; i < n; i++) {
+            if (valid[i]) {
+                oldToNew[i] = keptCount++;
+            }
+        }
+        List<HydrologyGraph.RiverReach> kept = new ArrayList<>(keptCount);
         for (int i = 0; i < n; i++) {
             if (!valid[i]) continue;
             HydrologyGraph.RiverReach r = reaches[i];
-            int newId = kept.size();
-            oldToNew[i] = newId;
+            int newId = oldToNew[i];
+            int newFpOwner = (r.floodplainReachId >= 0 && r.floodplainReachId < n)
+                    ? oldToNew[r.floodplainReachId]
+                    : -1;
             kept.add(new HydrologyGraph.RiverReach(
-                    newId, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid,
+                    newId, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, newFpOwner,
                     r.xs, r.zs, r.waterY, r.terrainY, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth,
                     r.vertexInfluence, r.maxInfluenceRadius
             ));

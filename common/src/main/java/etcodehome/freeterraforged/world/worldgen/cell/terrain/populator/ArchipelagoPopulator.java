@@ -114,11 +114,19 @@ public class ArchipelagoPopulator implements CellPopulator {
 
         this.macroDensityPercentage = NoiseUtil.clamp(this.settings.macroDensityPercentage, 0.0F, 1.0F);
 
+        float coordScale = (float) this.invTerrainFrequency;
+        float sizeRatio = Math.max(0.01F, settings.size / 150.0F);
+        float sizeBaked = Math.max(1.0F, sizeRatio);
+        float featureBaked = Math.max(1.0F, sizeRatio * (hScale / 5.0F));
+        float mtnBaked = Math.max(1.0F, featureBaked * (mountainHScale / 0.7F));
+        float volcBaked = Math.max(1.0F, featureBaked * (volcanismHScale / 0.7F));
+
         // MACRO FOOTPRINT: Scales ONLY with islandSize
         Noise sizeN = Noises.simplex(1273 + salt, Math.max(1, Math.round(size * 3.5F)), 3);
         sizeN = Noises.warpPerlin(sizeN, 1273 + salt, Math.max(1, Math.round(size * 2.0F)), 2, size * 0.5F);
         sizeN = Noises.warpPerlin(sizeN, 4830 + salt, Math.max(1, Math.round(size * 0.5F)), 1, size * 0.3F);
         sizeN = Noises.warpPerlin(sizeN, 8932 + salt, Math.max(1, Math.round(size * 0.08F)), 2, size * 0.15F);
+        sizeN = Noises.enhanceSubOctaves(sizeN, coordScale, sizeBaked);
         sizeN = Noises.clamp(sizeN, 0.0F, 1.0F);
         this.sizeNoise = sizeN;
 
@@ -133,13 +141,13 @@ public class ArchipelagoPopulator implements CellPopulator {
         this.regionNoise = regionN;
 
         // INTERNAL & COASTAL FEATURES: Scale using islandHorizontalScale
-        this.peakDrift = Noises.simplex(3391 + salt, Math.max(1, Math.round(size * 1.2F * mountainHScale * hScale)), 1);
-        this.summitPerturb = Noises.simplex(5107 + salt, Math.max(1, Math.round(size * 0.4F * mountainHScale * hScale)), 2);
-        this.beachVariance = Noises.simplex(5541 + salt, Math.max(1, Math.round(size * 0.21F * hScale)), 2);
+        this.peakDrift = Noises.enhanceSubOctaves(Noises.simplex(3391 + salt, Math.max(1, Math.round(size * 1.2F * mountainHScale * hScale)), 1), coordScale, mtnBaked);
+        this.summitPerturb = Noises.enhanceSubOctaves(Noises.simplex(5107 + salt, Math.max(1, Math.round(size * 0.4F * mountainHScale * hScale)), 2), coordScale, mtnBaked);
+        this.beachVariance = Noises.enhanceSubOctaves(Noises.simplex(5541 + salt, Math.max(1, Math.round(size * 0.21F * hScale)), 2), coordScale, featureBaked);
 
         // VOLCANISM NOISE: High-frequency volcanic spires and spire distribution mask
-        this.volcanicSpireNoise = Noises.perlinRidge(7213 + salt, Math.max(1, Math.round(size * 0.07F * volcanismHScale * hScale)), 3, 2.2F, 0.85F);
-        this.volcanicMaskNoise = Noises.simplex(3391 + salt, Math.max(1, Math.round(size * 0.35F * volcanismHScale * hScale)), 2);
+        this.volcanicSpireNoise = Noises.enhanceSubOctaves(Noises.perlinRidge(7213 + salt, Math.max(1, Math.round(size * 0.07F * volcanismHScale * hScale)), 3, 2.2F, 0.85F), coordScale, volcBaked);
+        this.volcanicMaskNoise = Noises.enhanceSubOctaves(Noises.simplex(3391 + salt, Math.max(1, Math.round(size * 0.35F * volcanismHScale * hScale)), 2), coordScale, volcBaked);
 
         // Angular and modulation noises for broken coastal/subsea falloff
         this.angularCoastalNoise = Noises.simplex(8821 + salt, Math.max(1, Math.round(size * 0.25F * hScale)), 2);
@@ -147,7 +155,7 @@ public class ArchipelagoPopulator implements CellPopulator {
         this.shelfDetailNoise = Noises.simplex(6317 + salt, Math.max(1, Math.round(size * 0.12F * hScale)), 2);
 
         // Below-waterline surface detail
-        this.oceanFloorRidge = Noises.perlinRidge(2718 + salt, Math.max(1, Math.round(size * 0.10F * hScale)), 3, 2.0F, 0.85F);
+        this.oceanFloorRidge = Noises.enhanceSubOctaves(Noises.perlinRidge(2718 + salt, Math.max(1, Math.round(size * 0.10F * hScale)), 3, 2.0F, 0.85F), coordScale, featureBaked);
         this.oceanFloorVariance = Noises.simplex(3141 + salt, Math.max(1, Math.round(size * 2.2F)), 2);
 
         this.islandErosion = Erosion.LEVEL_4.source();

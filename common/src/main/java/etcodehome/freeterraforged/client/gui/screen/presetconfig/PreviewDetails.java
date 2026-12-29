@@ -15,7 +15,7 @@ public final class PreviewDetails {
 
     public static Detail forCell(RenderMode mode, Cell cell, Levels levels, String biomeId) {
         return switch (mode) {
-            case BIOME -> new Detail(
+            case ATLAS, BIOME -> new Detail(
                     Component.translatable("freeterraforged.gui.label.previewBiome"),
                     biomeId == null ? "" : biomeId
             );
@@ -26,9 +26,6 @@ public final class PreviewDetails {
             case SEDIMENT -> value("sediment", cell.sediment);
             case WEIRDNESS -> value("weirdness", cell.weirdness);
             case CONTINENTALNESS -> value("continentalness", cell.continentalness);
-            case BIOME_REGION_EDGE -> value("mask", cell.biomeRegionEdge);
-            case BIOME_CELLS -> value("biome_cell", cell.biomeRegionId);
-            case MACRO_NOISE -> value("macro_noise", cell.macroBiomeId);
             case TERRAIN_REGION -> new Detail(
                     detailLabel("terrain_type"),
                     terrainName(cell.terrain.getName())
