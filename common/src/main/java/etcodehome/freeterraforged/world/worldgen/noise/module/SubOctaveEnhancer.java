@@ -34,13 +34,18 @@ final class SubOctaveEnhancer {
 	}
 
 	static Noise enhance(Noise root, float horizontalScale, IdentityHashMap<Noise, Noise> memo) {
+		return enhance(root, horizontalScale, 1.0F, memo);
+	}
+
+	static Noise enhance(Noise root, float coordScale, float bakedScale, IdentityHashMap<Noise, Noise> memo) {
 		Objects.requireNonNull(root, "root");
 		Objects.requireNonNull(memo, "memo");
-		float safeScale = Math.max(0.01F, horizontalScale);
-		if (safeScale <= SCALE_EPSILON && !hasStretchedFrequency(root, safeScale)) {
+		float safeCoord = Math.max(0.01F, coordScale);
+		float safeBaked = Math.max(0.01F, bakedScale);
+		if (safeCoord * safeBaked <= SCALE_EPSILON && !hasStretchedFrequency(root, safeCoord)) {
 			return root;
 		}
-		return transform(root, safeScale, memo);
+		return transform(root, safeCoord, safeBaked, memo);
 	}
 
 	/**
@@ -89,12 +94,19 @@ final class SubOctaveEnhancer {
 	}
 
 	static int computeEnhancedOctaves(float frequency, int octaves, float lacunarity, float horizontalScale) {
-		if (horizontalScale <= SCALE_EPSILON || frequency <= 0.0F || lacunarity <= 1.05F || octaves >= MAX_TOTAL_OCTAVES) {
+		return computeEnhancedOctaves(frequency, octaves, lacunarity, horizontalScale, 1.0F);
+	}
+
+	static int computeEnhancedOctaves(float frequency, int octaves, float lacunarity, float coordScale, float bakedScale) {
+		float safeCoord = Math.max(0.01F, coordScale);
+		float safeBaked = Math.max(0.01F, bakedScale);
+		if (safeCoord * safeBaked <= SCALE_EPSILON || frequency <= 0.0F || lacunarity <= 1.05F || octaves >= MAX_TOTAL_OCTAVES) {
 			return octaves;
 		}
-		float baseFinest = 1.0F / (frequency * (float) Math.pow(lacunarity, Math.max(0, octaves - 1)));
-		float targetFinest = Math.max(baseFinest, MIN_WORLD_WAVELENGTH_BLOCKS);
-		float curWorldFinest = baseFinest * horizontalScale;
+		float leafFinest = 1.0F / (frequency * (float) Math.pow(lacunarity, Math.max(0, octaves - 1)));
+		float unscaledBaseFinest = leafFinest / safeBaked;
+		float targetFinest = Math.max(unscaledBaseFinest, MIN_WORLD_WAVELENGTH_BLOCKS);
+		float curWorldFinest = leafFinest * safeCoord;
 		float threshold = targetFinest * (float) Math.sqrt(lacunarity);
 
 		int extra = 0;
@@ -149,6 +161,7 @@ final class SubOctaveEnhancer {
 		if (node instanceof Power p) return hasStretchedFrequency(p.input(), scale);
 		if (node instanceof PowerCurve p) return hasStretchedFrequency(p.input(), scale);
 		if (node instanceof Curve c) return hasStretchedFrequency(c.input(), scale);
+		if (node instanceof Gradient g) return hasStretchedFrequency(g.input(), scale);
 		if (node instanceof Boost b) return hasStretchedFrequency(b.input(), scale);
 		if (node instanceof Abs a) return hasStretchedFrequency(a.input(), scale);
 		if (node instanceof Steps s) return hasStretchedFrequency(s.input(), scale);
@@ -168,62 +181,62 @@ final class SubOctaveEnhancer {
 		return scale;
 	}
 
-	private static Noise transform(Noise node, float scale, IdentityHashMap<Noise, Noise> memo) {
+	private static Noise transform(Noise node, float coordScale, float bakedScale, IdentityHashMap<Noise, Noise> memo) {
 		Noise cached = memo.get(node);
 		if (cached != null) {
 			return cached;
 		}
-		Noise result = transformUncached(node, scale, memo);
+		Noise result = transformUncached(node, coordScale, bakedScale, memo);
 		memo.put(node, result);
 		return result;
 	}
 
-	private static Noise transformUncached(Noise node, float scale, IdentityHashMap<Noise, Noise> memo) {
+	private static Noise transformUncached(Noise node, float coordScale, float bakedScale, IdentityHashMap<Noise, Noise> memo) {
 		// 1. Scale-modifying Frequency wrapper
 		if (node instanceof Frequency f) {
-			float childScale = childScaleForFrequency(f, scale);
-			Noise input = transform(f.input(), childScale, memo);
+			float childScale = childScaleForFrequency(f, coordScale);
+			Noise input = transform(f.input(), childScale, bakedScale, memo);
 			return input == f.input() ? f : new Frequency(input, f.xFreq(), f.zFreq());
 		}
 
 		// 2. Fractal noise leaves
 		if (node instanceof Perlin p) {
-			int nextOct = computeEnhancedOctaves(p.frequency(), p.octaves(), p.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(p.frequency(), p.octaves(), p.lacunarity(), coordScale, bakedScale);
 			return nextOct == p.octaves() ? p : new Perlin(p.seed(), p.frequency(), nextOct, p.lacunarity(), p.gain(), p.interpolation());
 		}
 		if (node instanceof Perlin2 p) {
-			int nextOct = computeEnhancedOctaves(p.frequency(), p.octaves(), p.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(p.frequency(), p.octaves(), p.lacunarity(), coordScale, bakedScale);
 			return nextOct == p.octaves() ? p : new Perlin2(p.seed(), p.frequency(), nextOct, p.lacunarity(), p.gain(), p.interpolation());
 		}
 		if (node instanceof PerlinRidge p) {
-			int nextOct = computeEnhancedOctaves(p.frequency(), p.octaves(), p.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(p.frequency(), p.octaves(), p.lacunarity(), coordScale, bakedScale);
 			return nextOct == p.octaves() ? p : new PerlinRidge(p.frequency(), nextOct, p.lacunarity(), p.gain(), p.interpolation());
 		}
 		if (node instanceof Billow b) {
-			int nextOct = computeEnhancedOctaves(b.frequency(), b.octaves(), b.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(b.frequency(), b.octaves(), b.lacunarity(), coordScale, bakedScale);
 			return nextOct == b.octaves() ? b : new Billow(b.frequency(), nextOct, b.lacunarity(), b.gain(), b.interpolation());
 		}
 		if (node instanceof Simplex s) {
-			int nextOct = computeEnhancedOctaves(s.frequency(), s.octaves(), s.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(s.frequency(), s.octaves(), s.lacunarity(), coordScale, bakedScale);
 			return nextOct == s.octaves() ? s : new Simplex(s.frequency(), nextOct, s.lacunarity(), s.gain(), s.interpolation());
 		}
 		if (node instanceof Simplex2 s) {
-			int nextOct = computeEnhancedOctaves(s.frequency(), s.octaves(), s.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(s.frequency(), s.octaves(), s.lacunarity(), coordScale, bakedScale);
 			return nextOct == s.octaves() ? s : new Simplex2(s.frequency(), nextOct, s.lacunarity(), s.gain(), s.interpolation());
 		}
 		if (node instanceof SimplexRidge s) {
-			int nextOct = computeEnhancedOctaves(s.frequency(), s.octaves(), s.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(s.frequency(), s.octaves(), s.lacunarity(), coordScale, bakedScale);
 			return nextOct == s.octaves() ? s : new SimplexRidge(s.frequency(), nextOct, s.lacunarity(), s.gain(), s.interpolation());
 		}
 		if (node instanceof Cubic c) {
-			int nextOct = computeEnhancedOctaves(c.frequency(), c.octaves(), c.lacunarity(), scale);
+			int nextOct = computeEnhancedOctaves(c.frequency(), c.octaves(), c.lacunarity(), coordScale, bakedScale);
 			return nextOct == c.octaves() ? c : new Cubic(c.frequency(), nextOct, c.lacunarity(), c.gain());
 		}
 
-		// 3. Fancy mountain erosion module (fractal gully network)
+		// 3. Fancy mountain erosion module (fractal gully network; gridSize is unscaled so tracks coordScale)
 		if (node instanceof Erosion e) {
-			Noise input = transform(e.input(), scale, memo);
-			int nextOct = computeEnhancedErosionOctaves(e, scale);
+			Noise input = transform(e.input(), coordScale, bakedScale, memo);
+			int nextOct = computeEnhancedErosionOctaves(e, coordScale);
 			return (input == e.input() && nextOct == e.octaves())
 				? e
 				: new Erosion(input, e.seed(), nextOct, e.strength(), e.gridSize(), e.amplitude(), e.lacunarity(), e.distanceFallOff(), e.blendMode());
@@ -231,102 +244,106 @@ final class SubOctaveEnhancer {
 
 		// 4. Composite / structural wrappers (preserving shared DAG structure via memo)
 		if (node instanceof Warp w) {
-			Noise input = transform(w.input(), scale, memo);
-			Domain domain = scale > SCALE_EPSILON
-				? w.domain().mapAll(child -> transform(child, scale, memo))
+			Noise input = transform(w.input(), coordScale, bakedScale, memo);
+			Domain domain = (coordScale * bakedScale) > SCALE_EPSILON
+				? w.domain().mapAll(child -> transform(child, coordScale, bakedScale, memo))
 				: w.domain();
 			return (input == w.input() && domain == w.domain()) ? w : new Warp(input, domain);
 		}
 		if (node instanceof Cache2d c) {
-			Noise inner = transform(c.noise(), scale, memo);
+			Noise inner = transform(c.noise(), coordScale, bakedScale, memo);
 			return inner == c.noise() ? c : new Cache2d(inner);
 		}
 		if (node instanceof ShiftSeed s) {
-			Noise inner = transform(s.input(), scale, memo);
+			Noise inner = transform(s.input(), coordScale, bakedScale, memo);
 			return inner == s.input() ? s : new ShiftSeed(inner, s.shift());
 		}
 		if (node instanceof Blend b) {
 			// Keep the region/landform selector mask clean; enhance the two landform height branches.
-			Noise lower = transform(b.lower(), scale, memo);
-			Noise upper = transform(b.upper(), scale, memo);
+			Noise lower = transform(b.lower(), coordScale, bakedScale, memo);
+			Noise upper = transform(b.upper(), coordScale, bakedScale, memo);
 			return (lower == b.lower() && upper == b.upper())
 				? b
 				: new Blend(b.alpha(), lower, upper, b.mid(), b.range(), b.interpolation());
 		}
 		if (node instanceof Multiply m) {
-			Noise i1 = transform(m.input1(), scale, memo);
-			Noise i2 = transform(m.input2(), scale, memo);
+			Noise i1 = transform(m.input1(), coordScale, bakedScale, memo);
+			Noise i2 = transform(m.input2(), coordScale, bakedScale, memo);
 			return (i1 == m.input1() && i2 == m.input2()) ? m : new Multiply(i1, i2);
 		}
 		if (node instanceof Add a) {
-			Noise i1 = transform(a.input1(), scale, memo);
-			Noise i2 = transform(a.input2(), scale, memo);
+			Noise i1 = transform(a.input1(), coordScale, bakedScale, memo);
+			Noise i2 = transform(a.input2(), coordScale, bakedScale, memo);
 			return (i1 == a.input1() && i2 == a.input2()) ? a : new Add(i1, i2);
 		}
 		if (node instanceof Max m) {
-			Noise i1 = transform(m.input1(), scale, memo);
-			Noise i2 = transform(m.input2(), scale, memo);
+			Noise i1 = transform(m.input1(), coordScale, bakedScale, memo);
+			Noise i2 = transform(m.input2(), coordScale, bakedScale, memo);
 			return (i1 == m.input1() && i2 == m.input2()) ? m : new Max(i1, i2);
 		}
 		if (node instanceof Min m) {
-			Noise i1 = transform(m.input1(), scale, memo);
-			Noise i2 = transform(m.input2(), scale, memo);
+			Noise i1 = transform(m.input1(), coordScale, bakedScale, memo);
+			Noise i2 = transform(m.input2(), coordScale, bakedScale, memo);
 			return (i1 == m.input1() && i2 == m.input2()) ? m : new Min(i1, i2);
 		}
 		if (node instanceof Clamp c) {
-			Noise in = transform(c.input(), scale, memo);
+			Noise in = transform(c.input(), coordScale, bakedScale, memo);
 			return in == c.input() ? c : new Clamp(in, c.min(), c.max());
 		}
 		if (node instanceof Map m) {
-			Noise a = transform(m.alpha(), scale, memo);
+			Noise a = transform(m.alpha(), coordScale, bakedScale, memo);
 			return a == m.alpha() ? m : new Map(a, m.from(), m.to());
 		}
 		if (node instanceof Alpha a) {
-			Noise in = transform(a.input(), scale, memo);
+			Noise in = transform(a.input(), coordScale, bakedScale, memo);
 			return in == a.input() ? a : new Alpha(in, a.alpha());
 		}
 		if (node instanceof Invert i) {
-			Noise in = transform(i.input(), scale, memo);
+			Noise in = transform(i.input(), coordScale, bakedScale, memo);
 			return in == i.input() ? i : new Invert(in);
 		}
 		if (node instanceof Power p) {
-			Noise in = transform(p.input(), scale, memo);
+			Noise in = transform(p.input(), coordScale, bakedScale, memo);
 			return in == p.input() ? p : new Power(in, p.power());
 		}
 		if (node instanceof PowerCurve p) {
-			Noise in = transform(p.input(), scale, memo);
+			Noise in = transform(p.input(), coordScale, bakedScale, memo);
 			return in == p.input() ? p : new PowerCurve(in, p.power(), p.mid(), p.min(), p.max());
 		}
 		if (node instanceof Curve c) {
-			Noise in = transform(c.input(), scale, memo);
+			Noise in = transform(c.input(), coordScale, bakedScale, memo);
 			return in == c.input() ? c : new Curve(in, c.curveFunction());
 		}
+		if (node instanceof Gradient g) {
+			Noise in = transform(g.input(), coordScale, bakedScale, memo);
+			return in == g.input() ? g : new Gradient(in, g.lower(), g.upper(), g.strength());
+		}
 		if (node instanceof Boost b) {
-			Noise in = transform(b.input(), scale, memo);
+			Noise in = transform(b.input(), coordScale, bakedScale, memo);
 			return in == b.input() ? b : new Boost(in, b.iterations());
 		}
 		if (node instanceof Abs a) {
-			Noise in = transform(a.input(), scale, memo);
+			Noise in = transform(a.input(), coordScale, bakedScale, memo);
 			return in == a.input() ? a : new Abs(in);
 		}
 		if (node instanceof Steps s) {
-			Noise in = transform(s.input(), scale, memo);
+			Noise in = transform(s.input(), coordScale, bakedScale, memo);
 			return in == s.input() ? s : new Steps(in, s.steps(), s.slopeMin(), s.slopeMax(), s.slopeCurve());
 		}
 		if (node instanceof Terrace t) {
-			Noise in = transform(t.input(), scale, memo);
+			Noise in = transform(t.input(), coordScale, bakedScale, memo);
 			return in == t.input() ? t : new Terrace(in, t.ramp(), t.cliff(), t.rampHeight(), t.blendRange(), t.steps());
 		}
 		if (node instanceof AdvancedTerrace t) {
-			Noise src = transform(t.source(), scale, memo);
-			Noise mod = transform(t.modulation(), scale, memo);
+			Noise src = transform(t.source(), coordScale, bakedScale, memo);
+			Noise mod = transform(t.modulation(), coordScale, bakedScale, memo);
 			return (src == t.source() && mod == t.modulation())
 				? t
 				: new AdvancedTerrace(src, mod, t.mask(), t.slope(), t.blendMin(), t.blendMax(), t.steps(), t.octaves());
 		}
 		if (node instanceof Threshold t) {
-			Noise lower = transform(t.lower(), scale, memo);
-			Noise upper = transform(t.upper(), scale, memo);
+			Noise lower = transform(t.lower(), coordScale, bakedScale, memo);
+			Noise upper = transform(t.upper(), coordScale, bakedScale, memo);
 			return (lower == t.lower() && upper == t.upper()) ? t : new Threshold(t.input(), lower, upper, t.threshold());
 		}
 

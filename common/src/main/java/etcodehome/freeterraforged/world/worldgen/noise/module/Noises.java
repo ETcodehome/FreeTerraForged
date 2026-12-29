@@ -460,7 +460,16 @@ public class Noises {
 	 * sub-octaves so large horizontal scales preserve small-scale relief detail.
 	 */
 	public static Noise enhanceSubOctaves(Noise root, float horizontalScale) {
-		return SubOctaveEnhancer.enhance(root, horizontalScale, new java.util.IdentityHashMap<>());
+		return SubOctaveEnhancer.enhance(root, horizontalScale, 1.0F, new java.util.IdentityHashMap<>());
+	}
+
+	/**
+	 * Enhances stretched fractal noise modules inside a terrain height DAG accounting for both
+	 * coordinate stretching ({@code coordScale}) and scale factors baked directly into leaf
+	 * noise wavelengths ({@code bakedScale}).
+	 */
+	public static Noise enhanceSubOctaves(Noise root, float coordScale, float bakedScale) {
+		return SubOctaveEnhancer.enhance(root, coordScale, bakedScale, new java.util.IdentityHashMap<>());
 	}
 
 	/**
@@ -469,7 +478,15 @@ public class Noises {
 	 * keep their shared cache references intact.
 	 */
 	public static Noise enhanceSubOctaves(Noise root, float horizontalScale, java.util.IdentityHashMap<Noise, Noise> memo) {
-		return SubOctaveEnhancer.enhance(root, horizontalScale, memo);
+		return SubOctaveEnhancer.enhance(root, horizontalScale, 1.0F, memo);
+	}
+
+	/**
+	 * Enhances stretched fractal noise modules with both coordinate and baked scale tracking while
+	 * recording shared node remappings in {@code memo}.
+	 */
+	public static Noise enhanceSubOctaves(Noise root, float coordScale, float bakedScale, java.util.IdentityHashMap<Noise, Noise> memo) {
+		return SubOctaveEnhancer.enhance(root, coordScale, bakedScale, memo);
 	}
 
 	/**

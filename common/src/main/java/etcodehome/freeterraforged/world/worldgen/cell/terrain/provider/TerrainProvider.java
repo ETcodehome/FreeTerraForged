@@ -12,6 +12,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RegionConfig;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.TerrainPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VariedMountainPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator;
+import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
 import net.minecraft.core.HolderGetter;
@@ -27,12 +28,34 @@ import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 public class TerrainProvider {
 
     public static TerrainPopulator enhanceSubOctaves(TerrainPopulator populator, float globalHorizontalScale) {
+        return enhanceSubOctaves(populator, globalHorizontalScale, 1.0F);
+    }
+
+    public static TerrainPopulator enhanceSubOctaves(TerrainPopulator populator, float globalHorizontalScale, float bakedHorizontalScale) {
         IdentityHashMap<Noise, Noise> memo = new IdentityHashMap<>();
-        Noise enhancedHeight = Noises.enhanceSubOctaves(populator.height(), globalHorizontalScale, memo);
-        if (enhancedHeight == populator.height()) {
+        Noise enhancedHeight = Noises.enhanceSubOctaves(populator.height(), globalHorizontalScale, bakedHorizontalScale, memo);
+        boolean addBakedMountainCrags = populator.type().isMountain() && bakedHorizontalScale > 1.05F;
+        if (enhancedHeight == populator.height() && !addBakedMountainCrags) {
             return populator;
         }
         Noise linkedErosion = Noises.relinkSharedNodes(populator.erosion(), memo);
+        if (addBakedMountainCrags) {
+            // When per-terrain mountains.horizontalScale > 1.0 stretches WorleyEdge cones and
+            // lacunarity-2.35 PerlinRidge peaks, inject a height-bounded physical-scale alpine crag
+            // band on mid/upper slopes so wide flanks fracture into rocky ribs without exploding
+            // vertically on high-worldHeight (1024-2000) presets or breaching low foothill basins.
+            float safeGlobal = Math.max(0.01F, globalHorizontalScale);
+            float stretchT = NoiseUtil.clamp((float) (Math.log(bakedHorizontalScale) / Math.log(2.0D)) / 2.2F, 0.0F, 1.0F);
+            int cragSeed = populator.type().getName().hashCode() ^ 0x4F2A91D3;
+            int cragScale = Math.max(1, Math.round(68.0F / safeGlobal));
+            int warpScale = Math.max(1, Math.round(32.0F / safeGlobal));
+            Noise crag = Noises.perlinRidge(cragSeed, cragScale, 3, 2.15F, 0.85F);
+            crag = Noises.warpPerlin(crag, cragSeed ^ 0x19E3779B, warpScale, 2, 14.0F / safeGlobal);
+            Noise slopeMask = Noises.clamp(Noises.mul(Noises.max(Noises.add(enhancedHeight, -0.15F), Noises.zero()), 2.8F), 0.0F, 1.0F);
+            float amp = 0.16F * stretchT;
+            Noise cragOffset = Noises.mul(slopeMask, Noises.map(crag, -amp, amp));
+            enhancedHeight = Noises.max(Noises.add(enhancedHeight, cragOffset), Noises.zero());
+        }
         return new TerrainPopulator(
             populator.type(),
             populator.base(),
@@ -57,8 +80,8 @@ public class TerrainProvider {
     	Noise ground = PresetNoiseData.getNoise(noiseLookup, PresetTerrainTypeNoise.GROUND);
 
     	List<TerrainPopulator> mixable = new ArrayList<>();
-    	mixable.add(enhanceSubOctaves(Populators.makeSteppe(terrainSeed, ground, settings.steppe), horizontalScale));
-    	mixable.add(enhanceSubOctaves(Populators.makePlains(terrainSeed, ground, settings.plains, verticalScale), horizontalScale));
+    	mixable.add(enhanceSubOctaves(Populators.makeSteppe(terrainSeed, ground, settings.steppe), horizontalScale, Math.max(1.0F, settings.steppe.horizontalScale)));
+    	mixable.add(enhanceSubOctaves(Populators.makePlains(terrainSeed, ground, settings.plains, verticalScale), horizontalScale, Math.max(1.0F, settings.plains.horizontalScale)));
         mixable.add(enhanceSubOctaves(Populators.makeDales(terrainSeed, ground, settings.dales), horizontalScale));
         mixable.add(enhanceSubOctaves(Populators.makeHills1(terrainSeed, ground, settings.hills, verticalScale), horizontalScale));
         mixable.add(enhanceSubOctaves(Populators.makeHills2(terrainSeed, ground, settings.hills, verticalScale), horizontalScale));
@@ -75,14 +98,15 @@ public class TerrainProvider {
         if (mountainVariety > 0.0F) {
         	addVariedMountains(unmixable, terrainSeed, ground, settings.mountains, horizontalScale, verticalScale, fancyMountains, legacyMountainScaling, mountainVariety);
         } else {
-        	unmixable.add(enhanceSubOctaves(Populators.makeMountains(terrainSeed, ground, settings.mountains, 1.0F, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale));
-        	unmixable.add(enhanceSubOctaves(Populators.makeMountains2(terrainSeed, ground, settings.mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale));
-        	unmixable.add(enhanceSubOctaves(Populators.makeMountains3(terrainSeed, ground, settings.mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale));
+        	float mtnBaked = Math.max(1.0F, settings.mountains.horizontalScale);
+        	unmixable.add(enhanceSubOctaves(Populators.makeMountains(terrainSeed, ground, settings.mountains, 1.0F, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale, mtnBaked));
+        	unmixable.add(enhanceSubOctaves(Populators.makeMountains2(terrainSeed, ground, settings.mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale, mtnBaked));
+        	unmixable.add(enhanceSubOctaves(Populators.makeMountains3(terrainSeed, ground, settings.mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale, mtnBaked));
         }
 
-        TerrainPopulator surroundingFlats = enhanceSubOctaves(Populators.makePlains(terrainSeed.split(), ground, settings.plains, verticalScale), horizontalScale);
+        TerrainPopulator surroundingFlats = enhanceSubOctaves(Populators.makePlains(terrainSeed.split(), ground, settings.plains, verticalScale), horizontalScale, Math.max(1.0F, settings.plains.horizontalScale));
         if (settings.stratovolcano == null || !settings.stratovolcano.enabled) {
-            unmixable.add(new VolcanoPopulator(terrainSeed, config, levels, surroundingFlats.erosion(), surroundingFlats.weirdness(), settings.volcano.weight));
+            unmixable.add(new VolcanoPopulator(terrainSeed, config, levels, surroundingFlats.erosion(), surroundingFlats.weirdness(), settings.volcano.weight, horizontalScale));
         } else {
             // Preserve the exact seed draws, list slot, and weight of legacy VolcanoPopulator so
             // Collections.shuffle and RegionSelector weight indexing remain identical for all
@@ -120,9 +144,10 @@ public class TerrainProvider {
     private static final float EROSION_SPREAD_HIGH = 0.20F;
 
     private static void addVariedMountains(List<CellPopulator> unmixable, Seed seed, Noise ground, TerrainSettings.Terrain mountains, float horizontalScale, float verticalScale, boolean fancyMountains, boolean legacyMountainScaling, float variety) {
-    	TerrainPopulator m1Center = enhanceSubOctaves(Populators.makeMountains(seed, ground, mountains, 1.0F, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale);
-    	TerrainPopulator m2Center = enhanceSubOctaves(Populators.makeMountains2(seed, ground, mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale);
-    	TerrainPopulator m3Center = enhanceSubOctaves(Populators.makeMountains3(seed, ground, mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale);
+    	float centerBaked = Math.max(1.0F, mountains.horizontalScale);
+    	TerrainPopulator m1Center = enhanceSubOctaves(Populators.makeMountains(seed, ground, mountains, 1.0F, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale, centerBaked);
+    	TerrainPopulator m2Center = enhanceSubOctaves(Populators.makeMountains2(seed, ground, mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale, centerBaked);
+    	TerrainPopulator m3Center = enhanceSubOctaves(Populators.makeMountains3(seed, ground, mountains, verticalScale, fancyMountains, legacyMountainScaling), horizontalScale, centerBaked);
 
     	Seed varietySeed = seed.offset(713);
 
@@ -132,10 +157,11 @@ public class TerrainProvider {
     		mountains.verticalScale * (1.0F - MAX_SPREAD_VERTICAL * variety),
     		mountains.horizontalScale * (1.0F + MAX_SPREAD_HORIZONTAL * variety)
     	);
+    	float lowBaked = Math.max(1.0F, lowSettings.horizontalScale);
     	float lowErosion = EROSION_CENTER + EROSION_SPREAD_HIGH * variety;
-    	TerrainPopulator m1Low = enhanceSubOctaves(Populators.makeMountains(varietySeed, ground, lowSettings, 1.0F, verticalScale, fancyMountains, legacyMountainScaling, lowErosion), horizontalScale);
-    	TerrainPopulator m2Low = enhanceSubOctaves(Populators.makeMountains2(varietySeed, ground, lowSettings, verticalScale, fancyMountains, legacyMountainScaling, lowErosion), horizontalScale);
-    	TerrainPopulator m3Low = enhanceSubOctaves(Populators.makeMountains3(varietySeed, ground, lowSettings, verticalScale, fancyMountains, legacyMountainScaling, lowErosion), horizontalScale);
+    	TerrainPopulator m1Low = enhanceSubOctaves(Populators.makeMountains(varietySeed, ground, lowSettings, 1.0F, verticalScale, fancyMountains, legacyMountainScaling, lowErosion), horizontalScale, lowBaked);
+    	TerrainPopulator m2Low = enhanceSubOctaves(Populators.makeMountains2(varietySeed, ground, lowSettings, verticalScale, fancyMountains, legacyMountainScaling, lowErosion), horizontalScale, lowBaked);
+    	TerrainPopulator m3Low = enhanceSubOctaves(Populators.makeMountains3(varietySeed, ground, lowSettings, verticalScale, fancyMountains, legacyMountainScaling, lowErosion), horizontalScale, lowBaked);
 
     	TerrainSettings.Terrain highSettings = new TerrainSettings.Terrain(
     		mountains.weight,
@@ -143,10 +169,11 @@ public class TerrainProvider {
     		mountains.verticalScale * (1.0F + MAX_SPREAD_VERTICAL * variety),
     		mountains.horizontalScale * (1.0F - MAX_SPREAD_HORIZONTAL * variety)
     	);
+    	float highBaked = Math.max(1.0F, highSettings.horizontalScale);
     	float highErosion = EROSION_CENTER - EROSION_SPREAD_LOW * variety;
-    	TerrainPopulator m1High = enhanceSubOctaves(Populators.makeMountains(varietySeed, ground, highSettings, 1.0F, verticalScale, fancyMountains, legacyMountainScaling, highErosion), horizontalScale);
-    	TerrainPopulator m2High = enhanceSubOctaves(Populators.makeMountains2(varietySeed, ground, highSettings, verticalScale, fancyMountains, legacyMountainScaling, highErosion), horizontalScale);
-    	TerrainPopulator m3High = enhanceSubOctaves(Populators.makeMountains3(varietySeed, ground, highSettings, verticalScale, fancyMountains, legacyMountainScaling, highErosion), horizontalScale);
+    	TerrainPopulator m1High = enhanceSubOctaves(Populators.makeMountains(varietySeed, ground, highSettings, 1.0F, verticalScale, fancyMountains, legacyMountainScaling, highErosion), horizontalScale, highBaked);
+    	TerrainPopulator m2High = enhanceSubOctaves(Populators.makeMountains2(varietySeed, ground, highSettings, verticalScale, fancyMountains, legacyMountainScaling, highErosion), horizontalScale, highBaked);
+    	TerrainPopulator m3High = enhanceSubOctaves(Populators.makeMountains3(varietySeed, ground, highSettings, verticalScale, fancyMountains, legacyMountainScaling, highErosion), horizontalScale, highBaked);
 
     	unmixable.add(new VariedMountainPopulator(new TerrainPopulator[]{m1Low, m1Center, m1High}, mountains.weight));
     	unmixable.add(new VariedMountainPopulator(new TerrainPopulator[]{m2Low, m2Center, m2High}, mountains.weight));
