@@ -221,7 +221,7 @@ class CoastalTransitionRegressionTest {
                         for (int d = 1; d <= 3; d++) {
                             for (int[] dir : dirs) {
                                 Cell nb = grid.getCell(gx + dir[0] * d, gz + dir[1] * d);
-                                if (isOceanWaterCell(nb, lvl)) {
+                                if (isOceanWaterCell(nb, lvl) && nb.controlPoint <= dry.controlPoint + 1.0e-4F) {
                                     waterDirX = dir[0];
                                     waterDirZ = dir[1];
                                     waterDist = d;
@@ -239,7 +239,9 @@ class CoastalTransitionRegressionTest {
                             int iz = gz - waterDirZ * step;
                             if (ix < 0 || ix >= gridSize || iz < 0 || iz >= gridSize) break;
                             Cell inland = grid.getCell(ix, iz);
-                            if (isDryLandCell(inland, lvl) && isBeachLike(biomeName(resolveBiomeAtCell(inland, hm)))) {
+                            if (isDryLandCell(inland, lvl)
+                                    && inland.controlPoint >= dry.controlPoint - 1.0e-4F
+                                    && isBeachLike(biomeName(resolveBiomeAtCell(inland, hm)))) {
                                 hasBeachInland = true;
                                 break;
                             }

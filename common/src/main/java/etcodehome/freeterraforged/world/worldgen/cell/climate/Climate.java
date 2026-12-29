@@ -123,8 +123,13 @@ public record Climate(
 
 			Noise macroX = Noises.add(Noises.simplex(seed.next(), macroScale, 2), -0.5F);
 			Noise macroZ = Noises.add(Noises.simplex(seed.next(), macroScale, 2), -0.5F);
-			Noise detailX = Noises.add(Noises.simplex(seed.next(), detailScale, 2), -0.5F);
-			Noise detailZ = Noises.add(Noises.simplex(seed.next(), detailScale, 2), -0.5F);
+			int detailOctaves = Math.clamp(
+				2 + (int) Math.floor(Math.log(Math.max(1.0, detailScale / 24.0)) / Math.log(2.0)),
+				2,
+				5
+			);
+			Noise detailX = Noises.add(Noises.simplex(seed.next(), detailScale, detailOctaves, 2.0F, 0.65F), -0.5F);
+			Noise detailZ = Noises.add(Noises.simplex(seed.next(), detailScale, detailOctaves, 2.0F, 0.65F), -0.5F);
 			int voronoiSeed = seed.next();
 
 			return new ProviderCellField(

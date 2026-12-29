@@ -229,7 +229,7 @@ public record Heightmap(
 					cell.weirdness = ReferenceWeirdness.forOcean(cell.weirdnessVariant);
 				}
 			} else {
-				cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
+				cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.weirdnessDither, cell.weirdnessVariant, cell.erosion, cell.terrain);
 			}
 			cell.continentalness = CellSampler.computeContinentalness(cell, lvls, cps);
 		}
@@ -294,7 +294,7 @@ public record Heightmap(
                 cell.weirdness = ReferenceWeirdness.forOcean(cell.weirdnessVariant);
             }
         } else {
-            cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
+            cell.weirdness = ReferenceWeirdness.forLandCell(cell.sediment, cell.weirdnessDither, cell.weirdnessVariant, cell.erosion, cell.terrain);
         }
         cell.continentalness = CellSampler.computeContinentalness(cell, this.levels, this.controlPoints);
 	}
@@ -377,7 +377,8 @@ public record Heightmap(
             regionWarpStrength
         );
         Levels levels = ctx.levels;
-        float terrainFrequency = 1.0F / terrainSettings.general.globalHorizontalScale;
+        float globalHorizontalScale = terrainSettings.general.globalHorizontalScale;
+        float terrainFrequency = 1.0F / globalHorizontalScale;
         CellPopulator region = new RegionModule(regionConfig);
 
         Seed mountainSeed = ctx.seed.offset(general.terrainSeedOffset);
@@ -386,6 +387,7 @@ public record Heightmap(
             : Math.max(1, Math.round(1000 * Math.max(0.1F, terrainSettings.mountains.horizontalScale) * 2.25F));
         Noise mountainShape = Noises.worleyEdge(mountainSeed.next(), mountainShapeScale, EdgeFunction.DISTANCE_2_ADD, DistanceFunction.EUCLIDEAN);
         mountainShape = Noises.warpPerlin(mountainShape, mountainSeed.next(), 333, 2, 250.0F);
+        mountainShape = Noises.enhanceSubOctaves(mountainShape, globalHorizontalScale);
         mountainShape = Noises.curve(mountainShape, Interpolation.CURVE3);
         mountainShape = Noises.clamp(mountainShape, 0.0F, 0.9F);
         mountainShape = Noises.map(mountainShape, 0.0F, 1.0F);
@@ -407,7 +409,10 @@ public record Heightmap(
         	TerrainSettings.Terrain mtnSettings = terrainSettings.mountains;
         	float chainHScale = legacy ? 1.0F : mtnSettings.horizontalScale * 2.25F;
 
-        	TerrainPopulator chainCenter = Populators.makeMountainChain(mountainSeed, ground, mtnSettings, chainHScale, chainVScale, general.fancyMountains, legacy);
+        	TerrainPopulator chainCenter = TerrainProvider.enhanceSubOctaves(
+        		Populators.makeMountainChain(mountainSeed, ground, mtnSettings, chainHScale, chainVScale, general.fancyMountains, legacy),
+        		globalHorizontalScale
+        	);
 
         	Seed chainVarietySeed = mountainSeed.offset(719);
 
@@ -419,7 +424,10 @@ public record Heightmap(
         	);
         	float lowChainHScale = legacy ? 1.0F : lowSettings.horizontalScale * 2.25F;
         	float lowErosion = 0.65F + 0.20F * variety;
-        	TerrainPopulator chainLow = Populators.makeMountainChain(chainVarietySeed, ground, lowSettings, lowChainHScale, chainVScale, general.fancyMountains, legacy, lowErosion);
+        	TerrainPopulator chainLow = TerrainProvider.enhanceSubOctaves(
+        		Populators.makeMountainChain(chainVarietySeed, ground, lowSettings, lowChainHScale, chainVScale, general.fancyMountains, legacy, lowErosion),
+        		globalHorizontalScale
+        	);
 
         	TerrainSettings.Terrain highSettings = new TerrainSettings.Terrain(
         		mtnSettings.weight,
@@ -429,11 +437,17 @@ public record Heightmap(
         	);
         	float highChainHScale = legacy ? 1.0F : highSettings.horizontalScale * 2.25F;
         	float highErosion = 0.65F - 0.25F * variety;
-        	TerrainPopulator chainHigh = Populators.makeMountainChain(chainVarietySeed, ground, highSettings, highChainHScale, chainVScale, general.fancyMountains, legacy, highErosion);
+        	TerrainPopulator chainHigh = TerrainProvider.enhanceSubOctaves(
+        		Populators.makeMountainChain(chainVarietySeed, ground, highSettings, highChainHScale, chainVScale, general.fancyMountains, legacy, highErosion),
+        		globalHorizontalScale
+        	);
 
         	mountains = new VariedMountainPopulator(new TerrainPopulator[]{chainLow, chainCenter, chainHigh}, chainCenter, mtnSettings.weight);
         } else {
-        	mountains = Populators.makeMountainChain(mountainSeed, ground, terrainSettings.mountains, legacy ? 1.0F : terrainSettings.mountains.horizontalScale * 2.25F, chainVScale, general.fancyMountains, legacy);
+        	mountains = TerrainProvider.enhanceSubOctaves(
+        		Populators.makeMountainChain(mountainSeed, ground, terrainSettings.mountains, legacy ? 1.0F : terrainSettings.mountains.horizontalScale * 2.25F, chainVScale, general.fancyMountains, legacy),
+        		globalHorizontalScale
+        	);
         }
         Continent continent = new UpliftContinentGenerator(ctx.seed, ctx);
         Climate climate;

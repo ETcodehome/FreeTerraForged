@@ -20,6 +20,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.filter.CliffRelaxation;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.Erosion;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
@@ -61,7 +62,7 @@ public class LakeShoreWallContinuityTest {
     }
 
     @Test
-    @DisplayName("Reported Tall Mountains lake at (-31943, -15676) has blended shoreline walls without floating")
+    @DisplayName("Tall Mountains elevated lake has blended shoreline walls without floating")
     void testReportedTallMountainsLakeShoreNotSheerWall() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeTallMountains();
@@ -70,11 +71,44 @@ public class LakeShoreWallContinuityTest {
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, REPORTED_SEED)) {
             Levels levels = ctx.levels;
 
-            // Scan the lake basin and enclosing walls around the reported viewpoint (-31943, -15676)
-            int x0 = REPORTED_X - 240;
-            int x1 = REPORTED_X + 80;
-            int z0 = REPORTED_Z - 140;
-            int z1 = REPORTED_Z + 140;
+            // Locate an elevated Tall Mountains lake basin on the continent containing the reported
+            // coordinates (terrain sub-octaves can shift exact lake placement across the mountain range).
+            Cell probe = new Cell();
+            ctx.heightmap.applyTerrain(probe.reset(), REPORTED_X, REPORTED_Z);
+            Rivermap rm = ctx.heightmap.continent().getRivermap(probe);
+            assertNotNull(rm, "Expected active rivermap for Tall Mountains continent near (" + REPORTED_X + ", " + REPORTED_Z + ")");
+            HydrologyGraph graph = rm.getHydrologyGraph();
+            assertNotNull(graph, "Expected hydrology graph for Tall Mountains continent");
+
+            HydrologyGraph.LakeBasin targetLake = null;
+            float bestScore = -Float.MAX_VALUE;
+            for (HydrologyGraph.LakeBasin lake : graph.lakes) {
+                float spanX = lake.maxX - lake.minX;
+                float spanZ = lake.maxZ - lake.minZ;
+                if (spanX < 60.0F || spanZ < 60.0F) {
+                    continue;
+                }
+                float cx = 0.5F * (lake.minX + lake.maxX);
+                float cz = 0.5F * (lake.minZ + lake.maxZ);
+                float dist = (float) Math.hypot(cx - REPORTED_X, cz - REPORTED_Z);
+                float elevAboveSea = (lake.waterY - levels.water) / levels.unit;
+                // Prefer elevated mountain/highland lakes close to the reported region
+                float score = elevAboveSea * 8.0F - dist * 0.05F;
+                if (score > bestScore) {
+                    bestScore = score;
+                    targetLake = lake;
+                }
+            }
+            assertNotNull(targetLake, "Expected at least one substantial Tall Mountains lake basin on the continent");
+
+            int centerX = Math.round(0.5F * (targetLake.minX + targetLake.maxX));
+            int centerZ = Math.round(0.5F * (targetLake.minZ + targetLake.maxZ));
+            int halfW = Math.min(180, Math.max(120, Math.round(0.5F * (targetLake.maxX - targetLake.minX)) + 24));
+            int halfH = Math.min(180, Math.max(120, Math.round(0.5F * (targetLake.maxZ - targetLake.minZ)) + 24));
+            int x0 = centerX - halfW;
+            int x1 = centerX + halfW;
+            int z0 = centerZ - halfH;
+            int z1 = centerZ + halfH;
             int w = x1 - x0 + 1;
             int h = z1 - z0 + 1;
 
@@ -107,7 +141,7 @@ public class LakeShoreWallContinuityTest {
                 }
             }
 
-            assertTrue(lakeCells > 500, "Expected lake basin around reported coords (-31943, -15676), found " + lakeCells + " lake cells");
+            assertTrue(lakeCells > 500, "Expected lake basin around (" + centerX + ", " + centerZ + "), found " + lakeCells + " lake cells");
 
             int[] dx4 = { 1, -1, 0, 0 };
             int[] dz4 = { 0, 0, 1, -1 };

@@ -454,6 +454,31 @@ public class Noises {
 	public static Noise erosion(Noise input, int seed, int octaves, float strength, float gridSize, float amplitude, float lacunarity, float distanceFallOff, Erosion.BlendMode blendMode) {
 		return new Erosion(input, seed, octaves, strength, gridSize, amplitude, lacunarity, distanceFallOff, blendMode);
 	}
+
+	/**
+	 * Enhances stretched fractal noise modules inside a terrain height DAG with scale-driven
+	 * sub-octaves so large horizontal scales preserve small-scale relief detail.
+	 */
+	public static Noise enhanceSubOctaves(Noise root, float horizontalScale) {
+		return SubOctaveEnhancer.enhance(root, horizontalScale, new java.util.IdentityHashMap<>());
+	}
+
+	/**
+	 * Enhances stretched fractal noise modules inside a terrain height DAG while recording node
+	 * remappings in {@code memo} so sibling DAGs (such as terrain erosion sharing a {@link Cache2d})
+	 * keep their shared cache references intact.
+	 */
+	public static Noise enhanceSubOctaves(Noise root, float horizontalScale, java.util.IdentityHashMap<Noise, Noise> memo) {
+		return SubOctaveEnhancer.enhance(root, horizontalScale, memo);
+	}
+
+	/**
+	 * Relinks any shared DAG nodes (such as {@link Cache2d}) present in {@code memo} top-down
+	 * without rebuilding untouched branches.
+	 */
+	public static Noise relinkSharedNodes(Noise root, java.util.IdentityHashMap<Noise, Noise> memo) {
+		return SubOctaveEnhancer.relink(root, memo);
+	}
  
 	private static void register(String name, MapCodec<? extends Noise> value) {
 		RegistryUtil.register(FTFBuiltInRegistries.NOISE_TYPE, name, value);
