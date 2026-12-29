@@ -304,14 +304,16 @@ public class Preview2D extends Button implements IPreviewHandler {
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         guiGraphics.blit(getOrCreateTexture(), xPos, yPos, 0, 0, this.width, this.height, this.width, this.height);
 
+        boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
         if (updating) {
-            PreviewLoadingOverlay.render(guiGraphics, xPos, yPos, this.width, this.height);
+            int stroke = expanded ? 0 : 2;
+            int tileSize = this.state.grid != null ? this.state.grid.size() : IPreviewHandler.SIZE;
+            PreviewLoadingOverlay.render(guiGraphics, xPos, yPos, this.width, this.height, stroke, tileSize);
         } else {
             renderAtlasHoverBorder(guiGraphics, xPos, yPos);
             drawCrosshair(guiGraphics, xPos + this.width / 2, yPos + this.height / 2);
         }
 
-        boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
         renderLegend(
             guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,
             expanded ? 4 : xPos,

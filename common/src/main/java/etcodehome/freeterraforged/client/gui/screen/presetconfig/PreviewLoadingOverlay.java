@@ -43,6 +43,18 @@ final class PreviewLoadingOverlay {
     }
 
     static void render(GuiGraphics graphics, int x, int y, int width, int height) {
+        render(graphics, x, y, width, height, 0, IPreviewHandler.SIZE);
+    }
+
+    static void render(
+        GuiGraphics graphics,
+        int x,
+        int y,
+        int width,
+        int height,
+        int frameStrokeCells,
+        int tileSize
+    ) {
         if (width < 28 || height < 28) {
             return;
         }
@@ -70,11 +82,61 @@ final class PreviewLoadingOverlay {
             int bandTop = labelY - LABEL_BAND_PADDING_TOP;
             int bandBottom = labelY + font.lineHeight + LABEL_BAND_PADDING_BOTTOM;
             if (bandBottom <= y + height) {
-                graphics.fill(x, bandTop, x + width, bandBottom, BACKDROP_BLACK_85);
-                graphics.fill(x, bandTop + 1, x + width, bandTop + 2, LABEL_BAND_GOLD_LINE);
+                double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
+                renderLabelBand(graphics, x, width, bandTop, bandBottom, frameStrokeCells, tileSize, guiScale);
                 graphics.drawCenteredString(font, label, cx, labelY, LABEL_COLOR);
             }
         }
+    }
+
+    static int computeFrameMinPx(int strokeCells, int tileSize, int screenW) {
+        if (strokeCells <= 0 || tileSize <= 0 || screenW <= 0) {
+            return 0;
+        }
+        return (int) Math.round((long) strokeCells * screenW / (double) tileSize);
+    }
+
+    static int computeFrameMaxPx(int strokeCells, int tileSize, int screenW) {
+        if (strokeCells <= 0 || tileSize <= 0 || screenW <= 0) {
+            return Math.max(0, screenW);
+        }
+        return (int) Math.round((long) (tileSize - strokeCells) * screenW / (double) tileSize);
+    }
+
+    private static void renderLabelBand(
+        GuiGraphics graphics,
+        int x,
+        int width,
+        int bandTop,
+        int bandBottom,
+        int frameStrokeCells,
+        int tileSize,
+        double guiScale
+    ) {
+        if (guiScale <= 0.0D) {
+            return;
+        }
+        int sx0 = (int) Math.round(x * guiScale);
+        int screenW = Math.max(1, (int) Math.round(width * guiScale));
+        int bandLeftPx = sx0 + computeFrameMinPx(frameStrokeCells, tileSize, screenW);
+        int bandRightPx = sx0 + computeFrameMaxPx(frameStrokeCells, tileSize, screenW);
+        int bandTopPx = (int) Math.round(bandTop * guiScale);
+        int bandBottomPx = (int) Math.round(bandBottom * guiScale);
+        if (bandRightPx <= bandLeftPx || bandBottomPx - bandTopPx < 4) {
+            return;
+        }
+
+        // Render in physical screen pixels (matching BiomeAtlasRenderer.renderGoldBorderWithShadow)
+        // so the top and bottom gold hairlines are strictly 1 physical screen pixel tall and clip
+        // cleanly inside the preview frame border.
+        float invScale = (float) (1.0D / guiScale);
+        var pose = graphics.pose();
+        pose.pushPose();
+        pose.scale(invScale, invScale, 1.0F);
+        graphics.fill(bandLeftPx, bandTopPx, bandRightPx, bandBottomPx, BACKDROP_BLACK_85);
+        graphics.fill(bandLeftPx, bandTopPx + 1, bandRightPx, bandTopPx + 2, LABEL_BAND_GOLD_LINE);
+        graphics.fill(bandLeftPx, bandBottomPx - 2, bandRightPx, bandBottomPx - 1, LABEL_BAND_GOLD_LINE);
+        pose.popPose();
     }
 
     static int computeLabelGap(int lineHeight) {

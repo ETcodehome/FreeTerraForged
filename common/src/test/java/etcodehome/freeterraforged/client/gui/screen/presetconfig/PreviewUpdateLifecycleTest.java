@@ -109,6 +109,10 @@ class PreviewUpdateLifecycleTest {
         assertEquals(4, PreviewLoadingOverlay.LABEL_BAND_PADDING_TOP);
         assertEquals(3, PreviewLoadingOverlay.LABEL_BAND_PADDING_BOTTOM);
         assertEquals(10, PreviewLoadingOverlay.computeLabelGap(9));
+        assertEquals(2, PreviewLoadingOverlay.computeFrameMinPx(2, 256, 300));
+        assertEquals(298, PreviewLoadingOverlay.computeFrameMaxPx(2, 256, 300));
+        assertEquals(0, PreviewLoadingOverlay.computeFrameMinPx(0, 256, 300));
+        assertEquals(300, PreviewLoadingOverlay.computeFrameMaxPx(0, 256, 300));
         assertEquals(12, PreviewLoadingOverlay.computeRadius(40, 40));
         assertEquals(24, PreviewLoadingOverlay.computeRadius(150, 150));
         assertEquals(24, PreviewLoadingOverlay.computeRadius(800, 600));
