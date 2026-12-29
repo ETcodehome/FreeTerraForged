@@ -144,11 +144,10 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 		this.requireValid();
 		int quartBlockX = QuartPos.toBlock(QuartPos.fromBlock(blockX));
 		int quartBlockZ = QuartPos.toBlock(QuartPos.fromBlock(blockZ));
-		try (AuthoritativeSample sample = AuthoritativeSample.open(
+		try (AuthoritativeSample sample = AuthoritativeSample.openBiome(
 			this.context,
 			quartBlockX,
 			quartBlockZ,
-			true,
 			this.cellOptimization::canUseRaw
 		)) {
 			Cell cell = sample.cell();
@@ -161,11 +160,10 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 		this.requireValid();
 		int quartBlockX = QuartPos.toBlock(QuartPos.fromBlock(blockX));
 		int quartBlockZ = QuartPos.toBlock(QuartPos.fromBlock(blockZ));
-		try (AuthoritativeSample sample = AuthoritativeSample.open(
+		try (AuthoritativeSample sample = AuthoritativeSample.openBiome(
 			this.context,
 			quartBlockX,
 			quartBlockZ,
-			true,
 			this.cellOptimization::canUseRaw
 		)) {
 			Cell cell = sample.cell();
@@ -198,19 +196,9 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 				if (!inWorldBounds(x, z)) {
 					return false;
 				}
-				try (AuthoritativeSample sample = AuthoritativeSample.open(
-					this.context,
-					x,
-					z,
-					checkSurface,
-					this.cellOptimization::canUseRaw
-				)) {
-					Cell cell = sample.cell();
-					int y = checkSurface ? this.surfaceY(cell) : anchorY;
-					Holder<Biome> actual = this.resolveAt(cell, x, y, z);
-					if (!expected.equals(actual)) {
-						return false;
-					}
+				Holder<Biome> actual = checkSurface ? this.sampleSurface(x, z) : this.sampleAt(x, anchorY, z);
+				if (!expected.equals(actual)) {
+					return false;
 				}
 			}
 		}
