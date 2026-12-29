@@ -263,6 +263,18 @@ public record Heightmap(
         }
         return false;
 	}
+
+    /**
+     * Returns {@code true} if {@code (x, z)} lies within an active lava-bearing volcano caldera
+     * (either an active stratovolcano summit crater or a legacy {@link TerrainType#VOLCANO_PIPE}
+     * crater floor). Dormant volcano calderas return {@code false}.
+     */
+    public boolean isActiveVolcanoCaldera(Cell sampledCell, float x, float z) {
+        if (sampledCell != null && sampledCell.terrain == TerrainType.VOLCANO_PIPE) {
+            return true;
+        }
+        return this.metaRegions != null && this.metaRegions.isInsideActiveVolcanoCaldera(x, z);
+    }
 	
 	public void applyRivers(Cell cell, float x, float z, Rivermap rivermap) {
 		cell.terrainErosion = cell.erosion;
