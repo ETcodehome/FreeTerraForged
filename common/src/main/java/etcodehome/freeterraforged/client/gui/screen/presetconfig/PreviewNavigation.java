@@ -4,6 +4,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import etcodehome.freeterraforged.world.worldgen.search.BiomeSearchTarget;
@@ -19,7 +20,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
 /** Shared native input controls and command grammar for FTF preview navigation. */
-final class PreviewNavigation {
+final class PreviewNavigation implements PreviewSearchSession.NavigationView {
     private static final String KEY = "freeterraforged.gui.preset_preview.";
 	private static final int BUTTON_WIDTH = 20;
     private static final int GAP = 4;
@@ -35,6 +36,7 @@ final class PreviewNavigation {
 	private final Tooltip searchTooltip;
 	private final Tooltip updatingTooltip;
 	private boolean lastBlockedByUpdate;
+	private boolean suppressingResponder;
 
 	static PreviewNavigation forPresetEditor(
 		Font font,
@@ -153,6 +155,9 @@ final class PreviewNavigation {
 			font, this.input, context, registries, screenWidth, this::submit
 		);
         this.input.setResponder(ignored -> {
+            if (this.suppressingResponder) {
+                return;
+            }
             this.input.setTextColor(0xFFFFFF);
 			this.input.setTooltip(Tooltip.create(this.help));
             this.handler.edited();
@@ -249,6 +254,41 @@ final class PreviewNavigation {
 
 	boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
 		return this.suggestions.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+	}
+
+    void clearFeedback() {
+		this.input.setTextColor(0xFFFFFF);
+		this.input.setTooltip(Tooltip.create(this.help));
+	}
+
+	@Override
+	public void restoreSearchState(String query, PreviewSearchSession.FeedbackKind kind, @Nullable Component failure) {
+		this.suppressingResponder = true;
+		try {
+			this.input.setValue(query == null ? "" : query);
+			this.input.moveCursorToEnd(false);
+			this.suggestions.hide();
+		} finally {
+			this.suppressingResponder = false;
+		}
+		this.applySearchFeedback(kind, failure);
+	}
+
+	@Override
+	public void applySearchFeedback(PreviewSearchSession.FeedbackKind kind, @Nullable Component failure) {
+		switch (kind) {
+			case NONE -> this.clearFeedback();
+			case PENDING -> this.pending();
+			case SUCCEEDED -> this.succeeded();
+			case SEARCH_SUCCEEDED -> this.searchSucceeded();
+			case FAILED -> {
+				if (failure != null && !failure.getString().isEmpty()) {
+					this.failed(failure);
+				} else {
+					this.failed();
+				}
+			}
+		}
 	}
 
     void pending() {

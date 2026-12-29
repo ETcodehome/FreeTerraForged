@@ -2,6 +2,8 @@ package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
 import java.awt.Color;
 
+import org.jetbrains.annotations.Nullable;
+
 import com.mojang.blaze3d.platform.NativeImage;
 
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
@@ -417,7 +419,7 @@ public class Preview3D extends Button implements IPreviewHandler {
             PreviewLoadingOverlay.render(guiGraphics, x, y, this.width, this.height);
         } else {
             renderAtlasHoverBorder(guiGraphics, x, y);
-            renderCenterMarker(guiGraphics);
+            renderSpawnMarker(guiGraphics);
         }
 
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
@@ -443,37 +445,92 @@ public class Preview3D extends Button implements IPreviewHandler {
         return darkenColor(baseColor, shadeFactor);
     }
 
-    private void renderCenterMarker(GuiGraphics guiGraphics) {
-        PreviewGrid activeTile = this.state.grid;
-        int tileSize = activeTile != null ? activeTile.size() : 0;
-        if (tileSize <= 0) {
-            return;
+    @Nullable
+    static Preview2D.CrosshairPoint computeSpawnCrosshair(
+            PreviewGrid activeTile,
+            int spawnX,
+            int spawnZ,
+            int centerX,
+            int centerZ,
+            double zoom3DValue,
+            int widgetX,
+            int widgetY,
+            int widgetWidth,
+            int widgetHeight
+    ) {
+        if (activeTile == null || widgetWidth <= 0 || widgetHeight <= 0) {
+            return null;
+        }
+        int tileSize = activeTile.size();
+        float tileZoom = activeTile.getZoom();
+        if (tileSize <= 0 || tileZoom <= 0.0F) {
+            return null;
         }
 
-        int ix = tileSize / 2;
-        int iz = tileSize / 2;
+        int ix = (int) Math.round(((double) (spawnX - centerX) / (double) tileZoom) + (tileSize / 2.0D));
+        int iz = (int) Math.round(((double) (spawnZ - centerZ) / (double) tileZoom) + (tileSize / 2.0D));
+        if (ix < 0 || ix >= tileSize || iz < 0 || iz >= tileSize) {
+            return null;
+        }
+
         Cell cell = activeTile.lookup(ix, iz);
 
-        float rawBlockW = calculateBlockWidth(this.width, this.height, tileSize);
+        float rawBlockW = calculateBlockWidth(widgetWidth, widgetHeight, tileSize);
         int halfW = Math.max(1, (int) (rawBlockW / 2.0f));
         int halfH = Math.max(1, halfW / 2);
         int blockW = halfW * 2;
 
-        int isoX = this.getX() + (this.width / 2);
-        int isoY = this.getY() + (this.height / 2)
-            - Math.round(cell.height * getHeightScale((float) blockW, this.page.zoom3D().getLerpedValue()));
+        int dx = ix - (tileSize / 2);
+        int dz = iz - (tileSize / 2);
+
+        int isoX = widgetX + (widgetWidth / 2) + (dx - dz) * halfW;
+        int isoY = widgetY + (widgetHeight / 2) + (dx + dz) * halfH
+            - Math.round(cell.height * getHeightScale((float) blockW, zoom3DValue));
         int markerX = isoX + halfW;
         int markerY = isoY + halfH;
+        if (markerX < widgetX || markerX >= widgetX + widgetWidth
+                || markerY < widgetY || markerY >= widgetY + widgetHeight) {
+            return null;
+        }
+        return new Preview2D.CrosshairPoint(markerX, markerY);
+    }
+
+    private void renderSpawnMarker(GuiGraphics guiGraphics) {
+        PreviewGrid activeTile = this.state.grid;
+        if (activeTile == null) {
+            return;
+        }
+        double zoom3DValue = this.page.zoom3D() == null ? 95.0D : this.page.zoom3D().getLerpedValue();
+        PreviewController.SpawnPoint spawn = this.page.resolveActiveSpawn(this.state.frameProperties);
+        Preview2D.CrosshairPoint marker = computeSpawnCrosshair(
+                activeTile,
+                spawn.x(),
+                spawn.z(),
+                this.state.centerX,
+                this.state.centerZ,
+                zoom3DValue,
+                this.getX(),
+                this.getY(),
+                this.width,
+                this.height
+        );
+        if (marker == null) {
+            return;
+        }
 
         int size = 6;
         int color = 0xFFFFFFFF;
         int shadow = 0xFF000000;
+        int minX = this.getX();
+        int minY = this.getY();
+        int maxX = minX + this.width;
+        int maxY = minY + this.height;
 
-        guiGraphics.fill(markerX - size + 1, markerY + 1, markerX + size + 2, markerY + 2, shadow);
-        guiGraphics.fill(markerX - size, markerY, markerX + size + 1, markerY + 1, color);
+        Preview2D.fillClamped(guiGraphics, marker.x() - size + 1, marker.y() + 1, marker.x() + size + 2, marker.y() + 2, minX, minY, maxX, maxY, shadow);
+        Preview2D.fillClamped(guiGraphics, marker.x() - size, marker.y(), marker.x() + size + 1, marker.y() + 1, minX, minY, maxX, maxY, color);
 
-        guiGraphics.fill(markerX + 1, markerY - size + 1, markerX + 2, markerY + size + 2, shadow);
-        guiGraphics.fill(markerX, markerY - size, markerX + 1, markerY + size + 1, color);
+        Preview2D.fillClamped(guiGraphics, marker.x() + 1, marker.y() - size + 1, marker.x() + 2, marker.y() + size + 2, minX, minY, maxX, maxY, shadow);
+        Preview2D.fillClamped(guiGraphics, marker.x(), marker.y() - size, marker.x() + 1, marker.y() + size + 1, minX, minY, maxX, maxY, color);
     }
 
     public void updateBounds(int x, int y, int width, int height) {
@@ -545,7 +602,7 @@ public class Preview3D extends Button implements IPreviewHandler {
 
                     int activeCX = this.state.centerX;
                     int activeCZ = this.state.centerZ;
-                    this.state.legendValues[3] = getSpawnCoords(activeCX, activeCZ);
+                    this.state.legendValues[3] = getSpawnCoords();
 
                     int worldOffsetX = (ix - (tileSize / 2)) * zoomValue;
                     int worldOffsetZ = (iz - (tileSize / 2)) * zoomValue;
