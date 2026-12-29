@@ -129,9 +129,10 @@ public class StratovolcanoMetaRegionTest {
                                 if (pf < minPcFrac) minPcFrac = pf;
                             }
 
-                            // Inspect every component outer boundary zone (main outer apron, bounding radius,
-                            // remnant outer circle, and parasitic cone outer circles)
-                            boolean inBoundaryBand = rFrac >= 0.90F
+                            // Inspect every component outer boundary zone (main outer apron outside remnant
+                            // interior crags, bounding radius, remnant outer circle, and parasitic cone outer circles)
+                            boolean insideRemnantInterior = remFrac >= 0.0F && remFrac < 0.85F;
+                            boolean inBoundaryBand = (rFrac >= 0.90F && !insideRemnantInterior)
                                     || outerFrac >= 0.92F
                                     || (remFrac >= 0.90F && remFrac <= 1.08F)
                                     || (minPcFrac >= 0.90F && minPcFrac <= 1.08F);
