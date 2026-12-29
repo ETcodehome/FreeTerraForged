@@ -714,6 +714,12 @@ public final class HydrologyGraph {
     private final int[][] bucketDeltas;
     private final int[][] bucketFloodplains;
 
+    /** The same domain with its lakes and nothing that flows. */
+    public HydrologyGraph lakesOnly() {
+        return new HydrologyGraph(this.domainMinX, this.domainMinZ, this.domainMaxX, this.domainMaxZ,
+                new RiverReach[0], this.lakes, this.stats);
+    }
+
     public HydrologyGraph(
             int domainMinX,
             int domainMinZ,

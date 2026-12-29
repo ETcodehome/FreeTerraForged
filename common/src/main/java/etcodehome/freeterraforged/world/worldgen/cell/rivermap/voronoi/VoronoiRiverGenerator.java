@@ -1,5 +1,6 @@
 package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
@@ -49,9 +50,7 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
                                 oceanicBounds[0], oceanicBounds[1], oceanicBounds[2], oceanicBounds[3],
                                 true, PosUtil.pack(x, z)
                         );
-                        graph = etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
-                        VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, worldSeed);
-                        return new Rivermap(x, z, carver);
+                        return rivermap(x, z, graph);
                     }
                 }
                 if (HydrologyPerfMetrics.isActive()) {
@@ -81,8 +80,15 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
 
         HydrologyGraph graph = VoronoiHydrologySolver.solveDomain(
                 heightmap, settings, worldSeed, minX, minZ, maxX, maxZ, true, ownerClusterKey);
-        graph = etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
-        VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, worldSeed);
-        return new Rivermap(x, z, carver);
+        return rivermap(x, z, graph);
+    }
+
+    private Rivermap rivermap(int x, int z, HydrologyGraph graph) {
+        boolean handedOver = RiverHandover.isHandedOver(heightmap);
+        // (falls are cut by this map's own carver: rivers another mod carves go over as they were planned)
+        HydrologyGraph carved = handedOver ? graph.lakesOnly()
+                : etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
+        VoronoiRiverCarver carver = new VoronoiRiverCarver(carved, heightmap.levels(), settings, worldSeed);
+        return new Rivermap(x, z, carver, handedOver ? graph : null);
     }
 }

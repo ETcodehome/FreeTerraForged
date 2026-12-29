@@ -3,6 +3,7 @@ package etcodehome.freeterraforged.mixin;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
 import etcodehome.freeterraforged.config.PerformanceConfig;
 import etcodehome.freeterraforged.data.worldgen.preset.PresetManager;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
@@ -183,6 +184,7 @@ class MixinRandomState {
 						.resultOrPartial(FTFCommon.LOGGER::error)
 						.orElseGet(PerformanceConfig::makeDefault);
 				initializedContext = GeneratorContext.make(initializedPreset, noises, this.seed);
+				RiverHandover.contextCreated(epoch.selectedStem().generator(), initializedContext);
 			}
 			this.preset = initializedPreset;
 			this.generatorContext = initializedContext;

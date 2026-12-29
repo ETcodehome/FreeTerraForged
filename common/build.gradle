@@ -13,6 +13,9 @@ dependencies {
 	modCompileOnly "maven.modrinth:biolith:3.0.14-neoforge"
 	modCompileOnly "maven.modrinth:lithostitched:1.8.0+beta6-neoforge-21.1"
 	compileOnly "dev.architectury:architectury-injectables:1.0.13"
+	// Reflowing Core's public API (optional mod, see compat/reflowing); never bundled
+	compileOnly files("libs/reflowing-api-16.jar")
+	testImplementation files("libs/reflowing-api-16.jar")
 	testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
 }
 

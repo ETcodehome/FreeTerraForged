@@ -25,6 +25,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import net.minecraft.resources.ResourceLocation;
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
 import etcodehome.freeterraforged.world.worldgen.feature.chance.FTFChanceModifiers;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 
@@ -36,6 +37,7 @@ public class FTFCommon {
 
 	public static void bootstrap() {
 		BiomeReplacementConfigStore.initialize();
+		RiverHandover.bootstrap();
 		FTFChunkGenerators.bootstrap();
 		FTFBuiltInRegistries.bootstrap();
 		TemplatePlacements.bootstrap();

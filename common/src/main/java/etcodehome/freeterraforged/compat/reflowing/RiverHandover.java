@@ -1,0 +1,54 @@
+package etcodehome.freeterraforged.compat.reflowing;
+
+import java.lang.ref.WeakReference;
+
+import org.jetbrains.annotations.Nullable;
+
+import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.platform.ModLoaderUtil;
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+
+/**
+ * Optional handover of FTF's rivers to Reflowing Core, which then shapes and carves them.
+ *
+ * <p>FTF still solves the hydrology, so courses, water levels and widths stay its own. In a world where the core carves
+ * them, the {@link Heightmap} is built with its lakes only. This class names nothing from the Reflowing API, so it is safe
+ * to load without that mod: everything that touches the API is in {@link ReflowingRivers}.</p>
+ */
+public final class RiverHandover {
+	public static final String MOD_ID = "reflowing";
+
+	private static volatile boolean registered;
+	/** The open overworld's terrain, while the core carves its rivers. Previews have a heightmap of their own. */
+	private static volatile WeakReference<Heightmap> handedOver = new WeakReference<>(null);
+
+	private RiverHandover() {
+	}
+
+	/** Mod construction. Does nothing without Reflowing Core, or with one that cannot take rivers. */
+	public static void bootstrap() {
+		if (!ModLoaderUtil.isLoaded(MOD_ID)) {
+			return;
+		}
+		try {
+			registered = ReflowingRivers.register();
+		} catch (RuntimeException | LinkageError failure) {
+			FTFCommon.LOGGER.warn("Could not offer FTF's rivers to Reflowing Core; FTF carves them itself", failure);
+		}
+	}
+
+	/** A world's terrain was made. Called before the first river map of that terrain is asked for. */
+	public static void contextCreated(@Nullable ChunkGenerator generator, GeneratorContext context) {
+		if (registered && ReflowingRivers.takes(generator, context)) {
+			handedOver = new WeakReference<>(context.heightmap);
+			FTFCommon.LOGGER.info("Reflowing Core carves this world's rivers along FTF's courses");
+		}
+	}
+
+	/** Whether the rivers of this terrain are carved by the core. */
+	public static boolean isHandedOver(Heightmap heightmap) {
+		return registered && handedOver.get() == heightmap;
+	}
+}
