@@ -5,16 +5,16 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.jetbrains.annotations.Nullable;
 
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
-import etcodehome.freeterraforged.world.worldgen.search.BiomeLocateSearch;
 import etcodehome.freeterraforged.world.worldgen.search.BiomeSearchTarget;
 import etcodehome.freeterraforged.world.worldgen.search.LocateSearchSettings;
+import etcodehome.freeterraforged.world.worldgen.search.MultiBiomeOutwardSweep;
 import etcodehome.freeterraforged.world.worldgen.search.TerrainLocateSearch;
 import etcodehome.freeterraforged.world.worldgen.search.TerrainSearchTargets;
 import net.minecraft.Util;
@@ -377,48 +377,36 @@ final class PreviewSearchSession implements AutoCloseable {
 		} catch (RuntimeException failure) {
 			return CompletableFuture.failedFuture(failure);
 		}
-		AtomicReference<CompletableFuture<?>> active = new AtomicReference<>();
-		CompletableFuture<BiomeLocateSearch.Query> prepared = CompletableFuture.supplyAsync(() -> {
+		CompletableFuture<SearchResult> search = CompletableFuture.supplyAsync(() -> {
 			cancellation.check();
 			context.ensureBiomePreview();
 			cancellation.check();
-			return context.biomePreview().biomeLocateQuery(() -> !cancellation.isCancelled());
-		}, Util.backgroundExecutor());
-		active.set(prepared);
-		CompletableFuture<SearchResult> pipeline = prepared.thenCompose(query -> {
-			cancellation.check();
-			CompletableFuture<BiomeLocateSearch.Result> locate = BiomeLocateSearch.findFirst(
-				query,
+			long timeoutMillis = TimeUnit.SECONDS.toMillis(LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS);
+			int availableCores = Runtime.getRuntime().availableProcessors();
+			int workerThreads = Math.max(1, Math.min(LocateSearchSettings.DEFAULT_WORKER_THREADS, availableCores - 2));
+			MultiBiomeOutwardSweep.SingleResult sweep = context.biomePreview().findFirstBiome(
 				predicate,
-				new BlockPos(centerX, context.context.levels.waterLevel, centerZ)
+				new BlockPos(centerX, context.context.levels.waterLevel, centerZ),
+				timeoutMillis,
+				workerThreads,
+				() -> !cancellation.isCancelled()
 			);
-			active.set(locate);
-			if (cancellation.isCancelled()) {
-				locate.cancel(true);
-			}
-			return locate;
-		}).thenApply(search -> {
-			if (!search.targetPossible()) {
+			cancellation.check();
+			if (!sweep.targetPossible()) {
 				return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.biome_impossible", target));
 			}
-			if (search.match() == null) {
-				if (search.timedOut()) {
+			if (sweep.match() == null) {
+				if (sweep.timedOut()) {
 					return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.biome_search_timed_out", target,
 						LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS));
 				}
 				return SearchResult.failed(Component.translatable("freeterraforged.gui.preset_preview.biome_not_found", target));
 			}
 			return SearchResult.found(new SearchMatch(
-				search.match().position().getX(), search.match().position().getZ()
+				sweep.match().getX(), sweep.match().getZ()
 			));
-		});
-		return cancellable(pipeline, () -> {
-			prepared.cancel(true);
-			CompletableFuture<?> running = active.get();
-			if (running != null) {
-				running.cancel(true);
-			}
-		});
+		}, Util.backgroundExecutor());
+		return cancellable(search, cancellation::cancel);
 	}
 
 	private static CompletableFuture<SearchResult> searchTerrainSeed(

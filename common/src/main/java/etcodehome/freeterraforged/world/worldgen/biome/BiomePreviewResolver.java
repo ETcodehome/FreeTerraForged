@@ -605,6 +605,30 @@ public final class BiomePreviewResolver implements AutoCloseable {
 		);
 	}
 
+	public MultiBiomeOutwardSweep.SingleResult findFirstBiome(
+		java.util.function.Predicate<Holder<Biome>> target,
+		BlockPos origin,
+		long timeoutMillis,
+		int workerThreads,
+		BooleanSupplier valid
+	) {
+		Objects.requireNonNull(target, "target");
+		Objects.requireNonNull(origin, "origin");
+		Objects.requireNonNull(valid, "valid");
+		LocateRuntime runtime = this.ensureLocateRuntime(valid);
+		return MultiBiomeOutwardSweep.findFirst(
+			runtime.selection(),
+			this.generatorContext,
+			runtime.sampler(),
+			runtime.placement(),
+			target,
+			origin,
+			timeoutMillis,
+			workerThreads,
+			valid
+		);
+	}
+
 	private LocateRuntime ensureLocateRuntime(BooleanSupplier valid) {
 		LocateRuntime existing = this.locateRuntime;
 		if (existing != null) {

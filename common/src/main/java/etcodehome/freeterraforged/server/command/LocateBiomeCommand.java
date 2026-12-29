@@ -29,7 +29,9 @@ import etcodehome.freeterraforged.world.worldgen.search.BiomeLocateSearch;
 import etcodehome.freeterraforged.world.worldgen.search.BiomeSearchTarget;
 import etcodehome.freeterraforged.world.worldgen.search.FTFBiomeLocateQuery;
 import etcodehome.freeterraforged.world.worldgen.search.LocateSearchSettings;
+import etcodehome.freeterraforged.world.worldgen.search.MultiBiomeOutwardSweep;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -247,20 +249,58 @@ public final class LocateBiomeCommand {
         int minBiomeAreaBlocks
     ) {
         BiomeSearchTarget target = BiomeSearchTarget.parse(value);
-        FTFBiomeLocateQuery query;
+        RandomState randomState = level.getChunkSource().randomState();
+        if (!((Object) randomState instanceof FTFRandomState ftfState)) {
+            return CompletableFuture.completedFuture(LocatePreviewResult.of(LocatePreviewResult.Status.UNAVAILABLE));
+        }
+        WorldgenRuntimeBinding binding = ftfState.binding();
+        if (binding == null || ftfState.generatorContext() == null) {
+            return CompletableFuture.completedFuture(LocatePreviewResult.of(LocatePreviewResult.Status.UNAVAILABLE));
+        }
+        WorldgenRuntimeBinding.BiomeRuntime runtime;
         try {
-            query = locateQuery(level, minBiomeAreaBlocks);
+            runtime = binding.biomeRuntime();
         } catch (Exception ex) {
             FTFCommon.LOGGER.error("Failed to prepare FTF biome locate preview query", ex);
             return CompletableFuture.completedFuture(LocatePreviewResult.of(LocatePreviewResult.Status.UNAVAILABLE));
         }
-        if (query == null) {
-            return CompletableFuture.completedFuture(LocatePreviewResult.of(LocatePreviewResult.Status.UNAVAILABLE));
-        }
-        CompletableFuture<BiomeLocateSearch.Result> search = BiomeLocateSearch.findFirst(query, target, origin);
-		CompletableFuture<LocatePreviewResult> result = new CompletableFuture<>() {
+        WorldgenPlan expected = runtime.plan();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        long timeoutMillis = TimeUnit.SECONDS.toMillis(LocateSearchSettings.DEFAULT_TIMEOUT_SECONDS);
+        int availableCores = Runtime.getRuntime().availableProcessors();
+        int workerThreads = Math.max(1, Math.min(LocateSearchSettings.DEFAULT_WORKER_THREADS, availableCores - 2));
+        CompletableFuture<LocatePreviewResult> search = CompletableFuture.supplyAsync(() -> {
+            if (cancelled.get()) {
+                throw new CancellationException("Preview biome locate cancelled");
+            }
+            MultiBiomeOutwardSweep.SingleResult sweep = MultiBiomeOutwardSweep.findFirst(
+                runtime.selection(),
+                ftfState.generatorContext(),
+                randomState.sampler(),
+                runtime.placement(),
+                target,
+                origin,
+                timeoutMillis,
+                workerThreads,
+                () -> !cancelled.get() && isCurrent(binding, expected)
+            );
+            if (cancelled.get()) {
+                throw new CancellationException("Preview biome locate cancelled");
+            }
+            if (!sweep.targetPossible()) {
+                return LocatePreviewResult.of(LocatePreviewResult.Status.IMPOSSIBLE);
+            }
+            if (sweep.match() != null) {
+                return LocatePreviewResult.found(sweep.match());
+            }
+            return LocatePreviewResult.of(sweep.timedOut()
+                ? LocatePreviewResult.Status.TIMED_OUT
+                : LocatePreviewResult.Status.NOT_FOUND);
+        }, Util.backgroundExecutor());
+        CompletableFuture<LocatePreviewResult> result = new CompletableFuture<>() {
             @Override
             public boolean cancel(boolean mayInterruptIfRunning) {
+                cancelled.set(true);
                 search.cancel(mayInterruptIfRunning);
                 return super.cancel(mayInterruptIfRunning);
             }
@@ -268,17 +308,8 @@ public final class LocateBiomeCommand {
         search.whenComplete((found, failure) -> {
             if (failure != null) {
                 result.completeExceptionally(failure);
-            } else if (!found.targetPossible()) {
-				result.complete(LocatePreviewResult.of(LocatePreviewResult.Status.IMPOSSIBLE));
             } else {
-				BiomeLocateSearch.Match match = found.match();
-				if (match != null && verifyMinimumBiomeArea(query, found)) {
-					result.complete(LocatePreviewResult.found(match.position()));
-				} else {
-					result.complete(LocatePreviewResult.of(found.timedOut()
-						? LocatePreviewResult.Status.TIMED_OUT
-						: LocatePreviewResult.Status.NOT_FOUND));
-				}
+                result.complete(found);
             }
         });
         return result;
