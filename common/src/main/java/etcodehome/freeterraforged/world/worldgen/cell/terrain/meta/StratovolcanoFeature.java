@@ -737,6 +737,28 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
         return baseR * mod;
     }
 
+    /**
+     * Returns {@code true} if {@code (worldX, worldZ)} lies within the summit caldera bowl of an
+     * active (lava-bearing) stratovolcano instance. Dormant stratovolcanoes ({@code !spec.activeCrater}),
+     * outer cone flanks, parasitic cones, and remnant ranges return {@code false}.
+     */
+    public static boolean isInsideActiveCaldera(MetaRegionInstance inst, float worldX, float worldZ) {
+        if (!(inst.payload instanceof StratovolcanoSpec spec) || !spec.activeCrater) {
+            return false;
+        }
+        float dx = worldX - inst.centerX;
+        float dz = worldZ - inst.centerZ;
+        float maxR = spec.coneRadius * spec.craterRimU * 1.62F;
+        float distSq = dx * dx + dz * dz;
+        if (distSq > maxR * maxR) {
+            return false;
+        }
+        float theta = (float) Math.atan2(dz, dx);
+        float localRimR = evalCalderaRimRadius(spec, theta);
+        float calderaR = localRimR * 1.15F;
+        return distSq <= calderaR * calderaR;
+    }
+
     private static float wrapAngle(float angle) {
         float a = angle % TWO_PI;
         return a < 0.0F ? a + TWO_PI : a;

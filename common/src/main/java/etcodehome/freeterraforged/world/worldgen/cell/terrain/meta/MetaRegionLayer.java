@@ -93,6 +93,29 @@ public final class MetaRegionLayer implements CellPopulator {
         return false;
     }
 
+    /**
+     * Returns {@code true} if {@code (worldX, worldZ)} lies within the summit caldera of an active
+     * (lava-bearing) volcano meta-region. Dormant calderas return {@code false}.
+     */
+    public boolean isInsideActiveVolcanoCaldera(float worldX, float worldZ) {
+        if (this.features.length == 0) {
+            return false;
+        }
+        int gx = NoiseUtil.floor(worldX * this.invCellSpacing);
+        int gz = NoiseUtil.floor(worldZ * this.invCellSpacing);
+        CellCache local = this.cache.get();
+        for (int dz = -1; dz <= 1; dz++) {
+            int cz = gz + dz;
+            for (int dx = -1; dx <= 1; dx++) {
+                MetaRegionInstance inst = this.getOrCompute(local, gx + dx, cz);
+                if (inst != null && StratovolcanoFeature.isInsideActiveCaldera(inst, worldX, worldZ)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     @Override
     public void apply(Cell cell, float worldX, float worldZ) {
         if (this.features.length == 0) {

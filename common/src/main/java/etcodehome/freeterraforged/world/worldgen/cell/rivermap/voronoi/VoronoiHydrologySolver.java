@@ -112,9 +112,10 @@ public final class VoronoiHydrologySolver {
         boolean[] isOcean0 = new boolean[n0];
         boolean[] isForeign0 = new boolean[n0];
         boolean[] isSeedExit0 = new boolean[n0];
+        boolean[] inhibitLake0 = new boolean[n0];
 
         long t0SampleStart = System.nanoTime();
-        sampleNodesParallel(heightmap, mesh0.x, mesh0.z, rawH0, moisture0, isOcean0, isForeign0,
+        sampleNodesParallel(heightmap, mesh0.x, mesh0.z, rawH0, moisture0, isOcean0, isForeign0, inhibitLake0,
                 waterLevel, shallowOceanCP, true, true, enforceOwnerCluster, ownerClusterKey);
         long t0SampleEnd = System.nanoTime();
 
@@ -189,7 +190,7 @@ public final class VoronoiHydrologySolver {
         );
 
         long t0SolveStart = System.nanoTime();
-        PriorityFloodSolver.Result pf0 = PriorityFloodSolver.solve(mesh0, rawH0, guideH0, moisture0, isSeedExit0, cfg0);
+        PriorityFloodSolver.Result pf0 = PriorityFloodSolver.solve(mesh0, rawH0, guideH0, moisture0, isSeedExit0, inhibitLake0, cfg0);
         long t0SolveEnd = System.nanoTime();
 
         // Build Level-0 active corridor mask:
@@ -281,10 +282,11 @@ public final class VoronoiHydrologySolver {
         boolean[] isOcean1 = new boolean[n1];
         boolean[] isForeign1 = new boolean[n1];
         boolean[] isSeedExit1 = new boolean[n1];
+        boolean[] inhibitLake1 = new boolean[n1];
 
         long t1SampleStart = System.nanoTime();
         // Skip climate evaluation at Level 1; inherit smooth moisture from Level 0
-        sampleNodesParallel(heightmap, mesh1.x, mesh1.z, rawH1, null, isOcean1, isForeign1,
+        sampleNodesParallel(heightmap, mesh1.x, mesh1.z, rawH1, null, isOcean1, isForeign1, inhibitLake1,
                 waterLevel, shallowOceanCP, false, false, enforceOwnerCluster, ownerClusterKey);
         long t1SampleEnd = System.nanoTime();
 
@@ -393,7 +395,7 @@ public final class VoronoiHydrologySolver {
         );
 
         long t1SolveStart = System.nanoTime();
-        PriorityFloodSolver.Result pf1 = PriorityFloodSolver.solve(mesh1, rawH1, guideH1, moisture1, isSeedExit1, cfg1);
+        PriorityFloodSolver.Result pf1 = PriorityFloodSolver.solve(mesh1, rawH1, guideH1, moisture1, isSeedExit1, inhibitLake1, cfg1);
         long t1SolveEnd = System.nanoTime();
 
         // =========================================================================
@@ -466,6 +468,7 @@ public final class VoronoiHydrologySolver {
             float[] outMoisture,
             boolean[] outIsOcean,
             boolean[] outIsForeign,
+            boolean[] outInhibitLake,
             float waterLevel,
             float shallowOceanCP,
             boolean sampleClimate,
@@ -481,7 +484,7 @@ public final class VoronoiHydrologySolver {
         // still get full multi-core parallelism without deadlocking.
         boolean onHydrologyPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
         if (batches <= 1 || onHydrologyPool) {
-            sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, outIsForeign,
+            sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, outIsForeign, outInhibitLake,
                     waterLevel, shallowOceanCP, 0, n, isLevel0, enforceOwnerCluster, ownerClusterKey);
             return;
         }
@@ -489,7 +492,7 @@ public final class VoronoiHydrologySolver {
         ThreadPools.runParallel(ThreadPools.HYDROLOGY, batches, b -> {
             int start = (b * n) / batches;
             int end = ((b + 1) * n) / batches;
-            sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, outIsForeign,
+            sampleRange(heightmap, climate, xs, zs, outRawH, outMoisture, outIsOcean, outIsForeign, outInhibitLake,
                     waterLevel, shallowOceanCP, start, end, isLevel0, enforceOwnerCluster, ownerClusterKey);
         });
     }
@@ -503,6 +506,7 @@ public final class VoronoiHydrologySolver {
             float[] outMoisture,
             boolean[] outIsOcean,
             boolean[] outIsForeign,
+            boolean[] outInhibitLake,
             float waterLevel,
             float shallowOceanCP,
             int start,
@@ -533,6 +537,10 @@ public final class VoronoiHydrologySolver {
             outRawH[i] = h;
             boolean ocean = (h <= waterLevel);
             outIsOcean[i] = ocean;
+
+            if (!ocean && outInhibitLake != null) {
+                outInhibitLake[i] = heightmap.isActiveVolcanoCaldera(cell, wx, wz);
+            }
 
             if (!ocean && enforceOwnerCluster) {
                 long nodeOwner = (uplift != null)

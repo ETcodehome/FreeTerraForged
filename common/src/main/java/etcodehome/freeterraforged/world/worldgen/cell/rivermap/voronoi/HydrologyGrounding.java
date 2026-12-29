@@ -14,6 +14,10 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionInstance;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionLayer;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.StratovolcanoFeature;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
@@ -52,7 +56,7 @@ final class HydrologyGrounding {
     private HydrologyGrounding() {}
 
     record BasinGridCache(
-            float[] gridH, boolean[] isOcean, boolean[] foreignBuf,
+            float[] gridH, boolean[] isOcean, boolean[] foreignBuf, boolean[] isActiveCaldera,
             int w, int h, int originX, int originZ, int step,
             int pitIdx, float pitH, float trueSpillY
     ) {}
@@ -129,11 +133,13 @@ final class HydrologyGrounding {
         float[] cGridH;
         boolean[] cIsOcean;
         boolean[] cIsForeign;
+        boolean[] cIsActiveCaldera;
         boolean survivedCoarse;
         float highWallY;
         float[] gridH;
         boolean[] isOcean;
         boolean[] isForeign;
+        boolean[] isActiveCaldera;
 
         LakeGridPlan(int lakeIdx, HydrologyGraph.LakeBasin lake, boolean enforceOwnerCluster) {
             this.lakeIdx = lakeIdx;
@@ -194,6 +200,7 @@ final class HydrologyGrounding {
             this.cGridH = new float[cTot];
             this.cIsOcean = new boolean[cTot];
             this.cIsForeign = enforceOwnerCluster ? new boolean[cTot] : null;
+            this.cIsActiveCaldera = new boolean[cTot];
         }
     }
 
@@ -288,7 +295,7 @@ final class HydrologyGrounding {
                                 sampleBasinGridCell(
                                         heightmap, probe, uplift, enforceOwnerCluster, ownerClusterKey,
                                         waterLevel, unit, shallowOceanCP, p.originX + cix * p.coarseStep, wz,
-                                        p.cGridH, p.cIsOcean, p.cIsForeign, row + cix);
+                                        p.cGridH, p.cIsOcean, p.cIsForeign, p.cIsActiveCaldera, row + cix);
                             }
                         }
                     }
@@ -329,11 +336,13 @@ final class HydrologyGrounding {
                         p.gridH = new float[tot];
                         p.isOcean = new boolean[tot];
                         p.isForeign = enforceOwnerCluster ? new boolean[tot] : null;
+                        p.isActiveCaldera = new boolean[tot];
                         totalFineStrips += (p.fh + 7) >>> 3;
                     } else {
                         p.cGridH = null;
                         p.cIsOcean = null;
                         p.cIsForeign = null;
+                        p.cIsActiveCaldera = null;
                     }
                 }
 
@@ -380,6 +389,7 @@ final class HydrologyGrounding {
                                         if (p.isForeign != null) {
                                             p.isForeign[idx] = p.cIsForeign[cIdx];
                                         }
+                                        p.isActiveCaldera[idx] = p.cIsActiveCaldera[cIdx];
                                     } else {
                                         if (!(inZCore && ix >= p.coreIx0 && ix <= p.coreIx1)) {
                                             int cix0 = ix >>> 1;
@@ -403,7 +413,7 @@ final class HydrologyGrounding {
                                         sampleBasinGridCell(
                                                 heightmap, probe, uplift, enforceOwnerCluster, ownerClusterKey,
                                                 waterLevel, unit, shallowOceanCP, p.originX + ix * p.fineStep, wz,
-                                                p.gridH, p.isOcean, p.isForeign, idx);
+                                                p.gridH, p.isOcean, p.isForeign, p.isActiveCaldera, idx);
                                     }
                                 }
                             }
@@ -417,6 +427,7 @@ final class HydrologyGrounding {
                             p.cGridH = null;
                             p.cIsOcean = null;
                             p.cIsForeign = null;
+                            p.cIsActiveCaldera = null;
                             survivors.add(p);
                         }
                     }
@@ -564,7 +575,7 @@ final class HydrologyGrounding {
         if (trueSpillY - pitH < 3.5F * unit) {
             return null;
         }
-        return new BasinGridCache(gridH, isOcean, foreignBuf, w, h, originX, originZ, step, pitIdx, pitH, trueSpillY);
+        return new BasinGridCache(gridH, isOcean, foreignBuf, p.isActiveCaldera, w, h, originX, originZ, step, pitIdx, pitH, trueSpillY);
     }
 
     private static BasinGridCache buildBasinGridCache(
@@ -626,6 +637,7 @@ final class HydrologyGrounding {
         float[] cGridH = new float[cTotal];
         boolean[] cIsOcean = new boolean[cTotal];
         boolean[] cIsForeign = enforceOwnerCluster ? new boolean[cTotal] : null;
+        boolean[] cIsActiveCaldera = new boolean[cTotal];
 
         for (int ciz = 0; ciz < ch; ciz++) {
             int row = ciz * cw;
@@ -635,7 +647,7 @@ final class HydrologyGrounding {
                 sampleBasinGridCell(
                         heightmap, probe, uplift, enforceOwnerCluster, ownerClusterKey,
                         waterLevel, unit, shallowOceanCP, wx, wz,
-                        cGridH, cIsOcean, cIsForeign, row + cix);
+                        cGridH, cIsOcean, cIsForeign, cIsActiveCaldera, row + cix);
             }
         }
 
@@ -669,6 +681,7 @@ final class HydrologyGrounding {
         float[] gridH = new float[total];
         boolean[] isOcean = new boolean[total];
         boolean[] isForeign = enforceOwnerCluster ? new boolean[total] : null;
+        boolean[] isActiveCaldera = new boolean[total];
 
         for (int iz = 0; iz < h; iz++) {
             int row = iz * w;
@@ -684,11 +697,12 @@ final class HydrologyGrounding {
                     if (isForeign != null) {
                         isForeign[idx] = cIsForeign[cIdx];
                     }
+                    isActiveCaldera[idx] = cIsActiveCaldera[cIdx];
                 } else {
                     sampleBasinGridCell(
                             heightmap, probe, uplift, enforceOwnerCluster, ownerClusterKey,
                             waterLevel, unit, shallowOceanCP, originX + ix * step, wz,
-                            gridH, isOcean, isForeign, idx);
+                            gridH, isOcean, isForeign, isActiveCaldera, idx);
                 }
             }
         }
@@ -735,7 +749,7 @@ final class HydrologyGrounding {
         if (basinDepth < 3.5F * unit) {
             return null;
         }
-        return new BasinGridCache(gridH, isOcean, foreignBuf, w, h, originX, originZ, step, pitIdx, pitH, trueSpillY);
+        return new BasinGridCache(gridH, isOcean, foreignBuf, isActiveCaldera, w, h, originX, originZ, step, pitIdx, pitH, trueSpillY);
     }
 
     /**
@@ -842,6 +856,12 @@ final class HydrologyGrounding {
                     return null;
                 }
             }
+        }
+
+        // Reject any basin whose flooded interior overlaps an active (lava-bearing) volcano caldera.
+        // Dormant volcano calderas are unaffected and remain eligible for crater lakes.
+        if (overlapsActiveVolcanoCaldera(heightmap, probe, cache, inLake, floodedList, floodedCount, shallowOceanCP)) {
+            return null;
         }
 
         // 5. Crop compact 2D basinMask (0..255) & smooth outer rimGuard (0..255, 32..88 blk apron)
@@ -1225,6 +1245,91 @@ final class HydrologyGrounding {
         return size;
     }
 
+    private static boolean overlapsActiveVolcanoCaldera(
+            Heightmap heightmap,
+            Cell probe,
+            BasinGridCache cache,
+            boolean[] inLake,
+            int[] floodedList,
+            int floodedCount,
+            float shallowOceanCP
+    ) {
+        boolean[] isActiveCaldera = cache.isActiveCaldera;
+        int w = cache.w;
+        int h = cache.h;
+        int minIx = w, maxIx = -1, minIz = h, maxIz = -1;
+        for (int i = 0; i < floodedCount; i++) {
+            int idx = floodedList[i];
+            if (isActiveCaldera != null && isActiveCaldera[idx]) {
+                return true;
+            }
+            int ix = idx % w;
+            int iz = idx / w;
+            if (ix < minIx) minIx = ix;
+            if (ix > maxIx) maxIx = ix;
+            if (iz < minIz) minIz = iz;
+            if (iz > maxIz) maxIz = iz;
+        }
+
+        MetaRegionLayer meta = heightmap.metaRegions();
+        if (meta != null && !meta.isEmpty()) {
+            int step = cache.step;
+            int minX = cache.originX + minIx * step;
+            int maxX = cache.originX + maxIx * step;
+            int minZ = cache.originZ + minIz * step;
+            int maxZ = cache.originZ + maxIz * step;
+            List<MetaRegionInstance> nearby = meta.collectInstancesInBounds(minX - step, minZ - step, maxX + step, maxZ + step);
+            for (int i = 0; i < nearby.size(); i++) {
+                MetaRegionInstance inst = nearby.get(i);
+                if (!(inst.payload instanceof StratovolcanoFeature.StratovolcanoSpec spec) || !spec.activeCrater) {
+                    continue;
+                }
+                if (inst.centerX < minX - step || inst.centerX > maxX + step
+                        || inst.centerZ < minZ - step || inst.centerZ > maxZ + step) {
+                    continue;
+                }
+                int gx = (int) Math.floor((inst.centerX - cache.originX) / step);
+                int gz = (int) Math.floor((inst.centerZ - cache.originZ) / step);
+                for (int dz = 0; dz <= 1; dz++) {
+                    int nz = gz + dz;
+                    if (nz < 0 || nz >= h) continue;
+                    for (int dx = 0; dx <= 1; dx++) {
+                        int nx = gx + dx;
+                        if (nx >= 0 && nx < w && inLake[nz * w + nx]) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Legacy VolcanoPopulator path (when stratovolcanoes are disabled): narrow VOLCANO_PIPE vents
+        // can sit between 16-block grid samples at the crater floor, so micro-probe around the pit when
+        // the pit lies in legacy VOLCANO terrain.
+        float pitX = cache.originX + (cache.pitIdx % w) * (float) cache.step;
+        float pitZ = cache.originZ + (cache.pitIdx / w) * (float) cache.step;
+        probe.reset();
+        boolean pitOcean = heightmap.sampleHydrologyTerrain(probe, pitX, pitZ, shallowOceanCP);
+        if (!pitOcean && probe.terrain == TerrainType.VOLCANO_PIPE) {
+            return true;
+        }
+        if (!pitOcean && probe.terrain == TerrainType.VOLCANO) {
+            int microStep = Math.max(4, cache.step / 4);
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int dx = -2; dx <= 2; dx++) {
+                    if (dx == 0 && dz == 0) continue;
+                    probe.reset();
+                    if (!heightmap.sampleHydrologyTerrain(probe, pitX + dx * microStep, pitZ + dz * microStep, shallowOceanCP)
+                            && probe.terrain == TerrainType.VOLCANO_PIPE) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private static void sampleBasinGridCell(
             Heightmap heightmap,
             Cell probe,
@@ -1239,6 +1344,7 @@ final class HydrologyGrounding {
             float[] gridH,
             boolean[] isOcean,
             boolean[] isForeign,
+            boolean[] isActiveCaldera,
             int idx
     ) {
         probe.reset();
@@ -1255,8 +1361,12 @@ final class HydrologyGrounding {
         if (!oc && (probe.terrain.isShallowOcean() || probe.terrain.isDeepOcean())) {
             oc = true;
         }
-        isOcean[idx] = oc || th <= waterLevel - unit * 0.5F;
+        boolean ocean = oc || th <= waterLevel - unit * 0.5F;
+        isOcean[idx] = ocean;
         gridH[idx] = oc ? waterLevel : th;
+        if (isActiveCaldera != null) {
+            isActiveCaldera[idx] = !ocean && heightmap.isActiveVolcanoCaldera(probe, wx, wz);
+        }
     }
 
     private static boolean[] dilateForeignMask(boolean[] isForeign, int w, int h, int step) {
