@@ -54,6 +54,9 @@ public class Cell {
     /// Signed [-1.0F, +1.0F] pure noise field driving weirdness variant sign on land and
     /// continuous signed weirdness over open ocean.
     public float weirdnessVariant;
+    /// Fine-scale effective-sediment offset computed from ClimateModule's fine dithering cascade
+    /// to feather land weirdness slice transitions without altering physical terrain sediment.
+    public float weirdnessDither;
     public float riverMask;
     public float riverWaterLevel = 0.0F;
     /// Minimum normalized height floor for dry lake-rim cells so TerrainFilters (CliffRelaxation
@@ -117,6 +120,7 @@ public class Cell {
         this.terrainRegionCenterZ = other.terrainRegionCenterZ;
         this.terrainRegionBlendRgb = other.terrainRegionBlendRgb;
         this.weirdnessVariant = other.weirdnessVariant;
+        this.weirdnessDither = other.weirdnessDither;
         this.riverMask = other.riverMask;
         this.continentX = other.continentX;
         this.continentZ = other.continentZ;

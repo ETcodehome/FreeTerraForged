@@ -111,19 +111,21 @@ public enum ReferenceWeirdness implements BiomeParameter {
 	 * </ol>
 	 */
 	public static float forLandCell(float sediment, float weirdnessVariant, float erosion, Terrain terrain) {
+		return forLandCell(sediment, 0.0F, weirdnessVariant, erosion, terrain);
+	}
+
+	public static float forLandCell(
+		float sediment,
+		float weirdnessDither,
+		float weirdnessVariant,
+		float erosion,
+		Terrain terrain
+	) {
 		float sign = weirdnessVariant >= 0.0F ? 1.0F : -1.0F;
 		if (terrain == TerrainType.VOLCANO_PIPE) {
 			return sign * 0.85F;
 		}
 		if (erosion <= DRY_MOUNTAIN_VALLEY_EROSION_MAX) {
-			if (sediment > OUTER_WING_SEDIMENT_START) {
-				float t = NoiseUtil.clamp(
-					(sediment - OUTER_WING_SEDIMENT_START) / (OUTER_WING_SEDIMENT_MAX - OUTER_WING_SEDIMENT_START),
-					0.0F,
-					1.0F
-				);
-				return sign * NoiseUtil.lerp(PEAK_MAGNITUDE, OUTER_WING_MAX_MAGNITUDE, t);
-			}
 			if (sediment <= DRY_MOUNTAIN_VALLEY_SEDIMENT_START) {
 				float t = NoiseUtil.clamp(
 					(sediment - DRY_MOUNTAIN_VALLEY_SEDIMENT_FLOOR)
@@ -133,14 +135,27 @@ public enum ReferenceWeirdness implements BiomeParameter {
 				);
 				return sign * NoiseUtil.lerp(0.0F, 0.05F, t);
 			}
+			// Smoothly ramp weirdness dither above the dry mountain valley floor so E0/E1 valleys
+			// stay intact while upper slopes, ridges, and peaks feather naturally.
+			float ditherFade = NoiseUtil.clamp((sediment - DRY_MOUNTAIN_VALLEY_SEDIMENT_START) / 0.10F, 0.0F, 1.0F);
+			ditherFade = ditherFade * ditherFade * (3.0F - 2.0F * ditherFade);
+			float effectiveSediment = Math.max(DRY_MOUNTAIN_VALLEY_SEDIMENT_START, sediment + weirdnessDither * ditherFade);
+			if (effectiveSediment > OUTER_WING_SEDIMENT_START) {
+				float t = NoiseUtil.clamp(
+					(effectiveSediment - OUTER_WING_SEDIMENT_START) / (OUTER_WING_SEDIMENT_MAX - OUTER_WING_SEDIMENT_START),
+					0.0F,
+					1.0F
+				);
+				return sign * NoiseUtil.lerp(PEAK_MAGNITUDE, OUTER_WING_MAX_MAGNITUDE, t);
+			}
 			float t = NoiseUtil.clamp(
-				(sediment - DRY_MOUNTAIN_VALLEY_SEDIMENT_START) / (SEDIMENT_MAX - DRY_MOUNTAIN_VALLEY_SEDIMENT_START),
+				(effectiveSediment - DRY_MOUNTAIN_VALLEY_SEDIMENT_START) / (SEDIMENT_MAX - DRY_MOUNTAIN_VALLEY_SEDIMENT_START),
 				0.0F,
 				1.0F
 			);
 			return sign * NoiseUtil.lerp(0.05F, PEAK_MAGNITUDE, t);
 		}
-		return fromSediment(sediment, weirdnessVariant);
+		return fromSediment(sediment + weirdnessDither, weirdnessVariant);
 	}
 
 	/**

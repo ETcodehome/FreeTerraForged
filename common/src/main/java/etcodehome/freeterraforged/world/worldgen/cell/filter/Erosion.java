@@ -429,7 +429,7 @@ public class Erosion implements Filter {
                 cell.sediment = NoiseUtil.clamp(
                         cell.sediment + heightFade * (1.0f - initialRidgeMask), -1.0f, 1.0f);
                 cell.weirdness = ReferenceWeirdness.forLandCell(
-                        cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
+                        cell.sediment, cell.weirdnessDither, cell.weirdnessVariant, cell.erosion, cell.terrain);
                 continue;
             }
 
@@ -571,7 +571,7 @@ public class Erosion implements Filter {
 
         cell.sediment = NoiseUtil.clamp(cell.sediment + ridgeMapFadeTarget * (1.0f - ridgeMapCombiMask), -1.0f, 1.0f);
         cell.weirdness = ReferenceWeirdness.forLandCell(
-                cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
+                cell.sediment, cell.weirdnessDither, cell.weirdnessVariant, cell.erosion, cell.terrain);
 
         if (flatGate <= 0.0f || erosionFactor <= 0.0f) {
             return;
@@ -622,7 +622,7 @@ public class Erosion implements Filter {
                 }
             } else {
                 cell.weirdness = ReferenceWeirdness.forLandCell(
-                        cell.sediment, cell.weirdnessVariant, cell.erosion, cell.terrain);
+                        cell.sediment, cell.weirdnessDither, cell.weirdnessVariant, cell.erosion, cell.terrain);
             }
         }
     }
