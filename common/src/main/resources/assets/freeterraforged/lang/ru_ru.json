@@ -77,6 +77,8 @@
   "freeterraforged.gui.preset_preview.editor_navigation_help": "Введите x z, terrain <имя> или biome <пространство_имён:id или #пространство_имён:тег>. Нажмите Enter или выберите «Поиск».",
   "freeterraforged.gui.preset_preview.editor_invalid_navigation": "Введите x z, terrain <имя> или biome <пространство_имён:id или #пространство_имён:тег>.",
   "freeterraforged.gui.preset_preview.search": "Поиск",
+  "freeterraforged.gui.preset_preview.search_updating": "Дождитесь завершения обновления предпросмотра",
+  "freeterraforged.gui.preset_preview.updating": "Обновление предпросмотра…",
   "freeterraforged.gui.preset_preview.expand": "Развернуть предпросмотр",
   "freeterraforged.gui.preset_preview.restore": "Восстановить предпросмотры",
   "freeterraforged.gui.preset_preview.invalid_navigation": "Введите here, spawn, x z, terrain <имя> или biome <пространство_имён:id или #пространство_имён:тег>.",

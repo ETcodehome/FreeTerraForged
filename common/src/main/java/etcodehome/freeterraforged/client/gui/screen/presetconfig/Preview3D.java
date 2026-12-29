@@ -359,7 +359,16 @@ public class Preview3D extends Button implements IPreviewHandler {
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // Map selection uses the mouse cursor position, so Enter/Space while focused must not trigger onPress().
+        return false;
+    }
+
+    @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (!this.isInteractiveReady()) {
+            return false;
+        }
         if (handleClick(mouseX, mouseY, button)) {
             return true;
         }
@@ -384,7 +393,15 @@ public class Preview3D extends Button implements IPreviewHandler {
             return;
         }
 
-        updateLegend(mx, my);
+        boolean updating = this.isUpdating();
+        if (updating) {
+            this.state.hoveredCoords = "";
+            if (this.highlightedBiomeIndex >= 0) {
+                syncAtlasHoverHighlight(-1);
+            }
+        } else {
+            updateLegend(mx, my);
+        }
 
         if (this.state.grid != null && this.needsTextureRefresh) {
             this.uploadPendingTexture();
@@ -396,9 +413,13 @@ public class Preview3D extends Button implements IPreviewHandler {
             guiGraphics.fill(x, y, x + this.width, y + this.height, 0xFF000000);
         }
 
-        renderAtlasHoverBorder(guiGraphics, x, y);
+        if (updating) {
+            PreviewLoadingOverlay.render(guiGraphics, x, y, this.width, this.height);
+        } else {
+            renderAtlasHoverBorder(guiGraphics, x, y);
+            renderCenterMarker(guiGraphics);
+        }
 
-        renderCenterMarker(guiGraphics);
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
         int visibleWidth = Math.min(this.width, this.page.previewViewportWidth(this.width));
         renderLegend(guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,

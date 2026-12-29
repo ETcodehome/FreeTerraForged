@@ -305,6 +305,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 			() -> PresetEditorPage.this.screen.width,
 			layout,
 			() -> PresetEditorPage.this.screen.getSettings().worldgenLoadContext(),
+			this::isPreviewUpdating,
 			new PreviewNavigation.Handler() {
 				@Override
 				public void edited() {
@@ -329,6 +330,7 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 					PresetEditorPage.this.previewNavigation.pending();
 					if (!PresetEditorPage.this.renderMode2D.getValue().usesBiomePipeline()) {
 						PresetEditorPage.this.renderMode2D.setValue(RenderMode.ATLAS);
+						PresetEditorPage.staticMode2D = RenderMode.ATLAS;
 						PresetEditorPage.this.preview2D.refreshRenderMode(RenderMode.ATLAS);
 					}
 					PresetEditorPage.this.preview2D.navigateToBiome(id, PresetEditorPage.this::completePreviewSearch);
@@ -339,6 +341,11 @@ public abstract class PresetEditorPage extends BisectedPage<PresetConfigScreen, 
 		this.screen.addWidgetToScreen(this.previewNavigation.submitButton());
 		this.screen.addOverlayWidgetToScreen(this.previewNavigation.suggestionsWidget());
 		this.screen.setPreviewNavigation(this.previewNavigation);
+	}
+
+	private boolean isPreviewUpdating() {
+		return (this.preview2D != null && this.preview2D.isUpdating())
+			|| (this.preview3D != null && this.preview3D.isUpdating());
 	}
 
 	private void completePreviewSearch(Preview2D.NavigationResult result) {

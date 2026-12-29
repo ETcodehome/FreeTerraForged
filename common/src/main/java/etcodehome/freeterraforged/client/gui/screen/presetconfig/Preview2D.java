@@ -253,7 +253,16 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // Map selection uses the mouse cursor position, so Enter/Space while focused must not trigger onPress().
+        return false;
+    }
+
+    @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (!this.isInteractiveReady()) {
+            return false;
+        }
         if (handleClick(mouseX, mouseY, button)) {
             return true;
         }
@@ -278,19 +287,33 @@ public class Preview2D extends Button implements IPreviewHandler {
             return;
         }
 
-        updateLegend(mx, my);
+        boolean updating = this.isUpdating();
+        if (updating) {
+            this.state.hoveredCoords = "";
+            if (this.highlightedBiomeIndex >= 0) {
+                syncAtlasHoverHighlight(-1);
+            }
+        } else {
+            updateLegend(mx, my);
+        }
 
-        // Always blit the static texture (preserves the previous page's rendered frame
-        // while the new page tile generates in the background)
+        // Always blit the static texture (preserves the previous rendered frame
+        // while the new tile generates in the background)
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA, GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ZERO);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         guiGraphics.blit(getOrCreateTexture(), xPos, yPos, 0, 0, this.width, this.height, this.width, this.height);
 
-        renderAtlasHoverBorder(guiGraphics, xPos, yPos);
-
-        drawCrosshair(guiGraphics, xPos + this.width / 2, yPos + this.height / 2);
         boolean expanded = this.page instanceof PresetPreviewScreen screen && screen.isExpanded();
+        if (updating) {
+            int stroke = expanded ? 0 : 2;
+            int tileSize = this.state.grid != null ? this.state.grid.size() : IPreviewHandler.SIZE;
+            PreviewLoadingOverlay.render(guiGraphics, xPos, yPos, this.width, this.height, stroke, tileSize);
+        } else {
+            renderAtlasHoverBorder(guiGraphics, xPos, yPos);
+            drawCrosshair(guiGraphics, xPos + this.width / 2, yPos + this.height / 2);
+        }
+
         renderLegend(
             guiGraphics, mx, my, this.state.legendLabels, this.state.legendValues,
             expanded ? 4 : xPos,
@@ -300,7 +323,14 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     void navigateToTerrain(String requestedName, Consumer<NavigationResult> result) {
-        if (this.state.grid == null || this.state.contextLease == null) {
+        if (this.state.closed) {
+            return;
+        }
+        if (this.state.previewFailure != null) {
+            result.accept(NavigationResult.failed(Component.translatable("freeterraforged.gui.preset_preview.search_unavailable")));
+            return;
+        }
+        if (this.isUpdating()) {
             this.pendingSearch = new PendingSearch(false, requestedName, result);
             return;
         }
@@ -323,7 +353,14 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     void navigateToBiome(String requestedId, Consumer<NavigationResult> result) {
-        if (this.state.grid == null || this.state.contextLease == null) {
+        if (this.state.closed) {
+            return;
+        }
+        if (this.state.previewFailure != null) {
+            result.accept(NavigationResult.failed(Component.translatable("freeterraforged.gui.preset_preview.search_unavailable")));
+            return;
+        }
+        if (this.isUpdating()) {
             this.pendingSearch = new PendingSearch(true, requestedId, result);
             return;
         }
@@ -344,6 +381,9 @@ public class Preview2D extends Button implements IPreviewHandler {
         }
         this.pendingSearch = null;
         Minecraft.getInstance().execute(() -> {
+            if (this.state.closed) {
+                return;
+            }
             if (search.biome) {
                 this.navigateToBiome(search.value, search.result);
             } else {
@@ -354,7 +394,18 @@ public class Preview2D extends Button implements IPreviewHandler {
 
     private void searchSeed(boolean biome, String target, Consumer<NavigationResult> result) {
         this.cancelPendingSearch();
-        IPreviewHandler.PreparedContext.Lease contextLease = this.state.contextLease.owner().acquire();
+        IPreviewHandler.PreparedContext.Lease currentLease = this.state.contextLease;
+        IPreviewHandler.PreparedContext.Lease contextLease = currentLease == null ? null : currentLease.owner().tryAcquire();
+        if (contextLease == null) {
+            if (this.state.closed) {
+                return;
+            }
+            this.pendingSearch = new PendingSearch(biome, target, result);
+            if (!this.state.isDirty && !this.state.isRunning) {
+                this.regenerate();
+            }
+            return;
+        }
         PreviewCancellation cancellation = new PreviewCancellation();
         this.searchCancellation = cancellation;
         int centerX = this.state.centerX;

@@ -76,6 +76,8 @@ class LanguageResourcesTest {
 			assertTrue(english.has(key), key);
 		}
 		assertTrue(english.has("freeterraforged.gui.preset_preview.unavailable_title"));
+		assertTrue(english.has("freeterraforged.gui.preset_preview.updating"));
+		assertTrue(english.has("freeterraforged.gui.preset_preview.search_updating"));
 	}
 
 	private static void checkOptions(JsonObject english, String button, StringRepresentable[] options) {

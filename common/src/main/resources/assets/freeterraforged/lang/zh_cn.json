@@ -77,6 +77,8 @@
   "freeterraforged.gui.preset_preview.editor_navigation_help": "输入 x z、terrain <名称> 或 biome <命名空间:ID 或 #命名空间:标签>，然后按回车键或点击“搜索”。",
   "freeterraforged.gui.preset_preview.editor_invalid_navigation": "请输入 x z、terrain <名称> 或 biome <命名空间:ID 或 #命名空间:标签>。",
   "freeterraforged.gui.preset_preview.search": "搜索",
+  "freeterraforged.gui.preset_preview.search_updating": "请等待预览更新完成",
+  "freeterraforged.gui.preset_preview.updating": "正在更新预览……",
   "freeterraforged.gui.preset_preview.expand": "展开预览",
   "freeterraforged.gui.preset_preview.restore": "恢复预览布局",
   "freeterraforged.gui.preset_preview.invalid_navigation": "请输入 here、spawn、x z、terrain <名称> 或 biome <命名空间:ID 或 #命名空间:标签>。",

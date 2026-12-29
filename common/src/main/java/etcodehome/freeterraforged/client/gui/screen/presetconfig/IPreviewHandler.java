@@ -106,6 +106,16 @@ public interface IPreviewHandler {
     default void onFrameApplied() {
     }
 
+    /** True while this preview pane is waiting for or building an up-to-date frame. */
+    default boolean isUpdating() {
+        return state().isUpdating();
+    }
+
+    /** True when this preview pane has an up-to-date frame ready for map clicks or search. */
+    default boolean isInteractiveReady() {
+        return state().isInteractiveReady();
+    }
+
     // ------------------------------------------------------------------
     // Shared behavior
     // ------------------------------------------------------------------
@@ -121,6 +131,9 @@ public interface IPreviewHandler {
 			raster.cancel();
 		}
 		state.rasterRequestVersion.incrementAndGet();
+        state.isRasterizing = false;
+        state.previewFailure = null;
+        state.hoveredCoords = "";
         state.generationCancellation = new PreviewCancellation();
         state.isDirty = true;
         state.refreshRequestNanos = System.nanoTime();
@@ -145,7 +158,11 @@ public interface IPreviewHandler {
         onRenderModeChanged(mode);
         PreviewState state = state();
         boolean biomePipeline = mode.usesBiomePipeline();
-        if (state.grid == null
+        if (state.isDirty
+                || state.isRunning
+                || state.grid == null
+                || state.contextLease == null
+                || state.contextLease.owner().isCloseRequested()
                 || (biomePipeline && state.biomes == null)
                 || state.generatedWithBiomePipeline != biomePipeline) {
             regenerate();
@@ -395,6 +412,12 @@ public interface IPreviewHandler {
             if (throwable != null) {
                 if (!PreviewCancellation.isCancellation(throwable)) {
                     state.previewFailure = PreviewFailure.log("Failed handling " + getFailureLabel() + " preview generation pipeline", throwable);
+                } else if (!state.isDirty
+                        && (state.grid == null
+                                || state.contextLease == null
+                                || state.contextLease.owner().isCloseRequested())) {
+                    state.isDirty = true;
+                    state.refreshRequestNanos = System.nanoTime();
                 }
             } else if (!state.isDirty && result != null && result.grid != null
                     && !cancellation.isCancelled()
@@ -465,6 +488,8 @@ public interface IPreviewHandler {
             retained.close();
             return;
         }
+        state.isRasterizing = true;
+        state.hoveredCoords = "";
         RasterParams params = captureRasterParams();
         BiomePreview.Sidecar sidecar = state.biomes;
         state.pendingRasterization = CompletableFuture.supplyAsync(() -> {
@@ -484,6 +509,9 @@ public interface IPreviewHandler {
             Throwable rasterFailure = completionFailure;
             try {
                 Minecraft.getInstance().execute(() -> {
+                    if (version == state.rasterRequestVersion.get()) {
+                        state.isRasterizing = false;
+                    }
                     if (!state.closed && rasterFailure != null && !PreviewCancellation.isCancellation(rasterFailure)
                             && version == state.rasterRequestVersion.get() && mode == getRenderMode()) {
                         state.previewFailure = PreviewFailure.log("Failed rasterizing " + getFailureLabel() + " preview", rasterFailure);
@@ -501,6 +529,9 @@ public interface IPreviewHandler {
                     }
                 });
             } catch (RuntimeException | Error dispatchFailure) {
+                if (version == state.rasterRequestVersion.get()) {
+                    state.isRasterizing = false;
+                }
                 if (!state.closed) {
                     state.previewFailure = PreviewFailure.log(
                             "Failed dispatching " + getFailureLabel() + " preview raster",
@@ -514,6 +545,11 @@ public interface IPreviewHandler {
     default void close() {
         PreviewState state = state();
         state.closed = true;
+        state.isDirty = false;
+        state.isRunning = false;
+        state.isRasterizing = false;
+        state.hoveredCoords = "";
+        state.rasterRequestVersion.incrementAndGet();
         PreviewCancellation generation = state.generationCancellation;
         if (generation != null) generation.cancel();
         PreviewCancellation raster = state.rasterCancellation;
@@ -678,7 +714,7 @@ public interface IPreviewHandler {
 
     /** Shared right/middle-click handling. Returns true if the click was handled (caller should not fall through to super). */
     default boolean handleClick(double mouseX, double mouseY, int button) {
-        if (!widget().isMouseOver(mouseX, mouseY)) {
+        if (!widget().isMouseOver(mouseX, mouseY) || !isInteractiveReady()) {
             return false;
         }
         PreviewState state = state();
@@ -726,7 +762,7 @@ public interface IPreviewHandler {
     /** Shared onPress handler for the underlying Button - left click sets spawn to the hovered cell. */
     static Button.OnPress onPress() {
         return (b) -> {
-            if (b instanceof IPreviewHandler self) {
+            if (b instanceof IPreviewHandler self && self.isInteractiveReady()) {
                 Minecraft mc = Minecraft.getInstance();
                 double guiX = mc.mouseHandler.xpos() * (double) mc.getWindow().getGuiScaledWidth() / (double) mc.getWindow().getWidth();
                 double guiY = mc.mouseHandler.ypos() * (double) mc.getWindow().getGuiScaledHeight() / (double) mc.getWindow().getHeight();
@@ -879,12 +915,24 @@ public interface IPreviewHandler {
             return Objects.equals(this.cacheKey, key);
         }
 
-        synchronized Lease acquire() {
-			if (this.closeRequested.get()) {
-                throw new java.util.concurrent.CancellationException("Preview request owner is closing");
+        boolean isCloseRequested() {
+            return this.closeRequested.get();
+        }
+
+        synchronized Lease tryAcquire() {
+            if (this.closeRequested.get()) {
+                return null;
             }
             this.leases++;
             return new Lease(this);
+        }
+
+        synchronized Lease acquire() {
+            Lease lease = this.tryAcquire();
+            if (lease == null) {
+                throw new java.util.concurrent.CancellationException("Preview request owner is closing");
+            }
+            return lease;
         }
 
         synchronized void ensureBiomePreview() {

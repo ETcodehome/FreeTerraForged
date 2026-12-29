@@ -344,7 +344,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			new ExpandButton(expanded ? this.width - 28 : rightX + previewSize - 22, expandY, () -> this.toggleExpanded(2)));
 
 		this.navigation = PreviewNavigation.forInWorldPreview(
-			this.font, navigationX, navigationWidth, () -> this.width, layout, () -> this.registries, new PreviewNavigation.Handler() {
+			this.font, navigationX, navigationWidth, () -> this.width, layout, () -> this.registries, this::isPreviewUpdating, new PreviewNavigation.Handler() {
 			@Override
 			public void edited() {
 				if (PresetPreviewScreen.this.restoringQuery) return;
@@ -391,6 +391,11 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.addWidget(this.navigation.suggestionsWidget());
 		// In expanded mode the preview renders behind the controls, but receives input after them.
 		if (expanded) this.addWidget(this.expandedPreview == 1 ? this.preview2D : this.preview3D);
+	}
+
+	private boolean isPreviewUpdating() {
+		return (this.expandedPreview != 2 && this.preview2D != null && this.preview2D.isUpdating())
+			|| (this.expandedPreview != 1 && this.preview3D != null && this.preview3D.isUpdating());
 	}
 
 	private void requestLocate(PreviewLocateRequestPayload.TargetType type, String target) {

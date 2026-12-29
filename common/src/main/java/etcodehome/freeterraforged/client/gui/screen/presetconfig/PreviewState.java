@@ -47,6 +47,23 @@ final class PreviewState {
 
     volatile boolean isRunning;
     boolean isDirty;
+    boolean isRasterizing;
     volatile boolean closed;
     long refreshRequestNanos;
+
+    boolean isUpdating() {
+        if (this.closed || this.previewFailure != null) {
+            return false;
+        }
+        return this.isDirty
+            || this.isRunning
+            || this.isRasterizing
+            || this.grid == null
+            || this.contextLease == null
+            || this.contextLease.owner().isCloseRequested();
+    }
+
+    boolean isInteractiveReady() {
+        return !this.closed && this.previewFailure == null && !this.isUpdating();
+    }
 }
