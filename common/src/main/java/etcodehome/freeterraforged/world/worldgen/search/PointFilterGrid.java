@@ -1,23 +1,27 @@
 package etcodehome.freeterraforged.world.worldgen.search;
 
+import net.minecraft.core.QuartPos;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 
-/** A reusable one-cell filter target plus the same 12-block dependency halo used by chunk generation. */
+/** A single terrain column or a full biome quart with the same filter border as a generated chunk. */
 final class PointFilterGrid implements FilterGrid {
 	static final int BORDER = ChunkFilterGrid.BORDER;
 	static final int TOTAL_SIZE = BORDER * 2 + 1;
+	static final int QUART_WIDTH = BORDER * 2 + QuartPos.SIZE;
 	static final int TOTAL_CELLS = TOTAL_SIZE * TOTAL_SIZE;
-	private static final ThreadLocal<PointFilterGrid> THREAD_LOCAL = ThreadLocal.withInitial(PointFilterGrid::new);
-	private static final ThreadLocal<PointFilterGrid> NEIGHBOR_THREAD_LOCAL = ThreadLocal.withInitial(PointFilterGrid::new);
+	private static final ThreadLocal<PointFilterGrid> THREAD_LOCAL = ThreadLocal.withInitial(() -> new PointFilterGrid(TOTAL_SIZE));
 
-	private final Cell[] cells = new Cell[TOTAL_CELLS];
+	private final int width;
+	private final Cell[] cells;
 	private int blockX;
 	private int blockZ;
 
-	private PointFilterGrid() {
+	PointFilterGrid(int width) {
+		this.width = width;
+		this.cells = new Cell[this.width * this.width];
 		for (int i = 0; i < this.cells.length; i++) {
 			this.cells[i] = new Cell();
 		}
@@ -38,16 +42,7 @@ final class PointFilterGrid implements FilterGrid {
 		return populate(THREAD_LOCAL.get(), centerX, centerZ, context, sampleCenterClimate);
 	}
 
-	static PointFilterGrid generateNeighbor(
-		int centerX,
-		int centerZ,
-		GeneratorContext context,
-		boolean sampleCenterClimate
-	) {
-		return populate(NEIGHBOR_THREAD_LOCAL.get(), centerX, centerZ, context, sampleCenterClimate);
-	}
-
-	private static PointFilterGrid populate(
+	static PointFilterGrid populate(
 		PointFilterGrid grid,
 		int centerX,
 		int centerZ,
@@ -56,10 +51,10 @@ final class PointFilterGrid implements FilterGrid {
 	) {
 		grid.blockX = centerX - BORDER;
 		grid.blockZ = centerZ - BORDER;
-		for (int z = 0; z < TOTAL_SIZE; z++) {
+		for (int z = 0; z < grid.width; z++) {
 			int worldZ = grid.blockZ + z;
-			int row = z * TOTAL_SIZE;
-			for (int x = 0; x < TOTAL_SIZE; x++) {
+			int row = z * grid.width;
+			for (int x = 0; x < grid.width; x++) {
 				context.heightmap.apply(
 					grid.cells[row + x].reset(),
 					grid.blockX + x,
@@ -74,8 +69,27 @@ final class PointFilterGrid implements FilterGrid {
 		return grid;
 	}
 
+	/** Only the interior has the full filter border on all four sides. */
+	static int minimumSurfaceY(GeneratorContext context, FilterGrid grid, int x, int z) {
+		int i = x - grid.getBlockX();
+		int j = z - grid.getBlockZ();
+		int start = grid.getBorder();
+		int last = start + grid.getSize() - QuartPos.SIZE;
+		if (i < start || j < start || i > last || j > last) {
+			return Integer.MIN_VALUE;
+		}
+		return minimumSurfaceY(context, grid.getBacking(), j * grid.getTotalSize() + i, grid.getTotalSize());
+	}
+
+	static int minimumSurfaceY(GeneratorContext context, Cell[] cells, int index, int stride) {
+		int south = index + (QuartPos.SIZE - 1) * stride;
+		float northMin = Math.min(cells[index].height, cells[index + QuartPos.SIZE - 1].height);
+		float southMin = Math.min(cells[south].height, cells[south + QuartPos.SIZE - 1].height);
+		return Math.min(context.levels.worldHeight - 1, context.levels.scale(Math.min(northMin, southMin)));
+	}
+
 	Cell center() {
-		return this.cells[BORDER * TOTAL_SIZE + BORDER];
+		return this.cells[BORDER * this.width + BORDER];
 	}
 
 	@Override
@@ -90,7 +104,7 @@ final class PointFilterGrid implements FilterGrid {
 
 	@Override
 	public int getSize() {
-		return 1;
+		return this.width - 2 * BORDER;
 	}
 
 	@Override
@@ -100,7 +114,7 @@ final class PointFilterGrid implements FilterGrid {
 
 	@Override
 	public int getTotalSize() {
-		return TOTAL_SIZE;
+		return this.width;
 	}
 
 	@Override
@@ -110,9 +124,9 @@ final class PointFilterGrid implements FilterGrid {
 
 	@Override
 	public Cell getCellRaw(int x, int z) {
-		if (x < 0 || x >= TOTAL_SIZE || z < 0 || z >= TOTAL_SIZE) {
+		if (x < 0 || x >= this.width || z < 0 || z >= this.width) {
 			return Cell.empty();
 		}
-		return this.cells[z * TOTAL_SIZE + x];
+		return this.cells[z * this.width + x];
 	}
 }

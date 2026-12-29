@@ -1,18 +1,38 @@
 package etcodehome.freeterraforged.world.worldgen.search;
 
+import java.util.Set;
 import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
 
+import net.minecraft.core.QuartPos;
+
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 
 /** One independently filtered cell and its dependency halo, scoped to the current locate worker. */
-final class AuthoritativeSample implements AutoCloseable {
-	private static final ThreadLocal<Cell> RAW_CELL = ThreadLocal.withInitial(Cell::new);
-	private static final ThreadLocal<Cell> NEIGHBOR_RAW_CELL = ThreadLocal.withInitial(Cell::new);
+final class AuthoritativeSample implements AutoCloseable, CellSampler.LookupOverride {
+	private static final Set<CellSampler.Field> HEIGHT_ONLY = Set.of(CellSampler.Field.HEIGHT);
 
+	// A candidate remains live while its neighbors and minimum area are checked.
+	private static final ThreadLocal<Workspace> NEXT = ThreadLocal.withInitial(Workspace::new);
+
+	private static final class Workspace {
+		final Cell raw = new Cell();
+		PointFilterGrid grid;
+		Workspace nested;
+
+		PointFilterGrid filterQuart(int x, int z, GeneratorContext context, boolean climate) {
+			if (this.grid == null) {
+				this.grid = new PointFilterGrid(PointFilterGrid.QUART_WIDTH);
+			}
+			return PointFilterGrid.populate(this.grid, x, z, context, climate);
+		}
+	}
+
+	private final Workspace workspace = NEXT.get();
 	private final GeneratorContext context;
 	@Nullable
 	private final PointFilterGrid grid;
@@ -23,6 +43,7 @@ final class AuthoritativeSample implements AutoCloseable {
 	@Nullable
 	private final CellSampler.LookupScope lookupScope;
 	private boolean closed;
+	private int minimumSurfaceY = Integer.MIN_VALUE;
 
 	private AuthoritativeSample(
 		GeneratorContext context,
@@ -33,6 +54,10 @@ final class AuthoritativeSample implements AutoCloseable {
 		@Nullable PointFilterGrid grid,
 		boolean installLookupScope
 	) {
+		if (this.workspace.nested == null) {
+			this.workspace.nested = new Workspace();
+		}
+		NEXT.set(this.workspace.nested);
 		this.context = context;
 		this.blockX = blockX;
 		this.blockZ = blockZ;
@@ -40,10 +65,7 @@ final class AuthoritativeSample implements AutoCloseable {
 		this.raw = raw;
 		this.grid = grid;
 		this.lookupScope = installLookupScope
-			? CellSampler.pushLookupOverride(
-				context.lookup,
-				(x, z, ignoredClimate) -> this.lookup(x, z)
-			)
+			? CellSampler.pushLookupOverride(context.lookup, this)
 			: null;
 	}
 
@@ -65,7 +87,7 @@ final class AuthoritativeSample implements AutoCloseable {
 		}
 		Cell rawCell = null;
 		if (rawEquivalent != null) {
-			rawCell = (neighbor ? NEIGHBOR_RAW_CELL : RAW_CELL).get();
+			rawCell = threadRawCell();
 			context.heightmap.apply(rawCell.reset(), blockX, blockZ, sampleClimate);
 			if (!rawEquivalent.test(rawCell)) {
 				rawCell = null;
@@ -74,9 +96,7 @@ final class AuthoritativeSample implements AutoCloseable {
 		if (rawCell != null) {
 			return new AuthoritativeSample(context, blockX, blockZ, rawCell, true, null, true);
 		}
-		PointFilterGrid grid = neighbor
-			? PointFilterGrid.generateNeighbor(blockX, blockZ, context, sampleClimate)
-			: PointFilterGrid.generate(blockX, blockZ, context, sampleClimate);
+		PointFilterGrid grid = NEXT.get().filterQuart(blockX, blockZ, context, sampleClimate);
 		return new AuthoritativeSample(context, blockX, blockZ, grid.center(), false, grid, true);
 	}
 
@@ -116,7 +136,7 @@ final class AuthoritativeSample implements AutoCloseable {
 		if (generated != null) {
 			return new AuthoritativeSample(context, blockX, blockZ, generated, false, null, true);
 		}
-		Cell rawCell = RAW_CELL.get();
+		Cell rawCell = threadRawCell();
 		if (!targetFilter.requiresClimateForRawPrecheck()) {
 			context.heightmap.apply(rawCell.reset(), blockX, blockZ, false);
 			if (!targetFilter.canMatchRaw(rawCell)) {
@@ -162,15 +182,54 @@ final class AuthoritativeSample implements AutoCloseable {
 	}
 
 	static Cell threadRawCell() {
-		return RAW_CELL.get();
+		return NEXT.get().raw;
 	}
 
 	Cell cell() {
 		return this.cell;
 	}
 
+	@Override
+	public int minimumSurfaceY(int x, int z) {
+		if (x != this.blockX || z != this.blockZ) {
+			return Integer.MIN_VALUE;
+		}
+		if (this.minimumSurfaceY == Integer.MIN_VALUE) {
+			this.minimumSurfaceY = this.resolveMinimumSurfaceY(x, z);
+		}
+		return this.minimumSurfaceY;
+	}
+
+	private int resolveMinimumSurfaceY(int x, int z) {
+		if (this.grid != null && this.grid.getSize() == QuartPos.SIZE) {
+			return PointFilterGrid.minimumSurfaceY(this.context, this.grid, x, z);
+		}
+
+		// An aligned quart fits in one chunk. A cached border cell alone is insufficient.
+		Cell[] chunk = this.context.filteredChunkCache.getIfPresent(x >> 4, z >> 4);
+		if (chunk != null) {
+			return PointFilterGrid.minimumSurfaceY(this.context, chunk, (z & 15) * 16 + (x & 15), 16);
+		}
+
+		// The raw shortcut for the query column does not cover its neighbors.
+		Cell scratch = WorldgenThreadCaches.current().biomeEnvelopeScratchCell;
+		int minY = this.context.levels.worldHeight - 1;
+		for (int dz = 0; dz < QuartPos.SIZE; dz += QuartPos.SIZE - 1) {
+			for (int dx = 0; dx < QuartPos.SIZE; dx += QuartPos.SIZE - 1) {
+				this.context.heightmap.apply(scratch.reset(), x + dx, z + dz, false);
+				if (this.context.filters != null && !this.context.filters.preservesRawBiomeLocateInputs(scratch, HEIGHT_ONLY)) {
+					PointFilterGrid grid = this.workspace.filterQuart(x, z, this.context, false);
+					return PointFilterGrid.minimumSurfaceY(this.context, grid, x, z);
+				}
+				minY = Math.min(minY, this.context.levels.scale(scratch.height));
+			}
+		}
+		return minY;
+	}
+
+	@Override
 	@Nullable
-	private Cell lookup(int blockX, int blockZ) {
+	public Cell lookup(int blockX, int blockZ, boolean sampleClimate) {
 		if (this.grid == null) {
 			if (this.raw && blockX == this.blockX && blockZ == this.blockZ) {
 				return this.cell;
@@ -189,10 +248,11 @@ final class AuthoritativeSample implements AutoCloseable {
 	@Override
 	public void close() {
 		if (!this.closed) {
-			this.closed = true;
 			if (this.lookupScope != null) {
 				this.lookupScope.close();
 			}
+			NEXT.set(this.workspace);
+			this.closed = true;
 		}
 	}
 }
