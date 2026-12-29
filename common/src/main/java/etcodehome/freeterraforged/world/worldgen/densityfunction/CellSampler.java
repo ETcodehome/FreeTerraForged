@@ -71,6 +71,20 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	@FunctionalInterface
 	public interface LookupOverride {
 		@Nullable Cell lookup(int blockX, int blockZ, boolean sampleClimate);
+
+		/** Return the filtered quart minimum, or MIN_VALUE to use the ordinary world lookup. */
+		default int minimumSurfaceY(int blockX, int blockZ) {
+			return Integer.MIN_VALUE;
+		}
+	}
+
+	public static int scopedMinimumSurfaceY(WorldLookup owner, int blockX, int blockZ) {
+		for (LookupFrame frame = LOOKUP_OVERRIDE.get(); frame != null; frame = frame.previous) {
+			if (frame.owner == owner) {
+				return frame.lookup.minimumSurfaceY(blockX, blockZ);
+			}
+		}
+		return Integer.MIN_VALUE;
 	}
 
 	public static final class LookupScope implements AutoCloseable {
