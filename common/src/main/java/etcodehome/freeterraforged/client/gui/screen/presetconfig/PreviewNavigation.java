@@ -1,5 +1,6 @@
 package etcodehome.freeterraforged.client.gui.screen.presetconfig;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -26,10 +27,14 @@ final class PreviewNavigation {
 
     private final Handler handler;
 	private final Context context;
+	private final BooleanSupplier previewUpdating;
     private final EditBox input;
     private final Button submit;
 	private final PreviewNavigationSuggestions suggestions;
     private final Component help;
+	private final Tooltip searchTooltip;
+	private final Tooltip updatingTooltip;
+	private boolean lastBlockedByUpdate;
 
 	static PreviewNavigation forPresetEditor(
 		Font font,
@@ -38,6 +43,7 @@ final class PreviewNavigation {
 		IntSupplier screenWidth,
 		ColumnLayout layout,
 		Supplier<RegistryAccess> registries,
+		BooleanSupplier previewUpdating,
 		Handler handler
 	) {
         return new PreviewNavigation(
@@ -48,6 +54,7 @@ final class PreviewNavigation {
             screenWidth,
 			Context.PRESET_EDITOR,
 			registries,
+			previewUpdating,
             handler
         );
     }
@@ -59,6 +66,7 @@ final class PreviewNavigation {
 		IntSupplier screenWidth,
 		ColumnLayout layout,
 		Supplier<RegistryAccess> registries,
+		BooleanSupplier previewUpdating,
 		Handler handler
 	) {
 		return new PreviewNavigation(
@@ -69,6 +77,7 @@ final class PreviewNavigation {
 			screenWidth,
 			Context.IN_WORLD,
 			registries,
+			previewUpdating,
 			handler
 		);
 	}
@@ -81,11 +90,16 @@ final class PreviewNavigation {
 		IntSupplier screenWidth,
 		Context context,
 		Supplier<RegistryAccess> registries,
+		BooleanSupplier previewUpdating,
 		Handler handler
 	) {
         this.handler = handler;
 		this.context = context;
+		this.previewUpdating = previewUpdating;
 		this.help = Component.translatable(KEY + (context == Context.IN_WORLD ? "navigation_help" : "editor_navigation_help"));
+		Component search = Component.translatable(KEY + "search");
+		this.searchTooltip = Tooltip.create(search);
+		this.updatingTooltip = Tooltip.create(Component.translatable(KEY + "search_updating"));
 
         int inputWidth = Math.max(20, width - BUTTON_WIDTH - GAP);
         this.input = new EditBox(
@@ -98,7 +112,9 @@ final class PreviewNavigation {
 					return true;
 				}
                 if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
-                    PreviewNavigation.this.submit();
+					if (canSubmitSearch(PreviewNavigation.this.isBlockedByPreviewUpdate())) {
+						PreviewNavigation.this.submit();
+					}
                     return true;
                 }
 				boolean handled = super.keyPressed(keyCode, scanCode, modifiers);
@@ -142,15 +158,33 @@ final class PreviewNavigation {
             this.handler.edited();
 			this.suggestions.refresh();
         });
-		Component search = Component.translatable(KEY + "search");
 		this.submit = new SearchButton(
 			x + inputWidth + GAP,
 			y,
 			search,
 			ignored -> this.submit()
 		);
-		this.submit.setTooltip(Tooltip.create(search));
+		this.lastBlockedByUpdate = this.isBlockedByPreviewUpdate();
+		this.submit.active = !this.lastBlockedByUpdate;
+		this.submit.setTooltip(this.lastBlockedByUpdate ? this.updatingTooltip : this.searchTooltip);
     }
+
+	boolean isBlockedByPreviewUpdate() {
+		return this.previewUpdating.getAsBoolean();
+	}
+
+	static boolean canSubmitSearch(boolean previewUpdating) {
+		return !previewUpdating;
+	}
+
+	void syncSubmissionState() {
+		boolean blocked = this.isBlockedByPreviewUpdate();
+		this.submit.active = !blocked;
+		if (blocked != this.lastBlockedByUpdate) {
+			this.lastBlockedByUpdate = blocked;
+			this.submit.setTooltip(blocked ? this.updatingTooltip : this.searchTooltip);
+		}
+	}
 
     EditBox input() {
         return this.input;
@@ -259,15 +293,22 @@ final class PreviewNavigation {
 		);
 	}
 
-	private static final class SearchButton extends Button {
+	private final class SearchButton extends Button {
 		private SearchButton(int x, int y, Component message, OnPress onPress) {
 			super(x, y, BUTTON_WIDTH, 20, message, onPress, DEFAULT_NARRATION);
 		}
 
 		@Override
 		protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+			PreviewNavigation.this.syncSubmissionState();
 			super.renderWidget(graphics, mouseX, mouseY, partialTick);
+			if (!this.active) {
+				graphics.setColor(0.5F, 0.5F, 0.5F, 0.65F);
+			}
 			graphics.blitSprite(SEARCH_ICON, this.getX() + 4, this.getY() + 4, 12, 12);
+			if (!this.active) {
+				graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
+			}
 		}
 
 		@Override
@@ -277,6 +318,10 @@ final class PreviewNavigation {
 	}
 
     private void submit() {
+		this.syncSubmissionState();
+		if (!canSubmitSearch(this.isBlockedByPreviewUpdate())) {
+			return;
+		}
         String value = this.input.getValue().trim();
 		this.suggestions.hide();
 		if (this.context.supportsHere() && value.equalsIgnoreCase("here")) {

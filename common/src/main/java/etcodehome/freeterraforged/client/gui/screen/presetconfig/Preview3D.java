@@ -359,7 +359,16 @@ public class Preview3D extends Button implements IPreviewHandler {
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // Map selection uses the mouse cursor position, so Enter/Space while focused must not trigger onPress().
+        return false;
+    }
+
+    @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (!this.isInteractiveReady()) {
+            return false;
+        }
         if (handleClick(mouseX, mouseY, button)) {
             return true;
         }
@@ -381,6 +390,13 @@ public class Preview3D extends Button implements IPreviewHandler {
 
         if (this.state.previewFailure != null) {
             PreviewFailure.renderUnavailable(guiGraphics, x, y, this.width, this.height);
+            return;
+        }
+
+        if (this.isUpdating()) {
+            this.state.hoveredCoords = "";
+            this.highlightedBiomeIndex = -1;
+            PreviewLoadingOverlay.render(guiGraphics, x, y, this.width, this.height);
             return;
         }
 

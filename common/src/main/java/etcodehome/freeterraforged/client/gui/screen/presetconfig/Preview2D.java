@@ -253,7 +253,16 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // Map selection uses the mouse cursor position, so Enter/Space while focused must not trigger onPress().
+        return false;
+    }
+
+    @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (!this.isInteractiveReady()) {
+            return false;
+        }
         if (handleClick(mouseX, mouseY, button)) {
             return true;
         }
@@ -275,6 +284,13 @@ public class Preview2D extends Button implements IPreviewHandler {
 
         if (this.state.previewFailure != null) {
             PreviewFailure.renderUnavailable(guiGraphics, xPos, yPos, this.width, this.height);
+            return;
+        }
+
+        if (this.isUpdating()) {
+            this.state.hoveredCoords = "";
+            this.highlightedBiomeIndex = -1;
+            PreviewLoadingOverlay.render(guiGraphics, xPos, yPos, this.width, this.height);
             return;
         }
 
@@ -300,7 +316,14 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     void navigateToTerrain(String requestedName, Consumer<NavigationResult> result) {
-        if (this.state.grid == null || this.state.contextLease == null) {
+        if (this.state.closed) {
+            return;
+        }
+        if (this.state.previewFailure != null) {
+            result.accept(NavigationResult.failed(Component.translatable("freeterraforged.gui.preset_preview.search_unavailable")));
+            return;
+        }
+        if (this.isUpdating()) {
             this.pendingSearch = new PendingSearch(false, requestedName, result);
             return;
         }
@@ -323,7 +346,14 @@ public class Preview2D extends Button implements IPreviewHandler {
     }
 
     void navigateToBiome(String requestedId, Consumer<NavigationResult> result) {
-        if (this.state.grid == null || this.state.contextLease == null) {
+        if (this.state.closed) {
+            return;
+        }
+        if (this.state.previewFailure != null) {
+            result.accept(NavigationResult.failed(Component.translatable("freeterraforged.gui.preset_preview.search_unavailable")));
+            return;
+        }
+        if (this.isUpdating()) {
             this.pendingSearch = new PendingSearch(true, requestedId, result);
             return;
         }
@@ -344,6 +374,9 @@ public class Preview2D extends Button implements IPreviewHandler {
         }
         this.pendingSearch = null;
         Minecraft.getInstance().execute(() -> {
+            if (this.state.closed) {
+                return;
+            }
             if (search.biome) {
                 this.navigateToBiome(search.value, search.result);
             } else {
@@ -354,7 +387,18 @@ public class Preview2D extends Button implements IPreviewHandler {
 
     private void searchSeed(boolean biome, String target, Consumer<NavigationResult> result) {
         this.cancelPendingSearch();
-        IPreviewHandler.PreparedContext.Lease contextLease = this.state.contextLease.owner().acquire();
+        IPreviewHandler.PreparedContext.Lease currentLease = this.state.contextLease;
+        IPreviewHandler.PreparedContext.Lease contextLease = currentLease == null ? null : currentLease.owner().tryAcquire();
+        if (contextLease == null) {
+            if (this.state.closed) {
+                return;
+            }
+            this.pendingSearch = new PendingSearch(biome, target, result);
+            if (!this.state.isDirty && !this.state.isRunning) {
+                this.regenerate();
+            }
+            return;
+        }
         PreviewCancellation cancellation = new PreviewCancellation();
         this.searchCancellation = cancellation;
         int centerX = this.state.centerX;
