@@ -221,7 +221,7 @@ class CoastalTransitionRegressionTest {
                         for (int d = 1; d <= 3; d++) {
                             for (int[] dir : dirs) {
                                 Cell nb = grid.getCell(gx + dir[0] * d, gz + dir[1] * d);
-                                if (isOceanWaterCell(nb, lvl)) {
+                                if (isOceanWaterCell(nb, lvl) && nb.controlPoint <= dry.controlPoint + 1.0e-4F) {
                                     waterDirX = dir[0];
                                     waterDirZ = dir[1];
                                     waterDist = d;
@@ -239,7 +239,9 @@ class CoastalTransitionRegressionTest {
                             int iz = gz - waterDirZ * step;
                             if (ix < 0 || ix >= gridSize || iz < 0 || iz >= gridSize) break;
                             Cell inland = grid.getCell(ix, iz);
-                            if (isDryLandCell(inland, lvl) && isBeachLike(biomeName(resolveBiomeAtCell(inland, hm)))) {
+                            if (isDryLandCell(inland, lvl)
+                                    && inland.controlPoint >= dry.controlPoint - 1.0e-4F
+                                    && isBeachLike(biomeName(resolveBiomeAtCell(inland, hm)))) {
                                 hasBeachInland = true;
                                 break;
                             }
@@ -388,5 +390,77 @@ class CoastalTransitionRegressionTest {
             }
         }
         assertEquals(List.of("beach", "beach"), results);
+    }
+
+    @Test
+    @DisplayName("Coastal ocean quart promotion across interior and 4x4 region-edge quarts must match filtered chunks without caching regions")
+    void coastalBiomeMatchesFilteredChunksAcrossPatchAndRegionEdges() {
+        var preset = Presets.makeFTFDefault();
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        var noise = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        // Covers (1664, -3692) plus 4x4 region-edge coastal quarts such as (1728, -3452) and (1848, -3392)
+        int minQx = 412;
+        int maxQx = 470;
+        int minQz = -928;
+        int maxQz = -844;
+
+        try (var ctxCold = new GeneratorContext(preset, noise, 20261209L);
+             var ctxWarm = new GeneratorContext(preset, noise, 20261209L)) {
+            for (int cz = (minQz >> 2) - 1; cz <= (maxQz >> 2) + 1; cz++) {
+                for (int cx = (minQx >> 2) - 1; cx <= (maxQx >> 2) + 1; cx++) {
+                    ctxWarm.filteredChunkCache.getFilteredChunk(cx, cz);
+                }
+            }
+
+            int promoted = 0;
+            int regionEdgePromoted = 0;
+            int mismatches = 0;
+            StringBuilder samples = new StringBuilder();
+
+            for (int qz = minQz; qz <= maxQz; qz++) {
+                for (int qx = minQx; qx <= maxQx; qx++) {
+                    int bx = qx << 2;
+                    int bz = qz << 2;
+                    Cell warmCorner = CellSampler.getCachedOrLookup(ctxWarm.lookup, bx, bz, true);
+                    if (!TerrainBiomeRoleSelection.isOceanBiome(resolveBiomeAtCell(warmCorner, ctxWarm.heightmap))) {
+                        continue;
+                    }
+                    Holder<Biome> cold = TerrainBiomeRoleSelection.resolveCoastalOceanQuart(
+                        ctxCold.lookup, ctxCold.heightmap, ctxCold.levels, qx, qz, nonOceanIndex
+                    );
+                    Holder<Biome> warm = TerrainBiomeRoleSelection.resolveCoastalOceanQuart(
+                        ctxWarm.lookup, ctxWarm.heightmap, ctxWarm.levels, qx, qz, nonOceanIndex
+                    );
+                    if (cold != null || warm != null) {
+                        promoted++;
+                        int localRx = bx & 63;
+                        int localRz = bz & 63;
+                        if (localRx == 0 || localRx == 60 || localRz == 0 || localRz == 60) {
+                            regionEdgePromoted++;
+                        }
+                    }
+                    String coldName = cold == null ? "null" : biomeName(cold);
+                    String warmName = warm == null ? "null" : biomeName(warm);
+                    if (!coldName.equals(warmName)) {
+                        mismatches++;
+                        if (samples.length() < 600) {
+                            samples.append(String.format(Locale.ROOT,
+                                "\n  quart=(%d,%d) block=(%d,%d) cold=%s warm=%s",
+                                qx, qz, bx, bz, coldName, warmName));
+                        }
+                    }
+                }
+            }
+
+            assertEquals(0, ctxCold.filteredChunkCache.size(),
+                "Uncached coastal queries must not populate FilteredChunkCache");
+            assertTrue(promoted > 100, "Expected substantial promoted coastal quarts, found " + promoted);
+            assertTrue(regionEdgePromoted > 10,
+                "Expected promoted coastal quarts on 4x4 region boundaries, found " + regionEdgePromoted);
+            assertEquals(0, mismatches,
+                String.format(Locale.ROOT, "Found %d / %d coastal lookup-order mismatches:%s",
+                    mismatches, promoted, samples));
+        }
     }
 }

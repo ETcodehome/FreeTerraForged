@@ -133,6 +133,12 @@ class RiverTemperatureAnomalyTest {
         return base;
     }
 
+    private static Preset withoutGlaciersAndWaterfalls(Preset preset) {
+        preset.glaciers().enabled = false;
+        preset.rivers().waterfalls.enabled = false;
+        return preset;
+    }
+
     private static Cell sampleFilteredCell(GeneratorContext ctx, int x, int z) {
         Cell[] chunk = ctx.filteredChunkCache.getFilteredChunk(x >> 4, z >> 4);
         return ChunkFilterGrid.getPaddedCell(chunk, x & 15, z & 15);
@@ -141,7 +147,7 @@ class RiverTemperatureAnomalyTest {
     @Test
     @DisplayName("Tall Mountains riverbanks around (-33614, -14905) must not resolve to colder or snow-capable biomes than surrounding dark forest")
     void testReportedTallMountainsRiverbanksNotColderThanSurroundingRegion() {
-        Preset preset = Presets.makeTallMountains();
+        Preset preset = withoutGlaciersAndWaterfalls(Presets.makeTallMountains());
         PresetManager.PM.ingestFromPreset(preset);
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
@@ -232,7 +238,7 @@ class RiverTemperatureAnomalyTest {
     @Test
     @DisplayName("Tall Mountains river water surfaces around (-33614, -14905) must not receive freezing biomes via 4x4 quart Voronoi bleed from cold riverbanks")
     void testReportedTallMountainsRiverWaterDoesNotFreezeViaColdBankQuartBleed() {
-        Preset preset = Presets.makeTallMountains();
+        Preset preset = withoutGlaciersAndWaterfalls(Presets.makeTallMountains());
         PresetManager.PM.ingestFromPreset(preset);
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
@@ -302,7 +308,7 @@ class RiverTemperatureAnomalyTest {
     @Test
     @DisplayName("Riparian valley erosion bias must not push temperate E4 lowland riverbanks into cold E5 windswept biomes")
     void testRiparianErosionMustNotPushTemperateLowlandsIntoColdWindsweptBiomes() {
-        Preset preset = Presets.makeTallMountains();
+        Preset preset = withoutGlaciersAndWaterfalls(Presets.makeTallMountains());
         PresetManager.PM.ingestFromPreset(preset);
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
@@ -386,7 +392,7 @@ class RiverTemperatureAnomalyTest {
     @Test
     @DisplayName("Hybrid erosion covers all 7 vanilla bands (E0..E6) while preventing alpine lowlands and high-altitude swamps")
     void testHybridErosionBandCoverageAndElevationCoherence() {
-        Preset[] presets = {Presets.makeFTFDefault(), Presets.makeTallMountains()};
+        Preset[] presets = {withoutGlaciersAndWaterfalls(Presets.makeFTFDefault()), withoutGlaciersAndWaterfalls(Presets.makeTallMountains())};
         long[] seeds = {1337L, REPORTED_SEED};
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
 
@@ -472,7 +478,7 @@ class RiverTemperatureAnomalyTest {
     @Test
     @DisplayName("Identical prominence formations at sea level vs high continental uplift produce identical erosion, and flat uplifted plains do not become alpine peaks")
     void testErosionDependsOnLocalProminenceNotAbsoluteUplift() {
-        Preset preset = Presets.makeTallMountains();
+        Preset preset = withoutGlaciersAndWaterfalls(Presets.makeTallMountains());
         PresetManager.PM.ingestFromPreset(preset);
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);

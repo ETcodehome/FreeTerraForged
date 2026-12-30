@@ -12,7 +12,7 @@ import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterIndex;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
 import etcodehome.freeterraforged.world.worldgen.biome.WetlandBiomeTags;
@@ -237,16 +237,16 @@ public final class TerrainBiomeRoleSelection {
 		}
 
 		// Reuse the climate point across heights. Each provider still applies its own biome table.
-		BiomeColumnCache column = lookup.getContext() != null && !CellSampler.hasLookupOverride(lookup)
-			? BiomeColumnCache.get() : null;
+		WorldgenThreadCaches.CoastalColumnMru column = lookup.getContext() != null && !CellSampler.hasLookupOverride(lookup)
+			? WorldgenThreadCaches.current().coastalColumnMru : null;
 		long owner = lookup.cacheGenerationId();
 		Climate.TargetPoint target;
-		if (column != null && column.matchesCoast(owner, quartX, quartZ)) {
-			target = column.coastTarget();
+		if (column != null && column.matches(owner, quartX, quartZ)) {
+			target = column.target();
 		} else {
 			target = coastalTarget(lookup, heightmap, levels, baseX, baseZ);
 			if (column != null) {
-				column.rememberCoast(owner, quartX, quartZ, target);
+				column.remember(owner, quartX, quartZ, target);
 			}
 		}
 		return target == null ? null : nonOceanCandidates.findValue(target);

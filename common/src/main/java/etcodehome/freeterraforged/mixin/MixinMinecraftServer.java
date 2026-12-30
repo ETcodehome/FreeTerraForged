@@ -99,5 +99,16 @@ class MixinMinecraftServer implements WorldgenResourceRevision {
 	private void freeterraforged$onTickServer(BooleanSupplier hasTimeLeft, CallbackInfo ci) {
 		WorldgenBenchmarkRunner.onServerTick((MinecraftServer) (Object) this);
 		PresetValidationRunner.onServerTick((MinecraftServer) (Object) this);
+		etcodehome.freeterraforged.world.worldgen.glacier.Lifecycle.tick((MinecraftServer) (Object) this);
+	}
+
+	@Inject(at = @At("HEAD"), method = "loadLevel")
+	private void freeterraforged$glaciersStart(CallbackInfo ci) {
+		etcodehome.freeterraforged.world.worldgen.glacier.Lifecycle.start((MinecraftServer) (Object) this);
+	}
+
+	@Inject(at = @At("TAIL"), method = "stopServer")
+	private void freeterraforged$glaciersStop(CallbackInfo ci) {
+		etcodehome.freeterraforged.world.worldgen.glacier.Lifecycle.stop();
 	}
 }

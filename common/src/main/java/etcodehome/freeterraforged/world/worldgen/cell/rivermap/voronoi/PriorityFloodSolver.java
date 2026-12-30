@@ -103,6 +103,18 @@ public final class PriorityFloodSolver {
             boolean[] isSeedExit,
             Config config
     ) {
+        return solve(mesh, rawH, guideH, moisture, isSeedExit, null, config);
+    }
+
+    public static Result solve(
+            JitteredDelaunayMesh mesh,
+            float[] rawH,
+            float[] guideH,
+            float[] moisture,
+            boolean[] isSeedExit,
+            boolean[] inhibitLake,
+            Config config
+    ) {
         final int n = mesh.nodeCount;
         final int[] adjStart = mesh.adjStart;
         final int[] adjNode = mesh.adjNode;
@@ -157,6 +169,7 @@ public final class PriorityFloodSolver {
         float[] basinArea = new float[basinCap];
         float[] basinMoistureSum = new float[basinCap];
         float[] basinMaxBreachDist = new float[basinCap];
+        boolean[] basinInhibitsLake = new boolean[basinCap];
 
         int rankCounter = 0;
 
@@ -193,6 +206,7 @@ public final class PriorityFloodSolver {
                             basinArea = Arrays.copyOf(basinArea, basinCap);
                             basinMoistureSum = Arrays.copyOf(basinMoistureSum, basinCap);
                             basinMaxBreachDist = Arrays.copyOf(basinMaxBreachDist, basinCap);
+                            basinInhibitsLake = Arrays.copyOf(basinInhibitsLake, basinCap);
                         }
                         b = basinCount++;
                         basinSpillElev[b] = fu;
@@ -203,6 +217,7 @@ public final class PriorityFloodSolver {
                         basinArea[b] = 0.0F;
                         basinMoistureSum[b] = 0.0F;
                         basinMaxBreachDist[b] = 0.0F;
+                        basinInhibitsLake[b] = false;
                     }
 
                     basinId[v] = b;
@@ -213,6 +228,9 @@ public final class PriorityFloodSolver {
                     basinNodeCount[b]++;
                     basinArea[b] += mesh.area[v];
                     basinMoistureSum[b] += moisture[v];
+                    if (inhibitLake != null && inhibitLake[v]) {
+                        basinInhibitsLake[b] = true;
+                    }
                     if (dv > basinMaxBreachDist[b]) {
                         basinMaxBreachDist[b] = dv;
                     }
@@ -271,7 +289,7 @@ public final class PriorityFloodSolver {
         // Pass 3: Initial discharge accumulation (needed to evaluate inflow vs evaporation per basin)
         float[] localRunoff = new float[n];
         for (int i = 0; i < n; i++) {
-            if (isSeedExit[i] || rawH[i] <= config.waterLevel) {
+            if (isSeedExit[i] || rawH[i] <= config.waterLevel || (inhibitLake != null && inhibitLake[i])) {
                 localRunoff[i] = 0.0F;
             } else {
                 // Moisture + mild orographic precipitation boost on highlands
@@ -316,6 +334,11 @@ public final class PriorityFloodSolver {
         boolean[] deepTrappedBasin = new boolean[basinCount];
 
         for (int b = 0; b < basinCount; b++) {
+            if (basinInhibitsLake[b]) {
+                basinKind[b] = BASIN_BREACHED;
+                basinWaterY[b] = basinSpillElev[b];
+                continue;
+            }
             float maxDepth = basinSpillElev[b] - basinMinRawH[b];
             int count = basinNodeCount[b];
             float breachDist = basinMaxBreachDist[b];

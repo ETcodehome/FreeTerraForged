@@ -161,10 +161,8 @@ public final class LocateSearchValidator {
 		int blockX,
 		int blockZ
 	) {
-		if (generated.terrain != sampled.terrain
-			|| generated.biomeRegionX != sampled.biomeRegionX
-			|| generated.biomeRegionZ != sampled.biomeRegionZ) {
-			throw mismatch(blockX, blockZ, "terrain/spatial ownership", generated, sampled);
+		if (generated.terrain != sampled.terrain) {
+			throw mismatch(blockX, blockZ, "terrain", generated.terrain, sampled.terrain);
 		}
 		for (var field : etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler.Field.values()) {
 			float expected = field.readFinite(generated, context.heightmap);

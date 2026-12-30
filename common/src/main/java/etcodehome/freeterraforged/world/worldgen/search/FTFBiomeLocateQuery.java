@@ -13,6 +13,7 @@ import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -143,11 +144,10 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 		this.requireValid();
 		int quartBlockX = QuartPos.toBlock(QuartPos.fromBlock(blockX));
 		int quartBlockZ = QuartPos.toBlock(QuartPos.fromBlock(blockZ));
-		try (AuthoritativeSample sample = AuthoritativeSample.open(
+		try (AuthoritativeSample sample = AuthoritativeSample.openBiome(
 			this.context,
 			quartBlockX,
 			quartBlockZ,
-			true,
 			this.cellOptimization::canUseRaw
 		)) {
 			Cell cell = sample.cell();
@@ -160,11 +160,10 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 		this.requireValid();
 		int quartBlockX = QuartPos.toBlock(QuartPos.fromBlock(blockX));
 		int quartBlockZ = QuartPos.toBlock(QuartPos.fromBlock(blockZ));
-		try (AuthoritativeSample sample = AuthoritativeSample.open(
+		try (AuthoritativeSample sample = AuthoritativeSample.openBiome(
 			this.context,
 			quartBlockX,
 			quartBlockZ,
-			true,
 			this.cellOptimization::canUseRaw
 		)) {
 			Cell cell = sample.cell();
@@ -197,19 +196,9 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 				if (!inWorldBounds(x, z)) {
 					return false;
 				}
-				try (AuthoritativeSample sample = AuthoritativeSample.open(
-					this.context,
-					x,
-					z,
-					checkSurface,
-					this.cellOptimization::canUseRaw
-				)) {
-					Cell cell = sample.cell();
-					int y = checkSurface ? this.surfaceY(cell) : anchorY;
-					Holder<Biome> actual = this.resolveAt(cell, x, y, z);
-					if (!expected.equals(actual)) {
-						return false;
-					}
+				Holder<Biome> actual = checkSurface ? this.sampleSurface(x, z) : this.sampleAt(x, anchorY, z);
+				if (!expected.equals(actual)) {
+					return false;
 				}
 			}
 		}
@@ -319,14 +308,15 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 				return null;
 			}
 		}
+		long packed = this.context.heightmap.climate().resolveProviderCell(blockX, blockZ);
 		Holder<Biome> biome = this.selection.resolveSampledInCell(
 			quartX,
 			quartY,
 			quartZ,
 			this.climateSampler,
 			climate,
-			cell.biomeRegionX,
-			cell.biomeRegionZ
+			PosUtil.unpackLeft(packed),
+			PosUtil.unpackRight(packed)
 		);
 		this.requireValid();
 		return biome;
@@ -543,13 +533,14 @@ public final class FTFBiomeLocateQuery implements BiomeLocateSearch.Query {
 	}
 
 	private Holder<Biome> resolveAt(Cell cell, int blockX, int blockY, int blockZ) {
+		long packed = this.context.heightmap.climate().resolveProviderCell(blockX, blockZ);
 		Holder<Biome> biome = this.selection.resolveInCell(
 			QuartPos.fromBlock(blockX),
 			QuartPos.fromBlock(blockY),
 			QuartPos.fromBlock(blockZ),
 			this.climateSampler,
-			cell.biomeRegionX,
-			cell.biomeRegionZ
+			PosUtil.unpackLeft(packed),
+			PosUtil.unpackRight(packed)
 		);
 		this.requireValid();
 		return biome;

@@ -2,7 +2,10 @@ package etcodehome.freeterraforged.world.worldgen;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-import etcodehome.freeterraforged.world.worldgen.biome.BiomeColumnCache;
+import it.unimi.dsi.fastutil.HashCommon;
+import net.minecraft.world.level.biome.Climate;
+import org.jetbrains.annotations.Nullable;
+
 import etcodehome.freeterraforged.world.worldgen.biome.BiomeSurfaceEnvelope;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
@@ -74,20 +77,22 @@ public final class WorldgenThreadCaches {
 		public final ChunkMru rawChunkMru = new ChunkMru();
 		public final ChunkMru filteredChunkMru = new ChunkMru();
 		public final ClimateDepthMru climateDepthMru = new ClimateDepthMru();
-		public final BiomeColumnCache biomeColumnCache = new BiomeColumnCache();
 		public final BiomeSurfaceEnvelope.ThreadCache biomeSurfaceEnvelope = new BiomeSurfaceEnvelope.ThreadCache();
 		public final Cell biomeEnvelopeScratchCell = new Cell();
 		public final CellSampler.Cache2d cellSampler2d = new CellSampler.Cache2d();
+		public final CoastalColumnMru coastalColumnMru = new CoastalColumnMru();
+		public final CoastalCellCache coastalCellCache = new CoastalCellCache();
 		public final RiverMru riverMru = new RiverMru();
 
 		public void clearAll() {
 			this.rawChunkMru.clear();
 			this.filteredChunkMru.clear();
 			this.climateDepthMru.clear();
-			this.biomeColumnCache.clear();
 			this.biomeSurfaceEnvelope.clear();
 			this.biomeEnvelopeScratchCell.reset();
 			this.cellSampler2d.clear();
+			this.coastalColumnMru.clear();
+			this.coastalCellCache.clear();
 			this.riverMru.clear();
 		}
 	}
@@ -165,6 +170,86 @@ public final class WorldgenThreadCaches {
 			this.lastX = Integer.MIN_VALUE;
 			this.lastZ = Integer.MIN_VALUE;
 			this.lastRivermap = null;
+		}
+	}
+
+	/**
+	 * Reuses the resolved coastal climate target across vertical queries for the same quart column.
+	 * A remembered {@code null} target is meaningful (no dry land in this quart's Voronoi footprint).
+	 */
+	public static final class CoastalColumnMru {
+		private long ownerId = INVALID_GENERATION;
+		private int quartX = Integer.MIN_VALUE;
+		private int quartZ = Integer.MIN_VALUE;
+		@Nullable
+		private Climate.TargetPoint target;
+
+		public boolean matches(long ownerId, int quartX, int quartZ) {
+			return this.ownerId == ownerId && this.quartX == quartX && this.quartZ == quartZ;
+		}
+
+		@Nullable
+		public Climate.TargetPoint target() {
+			return this.target;
+		}
+
+		public void remember(long ownerId, int quartX, int quartZ, @Nullable Climate.TargetPoint target) {
+			this.ownerId = ownerId;
+			this.quartX = quartX;
+			this.quartZ = quartZ;
+			this.target = target;
+		}
+
+		public void clear() {
+			this.ownerId = INVALID_GENERATION;
+			this.quartX = Integer.MIN_VALUE;
+			this.quartZ = Integer.MIN_VALUE;
+			this.target = null;
+		}
+	}
+
+	/**
+	 * Compact thread-local cache of on-demand filtered coastal cells (with climate) so adjacent
+	 * uncached coastal quarts sharing the same nearest shore block avoid redundant point filtering.
+	 */
+	public static final class CoastalCellCache {
+		private static final int TABLE_SIZE = 64;
+		private static final int TABLE_MASK = TABLE_SIZE - 1;
+
+		private long ownerId = INVALID_GENERATION;
+		private final long[] keys = new long[TABLE_SIZE];
+		private final boolean[] valid = new boolean[TABLE_SIZE];
+		private final Cell[] cells = new Cell[TABLE_SIZE];
+
+		@Nullable
+		public Cell getIfPresent(long ownerId, long packedPos) {
+			if (this.ownerId != ownerId) {
+				return null;
+			}
+			int slot = (int) HashCommon.mix(packedPos) & TABLE_MASK;
+			return this.valid[slot] && this.keys[slot] == packedPos ? this.cells[slot] : null;
+		}
+
+		public Cell put(long ownerId, long packedPos, Cell source) {
+			if (this.ownerId != ownerId) {
+				this.ownerId = ownerId;
+				java.util.Arrays.fill(this.valid, false);
+			}
+			int slot = (int) HashCommon.mix(packedPos) & TABLE_MASK;
+			Cell slotCell = this.cells[slot];
+			if (slotCell == null) {
+				slotCell = new Cell();
+				this.cells[slot] = slotCell;
+			}
+			slotCell.copyFrom(source);
+			this.keys[slot] = packedPos;
+			this.valid[slot] = true;
+			return slotCell;
+		}
+
+		public void clear() {
+			this.ownerId = INVALID_GENERATION;
+			java.util.Arrays.fill(this.valid, false);
 		}
 	}
 }

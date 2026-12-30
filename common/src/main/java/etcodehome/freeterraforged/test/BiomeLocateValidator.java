@@ -11,6 +11,7 @@ import java.util.function.Predicate;
 import com.mojang.datafixers.util.Pair;
 
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.server.command.LocateBiomeCommand;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
 import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlan;
@@ -147,6 +148,22 @@ public final class BiomeLocateValidator {
 		if (ftfCave.match() == null || !caveTarget.equals(ftfCave.match().biome())) {
 			throw new AssertionError("FTF locate did not recover minecraft:lush_caves");
 		}
+
+		// These lush caves on seed 1337 resolve to dripstone caves if the area check skips climate.
+		// Use a separate query so the individual samples cannot prime the area check's climate cache.
+		BlockPos anchor = new BlockPos(2016, -156, 2992);
+		boolean allLush = true;
+		for (int dz = 0; dz < cavePlan.minBiomeAreaBlocks(); dz += QuartPos.SIZE) {
+			for (int dx = 0; dx < cavePlan.minBiomeAreaBlocks(); dx += QuartPos.SIZE) {
+				allLush &= caveTarget.equals(query.sampleAt(anchor.getX() + dx, anchor.getY(), anchor.getZ() + dz));
+			}
+		}
+		FTFBiomeLocateQuery areaQuery = LocateBiomeCommand.locateQuery(level);
+		var area = new BiomeLocateSearch.Match(anchor, caveTarget, 0L);
+		if (areaQuery == null || areaQuery.hasMinimumBiomeArea(area, cavePlan) != allLush) {
+			throw new AssertionError("Lush caves area check at " + anchor + " disagrees with point samples (all lush=" + allLush + ")");
+		}
+
 		assertFinishedChunkBiome(level, caveTarget, ftfCave.match());
 		int benchmarkTrials = Math.max(0, Integer.getInteger(
 			"freeterraforged.test.locateBenchmarkTrials", 0

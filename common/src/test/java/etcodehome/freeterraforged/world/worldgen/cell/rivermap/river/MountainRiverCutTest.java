@@ -27,6 +27,8 @@ import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TerrainMapGenerator.SampledArea;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
+import etcodehome.freeterraforged.world.worldgen.glacier.Places;
+import etcodehome.freeterraforged.world.worldgen.glacier.Tiles;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
@@ -197,7 +199,9 @@ public class MountainRiverCutTest {
                     area.minBlockElevation(), area.maxBlockElevation(), maxStepDelta,
                     maxStepX, maxStepZ, cell.terrain.getName(), cell.riverZone, cell.riverMask, levels.scale(cell.height));
 
+            java.util.List<Places.Fall> areaFalls = Places.falls(ctx, minX - 64, minZ - 64, maxX + 64, maxZ + 64);
             int maxValleyFloorStep = 0;
+            int maxWaterfallValleyStep = 0;
             int maxCarvedStepDelta = 0;
             int maxCarvedX = 0, maxCarvedZ = 0;
             for (int rz = 0; rz < h; rz++) {
@@ -216,7 +220,11 @@ public class MountainRiverCutTest {
                                 maxCarvedZ = z;
                             }
                             if (c.riverZone != RiverZone.ValleyFadeout) {
-                                maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
+                                if (diff > 15 && isGlacierOrWaterfallTransition(ctx, areaFalls, x, z, x + 1, z)) {
+                                    maxWaterfallValleyStep = Math.max(maxWaterfallValleyStep, diff);
+                                } else {
+                                    maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
+                                }
                             }
                         }
                         if (rz + 1 < h) {
@@ -227,20 +235,43 @@ public class MountainRiverCutTest {
                                 maxCarvedZ = z;
                             }
                             if (c.riverZone != RiverZone.ValleyFadeout) {
-                                maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
+                                if (diff > 15 && isGlacierOrWaterfallTransition(ctx, areaFalls, x, z, x, z + 1)) {
+                                    maxWaterfallValleyStep = Math.max(maxWaterfallValleyStep, diff);
+                                } else {
+                                    maxValleyFloorStep = Math.max(maxValleyFloorStep, diff);
+                                }
                             }
                         }
                     }
                 }
             }
-            System.out.printf("[Test] Max single-block step strictly within carved river zones: %d blocks at (%d, %d), valley floor/banks max step: %d blocks%n",
-                    maxCarvedStepDelta, maxCarvedX, maxCarvedZ, maxValleyFloorStep);
+            System.out.printf("[Test] Area waterfalls=%d; Max single-block step strictly within carved river zones: %d blocks at (%d, %d), non-waterfall valley floor/banks max step: %d blocks (waterfall/glacier max step: %d blocks)%n",
+                    areaFalls.size(), maxCarvedStepDelta, maxCarvedX, maxCarvedZ, maxValleyFloorStep, maxWaterfallValleyStep);
 
             // With smooth slope-enforced fadeout, steps within carved river zones do not exceed natural terrain slopes (<= 35 blocks)
-            // and within the riverbed/banks/valley floor remain completely continuous (<= 15 blocks).
+            // and within non-waterfall riverbed/banks/valley floor remain completely continuous (<= 15 blocks).
             assertTrue(maxCarvedStepDelta <= 35, "Single block step delta within carved river zones should not exceed natural slopes (found " + maxCarvedStepDelta + " at (" + maxCarvedX + ", " + maxCarvedZ + "))");
-            assertTrue(maxValleyFloorStep <= 15, "Riverbed, banks, and valley floor must remain continuous and walkable (found " + maxValleyFloorStep + ")");
+            assertTrue(maxValleyFloorStep <= 15, "Non-waterfall riverbed, banks, and valley floor must remain continuous and walkable (found " + maxValleyFloorStep + ")");
         }
+    }
+
+    private static boolean isGlacierOrWaterfallTransition(
+            GeneratorContext ctx,
+            java.util.List<Places.Fall> falls,
+            int x1, int z1, int x2, int z2
+    ) {
+        for (Places.Fall fall : falls) {
+            float r = fall.reach() + 8.0F;
+            float rSq = r * r;
+            float dx1 = x1 - fall.x(), dz1 = z1 - fall.z();
+            float dx2 = x2 - fall.x(), dz2 = z2 - fall.z();
+            if (dx1 * dx1 + dz1 * dz1 <= rSq || dx2 * dx2 + dz2 * dz2 <= rSq) {
+                return true;
+            }
+        }
+        Cell a = new Cell();
+        Cell b = new Cell();
+        return Tiles.point(ctx, a, x1, z1) > 0 || Tiles.point(ctx, b, x2, z2) > 0;
     }
 
     @Test

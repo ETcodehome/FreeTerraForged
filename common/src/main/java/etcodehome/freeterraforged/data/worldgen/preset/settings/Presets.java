@@ -1,6 +1,5 @@
 package etcodehome.freeterraforged.data.worldgen.preset.settings;
 
-import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeNoise;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.BiomeShape;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ClimateSettings.RangeValue.NoiseType;
@@ -119,17 +118,8 @@ public class Presets {
 								0.35039735F,
 								0.7000403F,
 								true,
-								3,
 								223,
 								218
-						),
-						new BiomeNoise(
-								ClimateSettings.BiomeNoise.EdgeType.BILLOW,
-								227,
-								2,
-								1.5993235F,
-								5.075451F,
-								165
 						),
 						2.199855F,
 						0.55596006F,
@@ -210,6 +200,7 @@ public class Presets {
 						14.604416F,
 						18.731142F
 				),
+				GlacierSettings.makeDefault(),
 				new MiscellaneousSettings(
 						true,
 						850,
@@ -243,6 +234,7 @@ public class Presets {
 			FlowSettings.makeDefault(),
 			IslandSettings.makeDefault(),
 			ErosionFilterSettings.makeDefault(),
+			GlacierSettings.makeDefault(),
 			MiscellaneousSettings.makeDefault(),
 			PresentationSettings.makeDefault()
 		);

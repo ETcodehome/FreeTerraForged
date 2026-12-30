@@ -49,6 +49,7 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
                                 oceanicBounds[0], oceanicBounds[1], oceanicBounds[2], oceanicBounds[3],
                                 true, PosUtil.pack(x, z)
                         );
+                        graph = etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
                         VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, worldSeed);
                         return new Rivermap(x, z, carver);
                     }
@@ -80,6 +81,7 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
 
         HydrologyGraph graph = VoronoiHydrologySolver.solveDomain(
                 heightmap, settings, worldSeed, minX, minZ, maxX, maxZ, true, ownerClusterKey);
+        graph = etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
         VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, worldSeed);
         return new Rivermap(x, z, carver);
     }

@@ -19,6 +19,7 @@ import etcodehome.freeterraforged.world.worldgen.runtime.CapabilityState;
 import etcodehome.freeterraforged.world.worldgen.runtime.PlanDescriptor;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenFacet;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
@@ -225,7 +226,7 @@ class MultiBiomeOutwardSweepOptimizationTest {
 	}
 
 	@Test
-	@DisplayName("Options A + B pre-sample tile skip rejects offshore ocean & inactive Voronoi regions while protecting caves and land")
+	@DisplayName("Options A + B pre-sample tile skip rejects offshore ocean & inactive provider regions while protecting caves and land")
 	void preSampleTileSkipRespectsOceanLandCavesAndDomains() {
 		Preset preset = Presets.makeFTFDefault();
 		HolderLookup.Provider previewLookups = preset.buildPreviewLookups(registries);
@@ -307,26 +308,26 @@ class MultiBiomeOutwardSweepOptimizationTest {
 				}
 
 				if (!testedInactiveDomain && centerCp >= genCtx.heightmap.controlPoints().inland) {
-					probe.reset();
-					boolean nearEdge = genCtx.heightmap.climate().applyInitialRegion(probe, xm, zm);
-					if (!nearEdge) {
-						ResourceLocation tileDomain = providers.selectDomain(probe.biomeRegionX, probe.biomeRegionZ);
-						MultiBiomeOutwardSweep.DynamicTargetFilter.Snapshot matchingSnap =
-							tileDomain.equals(domainA) ? domainAOnly : domainBOnly;
-						MultiBiomeOutwardSweep.DynamicTargetFilter.Snapshot otherSnap =
-							tileDomain.equals(domainA) ? domainBOnly : domainAOnly;
-						boolean skippedOther = MultiBiomeOutwardSweep.canSkipTilePreSample(
-							x0, z0, step, tileCells, genCtx, false, providers, probe, otherSnap, false
+					long packed = genCtx.heightmap.climate().resolveProviderCell(xm, zm);
+					ResourceLocation tileDomain = providers.selectDomain(
+						PosUtil.unpackLeft(packed),
+						PosUtil.unpackRight(packed)
+					);
+					MultiBiomeOutwardSweep.DynamicTargetFilter.Snapshot matchingSnap =
+						tileDomain.equals(domainA) ? domainAOnly : domainBOnly;
+					MultiBiomeOutwardSweep.DynamicTargetFilter.Snapshot otherSnap =
+						tileDomain.equals(domainA) ? domainBOnly : domainAOnly;
+					boolean skippedOther = MultiBiomeOutwardSweep.canSkipTilePreSample(
+						x0, z0, step, tileCells, genCtx, false, providers, probe, otherSnap, false
+					);
+					if (skippedOther) {
+						testedInactiveDomain = true;
+						assertFalse(
+							MultiBiomeOutwardSweep.canSkipTilePreSample(
+								x0, z0, step, tileCells, genCtx, false, providers, probe, matchingSnap, false
+							),
+							"Interior tile of active provider domain must NOT be skipped"
 						);
-						if (skippedOther) {
-							testedInactiveDomain = true;
-							assertFalse(
-								MultiBiomeOutwardSweep.canSkipTilePreSample(
-									x0, z0, step, tileCells, genCtx, false, providers, probe, matchingSnap, false
-								),
-								"Interior tile of active provider domain must NOT be skipped"
-							);
-						}
 					}
 				}
 			}

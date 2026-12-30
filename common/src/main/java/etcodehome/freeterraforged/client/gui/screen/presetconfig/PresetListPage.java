@@ -90,6 +90,7 @@ public class PresetListPage extends BisectedPage<PresetConfigScreen, AbstractWid
 	public void init() {
 		super.init();
 		this.screen.resetPreviewNavigation();
+		this.screen.previewSearch().reset();
 
 		// Change screen "Next" button label to "Edit"
 		this.screen.nextButton.setMessage(Component.translatable("freeterraforged.gui.button.edit"));

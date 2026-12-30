@@ -6,6 +6,9 @@ import java.util.Comparator;
 import java.util.List;
 
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 
 /**
@@ -40,6 +43,7 @@ final class FloodplainSynthesizer {
     private FloodplainSynthesizer() {}
 
     static SynthesisResult synthesize(
+            Heightmap heightmap,
             JitteredDelaunayMesh mesh,
             float[] rawH,
             boolean[] isOcean,
@@ -47,6 +51,9 @@ final class FloodplainSynthesizer {
             boolean[] isRiverNode,
             HydrologyGraph.RiverReach[] reaches,
             HydrologyGraph.DeltaFan[] deltas,
+            int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
             RiverSettings settings,
             Levels levels,
             float streamHeadQ,
@@ -62,12 +69,16 @@ final class FloodplainSynthesizer {
         float bifurcationChance = Math.clamp(cfg.bifurcationChance, 0.0F, 1.0F);
         float waterLevel = levels.water;
         float unit = levels.unit;
+        float shallowOceanCP = heightmap != null ? heightmap.controlPoints().shallowOcean : 0.0F;
+        UpliftContinentGenerator uplift = (heightmap != null && enforceOwnerCluster
+                && heightmap.continent() instanceof UpliftContinentGenerator u) ? u : null;
+        Cell probe = heightmap != null ? new Cell() : null;
 
         // 1. Identify eligible low-gradient inland reaches (Order >= 2, strongly favoring Order 3-4 trunks)
         List<ReachCandidate> candidates = new ArrayList<>();
         for (int i = 0; i < reaches.length; i++) {
             HydrologyGraph.RiverReach r = reaches[i];
-            if (r.distributary || r.xs.length < 7) continue;
+            if (r.distributary || r.floodplainBraid || r.xs.length < 7) continue;
             if (r.strahlerOrder < 2) continue;
 
             int n = r.xs.length;
@@ -90,11 +101,14 @@ final class FloodplainSynthesizer {
             if (wetCount > n * 0.48F) continue;
 
             // Require genuine lowland/piedmont gradient (avoid steep mountain torrents & deep alpine gorges
-            // so incised canyons never steal regional spacing slots from true flat alluvial valleys)
+            // so incised canyons never steal regional spacing slots from true flat alluvial valleys).
+            // Post-Pass-A r.terrainY stores the lateral flank max, so use a slightly wider coarse filter
+            // here and let exact 1:1 centerline + lateral validation decide before claiming a slot.
             float dropBlocks = Math.max(0.0F, (r.waterY[0] - r.waterY[n - 1]) / unit);
             float avgSlope = dropBlocks / totalLen;
             float meanExcess = sumExcess / n;
-            if (avgSlope > 0.030F || meanExcess > 24.0F) continue;
+            float coarseExcessCap = heightmap != null ? 55.0F : 24.0F;
+            if (avgSlope > 0.032F || meanExcess > coarseExcessCap) continue;
 
             // Must not be submerged ocean (coastal delta mouths are explicitly excluded below via nearDelta)
             int mid = n / 2;
@@ -175,7 +189,10 @@ final class FloodplainSynthesizer {
             if (tooClose) continue;
 
             HydrologyGraph.FloodplainZone zone = buildFloodplainZone(
-                    result.size(), r, outReaches, mesh, rawH, isOcean, isLakeCell, isRiverNode,
+                    result.size(), cand.reachIdx, r, outReaches,
+                    heightmap, probe, uplift, mesh, rawH, isOcean, isLakeCell, isRiverNode,
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                    enforceOwnerCluster, ownerClusterKey, shallowOceanCP,
                     waterLevel, unit, streamHeadQ, widthScale, bifurcationChance, slopeRatio, h
             );
             if (zone != null) {
@@ -190,46 +207,31 @@ final class FloodplainSynthesizer {
         );
     }
 
-    private static HydrologyGraph.FloodplainZone buildFloodplainZone(
-            int id,
+    private record SpineData(
+            int startIdx,
+            int endIdx,
+            float[] arc,
+            float spanLen,
+            float[] xs,
+            float[] zs,
+            float[] wy,
+            float[] bedR,
+            float[] halfW,
+            float actualPeak
+    ) {}
+
+    private static SpineData buildFloodplainSpine(
             HydrologyGraph.RiverReach reach,
-            List<HydrologyGraph.RiverReach> outReaches,
-            JitteredDelaunayMesh mesh,
-            float[] rawH,
-            boolean[] isOcean,
-            boolean[] isLakeCell,
-            boolean[] isRiverNode,
+            int startIdx,
+            int endIdx,
+            float basePeakHalfW,
             float waterLevel,
-            float unit,
-            float streamHeadQ,
-            float widthScale,
-            float bifurcationChance,
-            float slopeRatio,
             long hash
     ) {
-        int srcN = reach.xs.length;
-        // Trim any lake/ocean terminal vertices off the floodplain span
-        int startIdx = 0;
-        while (startIdx < srcN - 3) {
-            int ni = mesh.findNearestNode(reach.xs[startIdx], reach.zs[startIdx]);
-            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni]) {
-                break;
-            }
-            startIdx++;
-        }
-        int endIdx = srcN - 1;
-        while (endIdx > startIdx + 3) {
-            int ni = mesh.findNearestNode(reach.xs[endIdx], reach.zs[endIdx]);
-            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni]) {
-                break;
-            }
-            endIdx--;
-        }
         int spanCount = endIdx - startIdx + 1;
         if (spanCount < 5) {
             return null;
         }
-
         float[] arc = new float[spanCount];
         for (int i = 1; i < spanCount; i++) {
             int a = startIdx + i - 1;
@@ -240,6 +242,10 @@ final class FloodplainSynthesizer {
         }
         float spanLen = arc[spanCount - 1];
         if (spanLen < 200.0F) {
+            return null;
+        }
+        float peakHalfW = Math.min(basePeakHalfW, spanLen * 0.34F);
+        if (peakHalfW < 42.0F) {
             return null;
         }
 
@@ -284,14 +290,6 @@ final class FloodplainSynthesizer {
             if (wy[i] < waterLevel) wy[i] = waterLevel;
         }
 
-        float qRatio = Math.max(1.0F, reach.discharge[endIdx] / Math.max(1.0F, streamHeadQ));
-        float qScale = Math.clamp((float) Math.pow(qRatio / 6.0F, 0.25), 0.72F, 2.10F);
-        float peakHalfW = Math.clamp((86.0F + 44.0F * qScale) * widthScale, 48.0F, 275.0F);
-        peakHalfW = Math.min(peakHalfW, spanLen * 0.34F);
-        if (peakHalfW < 42.0F) {
-            return null;
-        }
-
         float phase = hashFloat01(hash ^ 0x4F1BBCDCBFA53E0AL) * (float) (Math.PI * 2.0);
         float[] halfW = new float[n];
         float actualPeak = 0.0F;
@@ -312,6 +310,150 @@ final class FloodplainSynthesizer {
             halfW[i] = hw;
             if (hw > actualPeak) actualPeak = hw;
         }
+        return new SpineData(startIdx, endIdx, arc, spanLen, xs, zs, wy, bedR, halfW, actualPeak);
+    }
+
+    private static HydrologyGraph.FloodplainZone buildFloodplainZone(
+            int id,
+            int reachIdx,
+            HydrologyGraph.RiverReach reach,
+            List<HydrologyGraph.RiverReach> outReaches,
+            Heightmap heightmap,
+            Cell probe,
+            UpliftContinentGenerator uplift,
+            JitteredDelaunayMesh mesh,
+            float[] rawH,
+            boolean[] isOcean,
+            boolean[] isLakeCell,
+            boolean[] isRiverNode,
+            int domainMinX, int domainMinZ, int domainMaxX, int domainMaxZ,
+            boolean enforceOwnerCluster,
+            long ownerClusterKey,
+            float shallowOceanCP,
+            float waterLevel,
+            float unit,
+            float streamHeadQ,
+            float widthScale,
+            float bifurcationChance,
+            float slopeRatio,
+            long hash
+    ) {
+        int srcN = reach.xs.length;
+        // Trim any lake/ocean terminal vertices off the floodplain span
+        int startIdx = 0;
+        while (startIdx < srcN - 3) {
+            int ni = mesh.findNearestNode(reach.xs[startIdx], reach.zs[startIdx]);
+            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni]) {
+                break;
+            }
+            startIdx++;
+        }
+        int endIdx = srcN - 1;
+        while (endIdx > startIdx + 3) {
+            int ni = mesh.findNearestNode(reach.xs[endIdx], reach.zs[endIdx]);
+            if (ni >= 0 && !isOcean[ni] && !isLakeCell[ni]) {
+                break;
+            }
+            endIdx--;
+        }
+        if (endIdx - startIdx + 1 < 5) {
+            return null;
+        }
+
+        float qRatio = Math.max(1.0F, reach.discharge[endIdx] / Math.max(1.0F, streamHeadQ));
+        float qScale = Math.clamp((float) Math.pow(qRatio / 6.0F, 0.25), 0.72F, 2.10F);
+        float basePeakHalfW = Math.clamp((86.0F + 44.0F * qScale) * widthScale, 48.0F, 275.0F);
+
+        // Step 1: Build and validate the full reach span first so valid long alluvial valleys keep
+        // their full length, width, braided multi-thread network, and oxbow capacity intact.
+        SpineData spine = buildFloodplainSpine(reach, startIdx, endIdx, basePeakHalfW, waterLevel, hash);
+        if (spine == null) {
+            return null;
+        }
+
+        float validatedMaxExcess = 0.0F;
+        if (heightmap != null) {
+            validatedMaxExcess = HydrologyGrounding.validateFloodplainGeometry(
+                    heightmap, probe, uplift, spine.xs, spine.zs, spine.wy, spine.halfW,
+                    domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                    enforceOwnerCluster, ownerClusterKey, waterLevel, unit, shallowOceanCP
+            );
+            // Step 2 (Fallback): If the full reach failed only because an upstream/downstream end
+            // clips a gorge, plateau, or cluster boundary, rescue the longest contiguous valid
+            // alluvial sub-span instead of discarding the entire valley.
+            if (validatedMaxExcess < 0.0F) {
+                int spanCount = endIdx - startIdx + 1;
+                float probeHw = Math.min(basePeakHalfW, spine.spanLen * 0.34F);
+                int bestA = -1, bestB = -1;
+                float bestLen = 0.0F;
+                int runStart = -1;
+                int step = Math.max(1, spanCount / 22);
+                for (int off = 0; off < spanCount; off += step) {
+                    int idx = startIdx + off;
+                    int prevIdx = Math.max(startIdx, idx - 1);
+                    int nextIdx = Math.min(endIdx, idx + 1);
+                    float dx = reach.xs[nextIdx] - reach.xs[prevIdx];
+                    float dz = reach.zs[nextIdx] - reach.zs[prevIdx];
+                    float len = (float) Math.sqrt(dx * dx + dz * dz);
+                    boolean ok = false;
+                    if (len >= 1.0e-3F) {
+                        float nx = -dz / len;
+                        float nz = dx / len;
+                        float uApprox = spine.arc[off] / Math.max(1.0F, spine.spanLen);
+                        float envApprox = (uApprox < 0.22F) ? (uApprox / 0.22F) : (uApprox > 0.78F ? (1.0F - uApprox) / 0.22F : 1.0F);
+                        float localHw = Math.max(24.0F, probeHw * Math.clamp(envApprox, 0.25F, 1.0F));
+                        float stEx = HydrologyGrounding.validateFloodplainStation(
+                                heightmap, probe, uplift, reach.xs[idx], reach.zs[idx], nx, nz,
+                                Math.max(waterLevel, reach.waterY[idx]), localHw,
+                                domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                                enforceOwnerCluster, ownerClusterKey, waterLevel, unit, shallowOceanCP
+                        );
+                        ok = stEx >= 0.0F;
+                    }
+                    if (ok) {
+                        if (runStart < 0) runStart = off;
+                        float runLen = spine.arc[off] - spine.arc[runStart];
+                        if (runLen > bestLen) {
+                            bestLen = runLen;
+                            bestA = runStart;
+                            bestB = off;
+                        }
+                    } else {
+                        runStart = -1;
+                    }
+                }
+                if (bestA < 0 || bestB - bestA + 1 < 5 || bestLen < 200.0F
+                        || (bestA == 0 && bestB == spanCount - 1)) {
+                    return null;
+                }
+                SpineData trimmed = buildFloodplainSpine(
+                        reach, startIdx + bestA, startIdx + bestB, basePeakHalfW, waterLevel, hash);
+                if (trimmed == null) {
+                    return null;
+                }
+                validatedMaxExcess = HydrologyGrounding.validateFloodplainGeometry(
+                        heightmap, probe, uplift, trimmed.xs, trimmed.zs, trimmed.wy, trimmed.halfW,
+                        domainMinX, domainMinZ, domainMaxX, domainMaxZ,
+                        enforceOwnerCluster, ownerClusterKey, waterLevel, unit, shallowOceanCP
+                );
+                if (validatedMaxExcess < 0.0F) {
+                    return null;
+                }
+                spine = trimmed;
+            }
+        }
+
+        startIdx = spine.startIdx;
+        endIdx = spine.endIdx;
+        float[] arc = spine.arc;
+        float spanLen = spine.spanLen;
+        float[] xs = spine.xs;
+        float[] zs = spine.zs;
+        float[] wy = spine.wy;
+        float[] bedR = spine.bedR;
+        float[] halfW = spine.halfW;
+        float actualPeak = spine.actualPeak;
+        int n = xs.length;
 
         // Synthesize optional bifurcating & criss-crossing braided distributaries across the alluvial floor
         List<HydrologyGraph.RiverReach> localBraids = new ArrayList<>();
@@ -320,7 +462,7 @@ final class FloodplainSynthesizer {
             float effBraidChance = Math.min(1.0F, bifurcationChance * (actualPeak >= 85.0F ? 1.55F : 1.30F));
             if (braidRoll < effBraidChance) {
                 synthesizeBraidedDistributaries(
-                        reach, startIdx, endIdx, arc, spanLen,
+                        reachIdx, reach, startIdx, endIdx, arc, spanLen,
                         xs, zs, halfW, actualPeak,
                         outReaches, localBraids,
                         mesh, isOcean, isLakeCell, isRiverNode,
@@ -336,11 +478,17 @@ final class FloodplainSynthesizer {
                 waterLevel, unit, spanLen, actualPeak, hash
         );
 
+        float bluffSlope = Math.max(2.3F, slopeRatio * 1.25F);
         float maxBluffRun = Math.min(180.0F, 48.0F * slopeRatio);
         float maxInf = Math.min(430.0F, actualPeak * 1.24F + maxBluffRun);
+        if (validatedMaxExcess > 0.0F) {
+            float requiredInf = actualPeak * 1.40F
+                    + Math.max(actualPeak * 0.65F, validatedMaxExcess * bluffSlope) + 48.0F;
+            maxInf = Math.max(maxInf, requiredInf);
+        }
 
         return new HydrologyGraph.FloodplainZone(
-                id, reach.id, xs, zs, wy, halfW, bedR, oxbows, localBraids.size(), actualPeak, maxInf
+                id, reachIdx, xs, zs, wy, halfW, bedR, oxbows, localBraids.size(), actualPeak, maxInf
         );
     }
 
@@ -356,6 +504,7 @@ final class FloodplainSynthesizer {
      * profile so crossings and rejoin junctions maintain strictly zero uphill steps.
      */
     private static void synthesizeBraidedDistributaries(
+            int parentReachIdx,
             HydrologyGraph.RiverReach reach,
             int startIdx, int endIdx,
             float[] arc, float spanLen,
@@ -491,6 +640,7 @@ final class FloodplainSynthesizer {
                         reach.endorheic,
                         false,
                         true,
+                        parentReachIdx,
                         bxs, bzs, bwy, bty, bq, bBedR, bBedD, bBankW, maxInf
                 );
                 outReaches.add(loopReach);
@@ -539,6 +689,7 @@ final class FloodplainSynthesizer {
 
             HydrologyGraph.RiverReach cross = buildCrossTieChannel(
                     outReaches.size(),
+                    parentReachIdx,
                     Math.max(1, reach.strahlerOrder - 1),
                     reach.endorheic,
                     reach, startIdx, endIdx,
@@ -595,6 +746,7 @@ final class FloodplainSynthesizer {
 
                 HydrologyGraph.RiverReach subTie = buildCrossTieChannel(
                         outReaches.size(),
+                        parentReachIdx,
                         Math.max(1, reach.strahlerOrder - 1),
                         reach.endorheic,
                         reach, startIdx, endIdx,
@@ -615,7 +767,7 @@ final class FloodplainSynthesizer {
     }
 
     private static HydrologyGraph.RiverReach buildCrossTieChannel(
-            int id, int strahlerOrder, boolean endorheic,
+            int id, int parentReachIdx, int strahlerOrder, boolean endorheic,
             HydrologyGraph.RiverReach mainReach, int startIdx, int endIdx,
             float sx, float sz, float startAng,
             float ex, float ez, float endAng,
@@ -691,7 +843,7 @@ final class FloodplainSynthesizer {
 
         float maxInf = Math.max(20.0F, bedRadius * 1.4F + bW[pts / 2] * 2.0F);
         return new HydrologyGraph.RiverReach(
-                id, strahlerOrder, endorheic, false, true,
+                id, strahlerOrder, endorheic, false, true, parentReachIdx,
                 xs, zs, wy, ty, q, bR, bD, bW, maxInf
         );
     }
@@ -804,7 +956,7 @@ final class FloodplainSynthesizer {
         List<HydrologyGraph.OxbowLake> oxbows = new ArrayList<>(desired);
 
         float sideSign = ((hash & 1L) == 0L) ? 1.0F : -1.0F;
-        final float[] uOffsets = { 0.0F, -0.14F, 0.14F };
+        final float[] uOffsets = { 0.0F, -0.14F, 0.14F, -0.24F, 0.24F };
         for (int k = 0; k < desired; k++) {
             float baseU = (desired == 1)
                     ? 0.50F
@@ -859,6 +1011,7 @@ final class FloodplainSynthesizer {
                 float wobblePhase = hashFloat01(oh ^ 0xDEADL) * (float) (Math.PI * 2.0);
 
                 boolean valid = true;
+                float finalOxWaterY = oxWaterY;
                 for (int sideAttempt = 0; sideAttempt < 2; sideAttempt++) {
                     if (sideAttempt == 1) {
                         nx = -nx;
@@ -869,6 +1022,7 @@ final class FloodplainSynthesizer {
                         cz = zs[idx] + nz * centerOffset;
                     }
                     valid = true;
+                    float minSpanWy = oxWaterY;
                     for (int p = 0; p < pts; p++) {
                         float frac = (p / (float) (pts - 1)) - 0.5F;
                         float a = frac * sweep;
@@ -881,6 +1035,22 @@ final class FloodplainSynthesizer {
                         float pz = cz + rnz * localOut + rtz * localAlong;
                         oxs[p] = px;
                         ozs[p] = pz;
+
+                        // Clamp oxbow water level to the lowest floodplain spine elevation along its crescent
+                        float bestSpineD2 = Float.MAX_VALUE;
+                        float localSpineWy = oxWaterY;
+                        for (int si = 0; si < n; si++) {
+                            float sdx = px - xs[si];
+                            float sdz = pz - zs[si];
+                            float sd2 = sdx * sdx + sdz * sdz;
+                            if (sd2 < bestSpineD2) {
+                                bestSpineD2 = sd2;
+                                localSpineWy = wy[si];
+                            }
+                        }
+                        if (localSpineWy < minSpanWy) {
+                            minSpanWy = localSpineWy;
+                        }
 
                         float minRiverDist = minDistToPolyline(px, pz, activeReach.xs, activeReach.zs);
                         if (minRiverDist < bedR[idx] + oxRad + 12.0F) {
@@ -896,7 +1066,8 @@ final class FloodplainSynthesizer {
                         if (!valid) break;
 
                         int ni = mesh.findNearestNode(px, pz);
-                        if (ni < 0 || isOcean[ni] || isLakeCell[ni] || rawH[ni] <= waterLevel) {
+                        if (ni < 0 || isOcean[ni] || isLakeCell[ni] || rawH[ni] <= waterLevel
+                                || rawH[ni] < minSpanWy - 2.0F * unit) {
                             valid = false;
                             break;
                         }
@@ -908,11 +1079,14 @@ final class FloodplainSynthesizer {
                             }
                         }
                     }
-                    if (valid) break;
+                    if (valid) {
+                        finalOxWaterY = Math.max(waterLevel, minSpanWy);
+                        break;
+                    }
                 }
 
                 if (valid) {
-                    oxbows.add(new HydrologyGraph.OxbowLake(oxs, ozs, oxWaterY, oxRad, oxDepth));
+                    oxbows.add(new HydrologyGraph.OxbowLake(oxs, ozs, finalOxWaterY, oxRad, oxDepth));
                     sideSign = -sideSign;
                     break;
                 }

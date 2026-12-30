@@ -8,7 +8,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.filter.RegionFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 
 /** One transient, fully filtered terrain region used by a locate worker. */
-final class AuthoritativeRegion implements AutoCloseable {
+final class AuthoritativeRegion implements AutoCloseable, CellSampler.LookupOverride {
 	private static final ThreadLocal<AuthoritativeRegion> ACTIVE_REGION = new ThreadLocal<>();
 
 	private final GeneratorContext context;
@@ -30,10 +30,7 @@ final class AuthoritativeRegion implements AutoCloseable {
 		if (context.filters != null) {
 			context.filters.apply(this.grid);
 		}
-		this.lookupScope = CellSampler.pushLookupOverride(
-			context.lookup,
-			(blockX, blockZ, sampleClimate) -> this.lookup(blockX, blockZ)
-		);
+		this.lookupScope = CellSampler.pushLookupOverride(context.lookup, this);
 		this.previousRegion = ACTIVE_REGION.get();
 		ACTIVE_REGION.set(this);
 	}
@@ -57,11 +54,11 @@ final class AuthoritativeRegion implements AutoCloseable {
 			|| blockZ >= active.tile.minBlockZ() + ParallelFirstSearch.TILE_BLOCKS) {
 			return null;
 		}
-		return active.lookup(blockX, blockZ);
+		return active.lookup(blockX, blockZ, true);
 	}
 
 	Cell cell(int blockX, int blockZ) {
-		Cell cell = this.lookup(blockX, blockZ);
+		Cell cell = this.lookup(blockX, blockZ, true);
 		if (cell == null) {
 			throw new IllegalArgumentException(
 				"Coordinate " + blockX + "," + blockZ + " is outside the filtered locate region"
@@ -70,8 +67,14 @@ final class AuthoritativeRegion implements AutoCloseable {
 		return cell;
 	}
 
+	@Override
+	public int minimumSurfaceY(int x, int z) {
+		return PointFilterGrid.minimumSurfaceY(this.context, this.grid, x, z);
+	}
+
+	@Override
 	@Nullable
-	private Cell lookup(int blockX, int blockZ) {
+	public Cell lookup(int blockX, int blockZ, boolean sampleClimate) {
 		int localX = blockX - this.grid.getBlockX();
 		int localZ = blockZ - this.grid.getBlockZ();
 		if (localX < 0 || localX >= this.grid.getTotalSize()

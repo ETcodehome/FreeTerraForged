@@ -80,6 +80,9 @@ public class GeneratorContext implements AutoCloseable {
 		if (this.lookup != null) {
 			this.lookup.invalidateCaches();
 		}
+		if (this.filters != null && this.filters.tiles() != null) {
+			this.filters.tiles().close();
+		}
 		this.heightmap.close();
 	}
 }

@@ -10,14 +10,11 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
-import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
 import etcodehome.freeterraforged.world.worldgen.WorldgenFastPathHooks;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
-import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.surface.FTFSurfaceSystem;
 import etcodehome.freeterraforged.world.worldgen.surface.FastSurfaceBlockColumn;
+import etcodehome.freeterraforged.world.worldgen.surface.RiverSurfacePlacer;
 import etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule;
 import etcodehome.freeterraforged.world.worldgen.surface.rule.StrataRule;
 import org.spongepowered.asm.mixin.Final;
@@ -65,8 +62,6 @@ import etcodehome.freeterraforged.FTFCommon;
 @Implements(@Interface(iface = FTFSurfaceSystem.class, prefix = FTFCommon.MOD_ID + "$FTFSurfaceSystem$"))
 abstract class MixinSurfaceSystem {
 	private static final ResourceLocation GEOLOGY_RANDOM = FTFCommon.location("geology");
-	private static final int[] NEIGHBOR_X = {0, 0, 1, -1};
-	private static final int[] NEIGHBOR_Z = {-1, 1, 0, 0};
 	@Unique
 	private static final ThreadLocal<BlockPos.MutableBlockPos> freeterraforged$activeColumnPos = new ThreadLocal<>();
 	@Unique
@@ -366,176 +361,6 @@ abstract class MixinSurfaceSystem {
 
 	@Unique
 	private void freeterraforged$placeRiverWater(ChunkAccess chunk, BiomeManager biomeManager, GeneratorContext genCtx, NoiseChunk noiseChunk) {
-		var chunkPos = chunk.getPos();
-		int minBlockX = chunkPos.getMinBlockX();
-		int minBlockZ = chunkPos.getMinBlockZ();
-		IChunkCellsHolder holder = chunk instanceof IChunkCellsHolder h ? h : null;
-		Cell[] chunkCells = holder != null ? holder.freeterraforged$getOrCreateChunkCells(genCtx) : null;
-
-		Cell neighborScratch = new Cell();
-		java.util.function.BiFunction<Integer, Integer, Cell> cellGetter = (gx, gz) -> {
-			int lx = gx - minBlockX;
-			int lz = gz - minBlockZ;
-			if (chunkCells != null && lx >= -1 && lx <= 16 && lz >= -1 && lz <= 16
-					&& (chunkCells.length >= etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.HOLDER_ARRAY_LENGTH
-						|| (lx >= 0 && lx < 16 && lz >= 0 && lz < 16))) {
-				return etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.getPaddedCell(chunkCells, lx, lz);
-			}
-			boolean perfActive = WorldgenPerfTracker.isActive();
-			WorldgenPerfTracker.ThreadStats ts = perfActive ? WorldgenPerfTracker.threadStats() : null;
-			WorldgenPerfTracker.ApplyCellCaller prevCaller = null;
-			if (ts != null) {
-				prevCaller = ts.currentCaller;
-				ts.currentCaller = WorldgenPerfTracker.ApplyCellCaller.SURFACE_RIVER;
-			}
-			try {
-				return CellSampler.getCachedOrLookup(genCtx.lookup, gx, gz, false);
-			} finally {
-				if (ts != null) {
-					ts.currentCaller = prevCaller;
-				}
-			}
-		};
-
-		var levels = genCtx.heightmap.levels();
-		float oceanLevel = levels.water;
-		int oceanY = levels.scale(oceanLevel);
-		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-		BlockState water = Blocks.WATER.defaultBlockState();
-		BlockState flowingWater = water.setValue(BlockStateProperties.LEVEL, 1);
-		BlockState stone = Blocks.STONE.defaultBlockState();
-
-		// Iterate over the 16x16 chunk exactly once
-		for (int localX = 0; localX < 16; localX++) {
-			for (int localZ = 0; localZ < 16; localZ++) {
-				int globalX = minBlockX + localX;
-				int globalZ = minBlockZ + localZ;
-
-				Cell cell = chunkCells != null
-					? chunkCells[localZ * 16 + localX]
-					: genCtx.lookup.lookup(globalX, globalZ);
-				// Wetland basins always hold water. Their riverWaterLevel is the continental uplift offset,
-				// which is exactly 0 on the lowest water table step, so it can't double as the "has water" flag.
-				boolean isWaterCell = cell.terrain.isWetland()
-						|| ((cell.terrain.isRiver() || cell.terrain.isLake()) && cell.riverWaterLevel > 0);
-				int scaledY = levels.scale(cell.height);
-
-				if (isWaterCell) {
-					int waterY = freeterraforged$resolveWaterY(cell, levels, oceanLevel, oceanY);
-
-					if (waterY > scaledY) {
-						boolean isTransitionColumn = false;
-						boolean multiBlockDrop = false;
-						int lowestNeighborWaterY = waterY;
-
-						// Check neighbors to determine if we are an edge/waterfall
-						for (int i = 0; i < 4; i++) {
-							int nx = globalX + NEIGHBOR_X[i];
-							int nz = globalZ + NEIGHBOR_Z[i];
-
-							var neighborCell = cellGetter.apply(nx, nz);
-
-							// Only consider the neighbor's water height if it is actually a water cell
-							boolean nIsWaterCell = neighborCell.terrain.isWetland()
-									|| ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake()) && neighborCell.riverWaterLevel > 0);
-							if (nIsWaterCell) {
-								int nWaterY = freeterraforged$resolveWaterY(neighborCell, levels, levels.water, oceanY);
-
-								if (nWaterY < waterY) {
-									isTransitionColumn = true;
-									lowestNeighborWaterY = Math.min(lowestNeighborWaterY, nWaterY);
-									if (waterY - nWaterY > 1) {
-										multiBlockDrop = true;
-									}
-								}
-							}
-						}
-
-						// adjust this column to be averaged so it makes the waterfalls more natural like.
-						if (isTransitionColumn && multiBlockDrop) {
-							scaledY = (scaledY + lowestNeighborWaterY) / 2;
-						}
-
-						// Build the water column in our OWN chunk down to the needed depth
-						for (int wy = scaledY + 1; wy <= waterY; wy++) {
-							boolean isTopBlock = wy == waterY;
-							pos.set(globalX, wy, globalZ);
-
-							if (isTopBlock && isTransitionColumn && multiBlockDrop) {
-								chunk.setBlockState(pos, water, false);
-								chunk.markPosForPostprocessing(pos);
-							}
-							else if (isTopBlock && isTransitionColumn && !multiBlockDrop) {
-								if (biomeManager.getBiome(pos).value().coldEnoughToSnow(pos)) {
-									// Place Ice instead of liquid water to keep frozen rivers continuous
-									chunk.setBlockState(pos, Blocks.ICE.defaultBlockState(), false);
-								} else {
-									chunk.setBlockState(pos, flowingWater, false);
-								}
-							}
-							else if (!isTopBlock && multiBlockDrop) {
-								// If we are dropping multiple blocks, fill the gap down to the lowest neighbor with water instead of stone
-								if (wy > lowestNeighborWaterY) {
-									chunk.setBlockState(pos, flowingWater, false);
-									chunk.markPosForPostprocessing(pos);
-								} else {
-									chunk.setBlockState(pos, stone, false);
-								}
-							}
-							else {
-								chunk.setBlockState(pos, water, false);
-								if (isTopBlock) {
-									chunk.markPosForPostprocessing(pos);
-								}
-							}
-						}
-					}
-				} else {
-
-					// GASKET LOGIC
-					// Only run gasket logic if this land cell is above ocean level
-					if (scaledY >= oceanY) {
-
-						// GASKET LOGIC: Soft fade using riverMask
-						int maxNeighborWaterY = scaledY;
-
-						// Check neighbors for water and record the strongest mask influence
-						for (int i = 0; i < 4; i++) {
-							int nx = globalX + NEIGHBOR_X[i];
-							int nz = globalZ + NEIGHBOR_Z[i];
-							var neighborCell = cellGetter.apply(nx, nz);
-
-							if ((neighborCell.terrain.isRiver() || neighborCell.terrain.isLake()) && neighborCell.riverWaterLevel > 0) {
-								int nWaterY = freeterraforged$resolveWaterY(neighborCell, levels, oceanLevel, oceanY);
-
-								if (nWaterY > maxNeighborWaterY) {
-									maxNeighborWaterY = nWaterY;
-								}
-							}
-						}
-
-						// If a neighboring water block is higher than our terrain, build a stone pillar up to match it.
-						if (maxNeighborWaterY > scaledY) {
-							for (int wy = scaledY + 1; wy <= maxNeighborWaterY; wy++) {
-								pos.set(globalX, wy, globalZ);
-								chunk.setBlockState(pos, stone, false);
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
-	private static int freeterraforged$resolveWaterY(Cell cell, etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels levels, float oceanLevel, int oceanY) {
-		float waterNorm = (cell.riverWaterLevel > 0.0F)
-				? cell.riverWaterLevel
-				: (ContinentalHydrology.getComplexWaterHeight(
-						cell.waterTable,
-						cell.upliftVerticalScale,
-						cell.continentSizeModifier,
-						levels) + oceanLevel);
-		int waterY = levels.scale(waterNorm);
-		return Math.max(oceanY, waterY);
+		RiverSurfacePlacer.placeRiverWater(chunk, biomeManager, genCtx, noiseChunk);
 	}
 }
