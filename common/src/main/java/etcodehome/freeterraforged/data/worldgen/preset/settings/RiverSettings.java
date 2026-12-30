@@ -15,7 +15,8 @@ public class RiverSettings {
         Channel.CODEC.fieldOf("channels").orElseGet(Channel::makeDefault).forGetter(o -> o.channels),
         Lake.CODEC.fieldOf("lakes").orElseGet(Lake::makeDefault).forGetter(o -> o.lakes),
         Delta.CODEC.fieldOf("deltas").orElseGet(Delta::makeDefault).forGetter(o -> o.deltas),
-        Floodplain.CODEC.fieldOf("floodplains").orElseGet(Floodplain::makeDefault).forGetter(o -> o.floodplains)
+        Floodplain.CODEC.fieldOf("floodplains").orElseGet(Floodplain::makeDefault).forGetter(o -> o.floodplains),
+        Waterfall.CODEC.fieldOf("waterfalls").orElseGet(Waterfall::makeDefault).forGetter(o -> o.waterfalls)
     ).apply(instance, RiverSettings::new));
 
     public int seedOffset;
@@ -25,6 +26,7 @@ public class RiverSettings {
     public Lake lakes;
     public Delta deltas;
     public Floodplain floodplains;
+    public Waterfall waterfalls;
 
     public RiverSettings(
             int seedOffset,
@@ -33,7 +35,7 @@ public class RiverSettings {
             Channel channels,
             Lake lakes
     ) {
-        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, Delta.makeDefault(), Floodplain.makeDefault());
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, Delta.makeDefault(), Floodplain.makeDefault(), Waterfall.makeDefault());
     }
 
     public RiverSettings(
@@ -44,7 +46,7 @@ public class RiverSettings {
             Lake lakes,
             Delta deltas
     ) {
-        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, deltas, Floodplain.makeDefault());
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, deltas, Floodplain.makeDefault(), Waterfall.makeDefault());
     }
 
     public RiverSettings(
@@ -56,6 +58,19 @@ public class RiverSettings {
             Delta deltas,
             Floodplain floodplains
     ) {
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, deltas, floodplains, Waterfall.makeDefault());
+    }
+
+    public RiverSettings(
+            int seedOffset,
+            float drainageDensity,
+            int maxBreachDistance,
+            Channel channels,
+            Lake lakes,
+            Delta deltas,
+            Floodplain floodplains,
+            Waterfall waterfalls
+    ) {
         this.seedOffset = seedOffset;
         this.drainageDensity = drainageDensity;
         this.maxBreachDistance = maxBreachDistance;
@@ -63,6 +78,7 @@ public class RiverSettings {
         this.lakes = lakes != null ? lakes.copy() : Lake.makeDefault();
         this.deltas = deltas != null ? deltas.copy() : Delta.makeDefault();
         this.floodplains = floodplains != null ? floodplains.copy() : Floodplain.makeDefault();
+        this.waterfalls = waterfalls != null ? waterfalls.copy() : Waterfall.makeDefault();
     }
 
     public RiverSettings copy() {
@@ -73,7 +89,8 @@ public class RiverSettings {
                 this.channels.copy(),
                 this.lakes.copy(),
                 this.deltas.copy(),
-                this.floodplains.copy()
+                this.floodplains.copy(),
+                this.waterfalls.copy()
         );
     }
 
@@ -279,6 +296,35 @@ public class RiverSettings {
         }
     }
 
+    /**
+     * Stepped waterfalls along steep river reaches and tall cliffside waterfall streams.
+     */
+    public static class Waterfall {
+        public static final boolean DEFAULT_ENABLED = true;
+        public static final boolean DEFAULT_TALL_FALLS = true;
+
+        public static final Codec<Waterfall> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.BOOL.fieldOf("enabled").orElse(DEFAULT_ENABLED).forGetter(o -> o.enabled),
+            Codec.BOOL.fieldOf("tallFalls").orElse(DEFAULT_TALL_FALLS).forGetter(o -> o.tallFalls)
+        ).apply(instance, Waterfall::new));
+
+        public boolean enabled;
+        public boolean tallFalls;
+
+        public Waterfall(boolean enabled, boolean tallFalls) {
+            this.enabled = enabled;
+            this.tallFalls = tallFalls;
+        }
+
+        public Waterfall copy() {
+            return new Waterfall(this.enabled, this.tallFalls);
+        }
+
+        public static Waterfall makeDefault() {
+            return new Waterfall(DEFAULT_ENABLED, DEFAULT_TALL_FALLS);
+        }
+    }
+
     public static RiverSettings makeDefault() {
         return new RiverSettings(
                 DEFAULT_SEED_OFFSET,
@@ -287,7 +333,8 @@ public class RiverSettings {
                 Channel.makeDefault(),
                 Lake.makeDefault(),
                 Delta.makeDefault(),
-                Floodplain.makeDefault()
+                Floodplain.makeDefault(),
+                Waterfall.makeDefault()
         );
     }
 }

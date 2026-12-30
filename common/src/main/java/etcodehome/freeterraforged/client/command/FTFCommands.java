@@ -180,6 +180,8 @@ public class FTFCommands {
                 .then(LocateTerrainCommand.build())
 				.then(PresetCommand.build())
 				.then(PreviewCommand.build())
+				.then(etcodehome.freeterraforged.world.worldgen.glacier.Commands.buildGlacier())
+				.then(etcodehome.freeterraforged.world.worldgen.glacier.Commands.buildWaterfall())
         );
     }
 

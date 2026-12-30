@@ -573,6 +573,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 			super.buildSurface(region, structureManager, randomState, chunk);
 			long tRules1 = perfActive ? System.nanoTime() : 0L;
 			stage.surfaceColumns().apply(region, this, chunk, stage.possibleBiomes());
+			etcodehome.freeterraforged.world.worldgen.glacier.Passes.surface(chunk, this.generatorContext().orElse(null));
 			long tCols1 = perfActive ? System.nanoTime() : 0L;
 			if (perfActive) {
 				WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
@@ -676,6 +677,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		this.activeBiomeDecoration.set(stagePlan);
 		try {
 			super.applyBiomeDecoration(level, chunk, structureManager);
+			etcodehome.freeterraforged.world.worldgen.glacier.Passes.late(level, chunk, this.generatorContext().orElse(null));
 		} finally {
 			if (previous == null) {
 				this.activeBiomeDecoration.remove();
@@ -722,6 +724,7 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		this.activeStructures.set(plan);
 		try {
 			super.createStructures(registries, structureState, structureManager, chunk, templates);
+			etcodehome.freeterraforged.world.worldgen.glacier.Passes.structures(chunk, this.generatorContext().orElse(null));
 		} finally {
 			if (previous == null) {
 				this.activeStructures.remove();

@@ -525,6 +525,8 @@ public class FloatingHydrologyTest {
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(brisingrJson)).getOrThrow();
+        // Historical coordinate regression test authored prior to stepped waterfalls
+        preset.rivers().waterfalls.enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         long seed = 377185327963139333L;
@@ -718,6 +720,8 @@ public class FloatingHydrologyTest {
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(vanillaProJson)).getOrThrow();
+        // Historical coordinate regression test authored prior to stepped waterfalls
+        preset.rivers().waterfalls.enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         long seed = WorldOptions.parseSeed("meow").orElseThrow();
 
@@ -799,9 +803,11 @@ public class FloatingHydrologyTest {
     @DisplayName("Seed 1337 alpine cascade at (19924, -3123) is recessed inside its lateral banks without floating")
     void testAlpineCascadeAt19924IsNotFloating() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        // Historical coordinate regression test authored prior to meta-region stratovolcanoes
+        // Historical coordinate regression test authored prior to meta-region stratovolcanoes and waterfalls
         Preset preset = Presets.makeFTFDefault().copy();
         preset.terrain().stratovolcano.enabled = false;
+        preset.rivers().waterfalls.enabled = false;
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 1337L)) {
@@ -956,6 +962,9 @@ public class FloatingHydrologyTest {
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(issue409Json)).getOrThrow();
+        // Historical coordinate regression test authored prior to waterfalls and glaciers
+        preset.rivers().waterfalls.enabled = false;
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         long seed = -6549147491495348229L;

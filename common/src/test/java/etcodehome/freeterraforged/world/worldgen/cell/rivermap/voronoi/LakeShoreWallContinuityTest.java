@@ -410,6 +410,8 @@ public class LakeShoreWallContinuityTest {
             JsonElement json = JsonParser.parseString(jsonStr);
             preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, json)
                     .getOrThrow(msg -> new IllegalStateException("Failed to parse issue458_preset.json: " + msg));
+            // Historical corridor regression test authored prior to stepped waterfalls (which drop inside this corridor)
+            preset.rivers().waterfalls.enabled = false;
         }
 
         long seed = "e".hashCode(); // Seed "e" -> 101L
