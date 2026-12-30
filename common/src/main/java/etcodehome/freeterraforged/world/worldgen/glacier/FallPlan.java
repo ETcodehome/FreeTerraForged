@@ -3,13 +3,16 @@ package etcodehome.freeterraforged.world.worldgen.glacier;
 import etcodehome.freeterraforged.FTFCommon;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionInstance;
 
 /** Puts waterfalls into the rivers FTF has planned for a continent, and adds the streams of the tall falls (from RiverFinish and Junctions of Wild Filters). */
 public final class FallPlan {
@@ -26,7 +29,10 @@ public final class FallPlan {
         }
         try {
             long start = System.nanoTime();
-            HydrologyGraph.RiverReach[] reaches = stepped(heightmap, graph.reaches, graph.lakes, heightmap.levels());
+            List<MetaRegionInstance> activeCalderas = Crater.activeCalderasInBounds(
+                heightmap, graph.domainMinX - 1024, graph.domainMinZ - 1024, graph.domainMaxX + 1024, graph.domainMaxZ + 1024
+            );
+            HydrologyGraph.RiverReach[] reaches = stepped(heightmap, graph.reaches, graph.lakes, heightmap.levels(), activeCalderas);
             HydrologyGraph made = with(graph, reaches);
             if (settings.waterfalls.tallFalls) {
                 HydrologyGraph all = TallFalls.add(made, heightmap, settings, seed, x, z);
@@ -38,7 +44,7 @@ public final class FallPlan {
                     }
                     List<HydrologyGraph.RiverReach> kept = new ArrayList<>(Arrays.asList(reaches));
                     for (int i = reaches.length; i < all.reaches.length; i++) {
-                        if (!OldChunks.touch(all.reaches[i]) && !Crater.touchesActiveCaldera(heightmap, all.reaches[i])) {
+                        if (!OldChunks.touch(all.reaches[i]) && !Crater.touchesActiveCaldera(activeCalderas, all.reaches[i])) {
                             kept.add(Extra.copy(all.reaches[i], id++));
                         }
                     }
@@ -73,11 +79,24 @@ public final class FallPlan {
     /** How near (blocks) its spring a thin stream may not fall, to lie deeper than so many blocks in the land within so many more; how long what is left of it must be. */
     private static final float AT_ONCE = 16.0F, BURIED = 9.0F, HEAD = 48.0F, WORTH = 48.0F;
 
+    private static final int END_BUCKET_SHIFT = 6; // 64-block spatial hash buckets for O(1) tributary endpoint lookups
+
+    private static long bucketKey(int bx, int bz) {
+        return ((long) bx << 32) ^ (bz & 0xFFFFFFFFL);
+    }
+
     /**
      * The rivers with falls in their steep runs. A thin stream that would fall right at its spring, and run on in a slot
      * through the hill it came out of, springs from the foot of that hill.
      */
-    static HydrologyGraph.RiverReach[] stepped(Heightmap heightmap, HydrologyGraph.RiverReach[] reaches, HydrologyGraph.LakeBasin[] lakes, Levels levels) {
+    static HydrologyGraph.RiverReach[] stepped(Heightmap heightmap, HydrologyGraph.RiverReach[] reaches, HydrologyGraph.LakeBasin[] lakes, Levels levels, List<MetaRegionInstance> activeCalderas) {
+        Map<Long, List<HydrologyGraph.RiverReach>> endBuckets = new HashMap<>(Math.max(16, reaches.length));
+        for (HydrologyGraph.RiverReach o : reaches) {
+            int end = o.xs.length - 1;
+            int bx = (int) Math.floor(o.xs[end]) >> END_BUCKET_SHIFT;
+            int bz = (int) Math.floor(o.zs[end]) >> END_BUCKET_SHIFT;
+            endBuckets.computeIfAbsent(bucketKey(bx, bz), k -> new ArrayList<>(2)).add(o);
+        }
         HydrologyGraph.RiverReach[] out = new HydrologyGraph.RiverReach[reaches.length];
         Ground.each(reaches.length, k -> {
             HydrologyGraph.RiverReach r = reaches[k], made = Falls.step(r, levels.unit, lakes, levels.water / levels.unit);
@@ -87,7 +106,7 @@ public final class FallPlan {
             }
             for (int again = 0; again < 4 && made != null; again++) {
                 float way = buried(heightmap, made, levels);
-                if (way <= 0.0F || !again(reaches, lakes, r, way)) {
+                if (way <= 0.0F || !again(endBuckets, lakes, r, way)) {
                     break;
                 }
                 int from = 0;
@@ -107,7 +126,7 @@ public final class FallPlan {
                 }
             }
             // (the fork drops a stream of which less than that is left; here FTF's river stays as it was planned)
-            out[k] = made == null || OldChunks.touch(made) || Crater.touchesActiveCaldera(heightmap, made) ? reaches[k] : made;
+            out[k] = made == null || OldChunks.touch(made) || Crater.touchesActiveCaldera(activeCalderas, made) ? reaches[k] : made;
         });
         return out;
     }
@@ -146,22 +165,41 @@ public final class FallPlan {
     }
 
     /** Whether a river can begin so many blocks further down: no lake feeds it, and no other water runs into the piece. */
-    private static boolean again(HydrologyGraph.RiverReach[] all, HydrologyGraph.LakeBasin[] lakes, HydrologyGraph.RiverReach r, float way) {
+    private static boolean again(Map<Long, List<HydrologyGraph.RiverReach>> endBuckets, HydrologyGraph.LakeBasin[] lakes, HydrologyGraph.RiverReach r, float way) {
         for (HydrologyGraph.LakeBasin lake : lakes) {
             if (Ground.covers(lake, r.xs[0], r.zs[0], 12.0F)) {
                 return false;
             }
         }
-        for (HydrologyGraph.RiverReach o : all) {
-            int end = o.xs.length - 1;
-            if (o.id == r.id && o.xs[end] == r.xs[r.xs.length - 1] && o.zs[end] == r.zs[r.zs.length - 1]) {
-                continue;
+        float rEndX = r.xs[r.xs.length - 1];
+        float rEndZ = r.zs[r.zs.length - 1];
+        float gone = 0.0F;
+        for (int i = 0; i < r.xs.length && gone < way + 16.0F; i++) {
+            float rx = r.xs[i];
+            float rz = r.zs[i];
+            if (i > 0) {
+                gone += (float) Math.hypot(rx - r.xs[i - 1], rz - r.zs[i - 1]);
             }
-            float gone = 0.0F;
-            for (int i = 0; i < r.xs.length && gone < way + 16.0F; i++) {
-                gone += i == 0 ? 0.0F : (float) Math.hypot(r.xs[i] - r.xs[i - 1], r.zs[i] - r.zs[i - 1]);
-                if (Math.hypot(o.xs[end] - r.xs[i], o.zs[end] - r.zs[i]) < 10.0) {
-                    return false;
+            int bx = (int) Math.floor(rx) >> END_BUCKET_SHIFT;
+            int bz = (int) Math.floor(rz) >> END_BUCKET_SHIFT;
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    List<HydrologyGraph.RiverReach> bucket = endBuckets.get(bucketKey(bx + dx, bz + dz));
+                    if (bucket == null) {
+                        continue;
+                    }
+                    for (int b = 0; b < bucket.size(); b++) {
+                        HydrologyGraph.RiverReach o = bucket.get(b);
+                        int end = o.xs.length - 1;
+                        if (o.id == r.id && o.xs[end] == rEndX && o.zs[end] == rEndZ) {
+                            continue;
+                        }
+                        float ddx = o.xs[end] - rx;
+                        float ddz = o.zs[end] - rz;
+                        if (ddx * ddx + ddz * ddz < 100.0F) {
+                            return false;
+                        }
+                    }
                 }
             }
         }

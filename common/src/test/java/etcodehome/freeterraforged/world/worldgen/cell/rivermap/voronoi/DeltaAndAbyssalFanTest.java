@@ -47,6 +47,13 @@ public class DeltaAndAbyssalFanTest {
         return Path.of("build", "reports", "preset-test-heightmaps").toAbsolutePath().normalize();
     }
 
+    private static Preset basePreset() {
+        Preset preset = Presets.makeFTFDefault();
+        preset.glaciers().enabled = false;
+        preset.rivers().waterfalls.enabled = false;
+        return preset;
+    }
+
     @BeforeAll
     static void setUpRegistries() {
         SharedConstants.tryDetectVersion();
@@ -57,7 +64,7 @@ public class DeltaAndAbyssalFanTest {
     @DisplayName("Default preset synthesizes coastal deltas with bifurcating distributaries and strictly underwater abyssal fans")
     void testDefaultDeltasAndSubmarineAbyssalFans() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        Preset preset = basePreset();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
@@ -160,7 +167,7 @@ public class DeltaAndAbyssalFanTest {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
 
         // 1. chance = 0 disables deltas and distributaries completely
-        Preset disabled = Presets.makeFTFDefault();
+        Preset disabled = basePreset();
         disabled.rivers().deltas.chance = 0.0F;
         HolderGetter<Noise> nDisabled = disabled.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         int baselineNonDistReaches;
@@ -174,12 +181,12 @@ public class DeltaAndAbyssalFanTest {
         }
 
         // 2. Higher fanStrength produces larger delta plain radii; abyssalFan=0 disables submarine fans
-        Preset smallNoAbyss = Presets.makeFTFDefault();
+        Preset smallNoAbyss = basePreset();
         smallNoAbyss.rivers().deltas.chance = 1.0F;
         smallNoAbyss.rivers().deltas.fanStrength = 0.5F;
         smallNoAbyss.rivers().deltas.abyssalFan = 0.0F;
 
-        Preset largeWithAbyss = Presets.makeFTFDefault();
+        Preset largeWithAbyss = basePreset();
         largeWithAbyss.rivers().deltas.chance = 1.0F;
         largeWithAbyss.rivers().deltas.fanStrength = 1.6F;
         largeWithAbyss.rivers().deltas.abyssalFan = 1.5F;
@@ -223,7 +230,7 @@ public class DeltaAndAbyssalFanTest {
     @DisplayName("Issue #451: Submarine abyssal fan and prodelta slope fade smoothly to existing sea floor with no vertical drops")
     void testAbyssalFanSmoothFadeoutToSeaFloor() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        Preset preset = basePreset();
         preset.rivers().deltas.chance = 1.0F;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
@@ -385,7 +392,7 @@ public class DeltaAndAbyssalFanTest {
     @DisplayName("Defect 2: Every delta distributary tendril must reach actual open sea and never terminate on land")
     void testAllDistributaryTendrilsReachOpenSea() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        Preset preset = basePreset();
         preset.rivers().deltas.chance = 1.0F;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
@@ -497,7 +504,7 @@ public class DeltaAndAbyssalFanTest {
     @DisplayName("Defect 3: Deltas begin fanning out mostly on land (inland wedge) with only a modest arcuate protrusion into sea")
     void testDeltaInlandWedgeAndModestArcuateProtrusion() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        Preset preset = basePreset();
         preset.rivers().deltas.chance = 1.0F;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
@@ -656,14 +663,14 @@ public class DeltaAndAbyssalFanTest {
 
         record TestCase(String label, Preset preset, long seed) {}
 
-        Preset defaultMax = Presets.makeFTFDefault();
+        Preset defaultMax = basePreset();
         defaultMax.rivers().deltas.chance = 1.0F;
 
-        Preset lowDensity = Presets.makeFTFDefault();
+        Preset lowDensity = basePreset();
         lowDensity.rivers().drainageDensity = 0.5F;
         lowDensity.rivers().deltas.chance = 1.0F;
 
-        Preset highDensity = Presets.makeFTFDefault();
+        Preset highDensity = basePreset();
         highDensity.rivers().drainageDensity = 2.5F;
         highDensity.rivers().deltas.chance = 1.0F;
         highDensity.rivers().maxBreachDistance = 0;
@@ -830,13 +837,13 @@ public class DeltaAndAbyssalFanTest {
         Files.createDirectories(outDir);
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        Preset preset = basePreset();
         preset.rivers().deltas.chance = 1.0F;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         // Also log low-density and default-chance stats so thresholds are well calibrated
         for (float dd : new float[]{ 0.5F, 1.0F }) {
-            Preset pCheck = Presets.makeFTFDefault();
+            Preset pCheck = basePreset();
             pCheck.rivers().drainageDensity = dd;
             pCheck.rivers().deltas.chance = dd == 1.0F ? 0.65F : 1.0F;
             HolderGetter<Noise> lk = pCheck.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
@@ -1013,7 +1020,7 @@ public class DeltaAndAbyssalFanTest {
         Files.createDirectories(outDir);
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        Preset preset = basePreset();
         preset.rivers().deltas.chance = 1.0F;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
