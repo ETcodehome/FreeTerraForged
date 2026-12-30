@@ -195,9 +195,19 @@ public record Erosion(Noise input, int seed, int octaves, float strength, float 
 		return NoiseUtil.clamp((float) Math.sqrt(minHeight2) / gridSize, 0.0F, 1.0F);
 	}
 
+	static int segmentSlot(int pix, int piy) {
+		// Keep segment lists in any 7x7 neighborhood or 64-cell row/column in distinct slots.
+		return (pix + 27 * piy) & OctaveCache.SEG_MASK;
+	}
+
+	static int pointSlot(int pbx, int pby) {
+		// Keep heights in any 18x18 area (and 5-row bands up to 68 points wide) in distinct slots
+		// so overlapping 5x5 neighborhoods share heights.
+		return (pbx + 111 * pby) & OctaveCache.PT_MASK;
+	}
+
 	private int getOrComputeCellBase(OctaveCache oc, int pix, int piy, float gridSize) {
-		// Keep the segment lists in any 4x4 neighborhood in distinct slots.
-		int slot = (pix + 7 * piy) & OctaveCache.SEG_MASK;
+		int slot = segmentSlot(pix, piy);
 		if (oc.segValid[slot] && oc.segKeyX[slot] == pix && oc.segKeyY[slot] == piy) {
 			return slot * 9;
 		}
@@ -236,8 +246,7 @@ public record Erosion(Noise input, int seed, int octaves, float strength, float 
 				posX[idx] = cx;
 				posY[idx] = cy;
 
-				// A 9x9 area fits without collisions, so overlapping 5x5 neighborhoods can share heights.
-				int ptSlot = (pbx + 111 * pby) & OctaveCache.PT_MASK;
+				int ptSlot = pointSlot(pbx, pby);
 				if (ptValid[ptSlot] && ptKeyX[ptSlot] == pbx && ptKeyY[ptSlot] == pby) {
 					heights[idx] = ptVal[ptSlot];
 				} else {
@@ -324,7 +333,7 @@ public record Erosion(Noise input, int seed, int octaves, float strength, float 
 	}
 
 	private static final class OctaveCache {
-		static final int SEG_SLOTS = 32;
+		static final int SEG_SLOTS = 64;
 		static final int SEG_MASK = SEG_SLOTS - 1;
 		static final int PT_SLOTS = 512;
 		static final int PT_MASK = PT_SLOTS - 1;
