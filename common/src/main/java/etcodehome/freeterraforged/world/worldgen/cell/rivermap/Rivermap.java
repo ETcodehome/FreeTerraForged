@@ -7,6 +7,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverCarver;
+import etcodehome.freeterraforged.world.worldgen.glacier.Covered;
 
 public class Rivermap implements ExpiringEntry {
     private final int x;
@@ -31,13 +32,23 @@ public class Rivermap implements ExpiringEntry {
         return this.voronoiCarver != null ? this.voronoiCarver.getGraph() : null;
     }
 
+    @Nullable
+    public VoronoiRiverCarver getCarver() {
+        return this.voronoiCarver;
+    }
+
     public boolean isEmpty() {
         return this.voronoiCarver == null;
     }
 
     public void apply(Cell cell, float x, float z) {
+        this.apply(cell, x, z, null);
+    }
+
+    /** Without the rivers and lakes that a glacier has taken the place of; covered is null everywhere else. */
+    public void apply(Cell cell, float x, float z, @Nullable Covered covered) {
         if (this.voronoiCarver != null) {
-            this.voronoiCarver.apply(cell, x, z);
+            this.voronoiCarver.apply(cell, x, z, covered);
         }
     }
 

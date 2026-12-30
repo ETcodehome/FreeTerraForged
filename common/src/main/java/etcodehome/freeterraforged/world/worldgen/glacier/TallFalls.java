@@ -1,5 +1,14 @@
-package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph.LakeBasin;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph.RiverReach;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiHydrologySolver;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverCarver;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -7,12 +16,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
-
-import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.OpenSea;
 
 /**
  * Seldom a stream comes over a great cliff in one fall, as at Angel Falls. The planned rivers go round such cliffs, so each of these is
@@ -136,102 +139,141 @@ final class TallFalls {
 
     /** The plan with the streams of the tall falls in it. */
     static HydrologyGraph add(HydrologyGraph graph, Heightmap heightmap, RiverSettings settings, long seed, int continentX, int continentZ) {
-        int w = (graph.domainMaxX - graph.domainMinX) / LOOK, h = (graph.domainMaxZ - graph.domainMinZ) / LOOK;
-        if (w < 4 || h < 4 || graph.reaches.length == 0) {
-            return graph;
-        }
-        float unit = heightmap.levels().unit, sea = heightmap.levels().water / unit, shallow = heightmap.controlPoints().shallowOcean;
-        float[] land = new float[w * h];
-        Ground.each(h, j -> {
-            Cell c = new Cell();
+      int w = (graph.domainMaxX - graph.domainMinX) / 64;
+      int h = (graph.domainMaxZ - graph.domainMinZ) / 64;
+      if (w >= 4 && h >= 4 && graph.reaches.length != 0) {
+         float unit = heightmap.levels().unit;
+         float sea = heightmap.levels().water / unit;
+         float shallow = heightmap.controlPoints().shallowOcean;
+         float[] land = new float[w * h];
+         boolean[] hot = new boolean[w * h];
+         Ground.each(h, j -> {
+            Cell cx = new Cell();
+
             for (int i = 0; i < w; i++) {
-                c.reset();
-                boolean ocean = heightmap.sampleHydrologyTerrain(c, graph.domainMinX + i * LOOK, graph.domainMinZ + j * LOOK, shallow);
-                land[j * w + i] = ocean ? 0.0F : c.height / unit;
+               cx.reset();
+               boolean ocean = heightmap.sampleHydrologyTerrain(cx, graph.domainMinX + i * 64, graph.domainMinZ + j * 64, shallow);
+               land[j * w + i] = ocean ? 0.0F : cx.height / unit;
+               hot[j * w + i] = Crater.hot(cx);
             }
-        });
-        // a fifth of the height of its highest mountains: 45 to 50 blocks as worlds mostly are, more in a world of giants, less in a low country
-        float[] peaks = land.clone();
-        Arrays.sort(peaks);
-        int dry = 0;
-        while (dry < peaks.length - 1 && peaks[dry] <= sea) {
+         });
+         Crater.mark(heightmap, graph.domainMinX, graph.domainMinZ, w, h, 64, hot);
+         float[] peaks = (float[])land.clone();
+         Arrays.sort(peaks);
+         int dry = 0;
+
+         while (dry < peaks.length - 1 && peaks[dry] <= sea) {
             dry++;
-        }
-        float least = Math.clamp(OF_PEAKS * (peaks[dry + (int) ((peaks.length - 1 - dry) * 0.98F)] - sea), LEAST, LEAST_MOST);
-        List<Cliff> cliffs = new ArrayList<>();
-        for (int j = 1; j < h - 1; j++) {
+         }
+
+         float least = Math.clamp(0.2F * (peaks[dry + (int)((peaks.length - 1 - dry) * 0.98F)] - sea), 30.0F, 75.0F);
+         List<TallFalls.Cliff> cliffs = new ArrayList<>();
+
+         for (int j = 1; j < h - 1; j++) {
             for (int i = 1; i < w - 1; i++) {
-                float top = land[j * w + i], most = 0.0F;
-                int to = -1;
-                for (int d = 0; d < 9; d++) {
-                    float low = Math.max(sea, land[(j + d / 3 - 1) * w + i + d % 3 - 1]), drop = (top - low) / (d % 2 == 0 ? 1.2F : 1.0F);
-                    if (drop > most) {
+               if (!hot[j * w + i]) {
+                  float top = land[j * w + i];
+                  float most = 0.0F;
+                  int to = -1;
+
+                  for (int d = 0; d < 9; d++) {
+                     float low = Math.max(sea, land[(j + d / 3 - 1) * w + i + d % 3 - 1]);
+                     float drop = (top - low) / (d % 2 == 0 ? 1.2F : 1.0F);
+                     if (drop > most) {
                         most = drop;
                         to = d;
-                    }
-                }
-                if (most > 0.8F * least) {
-                    int x = graph.domainMinX + i * LOOK, z = graph.domainMinZ + j * LOOK;
-                    float dx = to % 3 - 1, dz = to / 3 - 1, len = (float) Math.hypot(dx, dz);
-                    cliffs.add(new Cliff(x, z, dx / len, dz / len, most * luck(x, z, seed)));
-                }
+                     }
+                  }
+
+                  if (most > 0.8F * least) {
+                     int x = graph.domainMinX + i * 64;
+                     int z = graph.domainMinZ + j * 64;
+                     float dx = to % 3 - 1;
+                     float dz = to / 3 - 1;
+                     float len = (float)Math.hypot(dx, dz);
+                     cliffs.add(new TallFalls.Cliff((float)x, (float)z, dx / len, dz / len, most * luck(x, z, seed)));
+                  }
+               }
             }
-        }
-        if (cliffs.isEmpty()) {
+         }
+
+         if (cliffs.isEmpty()) {
             return graph;
-        }
-        cliffs.sort((a, b) -> Float.compare(b.drop, a.drop));
-        List<HydrologyGraph.RiverReach> reaches = new ArrayList<>(Arrays.asList(graph.reaches));
-        VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, seed);
-        OpenSea open = new OpenSea(heightmap, heightmap.levels().water, true);
-        List<Cliff> taken = new ArrayList<>();
-        List<HydrologyGraph.RiverReach> falls = new ArrayList<>();
-        // (the best first; several at once, and taken in their order)
-        List<Cliff> look = new ArrayList<>();
-        for (Cliff c : cliffs) {
-            if (look.size() < TRIES && !near(look, c, 200.0)) {
-                look.add(c);
+         } else {
+            cliffs.sort((a, b) -> Float.compare(b.drop, a.drop));
+            List<RiverReach> reaches = new ArrayList<>(Arrays.asList(graph.reaches));
+            VoronoiRiverCarver carver = new VoronoiRiverCarver(graph, heightmap.levels(), settings, seed);
+            OpenSea open = new OpenSea(heightmap, heightmap.levels().water, true);
+            List<TallFalls.Cliff> taken = new ArrayList<>();
+            List<RiverReach> falls = new ArrayList<>();
+            List<TallFalls.Cliff> look = new ArrayList<>();
+
+            for (TallFalls.Cliff c : cliffs) {
+               if (look.size() < 160 && !near(look, c, 200.0)) {
+                  look.add(c);
+               }
             }
-        }
-        HydrologyGraph.RiverReach[] made = new HydrologyGraph.RiverReach[look.size()];
-        for (int from = 0; from < made.length; from += BATCH) {
-            int start = from, to = Math.min(made.length, from + BATCH);
-            Ground.each(to - from, k -> {
-                Cliff c = look.get(start + k);
-                if (tallestBy(taken, falls, c) * TALLER < c.drop / luck(c.x, c.z, seed)) {
-                    TallFalls at = new TallFalls(heightmap, continentX, continentZ, open, carver, least);
-                    Cliff lip = at.lip(c);
-                    made[start + k] = lip == null ? null : at.stream(lip, graph, settings, seed);
-                }
-            });
-            // (the tallest first, and one found later takes the place of a much lower one: which came first was chance)
-            List<Integer> order = new ArrayList<>();
-            for (int k = from; k < to; k++) {
-                if (made[k] != null) {
-                    order.add(k);
-                }
-            }
-            order.sort((a, b) -> Float.compare(made[b].bowl.tall(), made[a].bowl.tall()));
-            for (int k : order) {
-                Cliff c = look.get(k);
-                if (made[k].bowl.tall() > tallestBy(taken, falls, c) * TALLER) {
-                    for (int o = taken.size() - 1; o >= 0; o--) {
-                        if (Math.hypot(taken.get(o).x - c.x, taken.get(o).z - c.z) < APART) {
-                            taken.remove(o);
-                            falls.remove(o);
+
+            RiverReach[] made = new RiverReach[look.size()];
+
+            for (int from = 0; from < made.length; from += 16) {
+               int start = from;
+               int to = Math.min(made.length, from + 16);
+               Ground.each(to - from, kx -> {
+                  TallFalls.Cliff cx = look.get(start + kx);
+                  if (tallestBy(taken, falls, cx) * 1.2F < cx.drop / luck(cx.x, cx.z, seed)) {
+                     TallFalls at = new TallFalls(heightmap, continentX, continentZ, open, carver, least);
+                     TallFalls.Cliff lip = at.lip(cx);
+                     made[start + kx] = lip == null ? null : at.stream(lip, graph, settings, seed);
+                  }
+               });
+               List<Integer> order = new ArrayList<>();
+
+               for (int k = from; k < to; k++) {
+                  if (made[k] != null) {
+                     order.add(k);
+                  }
+               }
+
+               order.sort((a, b) -> Float.compare(Extra.of(made[b]).bowl.tall(), Extra.of(made[a]).bowl.tall()));
+
+               for (int kx : order) {
+                  TallFalls.Cliff cx = look.get(kx);
+                  if (Extra.of(made[kx]).bowl.tall() > tallestBy(taken, falls, cx) * 1.2F) {
+                     for (int o = taken.size() - 1; o >= 0; o--) {
+                        if (Math.hypot(taken.get(o).x - cx.x, taken.get(o).z - cx.z) < 2800.0) {
+                           taken.remove(o);
+                           falls.remove(o);
                         }
-                    }
-                    taken.add(c);
-                    falls.add(made[k]);
-                }
+                     }
+
+                     taken.add(cx);
+                     falls.add(made[kx]);
+                  }
+               }
             }
-        }
-        if (taken.isEmpty()) {
-            return graph;
-        }
-        reaches.addAll(falls);
-        return new HydrologyGraph(graph.domainMinX, graph.domainMinZ, graph.domainMaxX, graph.domainMaxZ, reaches.toArray(new HydrologyGraph.RiverReach[0]), graph.lakes, graph.deltas, graph.floodplains, graph.stats);
-    }
+
+            if (taken.isEmpty()) {
+               return graph;
+            } else {
+               reaches.addAll(falls);
+               return new HydrologyGraph(
+                  graph.domainMinX,
+                  graph.domainMinZ,
+                  graph.domainMaxX,
+                  graph.domainMaxZ,
+                  reaches.toArray(new RiverReach[0]),
+                  graph.lakes,
+                  graph.deltas,
+                  graph.floodplains,
+                  graph.stats
+               );
+            }
+         }
+      } else {
+         return graph;
+      }
+   }
 
     /** By how much (times) a fall has to be taller than one near it to take its place. */
     private static final float TALLER = 1.2F;
@@ -246,7 +288,7 @@ final class TallFalls {
         float tall = 0.0F;
         for (int o = 0; o < taken.size(); o++) {
             if (Math.hypot(taken.get(o).x - c.x, taken.get(o).z - c.z) < APART) {
-                tall = Math.max(tall, falls.get(o).bowl.tall());
+                tall = Math.max(tall, Extra.of(falls.get(o)).bowl.tall());
             }
         }
         return tall;
@@ -263,21 +305,28 @@ final class TallFalls {
 
     /** The land's height (blocks), with the valleys the planned rivers cut into it; 0 in the sea, and far up where it is another continent's: that has rivers of its own. */
     private float land(float x, float z) {
-        long key = (long) Math.round(x) << 32 ^ Math.round(z) & 0xFFFFFFFFL;
-        Float had = this.known.get(key);
-        if (had != null) {
-            return had;
-        }
-        this.cell.reset();
-        boolean ocean = Ground.sample(this.heightmap, this.cell, Math.round(x), Math.round(z), this.shallow);
-        if (!ocean) {
-            // (planned over the valley of another river as if that were not there, a stream stood on a dam across it)
+      long key = (long)Math.round(x) << 32 ^ Math.round(z) & 4294967295L;
+      Float had = this.known.get(key);
+      if (had != null) {
+         return had;
+      } else {
+         this.cell.reset();
+         boolean ocean = Ground.sample(this.heightmap, this.cell, Math.round(x), Math.round(z), this.shallow);
+         if (!ocean) {
             this.carver.apply(this.cell, Math.round(x), Math.round(z));
-        }
-        float h = ocean ? 0.0F : this.cell.continentX != this.continentX || this.cell.continentZ != this.continentZ ? OTHER : this.cell.height / this.unit;
-        this.known.put(key, h);
-        return h;
-    }
+         }
+
+         float h = ocean
+            ? 0.0F
+            : (
+               !Crater.hot(this.cell) && this.cell.continentX == this.continentX && this.cell.continentZ == this.continentZ
+                  ? this.cell.height / this.unit
+                  : 10000.0F
+            );
+         this.known.put(key, h);
+         return h;
+      }
+   }
 
     /** Where exactly the cliff near a place begins, and which way it faces, or null where the land comes down too slowly. */
     private Cliff lip(Cliff c) {
@@ -473,12 +522,12 @@ final class TallFalls {
         }
         float most = r.maxInfluenceRadius;
         HydrologyGraph.RiverReach made = new HydrologyGraph.RiverReach(r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], most);
-        made.valleyY = g[9];
-        made.open = g[10];
-        made.rock = g[11];
-        made.rockLong = g[12];
-        made.shoe = g[13];
-        made.rockTail = g[14];
+        Extra.on(made).valleyY = g[9];
+        Extra.on(made).open = g[10];
+        Extra.on(made).rock = g[11];
+        Extra.on(made).rockLong = g[12];
+        Extra.on(made).shoe = g[13];
+        Extra.on(made).rockTail = g[14];
         return made;
     }
 
@@ -527,7 +576,7 @@ final class TallFalls {
             // (it begins as a brook)
             r.bedRadius[k] *= 1.0F + (size - 1.0F) * Math.min(1.0F, (k + 1.0F) / Math.max(4.0F, 0.5F * r.xs.length));
         }
-        RiverFinish.widen(r);
+        FallPlan.widen(r);
         // its water was laid by the land as it is without real places' shapes: by the way it was found on, and the banks it has now
         float end = way.get(n - 1)[2], level = way.get(0)[2];
         for (int k = 0; k < r.xs.length; k++) {
@@ -757,17 +806,17 @@ final class TallFalls {
             }
         }
         HydrologyGraph.RiverReach made = new HydrologyGraph.RiverReach(a.id, a.strahlerOrder, false, false, false, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], most);
-        made.valleyY = f[9];
-        made.open = f[10];
+        Extra.on(made).valleyY = f[9];
+        Extra.on(made).open = f[10];
         for (int i = 0; i < all; i++) {
-            made.valleyY[i] = Math.max(made.valleyY[i], f[2][i]);
+            Extra.of(made).valleyY[i] = Math.max(Extra.of(made).valleyY[i], f[2][i]);
         }
-        made.valleyY[n] = f[2][n];
-        made.rock = f[11];
-        made.rockLong = f[12];
-        made.shoe = f[13];
-        made.rockTail = f[14];
-        made.bowl = bowl;
+        Extra.of(made).valleyY[n] = f[2][n];
+        Extra.on(made).rock = f[11];
+        Extra.on(made).rockLong = f[12];
+        Extra.on(made).shoe = f[13];
+        Extra.on(made).rockTail = f[14];
+        Extra.on(made).bowl = bowl;
         return made;
     }
 
@@ -779,8 +828,8 @@ final class TallFalls {
             Arrays.fill(reach, r.maxInfluenceRadius);
         }
         return new float[][] {r.xs, r.zs, r.waterY, r.terrainY, r.discharge, r.bedRadius, r.bedDepth, r.bankWidth, reach,
-            r.valleyY == null ? r.waterY : r.valleyY, r.open == null ? new float[n] : r.open, r.rock == null ? new float[n] : r.rock,
-            r.rockLong == null ? new float[n] : r.rockLong, r.shoe == null ? new float[n] : r.shoe,
-            r.rockTail == null ? new float[n] : r.rockTail};
+            Extra.of(r).valleyY == null ? r.waterY : Extra.of(r).valleyY, Extra.of(r).open == null ? new float[n] : Extra.of(r).open, Extra.of(r).rock == null ? new float[n] : Extra.of(r).rock,
+            Extra.of(r).rockLong == null ? new float[n] : Extra.of(r).rockLong, Extra.of(r).shoe == null ? new float[n] : Extra.of(r).shoe,
+            Extra.of(r).rockTail == null ? new float[n] : Extra.of(r).rockTail};
     }
 }

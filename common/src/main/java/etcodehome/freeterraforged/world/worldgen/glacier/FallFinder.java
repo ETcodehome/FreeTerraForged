@@ -1,4 +1,10 @@
-package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
+package etcodehome.freeterraforged.world.worldgen.glacier;
+
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -6,12 +12,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
-import org.jetbrains.annotations.Nullable;
 
-import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 
 /** Finds waterfalls by the plans of the rivers, even where no one has been (/ftf waterfall). */
 public final class FallFinder {
@@ -36,7 +37,6 @@ public final class FallFinder {
     }
 
     /** The nearest one to a place, or null where the continents round it have none. Plans rivers no one has needed yet: not for the server's own thread. */
-    @Nullable
     public static Fall nearest(GeneratorContext context, int x, int z, Kind kind) {
         return nearest(context, x, z, kind, (fx, fz) -> false);
     }
@@ -47,7 +47,6 @@ public final class FallFinder {
     }
 
     /** The nearest one that has not been given yet. */
-    @Nullable
     public static Fall nearest(GeneratorContext context, int x, int z, Kind kind, Given given) {
         Heightmap heightmap = context.heightmap;
         Set<HydrologyGraph> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -85,7 +84,7 @@ public final class FallFinder {
                 if (length < 0.05F || length > 1.8F || top - bottom < 5.0F) {
                     continue;
                 }
-                boolean split = r.rock != null && r.rock[i] > 0.0F, tall = r.bowl != null && top - bottom >= 0.8F * r.bowl.tall(), shoe = r.shoe != null && r.shoe[i] > 0.0F;
+                boolean split = Extra.of(r).rock != null && Extra.of(r).rock[i] > 0.0F, tall = Extra.of(r).bowl != null && top - bottom >= 0.8F * Extra.of(r).bowl.tall(), shoe = Extra.of(r).shoe != null && Extra.of(r).shoe[i] > 0.0F;
                 if (kind == Kind.TALL ? tall : kind == Kind.SPLIT ? split : kind == Kind.HORSESHOE ? shoe : top - bottom >= WORTH) {
                     found.add(new Fall(Math.round(r.xs[i]), Math.round(r.zs[i]), dx / length, dz / length, top, bottom, tall, split, shoe));
                 }
@@ -94,7 +93,6 @@ public final class FallFinder {
     }
 
     /** The nearest of them within so many blocks that is there in the finished land: one under a glacier is not. */
-    @Nullable
     private static Fall best(GeneratorContext context, List<Fall> found, int x, int z, double within) {
         found.sort((a, b) -> Double.compare(Math.hypot(a.x - x, a.z - z), Math.hypot(b.x - x, b.z - z)));
         for (int tries = 0; !found.isEmpty() && tries < 12; tries++) {
@@ -115,7 +113,7 @@ public final class FallFinder {
         float above = -1.0F, below = Float.MAX_VALUE;
         for (int s = -27; s <= 9; s++) {
             for (int side = -8; side <= 8; side += 2) {
-                Cell cell = finished(context, Math.round(fall.x + fall.dirX * s - fall.dirZ * side), Math.round(fall.z + fall.dirZ * s + fall.dirX * side));
+                WCell cell = finished(context, Math.round(fall.x + fall.dirX * s - fall.dirZ * side), Math.round(fall.z + fall.dirZ * s + fall.dirX * side));
                 if (cell.ice == 0.0F && cell.riverWaterLevel > cell.height && (cell.terrain.isRiver() || cell.terrain.isLake())) {
                     above = Math.max(above, cell.riverWaterLevel / context.levels.unit);
                     below = Math.min(below, cell.riverWaterLevel / context.levels.unit);
@@ -125,10 +123,8 @@ public final class FallFinder {
         return above - below > 0.6F * fall.height();
     }
 
-    private static Cell finished(GeneratorContext context, int x, int z) {
-        Cell cell = new Cell();
-        context.lookup.applyCell(cell, x, z, true, true);
-        return cell;
+    private static WCell finished(GeneratorContext context, int x, int z) {
+        return Tiles.cell(context, x, z);
     }
 
     /** A place in the air in front of it, from where all of it is seen. */

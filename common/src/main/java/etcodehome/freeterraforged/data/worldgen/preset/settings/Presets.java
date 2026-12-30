@@ -200,6 +200,7 @@ public class Presets {
 						14.604416F,
 						18.731142F
 				),
+				GlacierSettings.makeDefault(),
 				new MiscellaneousSettings(
 						true,
 						850,
@@ -233,6 +234,7 @@ public class Presets {
 			FlowSettings.makeDefault(),
 			IslandSettings.makeDefault(),
 			ErosionFilterSettings.makeDefault(),
+			GlacierSettings.makeDefault(),
 			MiscellaneousSettings.makeDefault(),
 			PresentationSettings.makeDefault()
 		);

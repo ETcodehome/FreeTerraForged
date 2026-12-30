@@ -20,6 +20,8 @@ public class TerrainFilters {
     private final float ground;
     private final Levels levels;
     private final WorldSettings.ControlPoints controlPoints;
+    /** Waterfalls and glaciers, worked out in squares of 128 blocks. */
+    private final etcodehome.freeterraforged.world.worldgen.glacier.Tiles tiles;
 
     public TerrainFilters(GeneratorContext context) {
         this.cliffRelaxation1 = CliffRelaxation.factory(context, 1).apply(0);
@@ -30,6 +32,11 @@ public class TerrainFilters {
         this.ground = context.levels.ground;
         this.levels = context.levels;
         this.controlPoints = this.beachDetect.transition();
+        this.tiles = etcodehome.freeterraforged.world.worldgen.glacier.Tiles.make(context);
+    }
+
+    public etcodehome.freeterraforged.world.worldgen.glacier.Tiles tiles() {
+        return this.tiles;
     }
 
     public void apply(FilterGrid grid) {
@@ -45,6 +52,12 @@ public class TerrainFilters {
 
             // 3. Post-erosion cliff relaxation: softens sharp erosion gullies
             this.cliffRelaxation2.apply(grid, seedX, seedZ, 1);
+
+            // Waterfalls and glaciers. The squares they are worked out in run through this method themselves and stop here
+            if (grid instanceof etcodehome.freeterraforged.world.worldgen.glacier.Tiles.Grid) {
+                return;
+            }
+            this.tiles.lay(grid);
 
             // 4. Beach detection: marks coastal cells as BEACH where slope is low
             this.beachDetect.apply(grid, seedX, seedZ, 1);
@@ -70,6 +83,12 @@ public class TerrainFilters {
         this.cliffRelaxation2.apply(grid, seedX, seedZ, 1);
         long t3 = System.nanoTime();
         ts.filterCliff2Nanos += (t3 - t2);
+
+        if (grid instanceof etcodehome.freeterraforged.world.worldgen.glacier.Tiles.Grid) {
+            return;
+        }
+        this.tiles.lay(grid);
+        t3 = System.nanoTime();
 
         this.beachDetect.apply(grid, seedX, seedZ, 1);
         long t4 = System.nanoTime();

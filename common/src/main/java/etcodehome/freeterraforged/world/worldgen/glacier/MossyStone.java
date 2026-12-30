@@ -1,4 +1,6 @@
-package etcodehome.freeterraforged.world.worldgen.feature;
+package etcodehome.freeterraforged.world.worldgen.glacier;
+
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 
 import java.util.Optional;
 
@@ -14,8 +16,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
-import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 
 /**
  * Rock that is always wet is not clean: here and there by rivers and waterfalls a stone of the bed, the bank or the face behind the water is mossy
@@ -30,13 +30,17 @@ final class MossyStone {
    }
 
    static void place(WorldGenLevel level, ChunkAccess chunk, GeneratorContext ctx) {
+      if (!Tiles.fallNear(ctx, chunk.getPos().x, chunk.getPos().z, 0)) {
+         return;
+      }
       int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
+      WCell[] cells = Tiles.chunk(ctx, chunk.getPos().x, chunk.getPos().z);
       // the water's height at every place of the chunk and a few blocks round it, or -1
       int n = 16 + 2 * BY_FALL;
       int[] water = new int[n * n];
       boolean any = false;
       for (int i = 0; i < water.length; i++) {
-         Cell c = BankGround.cell(ctx, x0 - BY_FALL + i % n, z0 - BY_FALL + i / n);
+         WCell c = Tiles.cell(ctx, x0 - BY_FALL + i % n, z0 - BY_FALL + i / n);
          water[i] = c.terrain.isRiver() ? RiverFalls.level(ctx, c) : -1;
          any |= water[i] >= 0;
       }
@@ -56,7 +60,8 @@ final class MossyStone {
                }
             }
          }
-         if (high < 0) {
+         if (high < 0 || cells[i].fall <= 0.0F) {
+            // (by waterfalls only: the stones along all other rivers are FTF's own)
             continue;
          }
          low = low == Integer.MAX_VALUE ? high : low;
@@ -70,7 +75,7 @@ final class MossyStone {
                lush = lush(level.getBiome(at.set(x, high, z)));
             }
             // in patches, as it grows; the most of it near the water's top
-            float patch = RiverBars.noise(x + 3 * y, z - 2 * y, 6.0F, 83), far = Math.min(Math.abs(y - low), Math.abs(y - high));
+            float patch = noise(x + 3 * y, z - 2 * y, 6.0F, 83), far = Math.min(Math.abs(y - low), Math.abs(y - high));
             float much = lush * (0.25F + 1.5F * Math.clamp((patch - 0.35F) / 0.4F, 0.0F, 1.0F)) * (high - low > 4 ? 1.0F : Math.max(0.3F, 1.15F - 0.13F * far));
             if (hash(x, y, z, 1) >= much) {
                continue;
@@ -140,4 +145,23 @@ final class MossyStone {
       h ^= h >>> 16;
       return (h & 0xFFFFFF) / (float)0x1000000;
    }
+
+    /** Smooth noise, 0 to 1. */
+    static float noise(int x, int z, float size, int salt) {
+        float fx = x / size, fz = z / size;
+        int ix = (int) Math.floor(fx), iz = (int) Math.floor(fz);
+        fx -= ix;
+        fz -= iz;
+        fx = fx * fx * (3.0F - 2.0F * fx);
+        fz = fz * fz * (3.0F - 2.0F * fz);
+        float a = hash(ix, iz, salt), b = hash(ix + 1, iz, salt), c = hash(ix, iz + 1, salt), d = hash(ix + 1, iz + 1, salt);
+        return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+    }
+
+    private static float hash(int x, int z, int salt) {
+        int h = x * 0x2C1B3C6D ^ z * 0x297A2D39 ^ salt * 0x9E3779B9;
+        h = (h ^ h >>> 15) * 0x2C1B3C6D;
+        h = (h ^ h >>> 12) * 0x297A2D39;
+        return (h >>> 8 & 0xFFFF) / 65535.0F;
+    }
 }

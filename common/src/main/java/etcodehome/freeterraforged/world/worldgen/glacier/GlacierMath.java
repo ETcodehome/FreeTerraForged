@@ -1,8 +1,10 @@
-package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.Glaciers.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierGrids.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierForm.*;
+
+
+import static etcodehome.freeterraforged.world.worldgen.glacier.Glaciers.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierGrids.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierForm.*;
 
 
 

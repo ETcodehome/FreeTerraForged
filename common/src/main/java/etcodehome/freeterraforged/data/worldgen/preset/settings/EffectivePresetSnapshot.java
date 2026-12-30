@@ -30,6 +30,7 @@ public final class EffectivePresetSnapshot {
 		root.add("flow", flow(preset.flow()));
 		root.add("island", island(preset.island()));
 		root.add("erosionFilters", erosionFilters(preset.erosionFilters()));
+		root.add("glaciers", glaciers(preset.glaciers()));
 		root.add("miscellaneous", miscellaneous(preset.miscellaneous()));
 		root.add("presentation", presentation(preset.presentation()));
 		return root;
@@ -204,6 +205,7 @@ public final class EffectivePresetSnapshot {
 		result.add("lakes", lake(settings.lakes));
 		result.add("deltas", delta(settings.deltas));
 		result.add("floodplains", floodplain(settings.floodplains));
+		result.add("waterfalls", waterfall(settings.waterfalls));
 		return result;
 	}
 
@@ -243,6 +245,13 @@ public final class EffectivePresetSnapshot {
 		result.addProperty("chance", settings.chance);
 		result.addProperty("width", settings.width);
 		result.addProperty("bifurcationChance", settings.bifurcationChance);
+		return result;
+	}
+
+	private static JsonObject waterfall(RiverSettings.Waterfall settings) {
+		JsonObject result = new JsonObject();
+		result.addProperty("enabled", settings.enabled);
+		result.addProperty("tallFalls", settings.tallFalls);
 		return result;
 	}
 
@@ -292,6 +301,21 @@ public final class EffectivePresetSnapshot {
 		result.addProperty("slopeOnsetOctave", settings.slopeOnsetOctave);
 		result.addProperty("roundingMin", settings.roundingMin);
 		result.addProperty("roundingMax", settings.roundingMax);
+		return result;
+	}
+
+	private static JsonObject glaciers(GlacierSettings settings) {
+		JsonObject result = new JsonObject();
+		result.addProperty("enabled", settings.enabled);
+		result.addProperty("count", settings.count);
+		result.addProperty("reach", settings.reach);
+		result.addProperty("thickness", settings.thickness);
+		result.addProperty("cold", settings.cold);
+		result.addProperty("crevasses", settings.crevasses);
+		result.addProperty("tunnels", settings.tunnels);
+		result.addProperty("meltwater", settings.meltwater);
+		result.addProperty("mountains", settings.mountains);
+		result.addProperty("keepOffOldChunks", settings.keepOffOldChunks);
 		return result;
 	}
 

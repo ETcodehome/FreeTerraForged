@@ -1,10 +1,10 @@
-package etcodehome.freeterraforged.world.worldgen.feature;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.WorldGenLevel;
@@ -15,16 +15,15 @@ import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
-import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Glaciers;
-import etcodehome.freeterraforged.world.worldgen.cell.heightmap.TestPlots;
-
 /** The glaciers (cell.heightmap.Glaciers) in blocks: the land's top, filled as rock up to the ice's surface, turned into ice. */
 public final class GlacierBlocks {
-   private static final BlockState[] STATES = {
-      Blocks.AIR.defaultBlockState(), Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.PACKED_ICE.defaultBlockState(), Blocks.BLUE_ICE.defaultBlockState(),
-      Blocks.WATER.defaultBlockState(), Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8), Blocks.POWDER_SNOW.defaultBlockState()
+   private static final BlockState[] STATES = new BlockState[]{
+      Blocks.AIR.defaultBlockState(),
+      Blocks.SNOW_BLOCK.defaultBlockState(),
+      Blocks.PACKED_ICE.defaultBlockState(),
+      Blocks.BLUE_ICE.defaultBlockState(),
+      Blocks.WATER.defaultBlockState(),
+      (BlockState)Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 8)
    };
 
    private static BlockState state(byte kind) {
@@ -40,7 +39,7 @@ public final class GlacierBlocks {
    }
 
    private static Glaciers glaciers(GeneratorContext ctx) {
-      return ctx == null || ctx.filters == null || ctx.filters.stackTiles() == null ? null : ctx.filters.stackTiles().glaciers();
+      return Tiles.of(ctx) == null ? null : Tiles.of(ctx).glaciers;
    }
 
    /** Once the chunk's surface is laid, before caves and plants. */
@@ -59,8 +58,7 @@ public final class GlacierBlocks {
          return;
       }
       int bx = chunk.getPos().getMinBlockX(), bz = chunk.getPos().getMinBlockZ();
-      boolean plots = TestPlots.on(ctx);
-      int lx = plots ? TestPlots.land(bx) : bx, lz = plots ? TestPlots.land(bz) : bz;
+      int lx = bx, lz = bz;
       if (glaciers.near(lx - 16, lz - 16, lx + 31, lz + 31).isEmpty()) {
          return;
       }
@@ -81,24 +79,27 @@ public final class GlacierBlocks {
     * bits of ice (Glaciers.bank). The river biomes there lay mud and grow grass and seagrass; none of that stays.
     */
    private static void banks(ChunkAccess chunk, GeneratorContext ctx, Glaciers glaciers) {
-      boolean plots = TestPlots.on(ctx);
       int bx = chunk.getPos().getMinBlockX(), bz = chunk.getPos().getMinBlockZ();
-      int lx = plots ? TestPlots.land(bx) : bx, lz = plots ? TestPlots.land(bz) : bz;
+      int lx = bx, lz = bz;
       List<Glaciers.Glacier> near = glaciers.near(lx, lz, lx + 15, lz + 15);
       if (near.isEmpty()) {
          return;
       }
-      Cell[] cells = ctx.filteredChunkCache.getFilteredChunk(chunk.getPos().x, chunk.getPos().z);
+      WCell[] cells = Tiles.chunk(ctx, chunk.getPos().x, chunk.getPos().z);
+      byte[] kinds = Tiles.of(ctx).kept(chunk.getPos().x, chunk.getPos().z).banks;
       MutableBlockPos at = new MutableBlockPos();
       for (int z = 0; z < 16; z++) {
          for (int x = 0; x < 16; x++) {
-            Cell cell = cells[z * 16 + x];
+            WCell cell = cells[z * 16 + x];
             boolean river = cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland();
             if (cell.ice > 0.0F || river && cell.ice >= 0.0F) {
                // ice, or a river that is not the glacier's
                continue;
             }
-            byte kind = glaciers.bank(near, lx + x, lz + z);
+            byte kind = kinds[z * 16 + x];
+            if (kind == UNKNOWN) {
+               kinds[z * 16 + x] = kind = glaciers.bank(near, lx + x, lz + z);
+            }
             if (kind == Glaciers.KEEP) {
                continue;
             }
@@ -178,9 +179,9 @@ public final class GlacierBlocks {
     * What the slopes round a place are made of: snow where it lies, and the rock under it where the ground is steep, in
     * patches, and under water. What a river's biome has laid there instead (mud, clay, gravel, sand, grass) goes.
     */
-   private static BlockState local(ChunkAccess chunk, MutableBlockPos at, BlockState ground, Cell[] cells, float unit, int x, int z, boolean wet) {
+   private static BlockState local(ChunkAccess chunk, MutableBlockPos at, BlockState ground, WCell[] cells, float unit, int x, int z, boolean wet) {
       int wx = at.getX(), y = at.getY(), wz = at.getZ();
-      Cell here = cells[z * 16 + x];
+      WCell here = cells[z * 16 + x];
       float steep = 0.0F;
       for (int d = 0; d < 4; d++) {
          int ox = x + (d == 0 ? 2 : d == 1 ? -2 : 0), oz = z + (d == 2 ? 2 : d == 3 ? -2 : 0);
@@ -218,81 +219,131 @@ public final class GlacierBlocks {
       lay(chunk, ctx, true);
    }
 
+   private static final byte UNKNOWN = Byte.MIN_VALUE;
+
+   /**
+    * What has been worked out of one chunk's ice. A chunk is gone over ten times, once by itself and once by each of its neighbours and itself when
+    * their features are done, and what belongs in it is the same each time.
+    */
+   static final class Kept {
+      /** Per column (z * 16 + x) Glaciers.bank, or UNKNOWN. */
+      final byte[] banks = new byte[256];
+      /** Per column the kinds of its blocks from a height on, or null; that height. */
+      final byte[][] columns = new byte[256][];
+      final int[] from = new int[256];
+
+      Kept() {
+         Arrays.fill(this.banks, UNKNOWN);
+      }
+   }
+
    private static void lay(ChunkAccess chunk, GeneratorContext ctx, boolean again) {
       Glaciers glaciers = glaciers(ctx);
-      if (glaciers == null) {
-         return;
-      }
-      Cell[] cells = ctx.filteredChunkCache.getFilteredChunk(chunk.getPos().x, chunk.getPos().z);
-      boolean any = false;
-      for (int i = 0; i < 256 && !any; i++) {
-         any = cells[i].ice > 0.0F;
-      }
-      if (!any) {
-         return;
-      }
-      // the glacier's own places: a test plot's land is taken from elsewhere
-      boolean plots = TestPlots.on(ctx);
-      int bx = chunk.getPos().getMinBlockX(), bz = chunk.getPos().getMinBlockZ();
-      int lx = plots ? TestPlots.land(bx) : bx, lz = plots ? TestPlots.land(bz) : bz;
-      List<Glaciers.Glacier> near = glaciers.near(lx, lz, lx + 15, lz + 15);
-      MutableBlockPos at = new MutableBlockPos();
-      int highest = chunk.getMaxBuildHeight() - 1, lowest = chunk.getMinBuildHeight() + 1;
-      // a column is worked out whole before it is laid: only what differs is touched
-      byte[] kinds = new byte[highest + 2];
-      Glaciers.Sink sink = (x, y, z, kind) -> {
-         if (y >= lowest && y <= highest) {
-            kinds[y] = kind;
+      if (glaciers != null && Tiles.iceNear(ctx, chunk.getPos().x, chunk.getPos().z, 0)) {
+         WCell[] cells = Tiles.chunk(ctx, chunk.getPos().x, chunk.getPos().z);
+         boolean any = false;
+
+         for (int i = 0; i < 256 && !any; i++) {
+            any = cells[i].ice > 0.0F;
          }
-      };
-      int[] loose = glaciers.loose(lx, lz, land(ctx, bx - lx, bz - lz));
-      for (int z = 0; z < 16; z++) {
-         for (int x = 0; x < 16; x++) {
-            Cell cell = cells[z * 16 + x];
-            if (cell.ice <= 0.0F) {
-               continue;
-            }
-            int rock = (int)Math.floor(cell.ice), top = ctx.levels.scale(cell.height);
-            Arrays.fill(kinds, (byte)-1);
-            glaciers.column(near, lx + x, lz + z, rock, top, cell.height / ctx.levels.unit, sink);
-            for (int y = rock + 1; loose != null && y <= Math.min(highest, top + 8); y++) {
-               if (Glaciers.taken(loose, x, y, z)) {
-                  kinds[y] = y <= loose[1] ? Glaciers.WATER : Glaciers.AIR;
+
+         if (any) {
+            int bx = chunk.getPos().getMinBlockX();
+            int bz = chunk.getPos().getMinBlockZ();
+            int lx = bx;
+            int lz = bz;
+            List<Glaciers.Glacier> near = glaciers.near(bx, bz, bx + 15, bz + 15);
+            MutableBlockPos at = new MutableBlockPos();
+            int highest = chunk.getMaxBuildHeight() - 1;
+            int lowest = chunk.getMinBuildHeight() + 1;
+            byte[] kinds = new byte[highest + 2];
+            Glaciers.Sink sink = (xx, yx, zx, kindx) -> {
+               if (yx >= lowest && yx <= highest) {
+                  kinds[yx] = kindx;
                }
-            }
-            if (again) {
-               // thin ice at the edge may have a tree beside it leaning over; nothing has roots in the ice itself
-               boolean deep = top - rock >= 8;
-               for (int y = top + 1; y <= Math.min(highest, top + 60); y++) {
-                  if (kinds[y] < 0) {
-                     BlockState state = chunk.getBlockState(at.set(bx + x, y, bz + z));
-                     if (!state.isAir() && (deep || !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS))) {
-                        kinds[y] = Glaciers.AIR;
+            };
+            GlacierBlocks.Kept kept = Tiles.of(ctx).kept(chunk.getPos().x, chunk.getPos().z);
+            int[] loose = null;
+            Glaciers.Openings openings = null;
+            boolean asked = false;
+
+            for (int z = 0; z < 16; z++) {
+               for (int x = 0; x < 16; x++) {
+                  WCell cell = cells[z * 16 + x];
+                  if (!(cell.ice <= 0.0F)) {
+                     int rock = (int)Math.floor(cell.ice);
+                     int top = ctx.levels.scale(cell.height);
+                     Arrays.fill(kinds, (byte)-1);
+                     byte[] known = kept.columns[z * 16 + x];
+                     if (known != null) {
+                        System.arraycopy(known, 0, kinds, kept.from[z * 16 + x], known.length);
+                     } else {
+                        if (!asked) {
+                           asked = true;
+                           loose = glaciers.loose(lx, lz, land(ctx, bx - lx, bz - lz));
+                           openings = new Glaciers.Openings(lx - 12, lz - 12, 40);
+                        }
+
+                        glaciers.column(near, lx + x, lz + z, rock, top, cell.height / ctx.levels.unit, openings, sink);
+
+                        for (int y = rock + 1; loose != null && y <= Math.min(highest, top + 8); y++) {
+                           if (Glaciers.taken(loose, x, y, z)) {
+                              kinds[y] = (byte)(y <= loose[1] ? 4 : 0);
+                           }
+                        }
+
+                        int from = Math.max(lowest, rock - 30);
+                        int to = Math.min(highest, top + 60);
+
+                        while (from < to && kinds[from] < 0) {
+                           from++;
+                        }
+
+                        while (to > from && kinds[to] < 0) {
+                           to--;
+                        }
+
+                        kept.from[z * 16 + x] = from;
+                        kept.columns[z * 16 + x] = Arrays.copyOfRange(kinds, from, Math.max(from, to) + 1);
+                     }
+
+                     if (again) {
+                        boolean deep = top - rock >= 8;
+
+                        for (int yx = top + 1; yx <= Math.min(highest, top + 60); yx++) {
+                           if (kinds[yx] < 0) {
+                              BlockState state = chunk.getBlockState(at.set(bx + x, yx, bz + z));
+                              if (!state.isAir() && (deep || !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS))) {
+                                 kinds[yx] = 0;
+                              }
+                           }
+                        }
+
+                        for (int yxx = rock; yxx > Math.max(lowest, rock - 14); yxx--) {
+                           if (kinds[yxx] < 0) {
+                              BlockState state = chunk.getBlockState(at.set(bx + x, yxx, bz + z));
+                              if (state.isAir() || !state.getFluidState().isEmpty()) {
+                                 chunk.setBlockState(at, Blocks.STONE.defaultBlockState(), false);
+                              }
+                           }
+                        }
+                     }
+
+                     for (int yxxx = Math.max(lowest, rock - 30); yxxx <= Math.min(highest, top + 60); yxxx++) {
+                        byte kind = kinds[yxxx];
+                        if (kind >= 0) {
+                           BlockState state = state(kind);
+                           at.set(bx + x, yxxx, bz + z);
+                           if (chunk.getBlockState(at) != state) {
+                              chunk.setBlockState(at, state, false);
+                           }
+
+                           if (kind == 4 || kind == 5) {
+                              chunk.markPosForPostprocessing(at);
+                           }
+                        }
                      }
                   }
-               }
-               // a stream's bed cut into the rock under the ice is closed again
-               for (int y = rock; y > Math.max(lowest, rock - 14); y--) {
-                  if (kinds[y] < 0) {
-                     BlockState state = chunk.getBlockState(at.set(bx + x, y, bz + z));
-                     if (state.isAir() || !state.getFluidState().isEmpty()) {
-                        chunk.setBlockState(at, Blocks.STONE.defaultBlockState(), false);
-                     }
-                  }
-               }
-            }
-            for (int y = Math.max(lowest, rock - 30); y <= Math.min(highest, top + 60); y++) {
-               byte kind = kinds[y];
-               if (kind < 0) {
-                  continue;
-               }
-               BlockState state = state(kind);
-               at.set(bx + x, y, bz + z);
-               if (chunk.getBlockState(at) != state) {
-                  chunk.setBlockState(at, state, false);
-               }
-               if (kind == Glaciers.WATER || kind == Glaciers.FALL) {
-                  chunk.markPosForPostprocessing(at);
                }
             }
          }
@@ -301,14 +352,14 @@ public final class GlacierBlocks {
 
    /** The finished land as {@link Glaciers#loose} asks for it, from the chunks round about. */
    public static Glaciers.Land land(GeneratorContext ctx, int ox, int oz) {
-      Map<Long, Cell[]> chunks = new HashMap<>();
+      Map<Long, WCell[]> chunks = new HashMap<>();
       return new Glaciers.Land() {
-         private Cell at(int x, int z) {
+         private WCell at(int x, int z) {
             int wx = x + ox, wz = z + oz;
             long key = (long)(wx >> 4) << 32 ^ (wz >> 4) & 0xFFFFFFFFL;
-            Cell[] cells = chunks.get(key);
+            WCell[] cells = chunks.get(key);
             if (cells == null) {
-               cells = ctx.filteredChunkCache.getFilteredChunk(wx >> 4, wz >> 4);
+               cells = Tiles.chunk(ctx, wx >> 4, wz >> 4);
                chunks.put(key, cells);
             }
             return cells[(wz & 15) * 16 + (wx & 15)];
@@ -316,7 +367,7 @@ public final class GlacierBlocks {
 
          @Override
          public int rock(int x, int z) {
-            Cell c = this.at(x, z);
+            WCell c = this.at(x, z);
             return c.ice > 0.0F ? (int)Math.floor(c.ice) : ctx.levels.scale(c.height);
          }
 
@@ -329,14 +380,14 @@ public final class GlacierBlocks {
 
    /** At the very end of a chunk: the meltwater runs open, whatever froze over it. */
    public static void thaw(ChunkAccess chunk, GeneratorContext ctx) {
-      if (glaciers(ctx) == null) {
+      if (!Tiles.iceNear(ctx, chunk.getPos().x, chunk.getPos().z, 0)) {
          return;
       }
-      Cell[] cells = ctx.filteredChunkCache.getFilteredChunk(chunk.getPos().x, chunk.getPos().z);
+      WCell[] cells = Tiles.chunk(ctx, chunk.getPos().x, chunk.getPos().z);
       MutableBlockPos at = new MutableBlockPos();
       for (int z = 0; z < 16; z++) {
          for (int x = 0; x < 16; x++) {
-            Cell cell = cells[z * 16 + x];
+            WCell cell = cells[z * 16 + x];
             if (cell.ice >= 0.0F) {
                continue;
             }

@@ -2733,4 +2733,80 @@ public final class VoronoiHydrologySolver {
         }
         return false;
     }
+
+    /**
+     * Plans a single river reach from a standalone spring (such as a glacier meltwater outlet or
+     * a tall cliffside waterfall stream) along a given path down to a river or the sea.
+     * Sized, smoothed (with meandering disabled because there is no continental Voronoi mesh),
+     * and grounded using the standard hydrology pipeline.
+     */
+    public static HydrologyGraph.RiverReach spring(
+            Heightmap heightmap,
+            RiverSettings settings,
+            Levels levels,
+            long seed,
+            float[] xs,
+            float[] zs,
+            float[] land,
+            float size
+    ) {
+        int len = xs.length;
+        float unit = levels.unit;
+        float maxBedRadius = Math.max(6.0F, settings.channels.bedWidth * 2.15F);
+        float maxBankWidth = Math.max(22.0F, settings.channels.bankWidth * 2.35F);
+        float maxBedDepth = Math.max(2.0F, settings.channels.bedDepth) * unit;
+        float baseHeadRadius = Math.clamp(settings.channels.bedWidth * 0.14F, 1.35F, 3.6F);
+        float distance = 0.0F;
+        float[] wy = new float[len];
+        float[] ty = new float[len];
+        float[] q = new float[len];
+        float[] bedR = new float[len];
+        float[] bedD = new float[len];
+        float[] bankW = new float[len];
+        for (int i = 0; i < len; i++) {
+            ty[i] = land[i];
+            wy[i] = i == 0 ? land[0] : Math.min(wy[i - 1], land[i]);
+            float qRatio = Math.max(1.0F, size * (1.0F + 0.6F * i / Math.max(1, len - 1)));
+            q[i] = qRatio;
+            double logQ = Math.log(qRatio);
+            distance += i > 0 ? (float) Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]) : 0.0F;
+            float downstreamGrowth = 1.0F + 1.15F * (1.0F - (float) Math.exp(-distance / 2600.0F));
+            float bed = Math.clamp(baseHeadRadius * (float) Math.exp(0.31 * logQ) * downstreamGrowth, 1.35F, maxBedRadius);
+            bedR[i] = i > 0 ? Math.max(bed, bedR[i - 1]) : bed;
+            float depthFactor = (float) Math.exp(0.22 * logQ);
+            bedD[i] = Math.clamp(1.4F * unit * depthFactor, 1.7F * unit, Math.max(2.0F * unit, maxBedDepth * 0.62F));
+            float sizeT = Math.clamp((bedR[i] - 1.4F) / 12.6F, 0.0F, 1.0F);
+            bankW[i] = Math.clamp(bedR[i] * (1.35F + 1.30F * sizeT) + 1.6F + 3.4F * sizeT, 2.2F, maxBankWidth);
+        }
+        // Keep meanderStrength = 0: applyLocalizedMeander requires the full Voronoi mesh.
+        RiverSettings straight = settings.copy();
+        straight.channels.meanderStrength = 0.0F;
+        HydrologyGraph.RiverReach reach = buildSmoothedReach(
+                -1, 2, false, true, 0L,
+                xs, zs, wy, ty, q, bedR, bedD, bankW,
+                null, null, null, null, null, null, null,
+                straight, levels, seed
+        );
+        float minX = Float.MAX_VALUE, minZ = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+        for (int i = 0; i < reach.xs.length; i++) {
+            minX = Math.min(minX, reach.xs[i]);
+            minZ = Math.min(minZ, reach.zs[i]);
+            maxX = Math.max(maxX, reach.xs[i]);
+            maxZ = Math.max(maxZ, reach.zs[i]);
+        }
+        HydrologyGrounding.GroundedResult grounded = HydrologyGrounding.groundNetwork(
+                heightmap,
+                new HydrologyGraph.RiverReach[] { reach },
+                new HydrologyGraph.LakeBasin[0],
+                new HydrologyGrounding.BasinGridCache[0],
+                new HydrologyGraph.DeltaFan[0],
+                null,
+                (int) minX - 64, (int) minZ - 64, (int) maxX + 64, (int) maxZ + 64,
+                false, 0L,
+                settings, levels, seed,
+                new HydrologyGrounding.PassACache(),
+                new HydrologyGrounding.PassDCache(0)
+        );
+        return grounded.reaches().length == 1 ? grounded.reaches()[0] : reach;
+    }
 }

@@ -1,4 +1,6 @@
-package etcodehome.freeterraforged.world.worldgen.feature;
+package etcodehome.freeterraforged.world.worldgen.glacier;
+
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.tags.BlockTags;
@@ -6,8 +8,6 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 
-import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 
 /**
  * Rocks that have come down at the foot of great waterfalls: they lie in the pool and on both sides of it, the more and the larger the taller the fall.
@@ -26,7 +26,7 @@ final class FallRocks {
 
    static void place(ChunkAccess chunk, GeneratorContext ctx) {
       int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
-      if (!near(ctx, x0 + 8, z0 + 8)) {
+      if (!Tiles.fallNear(ctx, chunk.getPos().x, chunk.getPos().z, 2) || !near(ctx, x0 + 8, z0 + 8)) {
          return;
       }
       MutableBlockPos at = new MutableBlockPos();
@@ -43,7 +43,7 @@ final class FallRocks {
                if (d >= 1.0F) {
                   continue;
                }
-               int ground = ctx.levels.scale(BankGround.cell(ctx, x, z).height), top = (int)Math.floor(r.foot + r.high * (float)Math.sqrt(Math.min(1.0F, 1.0F - d)));
+               int ground = ctx.levels.scale(Tiles.cell(ctx, x, z).height), top = (int)Math.floor(r.foot + r.high * (float)Math.sqrt(Math.min(1.0F, 1.0F - d)));
                if (ground > r.foot + r.high) {
                   continue;
                }
@@ -81,7 +81,7 @@ final class FallRocks {
    }
 
    private static int water(GeneratorContext ctx, int x, int z) {
-      Cell c = BankGround.cell(ctx, x, z);
+      WCell c = Tiles.cell(ctx, x, z);
       return c.terrain.isRiver() && c.ice == 0.0F ? RiverFalls.level(ctx, c) : -1;
    }
 
@@ -91,7 +91,7 @@ final class FallRocks {
          return null;
       }
       float x = (sx + 0.2F + 0.6F * MossyStone.hash(sx, 1, sz, 3)) * SQUARE, z = (sz + 0.2F + 0.6F * MossyStone.hash(sx, 1, sz, 4)) * SQUARE;
-      int cx = (int)Math.floor(x), cz = (int)Math.floor(z), here = water(ctx, cx, cz), ground = ctx.levels.scale(BankGround.cell(ctx, cx, cz).height), pool = here, top = -1;
+      int cx = (int)Math.floor(x), cz = (int)Math.floor(z), here = water(ctx, cx, cz), ground = ctx.levels.scale(Tiles.cell(ctx, cx, cz).height), pool = here, top = -1;
       double toPool = here >= 0 ? 0.0 : LOOK, toTop = LOOK;
       for (int dz = -LOOK; dz <= LOOK; dz += 2) {
          for (int dx = -LOOK; dx <= LOOK; dx += 2) {

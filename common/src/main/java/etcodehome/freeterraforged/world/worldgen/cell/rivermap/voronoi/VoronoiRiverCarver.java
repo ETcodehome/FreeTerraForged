@@ -36,7 +36,7 @@ public final class VoronoiRiverCarver {
 
     private static final ThreadLocal<ReachEvalScratch> REACH_SCRATCH = ThreadLocal.withInitial(ReachEvalScratch::new);
 
-    private static final class ReachEvalScratch {
+    private static final class ReachEvalScratch implements etcodehome.freeterraforged.world.worldgen.glacier.FallCarver.ReachSink {
         int count;
         HydrologyGraph.RiverReach[] reach = new HydrologyGraph.RiverReach[16];
         int[] bestSeg = new int[16];
@@ -52,6 +52,42 @@ public final class VoronoiRiverCarver {
         float[] rwx = new float[16];
         float[] rwz = new float[16];
         RiverZone[] zoneTag = new RiverZone[16];
+
+        @Override
+        public void add(
+                HydrologyGraph.RiverReach reach,
+                int bestSeg,
+                float dist,
+                float z1,
+                float z2,
+                float localMaxInf,
+                float targetWaterY,
+                float carvedHeight,
+                float maskVal,
+                float projX,
+                float projZ,
+                float rwx,
+                float rwz,
+                RiverZone zoneTag
+        ) {
+            int idx = this.count;
+            this.ensureCapacity(idx + 1);
+            this.reach[idx] = reach;
+            this.bestSeg[idx] = bestSeg;
+            this.dist[idx] = dist;
+            this.z1[idx] = z1;
+            this.z2[idx] = z2;
+            this.localMaxInf[idx] = localMaxInf;
+            this.targetWaterY[idx] = targetWaterY;
+            this.carvedHeight[idx] = carvedHeight;
+            this.maskVal[idx] = maskVal;
+            this.projX[idx] = projX;
+            this.projZ[idx] = projZ;
+            this.rwx[idx] = rwx;
+            this.rwz[idx] = rwz;
+            this.zoneTag[idx] = zoneTag;
+            this.count = idx + 1;
+        }
 
         void ensureCapacity(int needed) {
             if (needed <= reach.length) {
@@ -75,6 +111,9 @@ public final class VoronoiRiverCarver {
         }
     }
 
+    /** Carves the rivers that have waterfalls. */
+    private final etcodehome.freeterraforged.world.worldgen.glacier.FallCarver falls;
+
     public VoronoiRiverCarver(HydrologyGraph graph, Levels levels, RiverSettings settings, long seed) {
         this.graph = graph;
         this.levels = levels;
@@ -89,13 +128,23 @@ public final class VoronoiRiverCarver {
         this.microWarpZ = Noises.simplex(s + 2027, 44, 2);
         this.detailNoise = Noises.simplex(s + 3037, 28, 2);
         this.macroValleyNoise = Noises.simplex(s + 4099, 145, 2);
+        this.falls = new etcodehome.freeterraforged.world.worldgen.glacier.FallCarver(graph, levels, settings, seed);
     }
 
     public HydrologyGraph getGraph() {
         return graph;
     }
 
+    public etcodehome.freeterraforged.world.worldgen.glacier.FallCarver getFalls() {
+        return falls;
+    }
+
     public void apply(Cell cell, float x, float z) {
+        this.apply(cell, x, z, null);
+    }
+
+    /** covered: the rivers and lakes a glacier has taken the place of, or null. */
+    public void apply(Cell cell, float x, float z, @org.jetbrains.annotations.Nullable etcodehome.freeterraforged.world.worldgen.glacier.Covered covered) {
         boolean perf = HydrologyPerfMetrics.isActive();
         HydrologyPerfMetrics.ThreadMetrics hm = perf ? HydrologyPerfMetrics.current() : null;
         long t0 = perf ? System.nanoTime() : 0L;
@@ -174,8 +223,10 @@ public final class VoronoiRiverCarver {
                 int lakeIdx = lakePacked[p];
                 int cellCount = lakePacked[p + 1];
                 int cellStart = p + 2;
-                carveLake(cell, graph.lakes[lakeIdx], lakePacked, cellStart, cellStart + cellCount, x, z, lwx, lwz, warpUnitX, warpUnitZ);
-                lakeEvalCount++;
+                if (covered == null || !covered.lake(graph.lakes[lakeIdx])) {
+                    carveLake(cell, graph.lakes[lakeIdx], lakePacked, cellStart, cellStart + cellCount, x, z, lwx, lwz, warpUnitX, warpUnitZ);
+                    lakeEvalCount++;
+                }
                 p = cellStart + cellCount;
             }
             if (perf) {
@@ -195,7 +246,7 @@ public final class VoronoiRiverCarver {
                     int lakeIdx = lakePacked[p];
                     int cellCount = lakePacked[p + 1];
                     HydrologyGraph.LakeBasin lake = graph.lakes[lakeIdx];
-                    if (lake.rimGuard != null && lake.waterY > waterLevel + levels.unit * 2.0F
+                    if ((covered == null || !covered.lake(lake)) && lake.rimGuard != null && lake.waterY > waterLevel + levels.unit * 2.0F
                             && x >= lake.minX && x <= lake.maxX && z >= lake.minZ && z <= lake.maxZ) {
                         float rw = lake.sampleRimGuard(x, z);
                         if (rw > 0.001F && lake.waterY > rimLakeY) {
@@ -222,26 +273,36 @@ public final class VoronoiRiverCarver {
                 HydrologyGraph.RiverReach reach = graph.reaches[reachSlices[p]];
                 int segStart = reachSlices[p + 1];
                 int segEnd = reachSlices[p + 2];
+                if (covered != null) {
+                    segStart = Math.max(segStart, covered.upTo(reach) + 1);
+                    if (segStart > segEnd) {
+                        continue;
+                    }
+                }
                 float warpSpan = reach.warpSpan;
                 float rwx = x + warpUnitX * warpSpan;
                 float rwz = z + warpUnitZ * warpSpan;
-                evalReach(scratch, preReachHeight, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
+                if (etcodehome.freeterraforged.world.worldgen.glacier.Extra.falls(reach)) {
+                    falls.eval(scratch, cell, preReachHeight, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
+                } else {
+                    evalReach(scratch, preReachHeight, reach, segStart, segEnd, sliceBounds[sb + 4], x, z, rwx, rwz, rimLakeY, rimWeight);
+                }
                 reachEvalCount++;
             }
             if (scratch.count > 0) {
                 commitReaches(cell, preReachHeight, scratch);
+            }
+            if (reachEvalCount > 0 && cell.lakeRimFloor > 0.0F) {
                 // Reconcile any pre-reach lakeRimFloor against river-carved terrain so a lower river
                 // valley overlapping an elevated lake's outer rimGuard never leaves a stale floor above
                 // cell.height (which would otherwise snap terrain upward into a sheer retaining wall).
-                if (cell.lakeRimFloor > 0.0F) {
-                    if (cell.terrain.isRiver()) {
-                        cell.lakeRimFloor = 0.0F;
-                    } else if (cell.height < cell.lakeRimFloor) {
-                        float below = cell.lakeRimFloor - cell.height;
-                        float t = NoiseUtil.clamp(1.0F - below / (levels.unit * 8.0F), 0.0F, 1.0F);
-                        float fade = t * t * (3.0F - 2.0F * t);
-                        cell.lakeRimFloor = cell.height * fade;
-                    }
+                if (cell.terrain.isRiver()) {
+                    cell.lakeRimFloor = 0.0F;
+                } else if (cell.height < cell.lakeRimFloor) {
+                    float below = cell.lakeRimFloor - cell.height;
+                    float t = NoiseUtil.clamp(1.0F - below / (levels.unit * 8.0F), 0.0F, 1.0F);
+                    float fade = t * t * (3.0F - 2.0F * t);
+                    cell.lakeRimFloor = cell.height * fade;
                 }
             }
             if (perf) {
@@ -259,7 +320,7 @@ public final class VoronoiRiverCarver {
                 int lakeIdx = lakePacked[p];
                 int cellCount = lakePacked[p + 1];
                 HydrologyGraph.LakeBasin lake = graph.lakes[lakeIdx];
-                if (lake.islands.length > 0 && x >= lake.minX && x <= lake.maxX && z >= lake.minZ && z <= lake.maxZ) {
+                if ((covered == null || !covered.lake(lake)) && lake.islands.length > 0 && x >= lake.minX && x <= lake.maxX && z >= lake.minZ && z <= lake.maxZ) {
                     if (Float.isNaN(det)) {
                         det = detailNoise.compute(x, z, 0) - 0.5F;
                     }

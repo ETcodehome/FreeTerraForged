@@ -460,6 +460,13 @@ abstract class MixinSurfaceSystem {
 							}
 						}
 
+						if (waterY - lowestNeighborWaterY > 3) {
+							// A waterfall drop, not a shallow river step: keep still water from bed to surface
+							// rather than hollowing a deep water shaft into the rock behind the cliff.
+							isTransitionColumn = false;
+							multiBlockDrop = false;
+						}
+
 						// adjust this column to be averaged so it makes the waterfalls more natural like.
 						if (isTransitionColumn && multiBlockDrop) {
 							scaledY = (scaledY + lowestNeighborWaterY) / 2;

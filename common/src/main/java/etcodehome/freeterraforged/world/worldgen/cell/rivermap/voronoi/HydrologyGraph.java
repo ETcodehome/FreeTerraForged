@@ -43,6 +43,9 @@ public final class HydrologyGraph {
         public final float minX, minZ, maxX, maxZ;
         public final float maxInfluenceRadius;
         public final float warpSpan;
+        /** What is known of this river's waterfalls, or null on a river without any. Written while the network is planned, before it is shared. */
+        @org.jetbrains.annotations.Nullable
+        public etcodehome.freeterraforged.world.worldgen.glacier.Extra extra;
 
         public RiverReach(
                 int id,

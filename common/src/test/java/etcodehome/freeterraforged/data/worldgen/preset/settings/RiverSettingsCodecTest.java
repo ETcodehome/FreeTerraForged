@@ -100,6 +100,8 @@ public class RiverSettingsCodecTest {
 		assertEquals(RiverSettings.Floodplain.DEFAULT_CHANCE, parsed.floodplains.chance, 1.0e-5F);
 		assertEquals(RiverSettings.Floodplain.DEFAULT_WIDTH, parsed.floodplains.width, 1.0e-5F);
 		assertEquals(RiverSettings.Floodplain.DEFAULT_BIFURCATION_CHANCE, parsed.floodplains.bifurcationChance, 1.0e-5F);
+		assertEquals(RiverSettings.Waterfall.DEFAULT_ENABLED, parsed.waterfalls.enabled);
+		assertEquals(RiverSettings.Waterfall.DEFAULT_TALL_FALLS, parsed.waterfalls.tallFalls);
 
 		// Re-encoding discards all legacy keys
 		JsonObject reEncoded = RiverSettings.CODEC.encodeStart(JsonOps.INSTANCE, parsed)
@@ -154,7 +156,8 @@ public class RiverSettingsCodecTest {
 			new RiverSettings.Channel(18, 9, 36, 5, 3.1F, 1.4F, 0.8F),
 			new RiverSettings.Lake(0.75F, 16, 100, 720, 0.045F, 0.85F),
 			new RiverSettings.Delta(0.85F, 1.45F, 1.30F),
-			new RiverSettings.Floodplain(0.45F, 1.35F, 0.80F)
+			new RiverSettings.Floodplain(0.45F, 1.35F, 0.80F),
+			new RiverSettings.Waterfall(false, false)
 		);
 
 		JsonElement encoded = RiverSettings.CODEC.encodeStart(JsonOps.INSTANCE, original)
@@ -186,6 +189,8 @@ public class RiverSettingsCodecTest {
 		assertEquals(original.floodplains.chance, decoded.floodplains.chance, 1.0e-5F);
 		assertEquals(original.floodplains.width, decoded.floodplains.width, 1.0e-5F);
 		assertEquals(original.floodplains.bifurcationChance, decoded.floodplains.bifurcationChance, 1.0e-5F);
+		assertEquals(original.waterfalls.enabled, decoded.waterfalls.enabled);
+		assertEquals(original.waterfalls.tallFalls, decoded.waterfalls.tallFalls);
 	}
 
 	@Test

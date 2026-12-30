@@ -1,13 +1,11 @@
-package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
-
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.Glaciers.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierForm.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierMath.*;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.stream.IntStream;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierForm.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierMath.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.Glaciers.*;
 
 /** The maps a glacier is worked out on: how water fills the land, how ice flows down it and spreads in its valley. */
 final class GlacierGrids {
@@ -94,125 +92,63 @@ final class GlacierGrids {
       }
    }
 
-   /** Shallow ice: thickness on a bed, fed above the snow line where snowy, melting below, until it hardly changes. */
-   static float[] flow(float[] bed, int w, int h, boolean[] snowy, float snow, float melt, float soft, float[] from, float[] woods) {
-      double[] ice = new double[w * h];
-      for (int i = 0; from != null && i < ice.length; i++) {
-         ice[i] = from[i];
-      }
-      double[] s = new double[w * h];
-      double[] qx = new double[w * h];
-      double[] qz = new double[w * h];
-      double bend = 4.0E-4 * soft, slide = 0.12 * Math.sqrt(soft), dx = STEP, last = 0.0;
-      for (int step = 1; step <= 6000; step++) {
-         for (int i = 0; i < s.length; i++) {
-            s[i] = bed[i] + ice[i];
-         }
-         double most = 1.0E-6;
-         for (int z = 1; z < h - 1; z++) {
-            for (int x = 1; x < w - 1; x++) {
-               int i = z * w + x;
-               if (ice[i] <= 0.0 && ice[i + 1] <= 0.0 && ice[i + w] <= 0.0) {
-                  qx[i] = 0.0;
-                  qz[i] = 0.0;
-                  continue;
-               }
-               double a = (s[i + 1] - s[i]) / dx;
-               double t = (s[i + w] - s[i - w] + s[i + w + 1] - s[i - w + 1]) / (4.0 * dx);
-               double thick = a > 0.0 ? ice[i + 1] : ice[i];
-               double g = a * a + t * t;
-               double d = Math.min(bend * thick * thick * thick * thick * thick * g + slide * thick * thick * Math.sqrt(g), 1500.0);
-               most = Math.max(most, d);
-               qx[i] = -d * a;
-               a = (s[i + w] - s[i]) / dx;
-               t = (s[i + 1] - s[i - 1] + s[i + w + 1] - s[i + w - 1]) / (4.0 * dx);
-               thick = a > 0.0 ? ice[i + w] : ice[i];
-               g = a * a + t * t;
-               d = Math.min(bend * thick * thick * thick * thick * thick * g + slide * thick * thick * Math.sqrt(g), 1500.0);
-               most = Math.max(most, d);
-               qz[i] = -d * a;
-            }
-         }
-         double dt = Math.min(1.0, 0.2 * dx * dx / most);
-         double share = dx / (5.0 * dt);
-         for (int z = 1; z < h - 1; z++) {
-            for (int x = 1; x < w - 1; x++) {
-               // no side may take more than its share of what a cell has
-               int i = z * w + x;
-               qx[i] = Math.min(ice[i] * share, Math.max(-ice[i + 1] * share, qx[i]));
-               qz[i] = Math.min(ice[i] * share, Math.max(-ice[i + w] * share, qz[i]));
-            }
-         }
-         double sum = 0.0;
-         for (int z = 2; z < h - 2; z++) {
-            for (int x = 2; x < w - 2; x++) {
-               int i = z * w + x;
-               double e = s[i] - snow;
-               double b = e > 0.0 ? (snowy[i] ? Math.min(e / 70.0, 1.0) * 0.6 : -0.6) : Math.max(e / 100.0, -1.8) * melt;
-               // (gone within a few blocks of height once it comes to the woods)
-               b -= (4.0 + 0.4 * ice[i]) * Math.max(0.0, Math.min(1.0, (woods[i] + 8.0 - s[i]) / 16.0));
-               // (and none reaches the edge of the area it is worked out in: it ended there in a straight wall)
-               int rim = Math.min(Math.min(x, z), Math.min(w - 1 - x, h - 1 - z));
-               b -= rim >= 9 ? 0.0 : (4.0 + 0.4 * ice[i]) * (9 - rim) / 7.0;
-               ice[i] = Math.max(0.0, ice[i] + dt * ((qx[i - 1] - qx[i] + qz[i - w] - qz[i]) / dx + b));
-               sum += ice[i];
-            }
-         }
-         if (step % 400 == 0) {
-            if (Math.abs(sum - last) < 2.0E-3 * Math.max(sum, 1.0)) {
-               break;
-            }
-            last = sum;
-         }
-      }
-      float[] out = new float[w * h];
-      for (int i = 0; i < out.length; i++) {
-         out[i] = ice[i] > 2.0 ? (float)ice[i] : 0.0F;
-      }
-      return out;
-   }
-
    /** The height a glacier's surface has everywhere: that over the middles of its valleys close by, falling away far from them. */
    static float[] valley(List<float[][]> middles, float[] ice, int w, int h) {
       List<float[]> points = new ArrayList<>();
+
       for (float[][] line : middles) {
-         int n = line[0].length, from = -1, to = -1;
+         int n = line[0].length;
+         int from = -1;
+         int to = -1;
          float[] thick = new float[n];
+
          for (int i = 0; i < n; i++) {
-            int x = Math.max(0, Math.min(w - 1, Math.round(line[0][i]))), z = Math.max(0, Math.min(h - 1, Math.round(line[1][i])));
+            int x = Math.max(0, Math.min(w - 1, Math.round(line[0][i])));
+            int z = Math.max(0, Math.min(h - 1, Math.round(line[1][i])));
             thick[i] = ice[z * w + x];
             if (thick[i] > 0.0F) {
                from = from < 0 ? i : from;
                to = i;
             }
          }
-         if (from < 0) {
-            continue;
-         }
-         thick = along(thick, 4.0F);
-         float at = line[2][from] + 5.0F;
-         // past its end the surface dips under the ground: the tongue runs out there
-         for (int i = from - 1; line == middles.get(0) && i >= Math.max(0, from - 14); i--) {
-            points.add(new float[] {line[0][i], line[1][i], line[2][i] - 6.0F - 5.0F * (from - i), line[3][i]});
-         }
-         int climb = 0;
-         for (int i = from; i <= to; i++) {
-            float over = line == middles.get(0) ? Math.min(Math.max(6.0F, thick[i]), 5.0F + 3.5F * (i - from)) : Math.max(6.0F, thick[i]), far = i == from ? 0.0F : (float)Math.hypot(line[0][i] - line[0][i - 1], line[1][i] - line[1][i - 1]) * STEP;
-            // up the valley it rises evenly; a steep head wall above it stays bare
-            at = Math.max(at, Math.min(line[2][i] + over, at + 0.5F * far));
-            climb = at < line[2][i] + 3.0F ? climb + 1 : 0;
-            if (climb > 2) {
-               break;
+
+         if (from >= 0) {
+            thick = GlacierMath.along(thick, 4.0F);
+            float at = line[2][from] + 5.0F;
+
+            for (int ix = from - 1; line == middles.get(0) && ix >= Math.max(0, from - 14); ix--) {
+               points.add(new float[]{line[0][ix], line[1][ix], line[2][ix] - 6.0F - 5.0F * (from - ix), line[3][ix]});
             }
-            points.add(new float[] {line[0][i], line[1][i], at, line[3][i]});
+
+            int climb = 0;
+
+            for (int ix = from; ix <= to; ix++) {
+               float over = line == middles.get(0) ? Math.min(Math.max(6.0F, thick[ix]), 5.0F + 3.5F * (ix - from)) : Math.max(6.0F, thick[ix]);
+               float far = ix == from ? 0.0F : (float)Math.hypot(line[0][ix] - line[0][ix - 1], line[1][ix] - line[1][ix - 1]) * 16.0F;
+               at = Math.max(at, Math.min(line[2][ix] + over, at + 0.5F * far));
+               climb = at < line[2][ix] + 3.0F ? climb + 1 : 0;
+               if (climb > 2) {
+                  break;
+               }
+
+               points.add(new float[]{line[0][ix], line[1][ix], at, line[3][ix]});
+            }
          }
       }
+
       float[] level = new float[w * h];
-      IntStream.range(0, h).parallel().forEach(z -> {
+      Quiet.range(h).forEach(z -> {
          for (int x = 0; x < w; x++) {
-            float sum = 0.0F, all = 0.0F, near = 1.0E9F, wide = 0.0F;
+            float sum = 0.0F;
+            float all = 0.0F;
+            float near = 1.0E9F;
+            float wide = 0.0F;
+
             for (float[] p : points) {
-               float dx = p[0] - x, dz = p[1] - z, d = dx * dx + dz * dz, wt = (0.25F + p[3]) / ((d + 2.0F) * (d + 2.0F));
+               float dx = p[0] - x;
+               float dz = p[1] - z;
+               float d = dx * dx + dz * dz;
+               float wt = (0.25F + p[3]) / ((d + 2.0F) * (d + 2.0F));
                sum += wt * p[2];
                all += wt;
                if (d < near) {
@@ -220,8 +156,9 @@ final class GlacierGrids {
                   wide = 4.0F + 9.0F * (float)Math.pow(p[3], 0.45);
                }
             }
+
             float past = Math.max(0.0F, (float)Math.sqrt(near) - wide);
-            level[z * w + x] = all > 0.0F ? sum / all - STEP * (0.25F * past + 0.08F * past * past) : NONE;
+            level[z * w + x] = all > 0.0F ? sum / all - 16.0F * (0.25F * past + 0.08F * past * past) : -1000000.0F;
          }
       });
       return level;

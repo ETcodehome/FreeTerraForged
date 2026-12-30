@@ -1,4 +1,6 @@
-package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
+package etcodehome.freeterraforged.world.worldgen.glacier;
+
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
 
 import java.util.Arrays;
 import java.util.BitSet;
@@ -630,36 +632,36 @@ public final class Falls {
         for (int i = 1; i < k; i++) {
             g[2][i] = Math.min(g[2][i], g[2][i - 1]);
         }
-        HydrologyGraph.RiverReach made = new HydrologyGraph.RiverReach(r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], most);
-        made.valleyY = new float[k];
+        HydrologyGraph.RiverReach made = new HydrologyGraph.RiverReach(r.id, r.strahlerOrder, r.endorheic, r.distributary, r.floodplainBraid, r.floodplainReachId, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], most);
+        Extra.on(made).valleyY = new float[k];
         for (int i = 0; i < k; i++) {
-            made.valleyY[i] = Math.max(g[2][i], at(s, r.waterY, q[i]));
+            Extra.of(made).valleyY[i] = Math.max(g[2][i], at(s, r.waterY, q[i]));
         }
         for (int i = falls.nextSetBit(0); i >= 1; i = falls.nextSetBit(i + 1)) {
             float half = rockAt(q, g, i, now[i - 1] - now[Math.min(m, i + 1)]);
             if (half > 0.0F) {
-                made.rock = made.rock == null ? new float[k] : made.rock;
-                made.rockLong = made.rockLong == null ? new float[k] : made.rockLong;
-                made.rock[Arrays.binarySearch(q, i)] = half;
-                made.rockLong[Arrays.binarySearch(q, i)] = lengthAt(q, g, i, half);
+                Extra.on(made).rock = Extra.of(made).rock == null ? new float[k] : Extra.of(made).rock;
+                Extra.on(made).rockLong = Extra.of(made).rockLong == null ? new float[k] : Extra.of(made).rockLong;
+                Extra.of(made).rock[Arrays.binarySearch(q, i)] = half;
+                Extra.of(made).rockLong[Arrays.binarySearch(q, i)] = lengthAt(q, g, i, half);
                 if (tails[i] > 0.0F) {
-                    made.rockTail = made.rockTail == null ? new float[k] : made.rockTail;
-                    made.rockTail[Arrays.binarySearch(q, i)] = tails[i];
+                    Extra.on(made).rockTail = Extra.of(made).rockTail == null ? new float[k] : Extra.of(made).rockTail;
+                    Extra.of(made).rockTail[Arrays.binarySearch(q, i)] = tails[i];
                 }
             }
             if (shoes[i] > 0.0F) {
-                made.shoe = made.shoe == null ? new float[k] : made.shoe;
-                made.shoe[Arrays.binarySearch(q, i)] = shoes[i];
+                Extra.on(made).shoe = Extra.of(made).shoe == null ? new float[k] : Extra.of(made).shoe;
+                Extra.of(made).shoe[Arrays.binarySearch(q, i)] = shoes[i];
             }
         }
         // a fall has worn its way back up the valley: its gorge is narrow at the fall and opens out on the way down from it
-        made.open = new float[k];
+        Extra.on(made).open = new float[k];
         for (int i = 0; i < k; i++) {
             int b = Math.min(m, (int) (q[i] + 0.01F)), last = falls.previousSetBit(b);
             float tall = last >= 1 ? now[last - 1] - now[Math.min(m, last + 1)] : 0.0F;
             float t = last < 0 ? 0.0F : Math.min(1.0F, 0.85F + (b - last) / (8.0F + 0.6F * tall));
             // (what a fall further up has opened stays open)
-            made.open[i] = Math.max(t * t * (3.0F - 2.0F * t), i > 0 && now[b] < was[b] - 1.0F ? 0.6F * made.open[i - 1] : 0.0F);
+            Extra.of(made).open[i] = Math.max(t * t * (3.0F - 2.0F * t), i > 0 && now[b] < was[b] - 1.0F ? 0.6F * Extra.of(made).open[i - 1] : 0.0F);
         }
         return made;
     }

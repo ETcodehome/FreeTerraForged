@@ -1,42 +1,25 @@
-package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
-import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.concurrent.ThreadPools;
+
 
 import java.util.function.IntConsumer;
 
-/**
- * The land as the river planner should see it: with the shape of real places, and as far lowered as erosion and the terrain filters
- * will lower it. Rivers planned on the raw land would stand above their eroded banks.
- */
+/** The land as the river planner sees it, work shared among the planning cores, and which places a lake covers. */
 public final class Ground {
     private Ground() {
     }
 
-    /** {@link Heightmap#sampleHydrologyTerrain} on the land as erosion leaves it. */
+    /** The land the rivers are planned on: here just FTF's own (the fork puts real places and its own erosion in between). */
     public static boolean sample(Heightmap heightmap, Cell cell, float x, float z, float shallowOcean) {
-        boolean ocean = heightmap.sampleHydrologyTerrain(cell, x, z, shallowOcean);
-        sink(heightmap, cell, x, z, ocean);
-        return ocean;
+        return heightmap.sampleHydrologyTerrain(cell, x, z, shallowOcean);
     }
 
-    /** {@link Heightmap#applyTerrain} with the real places' shape, on the land as erosion leaves it. */
     public static void terrain(Heightmap heightmap, Cell cell, float x, float z) {
         heightmap.applyTerrain(cell, x, z);
-        Heightmap.Shape shape = heightmap.shape()[0];
-        if (shape != null) {
-            shape.apply(cell, x, z);
-        }
-        sink(heightmap, cell, x, z, cell.terrain.isShallowOcean() || cell.terrain.isDeepOcean());
-    }
-
-    private static void sink(Heightmap heightmap, Cell cell, float x, float z, boolean ocean) {
-        Heightmap.Shape shape = heightmap.shape()[0];
-        float shore = heightmap.levels().water + heightmap.levels().unit;
-        if (!ocean && shape != null && cell.height > shore) {
-            cell.height = Math.max(shore, cell.height + shape.sunk(x, z));
-        }
     }
 
     /** Work shared among the cores that plan rivers (on one core where it already runs on one of theirs). */
@@ -89,5 +72,15 @@ public final class Ground {
             }
         }
         return false;
+    }
+
+    /** Waits for what another thread works out, as FTF does it (ThreadPools.awaitUncompensated): join would start another thread for each one that waits. */
+    static <T> T await(java.util.concurrent.CompletableFuture<T> made) {
+        if (!made.isDone()) {
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            made.whenComplete((a, b) -> done.countDown());
+            ThreadPools.awaitUncompensated(done);
+        }
+        return made.join();
     }
 }

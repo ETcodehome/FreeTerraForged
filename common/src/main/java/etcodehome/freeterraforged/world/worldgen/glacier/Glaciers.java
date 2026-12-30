@@ -1,9 +1,18 @@
-package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierGrids.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierForm.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierMath.*;
-
+import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.GlacierSettings;
+import etcodehome.freeterraforged.world.worldgen.ChunkFlowField;
+import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator.HydrologyCluster;
+import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.RiverZone;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph.LakeBasin;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph.RiverReach;
+import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -13,25 +22,22 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map.Entry;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
-import etcodehome.freeterraforged.FTFCommon;
-import etcodehome.freeterraforged.data.worldgen.preset.settings.FilterSettings;
-import etcodehome.freeterraforged.world.worldgen.ChunkFlowField;
-import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrology;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.river.RiverCarverSettings;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.Falls;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.Ground;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
-import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.VoronoiRiverCarver;
-import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierForm.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierGrids.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierMath.*;
 
 /**
  * Valley glaciers. The world is gone through in squares of 6,144 blocks; a square whose mountains stand high and cold
@@ -56,7 +62,7 @@ public final class Glaciers {
    static final float NONE = -1.0E6F;
 
    /** What a column of ice is made of (see column). */
-   public static final byte AIR = 0, SNOW = 1, PACKED = 2, BLUE = 3, WATER = 4, FALL = 5, POWDER = 6;
+   public static final byte AIR = 0, SNOW = 1, PACKED = 2, BLUE = 3, WATER = 4, FALL = 5;
    /** With 1 to 7 added: so many layers of snow, and water running at that level (which, unlike still water, never freezes). */
    public static final byte LAYERS = 16, RUNNING = 32;
 
@@ -68,11 +74,15 @@ public final class Glaciers {
       /** Still Life's temperature at sea level there (or the terrain's own), -1 to 1. */
       float temperature(int x, int z);
 
+      default float coldest(int x, int z) {
+         return this.temperature(x, z);
+      }
+
       /** How tall the world's mountains are, 1 for mountains as tall as Still Life's. */
       float scale();
 
       /** Lays the real place's land, where there is one, over a cell of the terrain's own. */
-      default void real(Cell cell, float x, float z) {
+      default void real(WCell cell, float x, float z) {
       }
 
       /** The land after erosion, with its lakes and rivers, before this glacier has touched it, in the tiles of these places (key); null if it can't be told. */
@@ -85,15 +95,19 @@ public final class Glaciers {
       float at(int x, int z);
    }
 
+   /** How much snow runs through each place, and which place above it brings the most. */
+   private record Fed(float[] fed, int[] best) {
+   }
+
    private final GeneratorContext context;
-   private final FilterSettings.Glaciers set;
+   private final GlacierSettings set;
    private final Climate climate;
    private final int seed;
    private final float unit;
    private final float sea;
-   private final ConcurrentHashMap<Long, CompletableFuture<Glacier[]>> squares = new ConcurrentHashMap<>();
+   private final ConcurrentHashMap<Long, Glaciers.Made> squares = new ConcurrentHashMap<>();
 
-   public Glaciers(GeneratorContext context, FilterSettings.Glaciers set, Climate climate) {
+   public Glaciers(GeneratorContext context, GlacierSettings set, Glaciers.Climate climate) {
       this.context = context;
       this.set = set;
       this.climate = climate;
@@ -104,6 +118,7 @@ public final class Glaciers {
 
    public void clear() {
       this.squares.clear();
+      this.prepared.clear();
    }
 
    /** One glacier: grids of 16 block cells from (x0, z0), and the line of its meltwater. */
@@ -205,46 +220,276 @@ public final class Glaciers {
    }
 
    /** The glaciers whose ice, trough or river comes near this area. */
-   public List<Glacier> near(int x0, int z0, int x1, int z1) {
-      List<Glacier> found = null;
-      for (int sz = Math.floorDiv(z0 - MARGIN, CORE); sz <= Math.floorDiv(z1 + MARGIN, CORE); sz++) {
-         for (int sx = Math.floorDiv(x0 - MARGIN, CORE); sx <= Math.floorDiv(x1 + MARGIN, CORE); sx++) {
-            for (Glacier g : this.square(sx, sz)) {
+   public List<Glaciers.Glacier> near(int x0, int z0, int x1, int z1) {
+      return this.near(x0, z0, x1, z1, true);
+   }
+
+   /** ahead: whether the squares round about are worked out too. */
+   List<Glaciers.Glacier> near(int x0, int z0, int x1, int z1, boolean ahead) {
+      List<Glaciers.Glacier> found = null;
+      if (!Quiet.here() && this.missing(x0, z0, x1, z1) > 1) {
+         this.later(x0, z0, x1, z1);
+      }
+
+      for (int sz = Math.floorDiv(z0 - 1800, 6144); sz <= Math.floorDiv(z1 + 1800, 6144); sz++) {
+         for (int sx = Math.floorDiv(x0 - 1800, 6144); sx <= Math.floorDiv(x1 + 1800, 6144); sx++) {
+            if (ahead) {
+               this.ahead(sx, sz);
+            }
+
+            for (Glaciers.Glacier g : this.square(sx, sz)) {
                if (g.near(x0, z0, x1, z1) && !this.lost(g)) {
+                  try {
+                     g.ready();
+                  } catch (RuntimeException var14) {
+                     g.lost = true;
+                     FTFCommon.LOGGER.error("The glacier with its mouth at {} {} is left out", new Object[]{g.snoutX, g.snoutZ, var14});
+                     continue;
+                  }
+
                   if (found == null) {
                      found = new ArrayList<>(2);
                   }
-                  g.ready();
+
                   found.add(g);
                }
             }
          }
       }
+
       return found == null ? List.of() : found;
    }
 
-   public Glacier[] square(int sx, int sz) {
-      long key = key(sx, sz);
-      CompletableFuture<Glacier[]> made = this.squares.get(key);
-      if (made == null) {
-         if (Float.isNaN(this.climate.temperature(sx * CORE + CORE / 2, sz * CORE + CORE / 2))) {
-            // the world's climate is not known yet (its first moments): nothing is decided, or kept
-            return new Glacier[0];
+   /** Those that are worked out already, or null if any that could reach here is not: never waits. */
+   List<Glaciers.Glacier> known(int x, int z) {
+      List<Glaciers.Glacier> found = List.of();
+
+      for (int sz = Math.floorDiv(z - 1800, 6144); sz <= Math.floorDiv(z + 1800, 6144); sz++) {
+         for (int sx = Math.floorDiv(x - 1800, 6144); sx <= Math.floorDiv(x + 1800, 6144); sx++) {
+            Glaciers.Made made = this.squares.get(key(sx, sz));
+            if (made == null || !made.isDone() || made.isCompletedExceptionally()) {
+               return null;
+            }
+
+            for (Glaciers.Glacier g : made.join()) {
+               if (g.near(x, z, x, z)) {
+                  Boolean lost = g.lost;
+                  if (lost == null || !lost && !g.done) {
+                     return null;
+                  }
+
+                  if (!lost) {
+                     found = (List<Glaciers.Glacier>)(found.isEmpty() ? new ArrayList<>(2) : found);
+                     found.add(g);
+                  }
+               }
+            }
          }
-         CompletableFuture<Glacier[]> mine = new CompletableFuture<>();
+      }
+
+      return found;
+   }
+
+   /** One place as land and ice leave it. */
+   void place(List<Glaciers.Glacier> near, WCell cell, int x, int z) {
+      WCell[] one = new WCell[]{cell};
+      this.land(near, one, x, z, 1, this.drain(near, one, x, z, 1));
+      this.ice(near, one, x, z, 1);
+   }
+
+   /** How many squares round this area nobody has begun. */
+   private int missing(int x0, int z0, int x1, int z1) {
+      int n = 0;
+
+      for (int sz = Math.floorDiv(z0 - 1800, 6144); sz <= Math.floorDiv(z1 + 1800, 6144); sz++) {
+         for (int sx = Math.floorDiv(x0 - 1800, 6144); sx <= Math.floorDiv(x1 + 1800, 6144); sx++) {
+            n += this.squares.containsKey(key(sx, sz)) ? 0 : 1;
+         }
+      }
+
+      return n;
+   }
+
+   /** Works out what is missing round this area on threads of its own. Null: all is there. */
+   CompletableFuture<Void> later(int x0, int z0, int x1, int z1) {
+      List<CompletableFuture<Void>> missing = null;
+
+      for (int sz = Math.floorDiv(z0 - 1800, 6144); sz <= Math.floorDiv(z1 + 1800, 6144); sz++) {
+         for (int sx = Math.floorDiv(x0 - 1800, 6144); sx <= Math.floorDiv(x1 + 1800, 6144); sx++) {
+            if (!this.prepared(sx, sz)) {
+               int nx = sx;
+               int nz = sz;
+               Glaciers.Made made = this.squares.get(key(sx, sz));
+               CompletableFuture<Void> part = made != null && made.isDone()
+                  ? this.rest(nx, nz, x0, z0, x1, z1)
+                  : this.pending.computeIfAbsent(key(sx, sz), k -> CompletableFuture.runAsync(() -> {
+                     try {
+                        this.square(nx, nz);
+                     } catch (Throwable var8x) {
+                     } finally {
+                        this.pending.remove(k);
+                     }
+                  }, SQUARES)).thenCompose(v -> {
+                     CompletableFuture<Void> rest = this.rest(nx, nz, x0, z0, x1, z1);
+                     return rest == null ? CompletableFuture.completedFuture(null) : rest;
+                  });
+               if (part != null) {
+                  missing = (List<CompletableFuture<Void>>)(missing == null ? new ArrayList<>() : missing);
+                  missing.add(part);
+               }
+            }
+         }
+      }
+
+      return missing == null ? null : CompletableFuture.allOf(missing.toArray(new CompletableFuture[0]));
+   }
+
+   /** The square is there, but not every glacier in it is finished: only those that come near this area are waited for. */
+   private CompletableFuture<Void> rest(int sx, int sz, int x0, int z0, int x1, int z1) {
+      Glaciers.Made made = this.squares.get(key(sx, sz));
+      List<CompletableFuture<Void>> missing = null;
+      if (made != null && made.isDone() && !made.isCompletedExceptionally()) {
+         for (Glaciers.Glacier g : made.join()) {
+            Boolean lost = g.lost;
+            if (g.near(x0, z0, x1, z1) && (lost == null || !lost && !g.done)) {
+               missing = (List<CompletableFuture<Void>>)(missing == null ? new ArrayList<>() : missing);
+               missing.add(this.readies.computeIfAbsent(g, k -> CompletableFuture.runAsync(() -> {
+                  try {
+                     if (!this.lost(g)) {
+                        g.ready();
+                     }
+                  } catch (Throwable var6x) {
+                  } finally {
+                     this.readies.remove(g);
+                  }
+               }, SQUARES)));
+            }
+         }
+      }
+
+      return missing == null ? null : CompletableFuture.allOf(missing.toArray(new CompletableFuture[0]));
+   }
+
+   boolean prepared(int sx, int sz) {
+      return this.prepared.contains(key(sx, sz));
+   }
+
+   /** Works out a square and all its glaciers before anyone asks (Planner). */
+   boolean prepare(int sx, int sz) {
+      Glaciers.Glacier[] made = this.square(sx, sz);
+      if (!this.squares.containsKey(key(sx, sz))) {
+         return false;
+      } else {
+         for (Glaciers.Glacier g : made) {
+            if (!this.lost(g)) {
+               try {
+                  g.ready();
+               } catch (RuntimeException var9) {
+               }
+            }
+         }
+
+         this.prepared.add(key(sx, sz));
+         return true;
+      }
+   }
+
+   private final Set<Long> asked = ConcurrentHashMap.newKeySet();
+   private final ConcurrentLinkedQueue<Future<?>> aheadTasks = new ConcurrentLinkedQueue<>();
+   private volatile boolean closed;
+   private static final ThreadPoolExecutor AHEAD = Quiet.one("ftf-glacier-ahead");
+   private static final ThreadPoolExecutor SQUARES = Quiet.hurried("ftf-glacier-square");
+   private static final ThreadPoolExecutor VALLEYS = Quiet.hurried("ftf-glacier-valley");
+   /** Squares with every glacier finished. */
+   private final Set<Long> prepared = ConcurrentHashMap.newKeySet();
+   /** Squares being worked out for later(). */
+   private final ConcurrentHashMap<Long, CompletableFuture<Void>> pending = new ConcurrentHashMap<>();
+   /** Glaciers being finished for rest(). */
+   private final ConcurrentHashMap<Glaciers.Glacier, CompletableFuture<Void>> readies = new ConcurrentHashMap<>();
+
+   /** Nothing more is worked out ahead for a world that is closed. */
+   static void stop() {
+      AHEAD.getQueue().clear();
+   }
+
+   /** Releases cached squares and cancels any queued look-ahead tasks for this world context. */
+   public void close() {
+      this.closed = true;
+      Future<?> task;
+      while ((task = this.aheadTasks.poll()) != null) {
+         task.cancel(false);
+      }
+      AHEAD.purge();
+      this.clear();
+      this.asked.clear();
+      this.pending.clear();
+      this.readies.clear();
+   }
+
+   /** A square with high mountains takes seconds: those round one that land is made in are worked out before anyone gets there, so that no chunk waits for them. */
+   private void ahead(int sx, int sz) {
+      if (!Gate.ON && !this.closed && Tiles.isSharing() && this.asked.add(key(sx, sz))) {
+         WeakReference<Glaciers> weak = new WeakReference<>(this);
+         for (int i = 0; i < 9; i++) {
+            int nx = sx + i % 3 - 1;
+            int nz = sz + i / 3 - 1;
+            if (i != 4 && !this.squares.containsKey(key(nx, nz))) {
+               Future<?> task = AHEAD.submit(() -> {
+                  Glaciers owner = weak.get();
+                  if (owner == null || owner.closed) {
+                     return;
+                  }
+                  Quiet.giveWay(() -> {
+                     Glaciers cur = weak.get();
+                     return cur == null || cur.closed || cur.squares.containsKey(key(nx, nz));
+                  });
+                  Glaciers cur = weak.get();
+                  if (cur == null || cur.closed) {
+                     return;
+                  }
+                  try {
+                     cur.square(nx, nz);
+                  } catch (RuntimeException ignored) {
+                  }
+               });
+               this.aheadTasks.add(task);
+            }
+         }
+      }
+   }
+
+   public Glaciers.Glacier[] square(int sx, int sz) {
+      if (this.closed) {
+         return new Glaciers.Glacier[0];
+      }
+      long key = key(sx, sz);
+      Glaciers.Made made = this.squares.get(key);
+      if (made == null) {
+         if (Float.isNaN(this.climate.coldest(sx * 6144 + 3072, sz * 6144 + 3072))) {
+            return new Glaciers.Glacier[0];
+         }
+
+         Glaciers.Made mine = new Glaciers.Made();
+         mine.wanted = !Quiet.here();
          made = this.squares.putIfAbsent(key, mine);
          if (made == null) {
             try {
-               mine.complete(this.make(sx, sz));
-            } catch (Throwable t) {
+               mine.complete(this.make(sx, sz, mine));
+            } catch (Throwable var8) {
                this.squares.remove(key);
-               mine.completeExceptionally(t);
-               throw t;
+               mine.completeExceptionally(var8);
+               throw var8;
             }
-            return mine.join();
+
+            return Ground.await(mine);
          }
       }
-      return made.join();
+
+      if (!Quiet.here()) {
+         made.wanted = true;
+      }
+
+      return Ground.await(made);
    }
 
    /**
@@ -255,7 +500,7 @@ public final class Glaciers {
       Boolean known = g.lost;
       if (known == null) {
          int far = 900;
-         boolean gives = g.of != null && this.lost(g.of);
+         boolean gives = g.of != null && this.lost(g.of) || OldChunks.touch(g.minX - 16, g.minZ - 16, g.maxX + 16, g.maxZ + 16);
          for (int sz = Math.floorDiv(g.snoutZ - far, CORE); sz <= Math.floorDiv(g.snoutZ + far, CORE); sz++) {
             for (int sx = Math.floorDiv(g.snoutX - far, CORE); sx <= Math.floorDiv(g.snoutX + far, CORE); sx++) {
                for (Glacier other : this.square(sx, sz)) {
@@ -361,20 +606,42 @@ public final class Glaciers {
    }
 
    private final Map<Long, Boolean> highs = new ConcurrentHashMap<>();
+   private final Glaciers.Shores shores = new Glaciers.Shores();
 
    /** Whether a square has land high enough for a glacier: a glance at a point every 128 blocks, at the land without its rivers. */
    private boolean high(int sx, int sz) {
       Boolean known = this.highs.get(key(sx, sz));
       if (known == null) {
-         int cx = sx * CORE, cz = sz * CORE;
-         float line = this.iceLine(this.climate.temperature(cx + CORE / 2, cz + CORE / 2)), shallow = this.context.heightmap.controlPoints().shallowOcean;
-         known = IntStream.range(0, 48 * 48).parallel().filter(i -> {
-            Cell cell = new Cell();
-            return !this.context.heightmap.sampleHydrologyTerrain(cell, cx + 64 + i % 48 * 128, cz + 64 + i / 48 * 128, shallow) && cell.height / this.unit > line + 45.0F;
-         }).count() >= 12L;
+         int cx = sx * 6144;
+         int cz = sz * 6144;
+         float shallow = this.context.heightmap.controlPoints().shallowOcean;
+         float[] heights = new float[2304];
+         Quiet.range(heights.length)
+            .forEach(
+               i -> {
+                  WCell cell = new WCell();
+                  heights[i] = this.context.heightmap.sampleHydrologyTerrain(cell, cx + 64 + i % 48 * 128, cz + 64 + i / 48 * 128, shallow)
+                     ? -1000000.0F
+                     : cell.height / this.unit;
+               }
+            );
+         known = twelve(heights, this.iceLine(this.climate.coldest(cx + 3072, cz + 3072)) + 45.0F)
+            && twelve(heights, this.iceLine(this.climate.temperature(cx + 3072, cz + 3072)) + 45.0F);
          this.highs.put(key(sx, sz), known);
       }
+
       return known;
+   }
+
+   /** Whether at least 12 of the 48 x 48 points lie higher. */
+   private static boolean twelve(float[] heights, float over) {
+      int n = 0;
+
+      for (float h : heights) {
+         n += h > over ? 1 : 0;
+      }
+
+      return n >= 12;
    }
 
    /**
@@ -396,93 +663,298 @@ public final class Glaciers {
       return true;
    }
 
-   private Glacier[] make(int sx, int sz) {
+   /** Works out a square: its land, its snow, its valleys, and builds the best of them; then those on its volcanoes (onCone). */
+   private Glaciers.Glacier[] make(int sx, int sz, Glaciers.Made asked) {
       long started = System.nanoTime();
-      int cx = sx * CORE;
-      int cz = sz * CORE;
-      float line = this.iceLine(this.climate.temperature(cx + CORE / 2, cz + CORE / 2));
-      if (!this.high(sx, sz) || !this.chosen(sx, sz)) {
-         return new Glacier[0];
-      }
+      int cx = sx * 6144;
+      int cz = sz * 6144;
+      List<Crater.Cone> cones = Crater.cones(this.context.heightmap, cx, cz, 6144);
+      boolean usual = this.high(sx, sz) && this.chosen(sx, sz);
+      if (!usual && cones.isEmpty()) {
+         return new Glaciers.Glacier[0];
+      } else {
+         Quiet.giveWay(() -> asked.wanted);
+         float line = this.iceLine(this.climate.temperature(cx + 3072, cz + 3072));
+         int ox = cx - 1800;
+         int oz = cz - 1800;
+         float[] raw = new float[370881];
+         float[] water = new float[370881];
+         float[] cut = new float[370881];
+         Glaciers.Shores shores = new Glaciers.Shores();
+         boolean[] sea = new boolean[370881];
 
-      int ox = cx - MARGIN;
-      int oz = cz - MARGIN;
-      float[] raw = new float[N * N];
-      float[] water = new float[N * N];
-      float[] cut = new float[N * N];
-      IntStream.range(0, N).parallel().forEach(j -> {
-         Cell c = new Cell();
-         for (int i = 0; i < N; i++) {
-            c.reset();
-            this.context.heightmap.applyRaw(c, ox + i * STEP + STEP / 2, oz + j * STEP + STEP / 2, false);
-            this.climate.real(c, ox + i * STEP + STEP / 2, oz + j * STEP + STEP / 2);
-            // a river in a high valley does not keep the ice out: it begins where the glacier's meltwater ends (dry)
-            // (nor does its valley count, beyond a shallow one: the rivers under the ice are taken away again, valley and all)
-            float lies = Math.max(c.height, watery(c) ? c.riverWaterLevel : 0.0F) / this.unit, before = c.uncarved / this.unit - SHALLOW;
-            cut[j * N + i] = lies;
-            raw[j * N + i] = Math.max(lies, before);
-            water[j * N + i] = raw[j * N + i] <= this.sea ? this.sea : NONE;
-         }
-      });
-      float[] land = blur(raw, N, N, 1.1F);
-      int side = CORE / STEP;
-      int m = MARGIN / STEP;
-      float[] core = new float[side * side];
-      for (int j = 0; j < side; j++) {
-         System.arraycopy(land, (j + m) * N + m, core, j * side, side);
-      }
-      Arrays.sort(core);
-      float top = core[(int)(core.length * 0.995F)];
-      float snow = Math.max(line + 20.0F, top - 0.32F * (top - this.sea));
-      if (top - snow < 45.0F) {
-         return new Glacier[0];
-      }
+         for (boolean again : new boolean[]{false, true}) {
+            Quiet.range(609).forEach(j -> {
+               WCell c = new WCell();
 
-      // every cell's way down to water or out of the area, over filled hollows
-      int[] next = new int[N * N];
-      int[] order = new int[N * N];
-      float[] filled = land.clone();
-      flood(filled, water, next, order);
-      // and the way water really takes: down the rivers the land has, which all reach the sea
-      Set<HydrologyGraph> graphs = Collections.newSetFromMap(new IdentityHashMap<>());
-      for (int k = 0; k < 49; k++) {
-         HydrologyGraph one = this.graph(ox + k % 7 * (N * STEP - 1) / 6, oz + k / 7 * (N * STEP - 1) / 6);
-         if (one != null) {
-            graphs.add(one);
+               for (int i = 0; i < 609; i++) {
+                  if (!again || sea[j * 609 + i]) {
+                     c.reset();
+                     boolean known = RawLand.raw(this.context.heightmap, c, ox + i * 16 + 8, oz + j * 16 + 8, shores::near);
+                     sea[j * 609 + i] = !known;
+                     if (!again || known) {
+                        this.climate.real(c, ox + i * 16 + 8, oz + j * 16 + 8);
+                        float lies = Math.max(c.height, GlacierForm.watery(c) ? c.riverWaterLevel : 0.0F) / this.unit;
+                        float before = c.uncarved / this.unit - 9.0F;
+                        cut[j * 609 + i] = lies;
+                        raw[j * 609 + i] = Math.max(lies, before);
+                        water[j * 609 + i] = raw[j * 609 + i] <= this.sea ? this.sea : -1000000.0F;
+                     }
+                  }
+               }
+            });
          }
-      }
-      float[] low = cut.clone();
-      for (HydrologyGraph graph : graphs) {
-         for (HydrologyGraph.RiverReach r : graph.reaches) {
-            if (r.strahlerOrder < 1 || r.maxX < ox || r.minX > ox + N * STEP || r.maxZ < oz || r.minZ > oz + N * STEP) {
-               continue;
+
+         this.shores.land.addAll(shores.land);
+         boolean[] crater = new boolean[370881];
+         Crater.mark(this.context.heightmap, ox + 8, oz + 8, 609, 609, 16, crater);
+         float[] land = GlacierMath.blur(raw, 609, 609, 1.1F);
+         int side = 384;
+         int m = 112;
+         float[] core = new float[side * side];
+
+         for (int j = 0; j < side; j++) {
+            System.arraycopy(land, (j + m) * 609 + m, core, j * side, side);
+         }
+
+         Arrays.sort(core);
+         float top = core[(int)(core.length * 0.995F)];
+         float snow = Math.max(line + 20.0F, top - 0.32F * (top - this.sea));
+         usual &= top - snow >= 45.0F;
+         if (!usual && cones.isEmpty()) {
+            return new Glaciers.Glacier[0];
+         } else {
+            int[] next = new int[370881];
+            int[] order = new int[370881];
+            float[] filled = (float[])land.clone();
+            GlacierGrids.flood(filled, water, next, order);
+            Set<HydrologyGraph> graphs = Collections.newSetFromMap(new IdentityHashMap<>());
+
+            for (int k = 0; k < 49; k++) {
+               HydrologyGraph one = this.graph(ox + k % 7 * 9743 / 6, oz + k / 7 * 9743 / 6, shores::near);
+               if (one != null) {
+                  graphs.add(one);
+               }
             }
-            for (int i = 0; i < r.xs.length; i++) {
-               for (int part = 0; part < (i < r.xs.length - 1 ? 3 : 1); part++) {
-                  float t = part / 3.0F;
-                  int to = Math.min(r.xs.length - 1, i + 1);
-                  int x = (int)Math.floor((lerp(r.xs[i], r.xs[to], t) - ox) / STEP), z = (int)Math.floor((lerp(r.zs[i], r.zs[to], t) - oz) / STEP);
-                  if (x >= 0 && z >= 0 && x < N && z < N) {
-                     low[z * N + x] = Math.min(low[z * N + x], lerp(r.waterY[i], r.waterY[to], t) / this.unit - 1.0F);
+
+            float[] low = (float[])cut.clone();
+
+            for (HydrologyGraph graph : graphs) {
+               for (RiverReach r : graph.reaches) {
+                  if (r.strahlerOrder >= 1 && !(r.maxX < ox) && !(r.minX > ox + 9744) && !(r.maxZ < oz) && !(r.minZ > oz + 9744)) {
+                     for (int i = 0; i < r.xs.length; i++) {
+                        for (int part = 0; part < (i < r.xs.length - 1 ? 3 : 1); part++) {
+                           float t = part / 3.0F;
+                           int to = Math.min(r.xs.length - 1, i + 1);
+                           int x = (int)Math.floor((GlacierMath.lerp(r.xs[i], r.xs[to], t) - ox) / 16.0F);
+                           int z = (int)Math.floor((GlacierMath.lerp(r.zs[i], r.zs[to], t) - oz) / 16.0F);
+                           if (x >= 0 && z >= 0 && x < 609 && z < 609) {
+                              low[z * 609 + x] = Math.min(low[z * 609 + x], GlacierMath.lerp(r.waterY[i], r.waterY[to], t) / this.unit - 1.0F);
+                           }
+                        }
+                     }
                   }
                }
             }
+
+            Glaciers.Ways ways = new Glaciers.Ways(graphs, new int[370881], new int[370881]);
+            GlacierGrids.flood(low, water, ways.next, ways.order);
+            float below = line - this.below(this.climate.temperature(cx + 3072, cz + 3072));
+            Glaciers.Fed usually = this.fed(land, next, order, crater, snow);
+            float[] fed = usually.fed;
+            int[] best = usually.best;
+            List<float[]> valleys = !usual
+               ? List.of()
+               : this.valleys(
+                  usually,
+                  ox,
+                  oz,
+                  filled,
+                  water,
+                  next,
+                  order,
+                  Math.max(Math.max(this.sea + 25.0F, below), snow - (top - snow) * (0.6F + 1.5F * this.set.reach)),
+                  null
+               );
+            List<Glaciers.Glacier> made = new ArrayList<>();
+            List<Integer> taken = new ArrayList<>();
+            List<Integer> failed = new ArrayList<>();
+            int tried = 0;
+            int glaciers = 0;
+            Map<Integer, CompletableFuture<Glaciers.Glacier>> begun = new HashMap<>();
+            AtomicBoolean enough = new AtomicBoolean();
+
+            try {
+               for (int kx = 0; kx < valleys.size(); kx++) {
+                  int i = (int)valleys.get(kx)[1];
+                  if (clear(i, failed, 500.0) && clear(i, taken, 1500.0)) {
+                     Quiet.giveWay(() -> asked.wanted);
+                     tried++;
+                     if (asked.wanted && !Quiet.crowded()) {
+                        List<Integer> before = new ArrayList<>(failed);
+                        before.add(i);
+                        int o = kx + 1;
+
+                        for (int more = 0; o < valleys.size() && more < 1 && tried + more < this.set.count + 7; o++) {
+                           int q = (int)valleys.get(o)[1];
+                           if (clear(q, before, 500.0) && clear(q, taken, 1500.0)) {
+                              before.add(q);
+                              more++;
+                              if (!begun.containsKey(q)) {
+                                 begun.put(
+                                    q,
+                                    CompletableFuture.supplyAsync(
+                                       () -> this.build(
+                                          q, ox, oz, land, cut, water, next, order, fed, best, crater, snow, ways, enough::get, () -> false, false
+                                       ),
+                                       VALLEYS
+                                    )
+                                 );
+                              }
+                           }
+                        }
+                     }
+
+                     CompletableFuture<Glaciers.Glacier> had = begun.get(i);
+                     Glaciers.Glacier g = had != null
+                        ? Ground.await(had)
+                        : this.build(i, ox, oz, land, cut, water, next, order, fed, best, crater, snow, ways, () -> false, () -> asked.wanted, false);
+                     if (g != null) {
+                        made.add(g);
+                        made.addAll(g.more);
+                        glaciers++;
+                        taken.add(i);
+                     } else {
+                        failed.add(i);
+                     }
+
+                     if (glaciers >= this.set.count || tried >= this.set.count + 7) {
+                        break;
+                     }
+                  }
+               }
+            } finally {
+               enough.set(true);
+            }
+
+            for (Crater.Cone cone : cones) {
+               tried += this.onCone(cone, made, taken, ox, oz, land, filled, cut, water, next, order, crater, line, below, ways, () -> asked.wanted);
+            }
+
+            for (Glaciers.Glacier gx : made) {
+               gx.nanos = System.nanoTime() - started;
+               FTFCommon.LOGGER
+                  .info(
+                     String.format(
+                        Locale.ROOT,
+                        "Glacier: mouth at %d %d, ice from y %.0f down to y %.0f, %.2f million square blocks, up to %.0f thick, river %.0f blocks (square worked out in %d ms, %d of %d valleys tried%s)",
+                        gx.snoutX,
+                        gx.snoutZ,
+                        gx.top,
+                        gx.bottom,
+                        gx.area / 1000000.0F,
+                        gx.thickest,
+                        gx.riverLength,
+                        gx.nanos / 1000000L,
+                        tried,
+                        valleys.size(),
+                        asked.wanted ? "" : ", ahead of time"
+                     )
+                  );
+            }
+
+            return made.toArray(new Glaciers.Glacier[0]);
          }
       }
-      Ways ways = new Ways(graphs, new int[N * N], new int[N * N]);
-      flood(low, water, ways.next, ways.order);
-      float[] fed = new float[N * N];
-      int[] best = new int[N * N];
-      Arrays.fill(best, -1);
-      for (int i = 0; i < fed.length; i++) {
-         fed[i] = clamp01((land[i] - snow) / 50.0F);
+   }
+
+   /** Up to three glaciers on one volcano. A cone is one mountain among low land, so it gets a snow line of its own and may have shorter valleys. */
+   private int onCone(
+      Crater.Cone cone,
+      List<Glaciers.Glacier> made,
+      List<Integer> taken,
+      int ox,
+      int oz,
+      float[] land,
+      float[] filled,
+      float[] cut,
+      float[] water,
+      int[] next,
+      int[] order,
+      boolean[] crater,
+      float line,
+      float below,
+      Glaciers.Ways ways,
+      BooleanSupplier waits
+   ) {
+      int n = 0;
+      float[] slopes = new float[370881];
+
+      for (int i = 0; i < land.length; i++) {
+         if (!crater[i] && cone.off(ox + i % 609 * 16, oz + i / 609 * 16) < 0.5) {
+            slopes[n++] = land[i];
+         }
       }
+
+      if (n < 50) {
+         return 0;
+      } else {
+         Arrays.sort(slopes, 0, n);
+         float top = slopes[(int)(n * 0.985F)];
+         float snow = Math.max(line + 20.0F, top - 0.32F * (top - this.sea));
+         if (top - snow < 30.0F) {
+            return 0;
+         } else {
+            Glaciers.Fed fed = this.fed(land, next, order, crater, snow);
+            List<float[]> valleys = this.valleys(
+               fed, ox, oz, filled, water, next, order, Math.max(Math.max(this.sea + 25.0F, below), snow - (top - snow) * (0.6F + 1.5F * this.set.reach)), cone
+            );
+            List<Integer> failed = new ArrayList<>();
+            int tried = 0;
+            int glaciers = 0;
+
+            for (float[] v : valleys) {
+               int ix = (int)v[1];
+               if (glaciers >= 3 || tried >= 9) {
+                  break;
+               }
+
+               if (clear(ix, failed, 200.0) && clear(ix, taken, 600.0)) {
+                  tried++;
+                  Glaciers.Glacier g = this.build(ix, ox, oz, land, cut, water, next, order, fed.fed, fed.best, crater, snow, ways, () -> false, waits, true);
+                  if (g != null) {
+                     made.add(g);
+                     made.addAll(g.more);
+                     glaciers++;
+                     taken.add(ix);
+                  } else {
+                     failed.add(ix);
+                  }
+               }
+            }
+
+            return tried;
+         }
+      }
+   }
+
+   /** The snow above the line, run down the land. A crater gives none. */
+   private Glaciers.Fed fed(float[] land, int[] next, int[] order, boolean[] crater, float snow) {
+      float[] fed = new float[370881];
+      int[] best = new int[370881];
+      Arrays.fill(best, -1);
+
+      for (int i = 0; i < fed.length; i++) {
+         fed[i] = crater[i] ? 0.0F : GlacierMath.clamp01((land[i] - snow) / 50.0F);
+      }
+
       for (int k = order.length - 1; k >= 0; k--) {
          int i = order[k];
          if (next[i] >= 0) {
             fed[next[i]] += fed[i];
          }
       }
+
       for (int i : order) {
          int d = next[i];
          if (d >= 0 && fed[i] > 0.3F && (best[d] < 0 || fed[i] > fed[best[d]])) {
@@ -490,429 +962,522 @@ public final class Glaciers {
          }
       }
 
-      float down = Math.max(Math.max(this.sea + 25.0F, line - this.below(this.climate.temperature(cx + CORE / 2, cz + CORE / 2))), snow - (top - snow) * (0.6F + 1.5F * this.set.reach));
-      List<float[]> valleys = new ArrayList<>();
-      for (int i : order) {
-         int x = i % N, z = i / N;
-         if (next[i] < 0 || filled[i] < down || filled[next[i]] >= down || fed[i] < 34.0F || x < m || z < m || x >= N - m || z >= N - m) {
-            continue;
-         }
-         int head = 0;
-         for (int q = i; best[q] >= 0; q = best[q]) {
-            head++;
-         }
-         int tail = 0;
-         for (int q = i; next[q] >= 0 && water[q] == NONE && tail < 400; q = next[q]) {
-            tail++;
-         }
-         if (head * STEP * 1.2F > 700.0F && tail * STEP * 1.2F > 450.0F) {
-            float luck = 0.8F + 0.4F * hash(x + ox / STEP, z + oz / STEP, this.seed);
-            valleys.add(new float[]{(float)Math.sqrt(Math.min(fed[i], 700.0F)) * head * luck, i});
-         }
-      }
-      valleys.sort((a, b) -> Float.compare(b[0], a[0]));
-      List<Glacier> made = new ArrayList<>();
-      List<Integer> taken = new ArrayList<>(), failed = new ArrayList<>();
-      int tried = 0, glaciers = 0;
-      for (float[] v : valleys) {
-         int i = (int)v[1];
-         boolean clear = true;
-         for (int t : failed) {
-            clear &= Math.hypot(i % N - t % N, i / N - t / N) * STEP > 500.0;
-         }
-         for (int t : taken) {
-            clear &= Math.hypot(i % N - t % N, i / N - t / N) * STEP > 1500.0;
-         }
-         if (!clear) {
-            continue;
-         }
-         tried++;
-         Glacier g = this.build(i, ox, oz, land, cut, water, next, order, fed, best, snow, ways);
-         if (g != null) {
-            made.add(g);
-            made.addAll(g.more);
-            glaciers++;
-            taken.add(i);
-         } else {
-            failed.add(i);
-         }
-         if (glaciers >= this.set.count || tried >= this.set.count + 7) {
-            break;
-         }
-      }
-      for (Glacier g : made) {
-         g.nanos = System.nanoTime() - started;
-         FTFCommon.LOGGER.info(String.format(Locale.ROOT,
-            "Glacier: mouth at %d %d, ice from y %.0f down to y %.0f, %.2f million square blocks, up to %.0f thick, river %.0f blocks (square worked out in %d ms)",
-            g.snoutX, g.snoutZ, g.top, g.bottom, g.area / 1.0E6F, g.thickest, g.riverLength, g.nanos / 1000000L));
-      }
-      return made.toArray(new Glacier[0]);
+      return new Glaciers.Fed(fed, best);
    }
 
-   // ---------------------------------------------------------------------------------------------- one glacier
+   /** Where a valley with enough snow above crosses the height a glacier comes down to, best first. cone: only those that begin near its top. */
+   private List<float[]> valleys(Glaciers.Fed snow, int ox, int oz, float[] filled, float[] water, int[] next, int[] order, float down, Crater.Cone cone) {
+      int m = 112;
+      float[] fed = snow.fed;
+      int[] best = snow.best;
+      List<float[]> valleys = new ArrayList<>();
 
-   private Glacier build(int out, int ox, int oz, float[] land, float[] cut, float[] water, int[] next, int[] order, float[] fed, int[] best, float snow, Ways ways) {
+      for (int i : order) {
+         int x = i % 609;
+         int z = i / 609;
+         if (next[i] >= 0
+            && !(filled[i] < down)
+            && !(filled[next[i]] >= down)
+            && !(fed[i] < (cone == null ? 34.0F : 14.0F))
+            && (cone != null || x >= m && z >= m && x < 609 - m && z < 609 - m)
+            && (cone == null || !(cone.off(ox + x * 16, oz + z * 16) > 0.75))) {
+            int head = 0;
+            int first = i;
+
+            for (int q = i; best[q] >= 0; q = best[q]) {
+               head++;
+               first = best[q];
+            }
+
+            if (cone == null || !(cone.off(ox + first % 609 * 16, oz + first / 609 * 16) > 0.3)) {
+               int tail = 0;
+
+               for (int q = i; next[q] >= 0 && water[q] == -1000000.0F && tail < 400; q = next[q]) {
+                  tail++;
+               }
+
+               if (head * 16 * 1.2F > (cone == null ? 700.0F : 330.0F) && tail * 16 * 1.2F > 450.0F) {
+                  float luck = 0.8F + 0.4F * GlacierMath.hash(x + ox / 16, z + oz / 16, this.seed);
+                  valleys.add(new float[]{(float)Math.sqrt(Math.min(fed[i], 700.0F)) * head * luck, i});
+               }
+            }
+         }
+      }
+
+      valleys.sort((a, b) -> Float.compare(b[0], a[0]));
+      return valleys;
+   }
+
+   /** Whether a place is further than this from all the others. */
+   private static boolean clear(int i, List<Integer> others, double apart) {
+      for (int t : others) {
+         if (Math.hypot(i % 609 - t % 609, i / 609 - t / 609) * 16.0 <= apart) {
+            return false;
+         }
+      }
+
+      return true;
+   }
+
+   /** One glacier in one valley, or null if nothing good comes of it. enough: stop, nobody needs it any more. waits: a chunk is waiting. small: on a volcano. */
+   private Glaciers.Glacier build(
+      int out,
+      int ox,
+      int oz,
+      float[] land,
+      float[] cut,
+      float[] water,
+      int[] next,
+      int[] order,
+      float[] fed,
+      int[] best,
+      boolean[] crater,
+      float snow,
+      Glaciers.Ways ways,
+      BooleanSupplier enough,
+      BooleanSupplier waits,
+      boolean cone
+   ) {
       float all = fed[out];
-      // the trunk, from below the valley's end up to its head, and the side valleys that bring a good share of its snow
       List<int[]> lines = new ArrayList<>();
-      IntList trunk = new IntList();
-      for (int q = out, k = 0; q >= 0 && k < 20 && water[q] == NONE; q = next[q], k++) {
+      Glaciers.IntList trunk = new Glaciers.IntList();
+      int q = out;
+
+      for (int k = 0; q >= 0 && k < 20 && water[q] == -1000000.0F; k++) {
          trunk.add(q);
+         q = next[q];
       }
+
       trunk.reverse();
-      boolean[] onLine = new boolean[N * N];
-      boolean[] upper = new boolean[N * N];
-      for (int q = best[out]; q >= 0; q = best[q]) {
-         trunk.add(q);
-         upper[q] = true;
+      boolean[] onLine = new boolean[370881];
+      boolean[] upper = new boolean[370881];
+
+      for (int qx = best[out]; qx >= 0; qx = best[qx]) {
+         trunk.add(qx);
+         upper[qx] = true;
       }
+
       lines.add(trunk.toArray());
-      for (int q : lines.get(0)) {
-         onLine[q] = true;
+
+      for (int qx : lines.get(0)) {
+         onLine[qx] = true;
       }
-      // from the bottom up, so a side valley is met where it runs into the trunk
+
       for (int i : order) {
-         if (next[i] < 0 || onLine[i] || !upper[next[i]] || fed[i] < all * 0.16F) {
-            continue;
-         }
-         IntList branch = new IntList();
-         branch.add(next[i]);
-         for (int p = i; p >= 0; p = best[p]) {
-            branch.add(p);
-            onLine[p] = true;
-         }
-         if (branch.size > 8) {
-            lines.add(branch.toArray());
+         if (next[i] >= 0 && !onLine[i] && upper[next[i]] && !(fed[i] < all * 0.16F)) {
+            Glaciers.IntList branch = new Glaciers.IntList();
+            branch.add(next[i]);
+
+            for (int p = i; p >= 0; p = best[p]) {
+               branch.add(p);
+               onLine[p] = true;
+            }
+
+            if (branch.size > 8) {
+               lines.add(branch.toArray());
+            }
          }
       }
 
-      // its part of the land: what drains to the valley's end, near the lines
-      boolean[] basin = new boolean[N * N];
+      boolean[] basin = new boolean[370881];
       basin[out] = true;
-      for (int i : order) {
-         if (next[i] >= 0 && basin[next[i]]) {
-            basin[i] = true;
+
+      for (int ix : order) {
+         if (next[ix] >= 0 && basin[next[ix]]) {
+            basin[ix] = true;
          }
       }
-      int ax = N, az = N, bx = 0, bz = 0;
+
+      int ax = 609;
+      int az = 609;
+      int bx = 0;
+      int bz = 0;
+
       for (int[] line : lines) {
-         for (int q : line) {
-            ax = Math.min(ax, q % N);
-            bx = Math.max(bx, q % N);
-            az = Math.min(az, q / N);
-            bz = Math.max(bz, q / N);
+         for (int qx : line) {
+            ax = Math.min(ax, qx % 609);
+            bx = Math.max(bx, qx % 609);
+            az = Math.min(az, qx / 609);
+            bz = Math.max(bz, qx / 609);
          }
       }
+
       ax = Math.max(0, ax - 28);
       az = Math.max(0, az - 28);
-      bx = Math.min(N - 1, bx + 28);
-      bz = Math.min(N - 1, bz + 28);
-      int w = bx - ax + 1, h = bz - az + 1;
+      bx = Math.min(608, bx + 28);
+      bz = Math.min(608, bz + 28);
+      int w = bx - ax + 1;
+      int h = bz - az + 1;
       float[] ground = new float[w * h];
+
       for (int z = 0; z < h; z++) {
-         System.arraycopy(land, (az + z) * N + ax, ground, z * w, w);
+         System.arraycopy(land, (az + z) * 609 + ax, ground, z * w, w);
       }
-      float[] bed = ground.clone();
+
+      float[] bed = (float[])ground.clone();
       float[] away = new float[w * h];
       Arrays.fill(away, 1.0E9F);
       List<float[][]> middles = new ArrayList<>();
+
       for (int l = 0; l < lines.size(); l++) {
          int[] line = lines.get(l);
          int n = line.length;
-         float[] lx = new float[n], lz = new float[n], lf = new float[n];
-         for (int i = 0; i < n; i++) {
-            lx[i] = line[i] % N - ax;
-            lz[i] = line[i] / N - az;
-            lf[i] = land[line[i]];
+         float[] lx = new float[n];
+         float[] lz = new float[n];
+         float[] lf = new float[n];
+
+         for (int ixx = 0; ixx < n; ixx++) {
+            lx[ixx] = line[ixx] % 609 - ax;
+            lz[ixx] = line[ixx] / 609 - az;
+            lf[ixx] = land[line[ixx]];
          }
-         lx = along(lx, 4.0F);
-         lz = along(lz, 4.0F);
-         lf = along(lf, 5.0F);
-         for (int i = 1; i < n; i++) {
-            lf[i] = Math.max(lf[i], lf[i - 1]);
+
+         lx = GlacierMath.along(lx, 4.0F);
+         lz = GlacierMath.along(lz, 4.0F);
+         lf = GlacierMath.along(lf, 5.0F);
+
+         for (int ixx = 1; ixx < n; ixx++) {
+            lf[ixx] = Math.max(lf[ixx], lf[ixx - 1]);
          }
-         float[] floor = new float[n], part = new float[n];
-         middles.add(new float[][] {lx, lz, floor, part});
-         for (int i = 0; i < n; i++) {
-            float share = clamp01(fed[line[i]] / all);
-            floor[i] = lf[i] - (6.0F + 18.0F * (float)Math.sqrt(share)) * clamp01(i / (l == 0 ? 18.0F : 10.0F));
-            part[i] = share;
-            float wide = (26.0F + 44.0F * (float)Math.pow(share, 0.45)) * (0.75F + 0.5F * noise(lx[i] * STEP / 140.0F, lz[i] * STEP / 140.0F, this.seed + 5));
-            float deep = (6.0F + 18.0F * (float)Math.sqrt(share)) * clamp01(i / (l == 0 ? 18.0F : 10.0F));
-            stamp(bed, away, w, h, lx[i], lz[i], lf[i] - deep, wide);
+
+         float[] floor = new float[n];
+         float[] part = new float[n];
+         middles.add(new float[][]{lx, lz, floor, part});
+
+         for (int ixx = 0; ixx < n; ixx++) {
+            float share = GlacierMath.clamp01(fed[line[ixx]] / all);
+            floor[ixx] = lf[ixx] - (6.0F + 18.0F * (float)Math.sqrt(share)) * GlacierMath.clamp01(ixx / (l == 0 ? 18.0F : 10.0F));
+            part[ixx] = share;
+            float wide = (26.0F + 44.0F * (float)Math.pow(share, 0.45))
+               * (0.75F + 0.5F * GlacierMath.noise(lx[ixx] * 16.0F / 140.0F, lz[ixx] * 16.0F / 140.0F, this.seed + 5));
+            float deep = (6.0F + 18.0F * (float)Math.sqrt(share)) * GlacierMath.clamp01(ixx / (l == 0 ? 18.0F : 10.0F));
+            GlacierGrids.stamp(bed, away, w, h, lx[ixx], lz[ixx], lf[ixx] - deep, wide);
          }
       }
 
-      // no ice comes down into the woods. It ran on as far as its snow carried it, 80 blocks below the last heath, and ended
-      // in a warm, wet forest. By the climate where it lies, not by that in the middle of its square
       float[] woods = new float[w * h];
       float[] corner = new float[4];
+
       for (int k = 0; k < 4; k++) {
-         float warm = this.climate.temperature(ox + (ax + k % 2 * (w - 1)) * STEP, oz + (az + k / 2 * (h - 1)) * STEP);
+         float warm = this.climate.temperature(ox + (ax + k % 2 * (w - 1)) * 16, oz + (az + k / 2 * (h - 1)) * 16);
          corner[k] = this.iceLine(warm) - this.below(warm);
       }
+
       for (int z = 0; z < h; z++) {
          for (int x = 0; x < w; x++) {
-            float tx = x / (float)(w - 1);
-            woods[z * w + x] = lerp(lerp(corner[0], corner[1], tx), lerp(corner[2], corner[3], tx), z / (float)(h - 1));
-         }
-      }
-      boolean[] snowy = new boolean[w * h];
-      float chill = this.chill(ox + out % N * STEP, oz + out / N * STEP);
-      float gather = (130.0F + 120.0F * this.set.thickness) * lerp(0.7F, 1.0F, chill);
-      float melting = (0.19F + 0.3F * (0.5F - Math.min(0.5F, this.set.reach))) * lerp(2.0F, 0.9F, chill);
-      float soft = 2.0F * (float)Math.pow(6.0, 1.0 - 2.0 * this.set.thickness) * lerp(1.8F, 1.0F, chill);
-      float largest = lerp(170000.0F, 1600000.0F, chill), smallest = lerp(60000.0F, 110000.0F, chill);
-      float[] ice = null;
-      boolean over = false;
-      for (int turn = 0; turn < 12; turn++) {
-         for (int z = 0; z < h; z++) {
-            for (int x = 0; x < w; x++) {
-               snowy[z * w + x] = basin[(az + z) * N + ax + x] && away[z * w + x] < gather;
+            float tx = (float)x / (w - 1);
+            woods[z * w + x] = GlacierMath.lerp(GlacierMath.lerp(corner[0], corner[1], tx), GlacierMath.lerp(corner[2], corner[3], tx), (float)z / (h - 1));
+            if (crater[(az + z) * 609 + ax + x]) {
+               woods[z * w + x] = 1000000.0F;
             }
          }
-         ice = flow(bed, w, h, snowy, snow, melting, soft, ice, woods);
-         keepLargest(ice, w, h);
-         // warmer years for one that has grown into an ice field, or run so far down that no river is left below it
+      }
+
+      boolean[] snowy = new boolean[w * h];
+      float chill = this.chill(ox + out % 609 * 16, oz + out / 609 * 16);
+      float gather = (130.0F + 120.0F * this.set.thickness) * GlacierMath.lerp(0.7F, 1.0F, chill);
+      float melting = (0.19F + 0.3F * (0.5F - Math.min(0.5F, this.set.reach))) * GlacierMath.lerp(2.0F, 0.9F, chill);
+      float soft = 2.0F * (float)Math.pow(6.0, 1.0 - 2.0 * this.set.thickness) * GlacierMath.lerp(1.8F, 1.0F, chill);
+      float largest = GlacierMath.lerp(170000.0F, 1600000.0F, chill);
+      float smallest = cone ? 24000.0F : GlacierMath.lerp(60000.0F, 110000.0F, chill);
+      float[] ice = null;
+      boolean over = false;
+
+      for (int turn = 0; turn < 12; turn++) {
+         for (int z = 0; z < h; z++) {
+            for (int xx = 0; xx < w; xx++) {
+               snowy[z * w + xx] = basin[(az + z) * 609 + ax + xx] && away[z * w + xx] < gather;
+            }
+         }
+
+         ice = IceFlow.flow(bed, w, h, snowy, snow, melting, soft, ice, woods, enough, waits);
+         if (enough.getAsBoolean()) {
+            return null;
+         }
+
+         GlacierGrids.keepLargest(ice, w, h);
          int size = 0;
+
          for (float v : ice) {
             size += v > 0.0F ? 1 : 0;
          }
+
          int left = 0;
-         for (int q = this.mouth(trunk, ice, w, ax, az); q >= 0 && water[q] == NONE && left < 200; q = next[q]) {
+
+         for (int qx = this.mouth(trunk, ice, w, ax, az); qx >= 0 && water[qx] == -1000000.0F && left < 200; qx = next[qx]) {
             left++;
          }
-         // the rivers were there first: it ends above one that comes from elsewhere
-         over = this.over(ways.graphs, ice, w, h, ox + ax * STEP + STEP / 2, oz + az * STEP + STEP / 2);
+
+         over = this.over(ways.graphs, ice, w, h, ox + ax * 16 + 8, oz + az * 16 + 8);
          int warm = 0;
-         for (int i = 0; i < ice.length; i++) {
-            warm += ice[i] > 0.0F && bed[i] + ice[i] < woods[i] - 4.0F ? 1 : 0;
+
+         for (int ixx = 0; ixx < ice.length; ixx++) {
+            warm += ice[ixx] > 0.0F && bed[ixx] + ice[ixx] < woods[ixx] - 4.0F ? 1 : 0;
          }
-         if (size * STEP * STEP < largest && left * STEP > 420 && !over && warm < 10 || size * STEP * STEP < smallest || turn >= 5 && !over && size * STEP * STEP < 1.4F * largest || turn >= 9 && !over) {
+
+         if (size * 16 * 16 < largest && left * 16 > 420 && !over && warm < 10
+            || size * 16 * 16 < smallest
+            || turn >= 5 && !over && size * 16 * 16 < 1.4F * largest
+            || turn >= 9 && !over) {
             break;
          }
-         melting *= size * STEP * STEP < largest ? 1.8F : 1.4F;
-         gather *= size * STEP * STEP < largest ? 1.0F : 0.72F;
+
+         melting *= size * 16 * 16 < largest ? 1.8F : 1.4F;
+         gather *= size * 16 * 16 < largest ? 1.0F : 0.72F;
       }
-      // towards its end a glacier dies away: from a few blocks there it grows thicker the higher it lies
+
       float foot = 1.0E9F;
-      for (int i = 0; i < ice.length; i++) {
-         foot = ice[i] > 0.0F ? Math.min(foot, bed[i] + ice[i]) : foot;
+
+      for (int ixx = 0; ixx < ice.length; ixx++) {
+         foot = ice[ixx] > 0.0F ? Math.min(foot, bed[ixx] + ice[ixx]) : foot;
       }
-      for (int i = 0; i < ice.length; i++) {
-         if (ice[i] > 0.0F) {
-            float up = clamp01((bed[i] + ice[i] - foot) / Math.max(60.0F, snow + 40.0F - foot));
-            ice[i] = Math.min(ice[i], lerp(4.0F + 44.0F * up, 12.0F + 260.0F * up, chill));
+
+      for (int ixx = 0; ixx < ice.length; ixx++) {
+         if (ice[ixx] > 0.0F) {
+            float up = GlacierMath.clamp01((bed[ixx] + ice[ixx] - foot) / Math.max(60.0F, snow + 40.0F - foot));
+            ice[ixx] = Math.min(ice[ixx], GlacierMath.lerp(4.0F + 44.0F * up, 12.0F + 260.0F * up, chill));
          }
       }
-      // a glacier fills its valley: its surface lies smooth across it, level from side to side, and where the valley's sides
-      // rise above that there is no ice. Worked out on its own it lay draped over every slope above the snow line
+
       for (int pass = 0; pass < 3; pass++) {
-         float[] sum = new float[w * h], weight = new float[w * h];
+         float[] sum = new float[w * h];
+         float[] weight = new float[w * h];
          int r = pass == 0 ? 3 : 2;
+
          for (int z = 0; z < h; z++) {
-            for (int x = 0; x < w; x++) {
-               int i = z * w + x;
-               if (ice[i] <= 0.0F) {
-                  continue;
-               }
-               for (int dz = -r; dz <= r; dz++) {
-                  for (int dx = -r; dx <= r; dx++) {
-                     int nx = x + dx, nz = z + dz;
-                     if (nx >= 0 && nz >= 0 && nx < w && nz < h && ice[nz * w + nx] > 0.0F) {
-                        float wt = 1.0F / (1.0F + dx * dx + dz * dz);
-                        sum[i] += wt * (bed[nz * w + nx] + ice[nz * w + nx]);
-                        weight[i] += wt;
+            for (int xx = 0; xx < w; xx++) {
+               int ixxx = z * w + xx;
+               if (!(ice[ixxx] <= 0.0F)) {
+                  for (int dz = -r; dz <= r; dz++) {
+                     for (int dx = -r; dx <= r; dx++) {
+                        int nx = xx + dx;
+                        int nz = z + dz;
+                        if (nx >= 0 && nz >= 0 && nx < w && nz < h && ice[nz * w + nx] > 0.0F) {
+                           float wt = 1.0F / (1.0F + dx * dx + dz * dz);
+                           sum[ixxx] += wt * (bed[nz * w + nx] + ice[nz * w + nx]);
+                           weight[ixxx] += wt;
+                        }
                      }
                   }
                }
             }
          }
-         for (int i = 0; i < ice.length; i++) {
-            if (ice[i] > 0.0F) {
-               float s = sum[i] / weight[i];
-               ice[i] = s - bed[i] > 2.5F ? s - bed[i] : 0.0F;
+
+         for (int ixxx = 0; ixxx < ice.length; ixxx++) {
+            if (ice[ixxx] > 0.0F) {
+               float s = sum[ixxx] / weight[ixxx];
+               ice[ixxx] = s - bed[ixxx] > 2.5F ? s - bed[ixxx] : 0.0F;
             }
          }
-      }
-      for (int round = 0; round < 2; round++) {
-         float[] steep = new float[w * h];
-         for (int z = 1; z < h - 1; z++) {
-            for (int x = 1; x < w - 1; x++) {
-               int i = z * w + x;
-               if (ice[i] <= 0.0F) {
-                  continue;
-               }
-               float a = (ice[i + 1] > 0.0F ? bed[i + 1] + ice[i + 1] : bed[i]) - (ice[i - 1] > 0.0F ? bed[i - 1] + ice[i - 1] : bed[i]);
-               float b = (ice[i + w] > 0.0F ? bed[i + w] + ice[i + w] : bed[i]) - (ice[i - w] > 0.0F ? bed[i - w] + ice[i - w] : bed[i]);
-               steep[i] = (float)Math.sqrt(a * a + b * b) / (2.0F * STEP);
-            }
-         }
-         for (int i = 0; i < ice.length; i++) {
-            if (steep[i] > 0.46F) {
-               ice[i] = 0.0F;
-            }
-         }
-      }
-      // and no higher than the valley's middle gives it: it climbed the sides of steep mountains
-      float[] level = valley(middles, ice, w, h);
-      for (int i = 0; i < ice.length; i++) {
-         if (ice[i] > 0.0F) {
-            float most = level[i] + 4.0F - bed[i];
-            ice[i] = most > 2.5F ? Math.min(ice[i], most) : 0.0F;
-         }
-      }
-      keepLargest(ice, w, h);
-      int covered = 0;
-      float thickest = 0.0F, high = 0.0F, low = 1.0E9F;
-      for (int i = 0; i < ice.length; i++) {
-         if (ice[i] > 0.0F) {
-            covered++;
-            thickest = Math.max(thickest, ice[i]);
-            high = Math.max(high, bed[i] + ice[i]);
-            low = Math.min(low, bed[i] + ice[i]);
-         }
-      }
-      if (covered * STEP * STEP < smallest || over) {
-         return null;
       }
 
-      // the trough is only where the ice lies and a little round it: the valley below keeps its own shape
-      float[] gone = new float[w * h];
-      for (int i = 0; i < gone.length; i++) {
-         gone[i] = ice[i] > 0.0F ? 0.0F : 1.0E9F;
-      }
-      spread(gone, w, h, 1.0F);
-      float[] within = new float[w * h];
-      for (int i = 0; i < within.length; i++) {
-         within[i] = ice[i] > 0.0F ? 1.0E9F : 0.0F;
-      }
-      spread(within, w, h, 1.0F);
-      // it runs out thin only where it ends on open ground. Where the valley's side stands it lies against that, level: a lower, uneven strip
-      // ran along both sides of it
-      float[] free = new float[w * h];
-      boolean[] side = new boolean[w * h];
-      for (int z = 0; z < h; z++) {
-         for (int x = 0; x < w; x++) {
-            int i = z * w + x;
-            free[i] = 1.0E9F;
-            if (ice[i] > 0.0F) {
-               continue;
-            }
-            float by = NONE;
-            for (int dz = -2; dz <= 2; dz++) {
-               for (int dx = -2; dx <= 2; dx++) {
-                  int nx = x + dx, nz = z + dz;
-                  if (nx >= 0 && nz >= 0 && nx < w && nz < h && ice[nz * w + nx] > 0.0F) {
-                     by = Math.max(by, bed[nz * w + nx] + ice[nz * w + nx]);
-                  }
-               }
-            }
-            side[i] = by != NONE && bed[i] > by - 5.0F;
-            free[i] = side[i] || by == NONE ? 1.0E9F : 0.0F;
-         }
-      }
-      spread(free, w, h, 1.0F);
-      for (int i = 0; i < gone.length; i++) {
-         gone[i] *= side[i] ? 0.4F : 1.0F;
-      }
-      Glacier g = new Glacier();
-      g.x0 = ox + ax * STEP + STEP / 2;
-      g.z0 = oz + az * STEP + STEP / 2;
-      g.w = w;
-      g.h = h;
-      g.out = gone;
-      g.in = within;
-      g.free = free;
-      g.bed = blur(bed, w, h, 2.6F);
-      g.cut = new float[w * h];
-      g.ice = new float[w * h];
-      // outwards the surface falls away, a little over a block in two, so the ice thins out to its edge
-      float[] lies = new float[w * h];
-      for (int i = 0; i < gone.length; i++) {
-         g.cut[i] = (ground[i] - bed[i]) * (1.0F - smooth((gone[i] - 1.0F) / 4.0F));
-         lies[i] = ice[i] > 0.0F ? bed[i] + ice[i] : NONE;
-      }
-      // (against the valley's side it goes on level until it meets the rock)
-      for (int ring = 0; ring < 2; ring++) {
-         float[] more = lies.clone();
+      for (int round = 0; round < 2; round++) {
+         float[] steep = new float[w * h];
+
          for (int z = 1; z < h - 1; z++) {
-            for (int x = 1; x < w - 1; x++) {
-               int i = z * w + x, n = 0;
-               float sum = 0.0F;
-               for (int d = 0; d < 9 && side[i] && lies[i] == NONE; d++) {
-                  float v = lies[(z + d / 3 - 1) * w + x + d % 3 - 1];
-                  if (v != NONE) {
-                     sum += v;
-                     n++;
-                  }
-               }
-               if (n > 0) {
-                  more[i] = sum / n - 0.6F;
+            for (int xxx = 1; xxx < w - 1; xxx++) {
+               int ixxxx = z * w + xxx;
+               if (!(ice[ixxxx] <= 0.0F)) {
+                  float a = (ice[ixxxx + 1] > 0.0F ? bed[ixxxx + 1] + ice[ixxxx + 1] : bed[ixxxx])
+                     - (ice[ixxxx - 1] > 0.0F ? bed[ixxxx - 1] + ice[ixxxx - 1] : bed[ixxxx]);
+                  float b = (ice[ixxxx + w] > 0.0F ? bed[ixxxx + w] + ice[ixxxx + w] : bed[ixxxx])
+                     - (ice[ixxxx - w] > 0.0F ? bed[ixxxx - w] + ice[ixxxx - w] : bed[ixxxx]);
+                  steep[ixxxx] = (float)Math.sqrt(a * a + b * b) / 32.0F;
                }
             }
          }
-         lies = more;
+
+         for (int ixxxx = 0; ixxxx < ice.length; ixxxx++) {
+            if (steep[ixxxx] > (cone ? 0.9F : 0.46F)) {
+               ice[ixxxx] = 0.0F;
+            }
+         }
       }
-      outwards(lies, w, h, 0.55F * STEP);
-      System.arraycopy(lies, 0, g.ice, 0, lies.length);
-      g.snowLine = snow;
-      g.salt = this.seed + (ox / STEP + out % N) * 7919 + (oz / STEP + out / N) * 104729;
-      g.area = covered * STEP * STEP;
-      g.thickest = thickest;
-      g.top = high;
-      g.bottom = low;
-      g.minX = g.x0 - STEP;
-      g.minZ = g.z0 - STEP;
-      g.maxX = g.x0 + w * STEP;
-      g.maxZ = g.z0 + h * STEP;
-      int ax0 = g.minX, az0 = g.minZ, bx0 = g.maxX, bz0 = g.maxZ;
-      if (!this.melt(g, ice, ax, az, ox, oz, land, cut, water, ways, -1)) {
+
+      float[] level = GlacierGrids.valley(middles, ice, w, h);
+
+      for (int ixxxxx = 0; ixxxxx < ice.length; ixxxxx++) {
+         if (ice[ixxxxx] > 0.0F) {
+            float most = level[ixxxxx] + 4.0F - bed[ixxxxx];
+            ice[ixxxxx] = most > 2.5F ? Math.min(ice[ixxxxx], most) : 0.0F;
+         }
+      }
+
+      GlacierGrids.keepLargest(ice, w, h);
+      int covered = 0;
+      float thickest = 0.0F;
+      float high = 0.0F;
+      float low = 1.0E9F;
+
+      for (int ixxxxxx = 0; ixxxxxx < ice.length; ixxxxxx++) {
+         if (ice[ixxxxxx] > 0.0F) {
+            covered++;
+            thickest = Math.max(thickest, ice[ixxxxxx]);
+            high = Math.max(high, bed[ixxxxxx] + ice[ixxxxxx]);
+            low = Math.min(low, bed[ixxxxxx] + ice[ixxxxxx]);
+         }
+      }
+
+      if (!(covered * 16 * 16 < smallest) && !over) {
+         float[] gone = new float[w * h];
+
+         for (int ixxxxxxx = 0; ixxxxxxx < gone.length; ixxxxxxx++) {
+            gone[ixxxxxxx] = ice[ixxxxxxx] > 0.0F ? 0.0F : 1.0E9F;
+         }
+
+         GlacierGrids.spread(gone, w, h, 1.0F);
+         float[] within = new float[w * h];
+
+         for (int ixxxxxxx = 0; ixxxxxxx < within.length; ixxxxxxx++) {
+            within[ixxxxxxx] = ice[ixxxxxxx] > 0.0F ? 1.0E9F : 0.0F;
+         }
+
+         GlacierGrids.spread(within, w, h, 1.0F);
+         float[] free = new float[w * h];
+         boolean[] side = new boolean[w * h];
+
+         for (int z = 0; z < h; z++) {
+            for (int xxxx = 0; xxxx < w; xxxx++) {
+               int ixxxxxxx = z * w + xxxx;
+               free[ixxxxxxx] = 1.0E9F;
+               if (!(ice[ixxxxxxx] > 0.0F)) {
+                  float by = -1000000.0F;
+
+                  for (int dz = -2; dz <= 2; dz++) {
+                     for (int dxx = -2; dxx <= 2; dxx++) {
+                        int nx = xxxx + dxx;
+                        int nz = z + dz;
+                        if (nx >= 0 && nz >= 0 && nx < w && nz < h && ice[nz * w + nx] > 0.0F) {
+                           by = Math.max(by, bed[nz * w + nx] + ice[nz * w + nx]);
+                        }
+                     }
+                  }
+
+                  side[ixxxxxxx] = by != -1000000.0F && bed[ixxxxxxx] > by - 5.0F;
+                  free[ixxxxxxx] = !side[ixxxxxxx] && by != -1000000.0F ? 0.0F : 1.0E9F;
+               }
+            }
+         }
+
+         GlacierGrids.spread(free, w, h, 1.0F);
+
+         for (int ixxxxxxx = 0; ixxxxxxx < gone.length; ixxxxxxx++) {
+            gone[ixxxxxxx] *= side[ixxxxxxx] ? 0.4F : 1.0F;
+         }
+
+         Glaciers.Glacier g = new Glaciers.Glacier();
+         g.x0 = ox + ax * 16 + 8;
+         g.z0 = oz + az * 16 + 8;
+         g.w = w;
+         g.h = h;
+         g.out = gone;
+         g.in = within;
+         g.free = free;
+         g.bed = GlacierMath.blur(bed, w, h, 2.6F);
+         g.cut = new float[w * h];
+         g.ice = new float[w * h];
+         float[] lies = new float[w * h];
+
+         for (int ixxxxxxx = 0; ixxxxxxx < gone.length; ixxxxxxx++) {
+            g.cut[ixxxxxxx] = (ground[ixxxxxxx] - bed[ixxxxxxx]) * (1.0F - GlacierMath.smooth((gone[ixxxxxxx] - 1.0F) / 4.0F));
+            lies[ixxxxxxx] = ice[ixxxxxxx] > 0.0F ? bed[ixxxxxxx] + ice[ixxxxxxx] : -1000000.0F;
+         }
+
+         for (int ring = 0; ring < 2; ring++) {
+            float[] more = (float[])lies.clone();
+
+            for (int z = 1; z < h - 1; z++) {
+               for (int xxxxx = 1; xxxxx < w - 1; xxxxx++) {
+                  int ixxxxxxx = z * w + xxxxx;
+                  int n = 0;
+                  float sum = 0.0F;
+
+                  for (int d = 0; d < 9 && side[ixxxxxxx] && lies[ixxxxxxx] == -1000000.0F; d++) {
+                     float v = lies[(z + d / 3 - 1) * w + xxxxx + d % 3 - 1];
+                     if (v != -1000000.0F) {
+                        sum += v;
+                        n++;
+                     }
+                  }
+
+                  if (n > 0) {
+                     more[ixxxxxxx] = sum / n - 0.6F;
+                  }
+               }
+            }
+
+            lies = more;
+         }
+
+         GlacierGrids.outwards(lies, w, h, 8.8F);
+         System.arraycopy(lies, 0, g.ice, 0, lies.length);
+         g.snowLine = snow;
+         g.salt = this.seed + (ox / 16 + out % 609) * 7919 + (oz / 16 + out / 609) * 104729;
+         g.area = covered * 16 * 16;
+         g.thickest = thickest;
+         g.top = high;
+         g.bottom = low;
+         g.minX = g.x0 - 16;
+         g.minZ = g.z0 - 16;
+         g.maxX = g.x0 + w * 16;
+         g.maxZ = g.z0 + h * 16;
+         int ax0 = g.minX;
+         int az0 = g.minZ;
+         int bx0 = g.maxX;
+         int bz0 = g.maxZ;
+         if (!this.melt(g, ice, ax, az, ox, oz, land, cut, water, ways, -1)) {
+            return null;
+         } else {
+            List<Glaciers.Glacier> more = new ArrayList<>();
+
+            for (int cell : g.others) {
+               if (more.size() >= 1 || !this.set.meltwater) {
+                  break;
+               }
+
+               float xxxxx = ox + cell % 609 * 16;
+               float z = oz + cell / 609 * 16;
+               boolean clear = Math.hypot(xxxxx - g.snoutX, z - g.snoutZ) > 340.0 && cut[cell] < g.level[g.mouth] + 35.0F;
+
+               for (Glaciers.Glacier m : more) {
+                  clear &= Math.hypot(xxxxx - m.snoutX, z - m.snoutZ) > 300.0;
+               }
+
+               if (clear) {
+                  Glaciers.Glacier m = new Glaciers.Glacier();
+                  m.of = g;
+                  m.x0 = g.x0;
+                  m.z0 = g.z0;
+                  m.w = w;
+                  m.h = h;
+                  m.out = new float[w * h];
+                  m.ice = new float[w * h];
+                  m.cut = new float[w * h];
+                  Arrays.fill(m.out, 10000.0F);
+                  Arrays.fill(m.ice, -1000000.0F);
+                  m.snowLine = snow;
+                  m.salt = g.salt + 7717 * (more.size() + 1);
+                  m.area = g.area * (1.0F - 0.01F * (more.size() + 1));
+                  m.thickest = thickest;
+                  m.top = high;
+                  m.bottom = low;
+                  m.bx = m.bz = m.bl = new float[0];
+                  m.minX = ax0;
+                  m.minZ = az0;
+                  m.maxX = bx0;
+                  m.maxZ = bz0;
+                  if (this.melt(m, ice, ax, az, ox, oz, land, cut, water, ways, cell)) {
+                     more.add(m);
+                  }
+               }
+            }
+
+            g.more = more;
+            return g;
+         }
+      } else {
          return null;
       }
-      // and one more lake, with a river of its own, where another of its tongues ends
-      List<Glacier> more = new ArrayList<>();
-      for (int cell : g.others) {
-         if (more.size() >= 1 || !this.set.meltwater) {
-            break;
-         }
-         float x = ox + cell % N * STEP, z = oz + cell / N * STEP;
-         // (a tongue that ends much higher ends on a slope, not in a valley a lake fits in)
-         boolean clear = Math.hypot(x - g.snoutX, z - g.snoutZ) > 340.0 && cut[cell] < g.level[g.mouth] + 35.0F;
-         for (Glacier m : more) {
-            clear &= Math.hypot(x - m.snoutX, z - m.snoutZ) > 300.0;
-         }
-         if (!clear) {
-            continue;
-         }
-         Glacier m = new Glacier();
-         m.of = g;
-         m.x0 = g.x0;
-         m.z0 = g.z0;
-         m.w = w;
-         m.h = h;
-         m.out = new float[w * h];
-         m.ice = new float[w * h];
-         m.cut = new float[w * h];
-         Arrays.fill(m.out, 1.0E4F);
-         Arrays.fill(m.ice, NONE);
-         m.snowLine = snow;
-         m.salt = g.salt + 7717 * (more.size() + 1);
-         m.area = g.area * (1.0F - 0.01F * (more.size() + 1));
-         m.thickest = thickest;
-         m.top = high;
-         m.bottom = low;
-         m.bx = m.bz = m.bl = new float[0];
-         m.minX = ax0;
-         m.minZ = az0;
-         m.maxX = bx0;
-         m.maxZ = bz0;
-         if (this.melt(m, ice, ax, az, ox, oz, land, cut, water, ways, cell)) {
-            more.add(m);
-         }
-      }
-      g.more = more;
-      return g;
    }
 
    /** The lowest cell of the trunk that has ice, or -1. */
@@ -1089,8 +1654,8 @@ public final class Glaciers {
                int x = Math.round(g.px[i] + out * (float)Math.cos(a)), z = Math.round(g.pz[i] + out * (float)Math.sin(a));
                if (offLake(g, x, z) > 2.0F) {
                   if (Math.hypot(x - g.px[i], z - g.pz[i]) < reach - 2) {
-                     Cell bare = new Cell();
-                     this.context.heightmap.applyRaw(bare, x, z, false);
+                     WCell bare = new WCell();
+                     RawLand.raw(this.context.heightmap, bare, x, z, false);
                      this.climate.real(bare, x, z);
                      rim = Math.min(rim, Math.min(troughed(g, land, x, z), bare.height / this.unit - 1.5F));
                   }
@@ -1186,17 +1751,17 @@ public final class Glaciers {
          endAt = f[2][n - 1];
          break;
       }
-      Cell at = new Cell();
+      WCell at = new WCell();
       this.context.heightmap.applyTerrain(at, g.px[last], g.pz[last]);
-      VoronoiRiverCarver carver = this.context.heightmap.continent().getRivermap(at).carver();
+      FallCarver carver = FallCarver.of(this.context.heightmap.continent().getRivermap(at));
       float lake = g.level[g.mouth] * this.unit, end = endAt >= 0.0F ? endAt : g.level[last] * this.unit;
       float[] xs = Arrays.copyOf(f[0], n), zs = Arrays.copyOf(f[1], n), ground = new float[n];
       for (int k = 0; k < n; k++) {
          // the land it runs over, as it lies: its own way down was found on it
          float low = f[2][k];
          try {
-            Cell bare = new Cell();
-            this.context.heightmap.applyRaw(bare, Math.round(xs[k]), Math.round(zs[k]), false);
+            WCell bare = new WCell();
+            RawLand.raw(this.context.heightmap, bare, Math.round(xs[k]), Math.round(zs[k]), false);
             this.climate.real(bare, Math.round(xs[k]), Math.round(zs[k]));
             low = Math.min(troughed(g, land, Math.round(xs[k]), Math.round(zs[k])), bare.height / this.unit) * this.unit;
          } catch (RuntimeException outside) {
@@ -1233,8 +1798,8 @@ public final class Glaciers {
             for (int q = -3; q <= 3; q++) {
                try {
                   int bx = Math.round(r.xs[k] - dz / len * side * q / 3.0F), bz = Math.round(r.zs[k] + dx / len * side * q / 3.0F);
-                  Cell bare = new Cell();
-                  this.context.heightmap.applyRaw(bare, bx, bz, false);
+                  WCell bare = new WCell();
+                  RawLand.raw(this.context.heightmap, bare, bx, bz, false);
                   this.climate.real(bare, bx, bz);
                   bank = Math.min(bank, Math.min(troughed(g, land, bx, bz), bare.height / this.unit) * this.unit);
                } catch (RuntimeException outside) {
@@ -1342,8 +1907,8 @@ public final class Glaciers {
          line.add(q);
          int rx = ox + (q % N) * STEP + STEP / 2, rz = oz + (q / N) * STEP + STEP / 2;
          if (water[q] != NONE) {
-            Cell bed = new Cell();
-            this.context.heightmap.applyRaw(bed, rx, rz, false);
+            WCell bed = new WCell();
+            RawLand.raw(this.context.heightmap, bed, rx, rz, false);
             this.climate.real(bed, rx, rz);
             // low only for a river's bed: that river it joins, and does not end in it as if it were the sea
             meets = bed.uncarved / this.unit > this.sea ? this.river(rx, rz, 60.0F) : null;
@@ -1852,21 +2417,6 @@ public final class Glaciers {
 
    // ---------------------------------------------------------------------------------------------- on the land
 
-   static final float RUN = tableFor(0.3F);
-
-   /** A water table value whose reach is about this level (1: the middle of a plateau, where FreeTerraForged's lakes lie). */
-   static float tableFor(float wanted) {
-      float best = 0.5F, off = 9.0F;
-      for (float v = 0.35F; v < 0.9F; v += 0.0005F) {
-         float d = Math.abs(ContinentalHydrology.getFlatnessFactor(v) - wanted);
-         if (ContinentalHydrology.getStepId(v) >= 0 && d < off) {
-            off = d;
-            best = v;
-         }
-      }
-      return best;
-   }
-
    // ---------------------------------------------------------------------------------------------- the rivers it meets
 
    /** How far (cells) the meltwater runs before it may join a river: past its lake. */
@@ -1974,6 +2524,32 @@ public final class Glaciers {
       }
    }
 
+   /** Which rivers belong to a continent with land in this square. Those of a continent that lies wholly under the sea here are never solved, because solving them is slow and nobody needs them. */
+   private final class Shores {
+      private final Map<Long, Long> rivers = new ConcurrentHashMap<>();
+      private final Set<Long> land = ConcurrentHashMap.newKeySet();
+
+      private long key(WCell cell) {
+         return this.rivers.computeIfAbsent(Glaciers.key(cell.continentX, cell.continentZ), k -> {
+            if (Glaciers.this.context.heightmap.continent() instanceof UpliftContinentGenerator uplift) {
+               HydrologyCluster all = uplift.resolveHydrologyCluster(cell.continentX, cell.continentZ);
+               return Glaciers.key(all.canonicalX(), all.canonicalZ());
+            } else {
+               return (Long)k;
+            }
+         });
+      }
+
+      boolean near(WCell cell) {
+         if (cell.height <= Glaciers.this.context.levels.water) {
+            return this.land.contains(this.key(cell));
+         } else {
+            this.land.add(this.key(cell));
+            return true;
+         }
+      }
+   }
+
    static boolean clear(HydrologyGraph.RiverReach r, float ax, float az, float bx, float bz) {
       return r.strahlerOrder < 1 || r.maxX < ax || r.minX > bx || r.maxZ < az || r.minZ > bz;
    }
@@ -2004,10 +2580,38 @@ public final class Glaciers {
    record Meets(HydrologyGraph graph, HydrologyGraph.RiverReach reach, int at) {
    }
 
+   /** Which blocks round a chunk are open crevasses, clefts or whole ice, looked at once each (large). One per chunk: GlacierBlocks.lay makes it. */
+   public static final class Openings {
+      private static final byte WHOLE = 1;
+      private static final byte CREVASSE = 2;
+      private static final byte CLEFT = 3;
+      private static final byte KIND = 3;
+      private static final byte LARGE = 4;
+      private static final byte SMALL = 8;
+      private final int x0;
+      private final int z0;
+      private final int n;
+      private final byte[] is;
+      private final int[] found = new int[16];
+      private Glaciers.Glacier of;
+
+      public Openings(int x0, int z0, int n) {
+         this.x0 = x0;
+         this.z0 = z0;
+         this.n = n;
+         this.is = new byte[n * n];
+      }
+   }
+
    private HydrologyGraph graph(int x, int z) {
-      Cell cell = new Cell();
+      return this.graph(x, z, cell -> true);
+   }
+
+   /** known: whether this place's rivers are wanted at all (Shores.near). */
+   private HydrologyGraph graph(int x, int z, Predicate<WCell> known) {
+      WCell cell = new WCell();
       this.context.heightmap.applyTerrain(cell, x, z);
-      return this.context.heightmap.continent().getRivermap(cell).getHydrologyGraph();
+      return !known.test(cell) ? null : this.context.heightmap.continent().getRivermap(cell).getHydrologyGraph();
    }
 
    private Meets river(int x, int z, float within) {
@@ -2033,212 +2637,241 @@ public final class Glaciers {
     * The rivers the glacier has taken the place of: whatever runs under its ice and down its valley to where its meltwater
     * joins a river, and all that runs into those. Their beds are dry valley floor (land).
     */
-   private boolean dry(Glacier g, float[] ice, Meets meets, int ox, int oz) {
+   private boolean dry(Glaciers.Glacier g, float[] ice, Glaciers.Meets meets, int ox, int oz) {
       Set<HydrologyGraph> graphs = new HashSet<>();
+
       for (int i = 0; i <= 4; i++) {
-         HydrologyGraph one = this.graph(g.minX + (i & 1) * (g.maxX - g.minX), g.minZ + (i >> 1 & 1) * (g.maxZ - g.minZ));
+         HydrologyGraph one = this.graph(g.minX + (i & 1) * (g.maxX - g.minX), g.minZ + (i >> 1 & 1) * (g.maxZ - g.minZ), this.shores::near);
          if (one != null) {
             graphs.add(one);
          }
       }
+
       if (meets != null) {
          graphs.add(meets.graph);
       }
-      // a short way from the lake to the river leaves less of it to the river
-      int last = Math.max(4, Math.min(15, (g.px.length - g.mouth - Math.round(g.lake * LAKE_ENDS / 4.0F)) / 4));
+
+      int last = Math.max(4, Math.min(15, (g.px.length - g.mouth - Math.round(g.lake * 1.6F / 4.0F)) / 4));
+
       for (HydrologyGraph graph : graphs) {
-         // (but for those from elsewhere, which it only touches: the ice melts back from them)
-         Past past = new Past(graph, (x, z) -> taken(g, ice, x, z, 1));
+         Glaciers.Past past = new Glaciers.Past(graph, (x, z) -> taken(g, ice, x, z, 1));
          Set<Integer> stay = new HashSet<>();
+
          for (int k = 0; k < graph.reaches.length; k++) {
             if (!clear(graph.reaches[k], g.minX, g.minZ, g.maxX, g.maxZ) && (meets == null || graph.reaches[k] != meets.reach) && past.enters(k) >= 0) {
                stay.add(k);
             }
          }
-         // a lake that reaches into the trough or under the ice would stand on a tower there, its side gone
-         List<HydrologyGraph.LakeBasin> gone = new ArrayList<>();
-         for (HydrologyGraph.LakeBasin lake : graph.lakes) {
-            if (lake.maxX < g.minX || lake.minX > g.maxX || lake.maxZ < g.minZ || lake.minZ > g.maxZ) {
-               continue;
-            }
-            boolean stays = false;
-            for (int k = 0; k < graph.reaches.length && !stays; k++) {
-               HydrologyGraph.RiverReach r = graph.reaches[k];
-               for (int i = 0; i < r.xs.length && !stays && !clear(r, lake.minX, lake.minZ, lake.maxX, lake.maxZ); i++) {
-                  stays = holds(lake, r.xs[i], r.zs[i]) && (stay.contains(k) || past.before(k) > 1500.0F);
+
+         List<LakeBasin> gone = new ArrayList<>();
+
+         for (LakeBasin lake : graph.lakes) {
+            if (!(lake.maxX < g.minX) && !(lake.minX > g.maxX) && !(lake.maxZ < g.minZ) && !(lake.minZ > g.maxZ)) {
+               boolean stays = false;
+
+               for (int kx = 0; kx < graph.reaches.length && !stays; kx++) {
+                  RiverReach r = graph.reaches[kx];
+
+                  for (int ix = 0; ix < r.xs.length && !stays && !clear(r, lake.minX, lake.minZ, lake.maxX, lake.maxZ); ix++) {
+                     stays = holds(lake, r.xs[ix], r.zs[ix]) && (stay.contains(kx) || past.before(kx) > 1500.0F);
+                  }
                }
-            }
-            if (stays) {
-               continue;
-            }
-            for (int i = 0; i < lake.cellXs.length; i++) {
-               if (taken(g, ice, lake.cellXs[i], lake.cellZs[i], 1 + (int)((1.2F * lake.cellRadius + 56.0F) / STEP))) {
-                  gone.add(lake);
-                  break;
+
+               if (!stays) {
+                  for (int ix = 0; ix < lake.cellXs.length; ix++) {
+                     if (taken(g, ice, lake.cellXs[ix], lake.cellZs[ix], 1 + (int)((1.2F * lake.cellRadius + 56.0F) / 16.0F))) {
+                        gone.add(lake);
+                        break;
+                     }
+                  }
                }
             }
          }
+
          int[] upTo = new int[graph.reaches.length];
          ArrayDeque<Integer> more = new ArrayDeque<>();
          Map<Long, List<Integer>> ends = new HashMap<>();
-         for (int k = 0; k < upTo.length; k++) {
-            HydrologyGraph.RiverReach r = graph.reaches[k];
-            ends.computeIfAbsent(spot(r, r.xs.length - 1), a -> new ArrayList<>()).add(k);
-            upTo[k] = -1;
-            if (stay.contains(k) || r.maxX < g.minX || r.minX > g.maxX || r.maxZ < g.minZ || r.minZ > g.maxZ) {
-               continue;
-            }
-            for (int i = 0; i < r.xs.length; i++) {
-               boolean under = taken(g, ice, r.xs[i], r.zs[i], 1);
-               for (int c = 0; c < gone.size() && !under; c++) {
-                  under = holds(gone.get(c), r.xs[i], r.zs[i]);
-               }
-               if (!under) {
-                  // beside the meltwater, but for the last of it: there the river goes on
-                  for (int k2 = g.mouth; k2 < g.px.length - last && !under; k2 += 3) {
-                     float dx = r.xs[i] - g.px[k2], dz = r.zs[i] - g.pz[k2];
-                     under = dx * dx + dz * dz < 24.0F * 24.0F;
+
+         for (int kx = 0; kx < upTo.length; kx++) {
+            RiverReach r = graph.reaches[kx];
+            ends.computeIfAbsent(spot(r, r.xs.length - 1), a -> new ArrayList<>()).add(kx);
+            upTo[kx] = -1;
+            if (!stay.contains(kx) && !(r.maxX < g.minX) && !(r.minX > g.maxX) && !(r.maxZ < g.minZ) && !(r.minZ > g.maxZ)) {
+               for (int ixx = 0; ixx < r.xs.length; ixx++) {
+                  boolean under = taken(g, ice, r.xs[ixx], r.zs[ixx], 1);
+
+                  for (int c = 0; c < gone.size() && !under; c++) {
+                     under = holds(gone.get(c), r.xs[ixx], r.zs[ixx]);
+                  }
+
+                  if (!under) {
+                     for (int k2 = g.mouth; k2 < g.px.length - last && !under; k2 += 3) {
+                        float dx = r.xs[ixx] - g.px[k2];
+                        float dz = r.zs[ixx] - g.pz[k2];
+                        under = dx * dx + dz * dz < 576.0F;
+                     }
+                  }
+
+                  under |= g.riverLength > 0.0F && GlacierForm.offLake(g, Math.round(r.xs[ixx]), Math.round(r.zs[ixx])) < r.bedRadius[ixx] + 60.0F;
+                  if (under) {
+                     upTo[kx] = ixx;
                   }
                }
-               // beside the glacier's lake: its valley would cut through the lake's shore
-               under |= g.riverLength > 0.0F && offLake(g, Math.round(r.xs[i]), Math.round(r.zs[i])) < r.bedRadius[i] + 60.0F;
-               if (under) {
-                  upTo[k] = i;
-               }
-            }
-            if (meets != null && r == meets.reach && upTo[k] >= 0) {
-               upTo[k] = meets.at;
-            } else if (upTo[k] > 0) {
-               // the last of a river whose water the glacier has taken: it would lie there as a pool beside the meltwater
-               float rest = 0.0F;
-               for (int i = upTo[k]; i < r.xs.length - 1; i++) {
-                  rest += (float)Math.hypot(r.xs[i + 1] - r.xs[i], r.zs[i + 1] - r.zs[i]);
-               }
-               if (rest < 260.0F) {
-                  upTo[k] = r.xs.length - 1;
-               } else if (rest < 700.0F && r.strahlerOrder <= 1) {
-                  // nor does a brook that had nothing but that water leave a stump: it is gone down to the lake or river it ran to
-                  int end = r.xs.length - 1;
-                  while (end > upTo[k] && inAnyLake(graph, r.xs[end], r.zs[end])) {
-                     end--;
+
+               if (meets != null && r == meets.reach && upTo[kx] >= 0) {
+                  upTo[kx] = meets.at;
+               } else if (upTo[kx] > 0) {
+                  float rest = 0.0F;
+
+                  for (int ixx = upTo[kx]; ixx < r.xs.length - 1; ixx++) {
+                     rest += (float)Math.hypot(r.xs[ixx + 1] - r.xs[ixx], r.zs[ixx + 1] - r.zs[ixx]);
                   }
-                  upTo[k] = end;
+
+                  if (rest < 260.0F) {
+                     upTo[kx] = r.xs.length - 1;
+                  } else if (rest < 700.0F && r.strahlerOrder <= 1) {
+                     int end = r.xs.length - 1;
+
+                     while (end > upTo[kx] && inAnyLake(graph, r.xs[end], r.zs[end])) {
+                        end--;
+                     }
+
+                     upTo[kx] = end;
+                  }
                }
-            }
-            if (upTo[k] >= 0) {
-               more.add(k);
+
+               if (upTo[kx] >= 0) {
+                  more.add(kx);
+               }
             }
          }
+
          while (!more.isEmpty()) {
-            int k = more.poll();
-            // brooks end anywhere along a river, not only where it begins
-            HydrologyGraph.RiverReach dried = graph.reaches[k];
+            int kxx = more.poll();
+            RiverReach dried = graph.reaches[kxx];
+
             for (int b = 0; dried.strahlerOrder > 0 && b < upTo.length; b++) {
-               HydrologyGraph.RiverReach r = graph.reaches[b];
+               RiverReach r = graph.reaches[b];
                int all = r.xs.length - 1;
-               if (r.strahlerOrder > 0 || upTo[b] >= all || r.maxX < dried.minX || r.minX > dried.maxX || r.maxZ < dried.minZ || r.minZ > dried.maxZ) {
-                  continue;
-               }
-               for (int i = 0; i < upTo[k]; i++) {
-                  float dx = dried.xs[i + 1] - dried.xs[i], dz = dried.zs[i + 1] - dried.zs[i];
-                  float t = clamp01(((r.xs[all] - dried.xs[i]) * dx + (r.zs[all] - dried.zs[i]) * dz) / (dx * dx + dz * dz + 1.0E-6F));
-                  float ex = r.xs[all] - dried.xs[i] - dx * t, ez = r.zs[all] - dried.zs[i] - dz * t;
-                  if (ex * ex + ez * ez < 4.0F) {
-                     upTo[b] = all;
-                     more.add(b);
-                     break;
+               if (r.strahlerOrder <= 0
+                  && upTo[b] < all
+                  && !(r.maxX < dried.minX)
+                  && !(r.minX > dried.maxX)
+                  && !(r.maxZ < dried.minZ)
+                  && !(r.minZ > dried.maxZ)) {
+                  for (int ixx = 0; ixx < upTo[kxx]; ixx++) {
+                     float dx = dried.xs[ixx + 1] - dried.xs[ixx];
+                     float dz = dried.zs[ixx + 1] - dried.zs[ixx];
+                     float t = GlacierMath.clamp01(((r.xs[all] - dried.xs[ixx]) * dx + (r.zs[all] - dried.zs[ixx]) * dz) / (dx * dx + dz * dz + 1.0E-6F));
+                     float ex = r.xs[all] - dried.xs[ixx] - dx * t;
+                     float ez = r.zs[all] - dried.zs[ixx] - dz * t;
+                     if (ex * ex + ez * ez < 4.0F) {
+                        upTo[b] = all;
+                        more.add(b);
+                        break;
+                     }
                   }
                }
             }
-            for (int up : ends.getOrDefault(spot(graph.reaches[k], 0), List.of())) {
+
+            for (int up : ends.getOrDefault(spot(graph.reaches[kxx], 0), List.of())) {
                int all = graph.reaches[up].xs.length - 1;
-               if (up != k && upTo[up] < all) {
+               if (up != kxx && upTo[up] < all) {
                   upTo[up] = all;
                   more.add(up);
                }
             }
          }
+
          if (meets != null && graph == meets.graph) {
-            // from where its water joins one on all is left as it is, down to the sea
-            int k = -1;
-            for (int i = 0; i < upTo.length; i++) {
-               k = graph.reaches[i] == meets.reach ? i : k;
+            int kxx = -1;
+
+            for (int ixxx = 0; ixxx < upTo.length; ixxx++) {
+               kxx = graph.reaches[ixxx] == meets.reach ? ixxx : kxx;
             }
-            for (int n = 0, from = meets.at; k >= 0 && n < 200; n++, from = 0) {
-               HydrologyGraph.RiverReach r = graph.reaches[k];
-               upTo[k] = from;
+
+            int n = 0;
+
+            for (int from = meets.at; kxx >= 0 && n < 200; from = 0) {
+               RiverReach r = graph.reaches[kxx];
+               upTo[kxx] = from;
                g.onward.put(name(r), from);
                int then = -1;
-               for (int i = 0; i < upTo.length && then < 0; i++) {
-                  then = i != k && graph.reaches[i].strahlerOrder > 0 && spot(graph.reaches[i], 0) == spot(r, r.xs.length - 1) ? i : -1;
+
+               for (int ixxx = 0; ixxx < upTo.length && then < 0; ixxx++) {
+                  then = ixxx != kxx && graph.reaches[ixxx].strahlerOrder > 0 && spot(graph.reaches[ixxx], 0) == spot(r, r.xs.length - 1) ? ixxx : -1;
                }
-               k = then;
+
+               kxx = then;
+               n++;
             }
          }
-         // (its own water, under the ice and below it, does not count)
-         Past far = new Past(graph, (x, z) -> {
+
+         Glaciers.Past far = new Glaciers.Past(graph, (x, z) -> {
             if (taken(g, ice, x, z, 1)) {
                return true;
-            }
-            for (int i = g.mouth; i < g.px.length; i += 3) {
-               if ((x - g.px[i]) * (x - g.px[i]) + (z - g.pz[i]) * (z - g.pz[i]) < 30.0F * 30.0F) {
-                  return true;
+            } else {
+               for (int ixxx = g.mouth; ixxx < g.px.length; ixxx += 3) {
+                  if ((x - g.px[ixxx]) * (x - g.px[ixxx]) + (z - g.pz[ixxx]) * (z - g.pz[ixxx]) < 900.0F) {
+                     return true;
+                  }
                }
+
+               return false;
             }
-            return false;
          });
-         for (int k = 0; k < upTo.length; k++) {
-            if (upTo[k] > 0 && graph.reaches[k].strahlerOrder > 0 && far.before(k) > 1500.0F) {
+
+         for (int kxx = 0; kxx < upTo.length; kxx++) {
+            if (upTo[kxx] > 0 && graph.reaches[kxx].strahlerOrder > 0 && far.before(kxx) > 1500.0F) {
                return false;
             }
          }
-         for (int k = 0; k < upTo.length; k++) {
-            if (upTo[k] <= 0) {
-               continue;
-            }
-            HydrologyGraph.RiverReach r = graph.reaches[k];
-            g.dry.put(name(r), upTo[k]);
-            int wide = (int)r.maxInfluenceRadius + 16;
-            g.minX = Math.min(g.minX, (int)r.minX - wide);
-            g.maxX = Math.max(g.maxX, (int)r.maxX + wide);
-            g.minZ = Math.min(g.minZ, (int)r.minZ - wide);
-            g.maxZ = Math.max(g.maxZ, (int)r.maxZ + wide);
-            // and the lakes those rivers ran through
-            for (HydrologyGraph.LakeBasin lake : graph.lakes) {
-               if (lake.maxX < r.minX || lake.minX > r.maxX || lake.maxZ < r.minZ || lake.minZ > r.maxZ || gone.contains(lake)) {
-                  continue;
-               }
-               for (int i = 0; i < upTo[k]; i++) {
-                  if (holds(lake, r.xs[i], r.zs[i])) {
-                     gone.add(lake);
-                     break;
+
+         for (int kxxx = 0; kxxx < upTo.length; kxxx++) {
+            if (upTo[kxxx] > 0) {
+               RiverReach r = graph.reaches[kxxx];
+               g.dry.put(name(r), upTo[kxxx]);
+               int wide = (int)r.maxInfluenceRadius + 16;
+               g.minX = Math.min(g.minX, (int)r.minX - wide);
+               g.maxX = Math.max(g.maxX, (int)r.maxX + wide);
+               g.minZ = Math.min(g.minZ, (int)r.minZ - wide);
+               g.maxZ = Math.max(g.maxZ, (int)r.maxZ + wide);
+
+               for (LakeBasin lakex : graph.lakes) {
+                  if (!(lakex.maxX < r.minX) && !(lakex.minX > r.maxX) && !(lakex.maxZ < r.minZ) && !(lakex.minZ > r.maxZ) && !gone.contains(lakex)) {
+                     for (int ixxx = 0; ixxx < upTo[kxxx]; ixxx++) {
+                        if (holds(lakex, r.xs[ixxx], r.zs[ixxx])) {
+                           gone.add(lakex);
+                           break;
+                        }
+                     }
                   }
                }
             }
          }
-         // a river that stays and runs through a lake stands at the lake's level there: with the lake taken away it stood up to
-         // 22 blocks above its valley. There is no glacier then
-         for (HydrologyGraph.LakeBasin lake : gone) {
-            for (int k = 0; k < upTo.length; k++) {
-               HydrologyGraph.RiverReach r = graph.reaches[k];
-               if (r.maxX < lake.minX || r.minX > lake.maxX || r.maxZ < lake.minZ || r.minZ > lake.maxZ) {
-                  continue;
-               }
-               for (int i = Math.max(0, upTo[k]); i < r.xs.length && upTo[k] < r.xs.length - 1; i++) {
-                  if (lake.waterY > this.sea * this.unit && holds(lake, r.xs[i], r.zs[i])) {
-                     return false;
+
+         for (LakeBasin lakexx : gone) {
+            for (int kxxxx = 0; kxxxx < upTo.length; kxxxx++) {
+               RiverReach r = graph.reaches[kxxxx];
+               if (!(r.maxX < lakexx.minX) && !(r.minX > lakexx.maxX) && !(r.maxZ < lakexx.minZ) && !(r.minZ > lakexx.maxZ)) {
+                  for (int ixxxx = Math.max(0, upTo[kxxxx]); ixxxx < r.xs.length && upTo[kxxxx] < r.xs.length - 1; ixxxx++) {
+                     if (lakexx.waterY > this.sea * this.unit && holds(lakexx, r.xs[ixxxx], r.zs[ixxxx])) {
+                        return false;
+                     }
                   }
                }
             }
          }
-         for (HydrologyGraph.LakeBasin lake : gone) {
-            g.dryLakes.add(name(lake));
-            g.minX = Math.min(g.minX, (int)lake.minX - 16);
-            g.maxX = Math.max(g.maxX, (int)lake.maxX + 16);
-            g.minZ = Math.min(g.minZ, (int)lake.minZ - 16);
-            g.maxZ = Math.max(g.maxZ, (int)lake.maxZ + 16);
+
+         for (LakeBasin lakexx : gone) {
+            g.dryLakes.add(name(lakexx));
+            g.minX = Math.min(g.minX, (int)lakexx.minX - 16);
+            g.maxX = Math.max(g.maxX, (int)lakexx.maxX + 16);
+            g.minZ = Math.min(g.minZ, (int)lakexx.minZ - 16);
+            g.maxZ = Math.max(g.maxZ, (int)lakexx.maxZ + 16);
          }
       }
+
       return true;
    }
 
@@ -2275,86 +2908,111 @@ public final class Glaciers {
     * far edge; null if there is none. What the glaciers have dried up is none, their meltwater is one; of one of them only
     * from this point of its line on.
     */
-   public float[] waters(List<Glacier> near, Cell[] cells, int x0, int z0, int n, int step, Glacier own, int since) {
+   public float[] waters(List<Glacier> near, WCell[] cells, int x0, int z0, int n, int step, Glacier own, int since) {
       return this.waters(near, cells, x0, z0, n, step, own, since, null);
    }
 
    /** The same; level[0] is given the height (world units) of that nearest water at the points, where it falls that of its valley, without the steps. */
-   public float[] waters(List<Glacier> near, Cell[] cells, int x0, int z0, int n, int step, Glacier own, int since, float[][] level) {
+   public float[] waters(List<Glaciers.Glacier> near, WCell[] cells, int x0, int z0, int n, int step, Glaciers.Glacier own, int since, float[][] level) {
       List<Float> heights = level == null ? null : new ArrayList<>();
       float far = 300.0F;
-      int side = n / step + 1;
+      int side = Math.max(2, n / step + 1);
       Set<HydrologyGraph> graphs = Collections.newSetFromMap(new IdentityHashMap<>());
+
       for (int c = 0; c < 9; c++) {
-         Cell cell = cells[c / 3 * (n - 1) / 2 * n + c % 3 * (n - 1) / 2];
+         WCell cell = cells[c / 3 * (n - 1) / 2 * n + c % 3 * (n - 1) / 2];
          Rivermap map = this.context.heightmap.continent().getRivermap(cell);
          HydrologyGraph graph = map == null ? null : map.getHydrologyGraph();
          if (graph != null) {
             graphs.add(graph);
          }
       }
+
       List<float[]> lines = new ArrayList<>();
-      float ax = x0 - far, az = z0 - far, bx = x0 + n + far, bz = z0 + n + far;
+      float ax = x0 - far;
+      float az = z0 - far;
+      float bx = x0 + n + far;
+      float bz = z0 + n + far;
+
       for (HydrologyGraph graph : graphs) {
-         for (HydrologyGraph.RiverReach r : graph.reaches) {
-            if (r.maxX < ax || r.minX > bx || r.maxZ < az || r.minZ > bz) {
-               continue;
-            }
-            int from = 0;
-            for (Glacier g : near) {
-               from = Math.max(from, g.dry.getOrDefault(name(r), 0));
-            }
-            for (int i = from; i < r.xs.length - 1; i++) {
-               line(lines, r.xs[i], r.zs[i], r.xs[i + 1], r.zs[i + 1], r.bedRadius[i], ax, az, bx, bz);
-               heights(heights, lines, (r.valleyY != null ? r.valleyY : r.waterY)[i + 1]);
-            }
-         }
-         for (HydrologyGraph.LakeBasin lake : graph.lakes) {
-            if (lake.maxX < ax || lake.minX > bx || lake.maxZ < az || lake.minZ > bz || near.stream().anyMatch(g -> g.dryLakes.contains(name(lake)))) {
-               continue;
-            }
-            for (int i = 0; i < lake.cellXs.length; i++) {
-               line(lines, lake.cellXs[i], lake.cellZs[i], lake.cellXs[i], lake.cellZs[i], lake.cellRadius, ax, az, bx, bz);
-               heights(heights, lines, lake.waterY);
-            }
-         }
-      }
-      for (Glacier g : near) {
-         for (int k = 0; since < 0 && g.river != null && k < g.river.xs.length - 1; k++) {
-            line(lines, g.river.xs[k], g.river.zs[k], g.river.xs[k + 1], g.river.zs[k + 1], g.river.bedRadius[k], ax, az, bx, bz);
-            heights(heights, lines, (g.river.valleyY != null ? g.river.valleyY : g.river.waterY)[k + 1]);
-         }
-         for (int i = g == own ? since : own != null && g.of == own ? lakeEnd(g) : g.mouth; since >= 0 && g.riverLength > 0.0F && i < g.px.length - 1; i++) {
-            line(lines, g.px[i], g.pz[i], g.px[i + 1], g.pz[i + 1], g.of != null && (i - g.mouth) * 4.0F < g.lake ? 0.6F * g.lakeWide : 0.0F, ax, az, bx, bz);
-         }
-      }
-      if (lines.isEmpty()) {
-         return null;
-      }
-      float[] off = new float[side * side];
-      if (level != null) {
-         level[0] = new float[side * side];
-         heights(heights, lines, 0.0F);
-      }
-      for (int q = 0; q < off.length; q++) {
-         float x = x0 + q % side * step, z = z0 + q / side * step, best = far;
-         for (int i = 0; i < lines.size(); i++) {
-            float[] l = lines.get(i);
-            float ox = x - l[0], oz = z - l[1];
-            float t = clamp01((ox * l[2] + oz * l[3]) / (l[2] * l[2] + l[3] * l[3] + 1.0E-6F));
-            ox -= t * l[2];
-            oz -= t * l[3];
-            float reach = best + l[4];
-            if (ox * ox + oz * oz < reach * reach) {
-               best = Math.max(0.0F, (float)Math.sqrt(ox * ox + oz * oz) - l[4]);
-               if (level != null) {
-                  level[0][q] = heights.get(i);
+         for (RiverReach r : graph.reaches) {
+            if (!(r.maxX < ax) && !(r.minX > bx) && !(r.maxZ < az) && !(r.minZ > bz)) {
+               int from = 0;
+
+               for (Glaciers.Glacier g : near) {
+                  from = Math.max(from, g.dry.getOrDefault(name(r), 0));
+               }
+
+               for (int i = from; i < r.xs.length - 1; i++) {
+                  line(lines, r.xs[i], r.zs[i], r.xs[i + 1], r.zs[i + 1], r.bedRadius[i], ax, az, bx, bz);
+                  heights(heights, lines, (Extra.of(r).valleyY != null ? Extra.of(r).valleyY : r.waterY)[i + 1]);
                }
             }
          }
-         off[q] = best;
+
+         for (LakeBasin lake : graph.lakes) {
+            if (!(lake.maxX < ax)
+               && !(lake.minX > bx)
+               && !(lake.maxZ < az)
+               && !(lake.minZ > bz)
+               && !near.stream().anyMatch(g -> g.dryLakes.contains(name(lake)))) {
+               for (int i = 0; i < lake.cellXs.length; i++) {
+                  line(lines, lake.cellXs[i], lake.cellZs[i], lake.cellXs[i], lake.cellZs[i], lake.cellRadius, ax, az, bx, bz);
+                  heights(heights, lines, lake.waterY);
+               }
+            }
+         }
       }
-      return off;
+
+      for (Glaciers.Glacier g : near) {
+         for (int k = 0; since < 0 && g.river != null && k < g.river.xs.length - 1; k++) {
+            line(lines, g.river.xs[k], g.river.zs[k], g.river.xs[k + 1], g.river.zs[k + 1], g.river.bedRadius[k], ax, az, bx, bz);
+            heights(heights, lines, (Extra.of(g.river).valleyY != null ? Extra.of(g.river).valleyY : g.river.waterY)[k + 1]);
+         }
+
+         for (int i = g == own ? since : (own != null && g.of == own ? GlacierForm.lakeEnd(g) : g.mouth);
+            since >= 0 && g.riverLength > 0.0F && i < g.px.length - 1;
+            i++
+         ) {
+            line(lines, g.px[i], g.pz[i], g.px[i + 1], g.pz[i + 1], g.of != null && (i - g.mouth) * 4.0F < g.lake ? 0.6F * g.lakeWide : 0.0F, ax, az, bx, bz);
+         }
+      }
+
+      if (lines.isEmpty()) {
+         return null;
+      } else {
+         float[] off = new float[side * side];
+         if (level != null) {
+            level[0] = new float[side * side];
+            heights(heights, lines, 0.0F);
+         }
+
+         for (int q = 0; q < off.length; q++) {
+            float x = x0 + q % side * step;
+            float z = z0 + q / side * step;
+            float best = far;
+
+            for (int i = 0; i < lines.size(); i++) {
+               float[] l = lines.get(i);
+               float ox = x - l[0];
+               float oz = z - l[1];
+               float t = GlacierMath.clamp01((ox * l[2] + oz * l[3]) / (l[2] * l[2] + l[3] * l[3] + 1.0E-6F));
+               ox -= t * l[2];
+               oz -= t * l[3];
+               float reach = best + l[4];
+               if (ox * ox + oz * oz < reach * reach) {
+                  best = Math.max(0.0F, (float)Math.sqrt(ox * ox + oz * oz) - l[4]);
+                  if (level != null) {
+                     level[0][q] = heights.get(i);
+                  }
+               }
+            }
+
+            off[q] = best;
+         }
+
+         return off;
+      }
    }
 
    /** How far round a glacier's tile waters are asked for, every so many blocks. */
@@ -2363,10 +3021,18 @@ public final class Glaciers {
    static float off(float[] off, int n, int x, int z) {
       if (off == null) {
          return 300.0F;
+      } else {
+         int side = Math.max(2, n / 8 + 1);
+         int cx = Math.min(side - 2, x / 8);
+         int cz = Math.min(side - 2, z / 8);
+         float tx = x / 8.0F - cx;
+         float tz = z / 8.0F - cz;
+         return GlacierMath.lerp(
+            GlacierMath.lerp(off[cz * side + cx], off[cz * side + cx + 1], tx),
+            GlacierMath.lerp(off[(cz + 1) * side + cx], off[(cz + 1) * side + cx + 1], tx),
+            tz
+         );
       }
-      int side = n / OFF + 1, cx = Math.min(side - 2, x / OFF), cz = Math.min(side - 2, z / OFF);
-      float tx = x / (float)OFF - cx, tz = z / (float)OFF - cz;
-      return lerp(lerp(off[cz * side + cx], off[cz * side + cx + 1], tx), lerp(off[(cz + 1) * side + cx], off[(cz + 1) * side + cx + 1], tx), tz);
    }
 
    static void line(List<float[]> lines, float x, float z, float tx, float tz, float wide, float ax, float az, float bx, float bz) {
@@ -2392,7 +3058,7 @@ public final class Glaciers {
    }
 
    /** Carves a tile's land again without the rivers and lakes the glaciers have taken the place of: no dry beds, no bar through a lake. */
-   public Cell[] drain(List<Glacier> near, Cell[] cells, int x0, int z0, int n) {
+   public WCell[] drain(List<Glacier> near, WCell[] cells, int x0, int z0, int n) {
       Map<Long, Integer> dry = new HashMap<>();
       Set<Long> lakes = new HashSet<>();
       for (Glacier g : near) {
@@ -2402,7 +3068,7 @@ public final class Glaciers {
       if (dry.isEmpty() && lakes.isEmpty()) {
          return this.rivers(near, cells, x0, z0, n, null);
       }
-      VoronoiRiverCarver.Covered gone = new VoronoiRiverCarver.Covered() {
+      Covered gone = new Covered() {
          @Override
          public int upTo(HydrologyGraph.RiverReach r) {
             return dry.getOrDefault(name(r), 0);
@@ -2413,10 +3079,10 @@ public final class Glaciers {
             return lakes.contains(name(lake));
          }
       };
-      Cell[] wet = null;
-      Cell land = new Cell(), clean = new Cell();
+      WCell[] wet = null;
+      WCell land = new WCell(), clean = new WCell();
       for (int i = 0; i < n * n; i++) {
-         Cell c = cells[i];
+         WCell c = cells[i];
          if (c.riverMask >= 1.0F && !watery(c) && c.height == c.uncarved) {
             continue;
          }
@@ -2430,7 +3096,7 @@ public final class Glaciers {
          if (land.terrain.isRiver() || land.terrain.isLake()) {
             land.terrain = TerrainType.FLATS;
          }
-         this.context.heightmap.continent().getRivermap(land).apply(land, x0 + i % n, z0 + i / n, gone);
+         FallCarver.apply(this.context.heightmap.continent().getRivermap(land), land, x0 + i % n, z0 + i / n, gone);
          boolean is = watery(land);
          c.height = land.height;
          c.riverMask = land.riverMask;
@@ -2449,7 +3115,7 @@ public final class Glaciers {
                c.flowAngle = 0;
             }
             if (wet == null) {
-               wet = new Cell[n * n];
+               wet = new WCell[n * n];
             }
             wet[i] = c;
          }
@@ -2465,7 +3131,7 @@ public final class Glaciers {
     * Where the river has to cut down through the lip of its lake's hollow it wears a notch: its sides slope back, broken, about
     * a block out for one up, as a gorge below falls does; no slot with walls straight up from the water. Lowers only.
     */
-   private void notch(Cell c, HydrologyGraph.RiverReach r, int from, int to, int x, int z) {
+   private void notch(WCell c, HydrologyGraph.RiverReach r, int from, int to, int x, int z) {
       float best = 1.0E9F, water = 0.0F, half = 2.0F;
       for (int k = Math.max(1, from); k <= to; k++) {
          float dx = r.xs[k] - r.xs[k - 1], dz = r.zs[k] - r.zs[k - 1];
@@ -2489,7 +3155,7 @@ public final class Glaciers {
       }
    }
 
-   private Cell[] rivers(List<Glacier> near, Cell[] cells, int x0, int z0, int n, Cell[] wet) {
+   private WCell[] rivers(List<Glacier> near, WCell[] cells, int x0, int z0, int n, WCell[] wet) {
       for (Glacier g : near) {
          HydrologyGraph.RiverReach r = g.river;
          if (r == null || r.minX > x0 + n || r.maxX < x0 || r.minZ > z0 + n || r.maxZ < z0) {
@@ -2507,15 +3173,15 @@ public final class Glaciers {
          if (from < 0) {
             continue;
          }
-         VoronoiRiverCarver carver = this.context.heightmap.continent().getRivermap(cells[n / 2 * n + n / 2]).carver();
+         FallCarver carver = FallCarver.of(this.context.heightmap.continent().getRivermap(cells[n / 2 * n + n / 2]));
          for (int i = 0; carver != null && i < n * n; i++) {
-            Cell c = cells[i];
+            WCell c = cells[i];
             float level = c.riverWaterLevel;
             boolean was = watery(c);
             carver.apply(c, r, from, to, x0 + i % n, z0 + i / n);
             if (watery(c) && (!was || level != c.riverWaterLevel)) {
                if (wet == null) {
-                  wet = new Cell[n * n];
+                  wet = new WCell[n * n];
                }
                wet[i] = c;
             }
@@ -2531,13 +3197,13 @@ public final class Glaciers {
     * After erosion and the land's own rivers: wears the trough into a tile's land and cuts the meltwater's lake and river into it. Returns
     * the columns the water had to do with (their water belongs to the finished land too), or null.
     */
-   public Cell[] land(List<Glacier> near, Cell[] cells, int x0, int z0, int n, Cell[] wet) {
+   public WCell[] land(List<Glacier> near, WCell[] cells, int x0, int z0, int n, WCell[] wet) {
       for (Glacier g : near) {
          // its trough leaves the valley of a river alone that is not its own: that river stood above it, and ran out into it
          float[] off = g.of != null ? null : this.waters(near, cells, x0, z0, n, OFF, g, g.px.length);
          for (int z = 0; z < n && g.of == null; z++) {
             for (int x = 0; x < n; x++) {
-               Cell c = cells[z * n + x];
+               WCell c = cells[z * n + x];
                float gx = (x0 + x - g.x0) / (float)STEP, gz = (z0 + z - g.z0) / (float)STEP;
                if (gx < 1.0F || gz < 1.0F || gx > g.w - 2 || gz > g.h - 2 || watery(c)) {
                   continue;
@@ -2585,9 +3251,9 @@ public final class Glaciers {
          if (dist == null) {
             continue;
          }
-         Cell keep = new Cell();
+         WCell keep = new WCell();
          for (int i = 0; i < n * n; i++) {
-            Cell c = cells[i];
+            WCell c = cells[i];
             if (which[i] < 0) {
                continue;
             }
@@ -2597,7 +3263,7 @@ public final class Glaciers {
             keep.copyFrom(c);
             if (this.carve(g, c, which[i], x0 + i % n, z0 + i / n)) {
                if (wet == null) {
-                  wet = new Cell[n * n];
+                  wet = new WCell[n * n];
                }
                wet[i] = c;
                if (watery(c)) {
@@ -2611,18 +3277,18 @@ public final class Glaciers {
       return wet;
    }
 
-   /** A glacier's own river's bar at a place (VoronoiRiverCarver.bar), or null. */
-   public static float[] bar(Glacier g, VoronoiRiverCarver carver, int x, int z) {
+   /** A glacier's own river's bar at a place (FallCarver.bar), or null. */
+   public static float[] bar(Glacier g, FallCarver carver, int x, int z) {
       HydrologyGraph.RiverReach r = g.river;
       return null;
    }
 
    /** What these have taken the place of. */
-   public static VoronoiRiverCarver.Covered gone(List<Glacier> near) {
+   public static Covered gone(List<Glacier> near) {
       if (near.isEmpty()) {
          return null;
       }
-      return new VoronoiRiverCarver.Covered() {
+      return new Covered() {
          @Override
          public int upTo(HydrologyGraph.RiverReach r) {
             int to = 0;
@@ -2698,7 +3364,7 @@ public final class Glaciers {
     * One column of the meltwater's lake or of the trickle that leaves it: bed, banks and what FreeTerraForged's own river
     * cells carry. The water's height goes in as the water table, which is where the surface pass takes it from.
     */
-   private boolean carve(Glacier g, Cell c, int i, int x, int z) {
+   private boolean carve(Glacier g, WCell c, int i, int x, int z) {
       // the exact place on the line: on one of the two pieces that meet at the nearest point
       float bestD = Float.MAX_VALUE, s = 0.0F, side = 1.0F, dirX = 1.0F, dirZ = 0.0F;
       for (int k = Math.max(g.mouth, i - 1); k <= Math.min(g.px.length - 2, i); k++) {
@@ -2742,30 +3408,25 @@ public final class Glaciers {
          }
       }
       c.height = bed * this.unit;
-      if (level <= this.sea + 0.5F) {
-         c.waterTable = 0.0F;
-      } else {
-         c.waterTable = RUN;
-         c.continentSizeModifier = 1.0F;
-         c.globalContinentScale = (level + 0.5F - this.sea) * this.unit / (ContinentalHydrology.getTargetWaterHeight(RUN) * 0.5F) * 4000.0F;
-      }
+      // (Wild Filters writes this down as a water table of the continent, which its water is worked out from again; FTF goes by riverWaterLevel alone)
+      c.meltLevel = level <= this.sea + 0.5F ? this.context.levels.water : (level + 0.5F) * this.unit;
       if (up < 0.0F) {
          this.pour(c, 0.2F, dirX, dirZ);
       } else {
          c.riverMask = Math.min(c.riverMask, clamp01(up / (0.9F * RIVER_REACH)));
-         c.riverZone = up < 3.0F ? RiverCarverSettings.RiverZone.Banks : RiverCarverSettings.RiverZone.ValleyFloor;
+         c.riverZone = up < 3.0F ? RiverZone.Banks : RiverZone.ValleyFloor;
       }
       return true;
    }
 
    /** Water to the lake's height over a place beside it, which carve has given the lake's level. */
-   private void pour(Cell c, float strength, float dirX, float dirZ) {
+   private void pour(WCell c, float strength, float dirX, float dirZ) {
       c.terrain = TerrainType.RIVER;
       c.erosionMask = true;
       c.riverMask = 0.0F;
       c.moisture = 1.0F;
-      c.riverWaterLevel = this.context.levels.water + ContinentalHydrology.getComplexWaterHeight(c.waterTable, c.globalContinentScale, c.continentSizeModifier);
-      c.riverZone = RiverCarverSettings.RiverZone.Riverbed;
+      c.riverWaterLevel = c.meltLevel > 0.0F ? c.meltLevel : this.context.levels.water;
+      c.riverZone = RiverZone.Riverbed;
       c.flowAngle = ChunkFlowField.pack(strength, Math.atan2(dirZ, dirX));
       c.hasFlow = c.flowAngle != 0;
    }
@@ -2779,8 +3440,8 @@ public final class Glaciers {
     * The way out of the tunnel: where the ice ends before the lake begins, the stream lies open between the two. The lake's bank
     * closed it there with a bar of rock.
     */
-   private void out(Glacier g, Cell c, int x, int z) {
-      if (g.riverLength <= 0.0F || c.waterTable != RUN && g.level[g.mouth] > this.sea + 0.5F) {
+   private void out(Glacier g, WCell c, int x, int z) {
+      if (g.riverLength <= 0.0F || c.meltLevel <= 0.0F && g.level[g.mouth] > this.sea + 0.5F) {
          return;
       }
       float best = 1.0E9F, dirX = 1.0F, dirZ = 0.0F;
@@ -2806,16 +3467,16 @@ public final class Glaciers {
     * Where the land beside the meltwater has ended up lower than the water, it is banked up to it in a slope (the surface
     * pass would hold the water in with a wall of stone). No further than a tile's border reaches.
     */
-   private void banks(Cell[] cells, int n) {
+   private void banks(WCell[] cells, int n) {
       float[] bank = null;
       for (int i = 0; i < n * n; i++) {
-         Cell c = cells[i];
+         WCell c = cells[i];
          if (c.ice < 0.0F) {
             if (bank == null) {
                bank = new float[n * n];
                Arrays.fill(bank, 1.0E9F);
             }
-            float water = this.sea + ContinentalHydrology.getComplexWaterHeight(c.waterTable, c.globalContinentScale, c.continentSizeModifier) / this.unit;
+            float water = (c.meltLevel > 0.0F ? c.meltLevel : Math.max(c.riverWaterLevel, this.context.levels.water)) / this.unit;
             bank[i] = -(float)Math.floor(water) - 0.95F;
          }
       }
@@ -2824,7 +3485,7 @@ public final class Glaciers {
       }
       spread(bank, n, n, 0.95F);
       for (int i = 0; i < n * n; i++) {
-         Cell c = cells[i];
+         WCell c = cells[i];
          if (bank[i] < 1.0E6F && !watery(c) && -bank[i] * this.unit > c.height) {
             // (a little only: more stood as a dam round the water)
             c.height = Math.min(-bank[i] * this.unit, c.height + 0.9F * this.unit);
@@ -2836,7 +3497,7 @@ public final class Glaciers {
     * Takes away every patch of ice that joins no glacier. Only those that fit into a tile's border: every tile that holds a
     * part of one then sees all of it, and they all do the same.
     */
-   public void loosePatches(Cell[] cells, int n, int most) {
+   public void loosePatches(WCell[] cells, int n, int most) {
       boolean[] seen = new boolean[n * n];
       int[] patch = new int[n * n];
       for (int first = 0; first < n * n; first++) {
@@ -2867,7 +3528,7 @@ public final class Glaciers {
             continue;
          }
          for (int q = 0; q < count; q++) {
-            Cell c = cells[patch[q]];
+            WCell c = cells[patch[q]];
             c.height = c.ice * this.unit;
             c.ice = 0.0F;
          }
@@ -2875,7 +3536,7 @@ public final class Glaciers {
    }
 
    /** After everything else that shapes the land: raises it to the ice's surface wherever that stands above the rock. */
-   public void ice(List<Glacier> near, Cell[] cells, int x0, int z0, int n) {
+   public void ice(List<Glacier> near, WCell[] cells, int x0, int z0, int n) {
       this.banks(cells, n);
       for (Glacier g : near) {
          float[] off = this.waters(near, cells, x0, z0, n, OFF, g, g.mouth + Math.round(g.lake * LAKE_ENDS / 4.0F));
@@ -2898,7 +3559,7 @@ public final class Glaciers {
             }
          }
          for (int i = 0; i < n * n; i++) {
-            Cell c = cells[i];
+            WCell c = cells[i];
             if (c.ice < 0.0F) {
                // the meltwater's own: the ice stands down to the water's edge, hangs out over it in places, and bits of it float
                int wx = x0 + i % n, wz = z0 + i / n;
@@ -3058,6 +3719,8 @@ public final class Glaciers {
    }
 
    private final ConcurrentHashMap<Long, float[]> lines = new ConcurrentHashMap<>();
+   /** A crevasse or cleft of fewer blocks than this stays ice. */
+   static final int LEAST = 12;
 
    /** The height the rock is worn down to round a line of water: its bed for a few blocks, then rising to the sides. */
    static void wear(float[] worn, float[] rise, float[] px, float[] pz, float[] level, int to, int shore, int x0, int z0, int n) {
@@ -3147,167 +3810,338 @@ public final class Glaciers {
     * The same with the ice's finished height (blocks): the last part of a block is laid in snow by that. Worked out anew it was not
     * quite the height the blocks end at, and the snow rose to the next block in one place and the blocks in another: saw teeth.
     */
-   public void column(List<Glacier> near, int x, int z, int rock, int top, float height, Sink sink) {
-      Glacier g = this.owner(near, x, z);
-      if (g == null || top <= rock) {
-         return;
-      }
-      float gx = (x - g.x0) / (float)STEP, gz = (z - g.z0) / (float)STEP;
-      float s = smoothSample(g.ice, g.w, g.h, gx, gz);
-      float sx = (smoothSample(g.ice, g.w, g.h, gx + 0.5F, gz) - smoothSample(g.ice, g.w, g.h, gx - 0.5F, gz)) / STEP;
-      float sz = (smoothSample(g.ice, g.w, g.h, gx, gz + 0.5F) - smoothSample(g.ice, g.w, g.h, gx, gz - 0.5F)) / STEP;
-      float steep = (float)Math.sqrt(sx * sx + sz * sz);
-      int thick = top - rock;
-      // crevasses open across the flow (along the surface's contours) where the ice bends over a step or runs fast: in
-      // straight runs with sharp bends, wide in their middle and closing to a point at both ends
-      float open = this.set.crevasses * 2.0F;
-      float strain = clamp01((steep - 0.17F + 0.06F * (open - 1.0F)) / 0.2F) * Math.min(1.4F, open);
-      float[] stream = this.set.meltwater && thick > 3 ? running(near, g, x, z, top) : null;
-      // (near its lake it lies in patches that grow fewer towards the water: it ended at one height, on a line drawn round the whole mouth)
-      float patches = 0.6F * facet(x / 23.0F, z / 23.0F, g.salt + 53) + 0.4F * facet(x / 7.0F, z / 7.0F, g.salt + 54);
-      boolean snowy = snowed(g, s, steep, strain, x, z) && top > g.level[g.mouth] + 3.0F + 17.0F * clamp01((patches - 0.2F) / 0.6F);
-      int cover = snowy ? 1 + (int)(2.6F * noise(x / 11.0F, z / 11.0F, g.salt + 42)) + (s > g.snowLine ? 1 : 0) : 0;
-      int crack = 0;
-      boolean beside = false;
-      int fallen = 0;
-      if (strain > 0.1F && thick > 9 && steep < 0.8F && (stream == null || stream[0] > 6.0F && stream[1] > s - 8.0F)) {
-         float here = bend(g, s, steep, x, z), ex = bend(g, s + sx, steep, x + 1, z) - here, ez = bend(g, s + sz, steep, x, z + 1) - here;
-         float phase = here / 5.6F;
-         float off = Math.abs(phase - (float)Math.floor(phase) - 0.5F) * 5.6F / Math.max(0.12F, (float)Math.sqrt(ex * ex + ez * ez));
-         int line = (int)Math.floor(phase);
-         float taper = clamp01((facet(x / 38.0F + line * 7.3F, z / 38.0F - line * 3.1F, g.salt + 45) - 0.42F) / 0.16F);
-         float half = (0.6F + 1.7F * Math.min(1.0F, strain)) * taper;
-         float most = Math.min(5.0F + 15.0F * strain, thick * 0.72F);
-         if (half > 0.35F && off < half) {
-            // sheer sides, deepest along the middle
-            crack = (int)(most * (0.4F + 0.6F * (1.0F - off / half)) * (0.45F + 0.55F * taper));
-         }
-         beside = off < half + 1.2F;
-         if (strain > 0.55F && thick > 14) {
-            // an ice fall: the ice comes apart in blocks, standing at odd heights with cracks between
-            float[] block = new float[2];
-            blocks(x / 10.0F, z / 10.0F, g.salt + 48, block);
-            float loose = clamp01((strain - 0.55F) / 0.4F) * clamp01((facet(x / 40.0F, z / 40.0F, g.salt + 49) - 0.35F) / 0.2F);
-            fallen = (int)(block[1] * 4.0F * loose);
-            if (block[0] * 10.0F < 0.8F * loose) {
-               crack = Math.max(crack, (int)(most * 0.55F));
-               beside = true;
-            }
-         }
-      }
-      // fissures: long narrow clefts down to the bed, here and there on the whole glacier, flat ice too; many are bridged over by a
-      // lid of powder snow that looks like the snow round it
-      int fissure = 0, lid = 0;
-      if (thick >= 14 && steep < 0.8F && crack == 0 && fallen == 0 && (stream == null || stream[0] > 7.0F)) {
-         // across the flow, as the crevasses run, but at any slope and some dozens of blocks apart; never in rings
-         float lean = Math.max(steep, 0.09F), here = bend(g, s, lean, x, z), ex = bend(g, s + sx, lean, x + 1, z) - here, ez = bend(g, s + sz, lean, x, z + 1) - here;
-         float apart = 2.2F + 1.6F * facet(x / 90.0F, z / 90.0F, g.salt + 120), phase = here / apart;
-         float off = Math.abs(phase - (float)Math.floor(phase) - 0.5F) * apart / Math.max(0.03F, (float)Math.sqrt(ex * ex + ez * ez));
-         int line = (int)Math.floor(phase);
-         // in stretches of some dozens of blocks, narrowing to nothing at both ends
-         float stretch = clamp01((facet(x / 36.0F + line * 5.3F, z / 36.0F - line * 2.9F, g.salt + 123) - 0.46F) / 0.12F);
-         float half = (0.5F + 0.9F * facet(x / 23.0F, z / 23.0F, g.salt + 124)) * stretch;
-         if (half > 0.3F && off < half) {
-            fissure = Math.max(4, thick - 1 - (int)(2.0F * hash(x, z, g.salt + 125)) - (int)(6.0F * (1.0F - stretch)));
-            lid = facet(x / 33.0F + line * 3.7F, z / 33.0F, g.salt + 126) > 0.5F ? 1 + (int)(1.8F * hash(x >> 2, z >> 2, g.salt + 127)) : 0;
-         }
-         beside = beside || off < half + 1.0F && half > 0.3F;
-      }
-      // old cracks that have frozen shut run through the surface as thin blue lines
-      boolean healed = !snowy && Math.abs(facet(x / 15.0F, z / 15.0F, g.salt + 47) - 0.5F) < 0.016F;
+   public void column(List<Glaciers.Glacier> near, int x, int z, int rock, int top, float height, Glaciers.Sink sink) {
+      this.column(near, x, z, rock, top, height, new Glaciers.Openings(x - 12, z - 12, 25), sink);
+   }
 
-      float low = low(g, s), front = front(g, x, z);
-      int lake = lakeTop(g);
-      // at the lake: ice afloat, or hanging out over the water, or with its foot melted back
-      boolean shore = front > 0.0F && rock <= lake + 1 && inLake(g, x, z, 5.0F);
-      int under = shore && rock < lake ? lake : -1;
-      int hollow = -1;
-      if (shore) {
-         hollow = top < lake + 19 ? -1 : Math.min(top - 4, lake + (int)(1.6F * hang(g, x, z)));
-      }
-      boolean afloat = under > 0 && hollow < 0;
-      for (int y = rock + 1; y <= top; y++) {
-         int deep = top - y;
-         byte kind;
-         if (afloat && y < lake - 2 * (top - lake) || !afloat && y <= under) {
-            sink.set(x, y, z, WATER);
-            continue;
-         }
-         if (y <= hollow) {
-            sink.set(x, y, z, AIR);
-            continue;
-         }
-         if (deep < fissure) {
-            kind = deep < lid ? POWDER : AIR;
-         } else if (deep < Math.max(crack, fallen)) {
-            kind = AIR;
-         } else if (crack > 0 || beside && deep > 1 && deep < 20 || healed && deep < 9) {
-            kind = BLUE;
-         } else if (deep < cover) {
-            kind = SNOW;
-         } else {
-            kind = layer(g, x, y, z, deep, low);
-         }
-         sink.set(x, y, z, kind);
-      }
-      int surface = fissure > 0 ? (lid > 0 ? -1 : top - fissure) : top - Math.max(crack, fallen);
-      // (no ice is built up to carry one)
-      if (stream != null && (int)stream[1] >= surface) {
-         stream = null;
-      }
-      int cut = top;
-      // the deeper it has cut, the steeper its sides: near the lake it runs in a gorge of blue ice
-      float cutIn = stream == null ? 0.0F : surface - stream[1];
-      float bank = 1.15F + 1.5F * clamp01((cutIn - 8.0F) / 14.0F) + (stream == null || cutIn < 9.0F ? 0.0F : 1.3F * (facet(x / 5.0F, z / 5.0F, g.salt + 93) - 0.5F));
-      if (stream != null && stream[0] < (cutIn > 9.0F ? 30.0F : 8.0F) && (crack == 0 || stream[0] < 4.0F)) {
-         // a channel the water has cut: sheer blue banks by the water, then sloping back up to the ice
-         int water = (int)stream[1];
-         float off = stream[0];
-         // a rill lies in the snow with hardly a bank; only a grown stream has cut one, of bare blue ice, ragged and uneven
-         float grown = stream[5];
-         int lift = grown > 0.4F ? 1 : 0;
-         float blue = 0.6F + 1.2F * grown + (facet(x / 4.0F, z / 4.0F, g.salt + 95) - 0.5F) * 2.4F * grown;
-         int rim = off <= 0.0F ? water : off < 1.3F ? Math.max(water, Math.min(surface, water + 1 + lift)) : Math.min(surface, water + 1 + lift + (int)((off - 1.3F) * bank + (cutIn > 9.0F ? (facet(x / 8.0F, z / 8.0F, g.salt + 94) - 0.4F) * 7.0F * clamp01((off - 2.0F) / 4.0F) : 0.0F)));
-         rim = Math.min(rim, surface);
-         if (off < 1.3F || rim < surface) {
-            // (the tunnel it goes down into finds the ice as the stream has cut it: it was roofed over again in the stream's own pit)
-            cut = Math.min(cut, Math.max(rim, water));
-            for (int y = Math.max(rock + 1, water - 1); y <= Math.max(surface, rim); y++) {
-               if (off <= 0.0F && y == water) {
-                  // it wells up from still water under a lid of ice, and runs from there: running water does not freeze
-                  sink.set(x, y, z, stream[3] > 0.0F || stream[2] > 7.0F && (int)stream[2] % 8 == 0 ? WATER : (byte)(RUNNING + 1 + Math.min(6, (int)stream[2] % 8)));
-               } else if (off <= 0.0F && y == water + 1 && stream[3] > 0.0F) {
-                  sink.set(x, y, z, snowy ? SNOW : BLUE);
-               } else if (off <= 0.0F && y > water && y < (int)stream[6]) {
-                  sink.set(x, y, z, (byte)(RUNNING + 8));
-               } else if (y > rim || off <= 0.0F && y > water) {
-                  sink.set(x, y, z, AIR);
-               } else if (off <= 0.0F || off < blue || y > surface || cutIn > 5.0F && off < 2.4F) {
-                  sink.set(x, y, z, BLUE);
-               } else if (y == rim && snowy) {
-                  sink.set(x, y, z, SNOW);
+   /** One column of ice. openings: shared by the chunk, so that each block round it is looked at once. */
+   public void column(List<Glaciers.Glacier> near, int x, int z, int rock, int top, float height, Glaciers.Openings openings, Glaciers.Sink sink) {
+      Glaciers.Glacier g = this.owner(near, x, z);
+      if (g != null && top > rock) {
+         float[] lie = lie(g, x, z);
+         float s = lie[0];
+         float steep = lie[3];
+         float strain = this.strain(steep);
+         int thick = top - rock;
+         float[] stream = this.set.meltwater && thick > 3 ? GlacierForm.running(near, g, x, z, top) : null;
+         float patches = 0.6F * GlacierMath.facet(x / 23.0F, z / 23.0F, g.salt + 53) + 0.4F * GlacierMath.facet(x / 7.0F, z / 7.0F, g.salt + 54);
+         boolean snowy = GlacierForm.snowed(g, s, steep, strain, x, z) && top > g.level[g.mouth] + 3.0F + 17.0F * GlacierMath.clamp01((patches - 0.2F) / 0.6F);
+         int cover = snowy ? 1 + (int)(2.6F * GlacierMath.noise(x / 11.0F, z / 11.0F, g.salt + 42)) + (s > g.snowLine ? 1 : 0) : 0;
+         int crack = 0;
+         boolean beside = false;
+         int fallen = 0;
+         if (strain > 0.1F && thick > 9 && steep < 0.8F && (stream == null || stream[0] > 6.0F && stream[1] > s - 8.0F)) {
+            float[] at = new float[4];
+            crevasse(g, x, z, lie, strain, at);
+            beside = at[1] > 0.0F;
+            float most = Math.min(5.0F + 15.0F * strain, thick * 0.72F);
+            crack = (int)(most * at[0]);
+            if (thick > 14) {
+               fallen = (int)at[2];
+               if (at[3] > 0.0F) {
+                  crack = Math.max(crack, (int)(most * 0.55F));
+                  beside = true;
                }
             }
-            surface = -1;
-         }
-      }
-      if (surface > 0 && crack == 0 && fissure == 0) {
-         int up = thick > 8 ? spike(g, x, z, Math.min(1.0F, strain)) : 0;
-         if (up > 0) {
-            for (int y = surface - 1; y <= surface + up; y++) {
-               sink.set(x, y, z, hash(x * 31 + y, z * 17 - y, g.salt + 88) < 0.22F && y < surface + up ? PACKED : BLUE);
-            }
-         } else if (snowy) {
-            // the snow's own last part of a block, so slopes lie smooth
-            float full = this.surface(g, x, z), part = Float.isNaN(height) ? full - (float)Math.floor(full) : Math.clamp(height - top, 0.0F, 0.99F);
-            int layers = (int)(part * 8.0F);
-            if (layers > 0 && fallen == 0) {
-               sink.set(x, surface + 1, z, (byte)(LAYERS + layers));
+
+            if (crack > 0 && !this.large(openings, g, x, z)) {
+               crack = 0;
             }
          }
+
+         int fissure = 0;
+         if (thick >= 14 && steep < 0.8F && crack == 0 && fallen == 0 && (stream == null || stream[0] > 7.0F)) {
+            float[] atx = new float[2];
+            this.cleft(g, x, z, lie, atx);
+            if (atx[0] > 0.0F && this.large(openings, g, x, z)) {
+               fissure = Math.max(4, thick - 1 - (int)(2.0F * GlacierMath.hash(x, z, g.salt + 125)) - (int)(6.0F * (1.0F - atx[0])));
+            }
+
+            beside = beside || atx[1] > 0.0F;
+         }
+
+         boolean healed = !snowy && Math.abs(GlacierMath.facet(x / 15.0F, z / 15.0F, g.salt + 47) - 0.5F) < 0.016F;
+         float low = GlacierForm.low(g, s);
+         float front = GlacierForm.front(g, x, z);
+         int lake = lakeTop(g);
+         boolean shore = front > 0.0F && rock <= lake + 1 && GlacierForm.inLake(g, x, z, 5.0F);
+         int under = shore && rock < lake ? lake : -1;
+         int hollow = -1;
+         if (shore) {
+            hollow = top < lake + 19 ? -1 : Math.min(top - 4, lake + (int)(1.6F * GlacierForm.hang(g, x, z)));
+         }
+
+         boolean afloat = under > 0 && hollow < 0;
+
+         for (int y = rock + 1; y <= top; y++) {
+            int deep = top - y;
+            if ((!afloat || y >= lake - 2 * (top - lake)) && (afloat || y > under)) {
+               if (y <= hollow) {
+                  sink.set(x, y, z, (byte)0);
+               } else {
+                  byte kind;
+                  if (deep < fissure) {
+                     kind = 0;
+                  } else if (deep < Math.max(crack, fallen)) {
+                     kind = 0;
+                  } else if (crack <= 0 && (!beside || deep <= 1 || deep >= 20) && (!healed || deep >= 9)) {
+                     if (deep < cover) {
+                        kind = 1;
+                     } else {
+                        kind = GlacierForm.layer(g, x, y, z, deep, low);
+                     }
+                  } else {
+                     kind = 3;
+                  }
+
+                  sink.set(x, y, z, kind);
+               }
+            } else {
+               sink.set(x, y, z, (byte)4);
+            }
+         }
+
+         int surface = fissure > 0 ? top - fissure : top - Math.max(crack, fallen);
+         if (stream != null && (int)stream[1] >= surface) {
+            stream = null;
+         }
+
+         int cut = top;
+         float cutIn = stream == null ? 0.0F : surface - stream[1];
+         float bank = 1.15F
+            + 1.5F * GlacierMath.clamp01((cutIn - 8.0F) / 14.0F)
+            + (stream != null && !(cutIn < 9.0F) ? 1.3F * (GlacierMath.facet(x / 5.0F, z / 5.0F, g.salt + 93) - 0.5F) : 0.0F);
+         if (stream != null && stream[0] < (cutIn > 9.0F ? 30.0F : 8.0F) && (crack == 0 || stream[0] < 4.0F)) {
+            int water = (int)stream[1];
+            float off = stream[0];
+            float grown = stream[5];
+            int lift = grown > 0.4F ? 1 : 0;
+            float blue = 0.6F + 1.2F * grown + (GlacierMath.facet(x / 4.0F, z / 4.0F, g.salt + 95) - 0.5F) * 2.4F * grown;
+            int rim = off <= 0.0F
+               ? water
+               : (
+                  off < 1.3F
+                     ? Math.max(water, Math.min(surface, water + 1 + lift))
+                     : Math.min(
+                        surface,
+                        water
+                           + 1
+                           + lift
+                           + (int)(
+                              (off - 1.3F) * bank
+                                 + (
+                                    cutIn > 9.0F
+                                       ? (GlacierMath.facet(x / 8.0F, z / 8.0F, g.salt + 94) - 0.4F) * 7.0F * GlacierMath.clamp01((off - 2.0F) / 4.0F)
+                                       : 0.0F
+                                 )
+                           )
+                     )
+               );
+            rim = Math.min(rim, surface);
+            if (off < 1.3F || rim < surface) {
+               cut = Math.min(top, Math.max(rim, water));
+
+               for (int yx = Math.max(rock + 1, water - 1); yx <= Math.max(surface, rim); yx++) {
+                  if (off <= 0.0F && yx == water) {
+                     sink.set(
+                        x, yx, z, !(stream[3] > 0.0F) && (!(stream[2] > 7.0F) || (int)stream[2] % 8 != 0) ? (byte)(33 + Math.min(6, (int)stream[2] % 8)) : 4
+                     );
+                  } else if (off <= 0.0F && yx == water + 1 && stream[3] > 0.0F) {
+                     sink.set(x, yx, z, (byte)(snowy ? 1 : 3));
+                  } else if (off <= 0.0F && yx > water && yx < (int)stream[6]) {
+                     sink.set(x, yx, z, (byte)40);
+                  } else if (yx <= rim && (!(off <= 0.0F) || yx <= water)) {
+                     if (!(off <= 0.0F) && !(off < blue) && yx <= surface && (!(cutIn > 5.0F) || !(off < 2.4F))) {
+                        if (yx == rim && snowy) {
+                           sink.set(x, yx, z, (byte)1);
+                        }
+                     } else {
+                        sink.set(x, yx, z, (byte)3);
+                     }
+                  } else {
+                     sink.set(x, yx, z, (byte)0);
+                  }
+               }
+
+               surface = -1;
+            }
+         }
+
+         if (surface > 0 && crack == 0 && fissure == 0) {
+            int up = thick > 8 ? GlacierForm.spike(g, x, z, Math.min(1.0F, strain)) : 0;
+            if (up > 0) {
+               for (int yxx = surface - 1; yxx <= surface + up; yxx++) {
+                  sink.set(x, yxx, z, (byte)(GlacierMath.hash(x * 31 + yxx, z * 17 - yxx, g.salt + 88) < 0.22F && yxx < surface + up ? 2 : 3));
+               }
+            } else if (snowy) {
+               float full = this.surface(g, x, z);
+               float part = Float.isNaN(height) ? full - (float)Math.floor(full) : Math.clamp(height - top, 0.0F, 0.99F);
+               int layers = (int)(part * 8.0F);
+               if (layers > 0 && fallen == 0) {
+                  sink.set(x, surface + 1, z, (byte)(16 + layers));
+               }
+            }
+         }
+
+         if (this.set.tunnels) {
+            this.tunnels(near, g, x, z, top, cut, Math.max(crack, fissure), sink);
+         }
       }
-      if (this.set.tunnels) {
-         this.tunnels(near, g, x, z, top, cut, Math.max(crack, fissure), sink);
+   }
+
+   /** The ice's surface here: height, slope along x and z, steepness. */
+   private static float[] lie(Glaciers.Glacier g, int x, int z) {
+      float gx = (x - g.x0) / 16.0F;
+      float gz = (z - g.z0) / 16.0F;
+      float sx = (GlacierMath.smoothSample(g.ice, g.w, g.h, gx + 0.5F, gz) - GlacierMath.smoothSample(g.ice, g.w, g.h, gx - 0.5F, gz)) / 16.0F;
+      float sz = (GlacierMath.smoothSample(g.ice, g.w, g.h, gx, gz + 0.5F) - GlacierMath.smoothSample(g.ice, g.w, g.h, gx, gz - 0.5F)) / 16.0F;
+      return new float[]{GlacierMath.smoothSample(g.ice, g.w, g.h, gx, gz), sx, sz, (float)Math.sqrt(sx * sx + sz * sz)};
+   }
+
+   /** How torn the ice is where it is this steep. */
+   private float strain(float steep) {
+      float open = this.set.crevasses * 2.0F;
+      return GlacierMath.clamp01((steep - 0.17F + 0.06F * (open - 1.0F)) / 0.2F) * Math.min(1.4F, open);
+   }
+
+   /** FIX for the 1x1 holes: half the least width at which a line of this direction is a row of blocks that touch side by side. Any narrower and only single blocks of it are cut out. */
+   private static float joined(float ex, float ez, float across) {
+      return 0.5F * (Math.abs(ex) + Math.abs(ez)) / across;
+   }
+
+   /** A crevasse across the flow. out: 0 how open, 1 by its edge, 2 how many blocks lower (ice fall), 3 a crack between the blocks of an ice fall. */
+   private static void crevasse(Glaciers.Glacier g, int x, int z, float[] lie, float strain, float[] out) {
+      float s = lie[0];
+      float steep = lie[3];
+      float here = GlacierForm.bend(g, s, steep, x, z);
+      float ex = GlacierForm.bend(g, s + lie[1], steep, x + 1, z) - here;
+      float ez = GlacierForm.bend(g, s + lie[2], steep, x, z + 1) - here;
+      float phase = here / 5.6F;
+      float across = Math.max(0.12F, (float)Math.sqrt(ex * ex + ez * ez));
+      float off = Math.abs(phase - (float)Math.floor(phase) - 0.5F) * 5.6F / across;
+      int line = (int)Math.floor(phase);
+      float taper = GlacierMath.clamp01((GlacierMath.facet(x / 38.0F + line * 7.3F, z / 38.0F - line * 3.1F, g.salt + 45) - 0.42F) / 0.16F);
+      float half = (0.6F + 1.7F * Math.min(1.0F, strain)) * taper;
+      if (half > 0.35F) {
+         half = Math.max(half, joined(ex, ez, across));
+         if (off < half) {
+            out[0] = (0.4F + 0.6F * (1.0F - off / half)) * (0.45F + 0.55F * taper);
+         }
+      }
+
+      out[1] = off < half + 1.2F ? 1.0F : 0.0F;
+      if (strain > 0.55F) {
+         float[] block = new float[2];
+         GlacierMath.blocks(x / 10.0F, z / 10.0F, g.salt + 48, block);
+         float loose = GlacierMath.clamp01((strain - 0.55F) / 0.4F)
+            * GlacierMath.clamp01((GlacierMath.facet(x / 40.0F, z / 40.0F, g.salt + 49) - 0.35F) / 0.2F);
+         out[2] = (int)(block[1] * 4.0F * loose);
+         out[3] = loose > 0.25F && block[0] * 10.0F < Math.max(0.6F, 0.8F * loose) ? 1.0F : 0.0F;
+      }
+   }
+
+   /** FIX for the 1x1 holes: one distance between the lines for the whole glacier (apart). It used to change from place to place, and as `here` is hundreds of blocks high, that moved the lines too. out: 0 how open, 1 by its edge. */
+   private void cleft(Glaciers.Glacier g, int x, int z, float[] lie, float[] out) {
+      if (!(this.set.crevasses <= 0.0F)) {
+         float s = lie[0];
+         float lean = Math.max(lie[3], 0.09F);
+         float here = GlacierForm.bend(g, s, lean, x, z);
+         float ex = GlacierForm.bend(g, s + lie[1], lean, x + 1, z) - here;
+         float ez = GlacierForm.bend(g, s + lie[2], lean, x, z + 1) - here;
+         float apart = 2.2F + 1.6F * GlacierMath.hash(7, 7, g.salt + 120);
+         float phase = here / apart;
+         float across = Math.max(0.03F, (float)Math.sqrt(ex * ex + ez * ez));
+         float off = Math.abs(phase - (float)Math.floor(phase) - 0.5F) * apart / across;
+         int line = (int)Math.floor(phase);
+         float stretch = GlacierMath.clamp01(
+            (GlacierMath.facet(x / 36.0F + line * 5.3F, z / 36.0F - line * 2.9F, g.salt + 123) - 0.74F + 0.28F * this.set.crevasses) / 0.12F
+         );
+         float half = (0.5F + 0.9F * GlacierMath.facet(x / 23.0F, z / 23.0F, g.salt + 124)) * stretch;
+         if (!(half <= 0.3F) && !(GlacierMath.facet(x / 33.0F + line * 3.7F, z / 33.0F, g.salt + 126) > 0.5F)) {
+            half = Math.max(half, joined(ex, ez, across));
+            out[0] = off < half ? stretch : 0.0F;
+            out[1] = off < half + 1.0F ? 1.0F : 0.0F;
+         }
+      }
+   }
+
+   /** What this block is, by itself: whole ice, crevasse or cleft. */
+   private byte opening(Glaciers.Glacier g, int x, int z) {
+      float[] lie = lie(g, x, z);
+      float[] at = new float[4];
+      if (lie[3] >= 0.8F) {
+         return 1;
+      } else {
+         float strain = this.strain(lie[3]);
+         if (strain > 0.1F) {
+            crevasse(g, x, z, lie, strain, at);
+            if (at[0] > 0.0F || at[3] > 0.0F) {
+               return 2;
+            }
+
+            if (at[2] > 0.0F) {
+               return 1;
+            }
+         }
+
+         this.cleft(g, x, z, lie, at);
+         return (byte)(at[0] > 0.0F ? 3 : 1);
+      }
+   }
+
+   /** FIX for the 1x1 holes: whether at least 12 blocks of this opening hang together. */
+   private boolean large(Glaciers.Openings o, Glaciers.Glacier g, int x, int z) {
+      if (o.of != g) {
+         Arrays.fill(o.is, (byte)0);
+         o.of = g;
+      }
+
+      int n = o.n;
+      int start = (z - o.z0) * n + x - o.x0;
+      int count = 0;
+      if (o.is[start] == 0) {
+         o.is[start] = this.opening(g, x, z);
+      }
+
+      byte kind = o.is[start];
+      if (kind != 2 && kind != 3) {
+         return (kind & 4) != 0;
+      } else {
+         int[] found = o.found;
+         found[count++] = start;
+         boolean large = false;
+
+         for (int k = 0; k < count && !large; k++) {
+            for (int d = 0; d < 4 && !large; d++) {
+               int i = found[k] % n + (d == 0 ? 1 : (d == 1 ? -1 : 0));
+               int j = found[k] / n + (d == 2 ? 1 : (d == 3 ? -1 : 0));
+               int at = j * n + i;
+               if (i >= 0 && j >= 0 && i < n && j < n) {
+                  if (o.is[at] == 0) {
+                     o.is[at] = this.opening(g, o.x0 + i, o.z0 + j);
+                  }
+
+                  if ((o.is[at] & 3) == kind) {
+                     boolean known = false;
+
+                     for (int q = 0; q < count && !known; q++) {
+                        known = found[q] == at;
+                     }
+
+                     if (!known) {
+                        found[count++] = at;
+                        large = count >= 12 || (o.is[at] & 4) != 0;
+                     }
+                  }
+               }
+            }
+         }
+
+         for (int k = 0; k < count; k++) {
+            o.is[found[k]] |= large ? Openings.LARGE : Openings.SMALL;
+         }
+
+         return large;
       }
    }
 
@@ -3320,6 +4154,11 @@ public final class Glaciers {
       int top(int x, int z);
    }
 
+   /** A square being worked out. wanted: a chunk waits for it, so it no longer gives way to chunk generation. */
+   private static final class Made extends CompletableFuture<Glaciers.Glacier[]> {
+      volatile boolean wanted;
+   }
+
    /** How far round a chunk {@link #loose} looks, and how high over the lake. */
    static final int ROUND = 14, TALL = 96;
 
@@ -3328,107 +4167,140 @@ public final class Glaciers {
     * broken front is worked out by itself, so whether a piece hangs on to anything shows only with those round it.
     * Returns {the lowest height, the lake's height, then for every column of the chunk and height: 1 to take it away}, or null.
     */
-   public int[] loose(int x0, int z0, Land land) {
-      List<Glacier> near = this.near(x0 - ROUND, z0 - ROUND, x0 + 15 + ROUND, z0 + 15 + ROUND);
-      Glacier at = null;
-      for (Glacier g : near) {
-         if (g.riverLength > 0.0F && offLake(g, x0 + 8, z0 + 8) < 64.0F) {
+   public int[] loose(int x0, int z0, Glaciers.Land land) {
+      List<Glaciers.Glacier> near = this.near(x0 - 14, z0 - 14, x0 + 15 + 14, z0 + 15 + 14);
+      Glaciers.Glacier at = null;
+
+      for (Glaciers.Glacier g : near) {
+         if (g.riverLength > 0.0F && GlacierForm.offLake(g, x0 + 8, z0 + 8) < 64.0F) {
             at = g;
             break;
          }
       }
+
       if (at == null) {
          return null;
-      }
-      int n = 16 + 2 * ROUND, lake = lakeTop(at), low = lake - 6;
-      // 0 open, 1 ice, 2 held for good
-      byte[] is = new byte[n * n * TALL];
-      boolean[] shore = new boolean[n * n];
-      for (int j = 0; j < n; j++) {
-         for (int i = 0; i < n; i++) {
-            int x = x0 - ROUND + i, z = z0 - ROUND + j, c = (j * n + i) * TALL;
-            int rock = land.rock(x, z), top = land.top(x, z);
-            shore[j * n + i] = inLake(at, x, z, 9.0F);
-            for (int y = low; y <= rock && y < low + TALL; y++) {
-               is[c + y - low] = 2;
+      } else {
+         int n = 44;
+         int lake = lakeTop(at);
+         int low = lake - 6;
+         byte[] is = new byte[n * n * 96];
+         boolean[] shore = new boolean[n * n];
+         Glaciers.Openings openings = new Glaciers.Openings(x0 - 14 - 12, z0 - 14 - 12, n + 24);
+
+         for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+               int x = x0 - 14 + i;
+               int z = z0 - 14 + j;
+               int c = (j * n + i) * 96;
+               int rock = land.rock(x, z);
+               int top = land.top(x, z);
+               shore[j * n + i] = GlacierForm.inLake(at, x, z, 9.0F);
+
+               for (int y = low; y <= rock && y < low + 96; y++) {
+                  is[c + y - low] = 2;
+               }
+
+               this.column(near, x, z, rock, top, Float.NaN, openings, (px, yx, pz, kind) -> {
+                  if (yx >= low && yx < low + 96 && yx > rock) {
+                     is[c + yx - low] = (byte)(kind != 1 && kind != 2 && kind != 3 && (kind <= 16 || kind >= 32) ? 0 : 1);
+                  }
+               });
             }
-            this.column(near, x, z, rock, top, (px, y, pz, kind) -> {
-               if (y >= low && y < low + TALL && y > rock) {
-                  is[c + y - low] = (byte)(kind == SNOW || kind == PACKED || kind == BLUE || kind > LAYERS && kind < RUNNING ? 1 : 0);
-               }
-            });
          }
-      }
-      byte[] was = is.clone();
-      int[] beside = {TALL, -TALL, n * TALL, -n * TALL};
-      for (int pass = 0; pass < 3; pass++) {
-         byte[] before = is.clone();
-         for (int j = 1; j < n - 1; j++) {
-            for (int i = 1; i < n - 1; i++) {
-               if (!shore[j * n + i]) {
-                  continue;
-               }
-               int c = (j * n + i) * TALL;
-               for (int y = 0; y < TALL; y++) {
-                  if (before[c + y] == 1) {
-                     int held = 0;
-                     for (int d : beside) {
-                        held += before[c + y + d] != 0 ? 1 : 0;
-                     }
-                     if (held < 2) {
-                        is[c + y] = 0;
+
+         byte[] was = (byte[])is.clone();
+         int[] beside = new int[]{96, -96, n * 96, -n * 96};
+
+         for (int pass = 0; pass < 3; pass++) {
+            byte[] before = (byte[])is.clone();
+
+            for (int j = 1; j < n - 1; j++) {
+               for (int i = 1; i < n - 1; i++) {
+                  if (shore[j * n + i]) {
+                     int c = (j * n + i) * 96;
+
+                     for (int y = 0; y < 96; y++) {
+                        if (before[c + y] == 1) {
+                           int held = 0;
+
+                           for (int d : beside) {
+                              held += before[c + y + d] != 0 ? 1 : 0;
+                           }
+
+                           if (held < 2) {
+                              is[c + y] = 0;
+                           }
+                        }
                      }
                   }
                }
             }
          }
-      }
-      // what is joined to rock, or stands or floats in the lake, or goes on beyond what is looked at here
-      int[] stack = new int[is.length];
-      int size = 0;
-      for (int k = 0; k < is.length; k++) {
-         int y = k % TALL, i = k / TALL % n, j = k / TALL / n;
-         if (is[k] == 1 && (y <= lake - low || y == TALL - 1 || i == 0 || j == 0 || i == n - 1 || j == n - 1)) {
-            is[k] = 2;
+
+         int[] stack = new int[is.length];
+         int size = 0;
+
+         for (int k = 0; k < is.length; k++) {
+            int yx = k % 96;
+            int ix = k / 96 % n;
+            int j = k / 96 / n;
+            if (is[k] == 1 && (yx <= lake - low || yx == 95 || ix == 0 || j == 0 || ix == n - 1 || j == n - 1)) {
+               is[k] = 2;
+            }
+
+            if (is[k] == 2) {
+               stack[size++] = k;
+            }
          }
-         if (is[k] == 2) {
-            stack[size++] = k;
-         }
-      }
-      while (size > 0) {
-         int k = stack[--size], y = k % TALL, i = k / TALL % n, j = k / TALL / n;
-         for (int d = 0; d < 6; d++) {
-            int o;
-            if (d < 4) {
-               int ii = i + (d == 0 ? 1 : d == 1 ? -1 : 0), jj = j + (d == 2 ? 1 : d == 3 ? -1 : 0);
-               if (ii < 0 || jj < 0 || ii >= n || jj >= n) {
-                  continue;
+
+         while (size > 0) {
+            int k = stack[--size];
+            int yxx = k % 96;
+            int ixx = k / 96 % n;
+            int jx = k / 96 / n;
+
+            for (int d = 0; d < 6; d++) {
+               int o;
+               if (d < 4) {
+                  int ii = ixx + (d == 0 ? 1 : (d == 1 ? -1 : 0));
+                  int jj = jx + (d == 2 ? 1 : (d == 3 ? -1 : 0));
+                  if (ii < 0 || jj < 0 || ii >= n || jj >= n) {
+                     continue;
+                  }
+
+                  o = (jj * n + ii) * 96 + yxx;
+               } else {
+                  if (d == 4 ? yxx == 95 : yxx == 0) {
+                     continue;
+                  }
+
+                  o = d == 4 ? k + 1 : k - 1;
                }
-               o = (jj * n + ii) * TALL + y;
-            } else {
-               if (d == 4 ? y == TALL - 1 : y == 0) {
-                  continue;
+
+               if (is[o] == 1) {
+                  is[o] = 2;
+                  stack[size++] = o;
                }
-               o = d == 4 ? k + 1 : k - 1;
-            }
-            if (is[o] == 1) {
-               is[o] = 2;
-               stack[size++] = o;
             }
          }
-      }
-      int[] out = new int[2 + 256 * TALL];
-      out[0] = low;
-      out[1] = lake;
-      for (int z = 0; z < 16; z++) {
-         for (int x = 0; x < 16; x++) {
-            int c = ((z + ROUND) * n + x + ROUND) * TALL;
-            for (int y = 0; y < TALL; y++) {
-               out[2 + (z * 16 + x) * TALL + y] = was[c + y] == 1 && is[c + y] != 2 ? 1 : 0;
+
+         int[] out = new int[24578];
+         out[0] = low;
+         out[1] = lake;
+
+         for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+               int c = ((z + 14) * n + x + 14) * 96;
+
+               for (int yxx = 0; yxx < 96; yxx++) {
+                  out[2 + (z * 16 + x) * 96 + yxx] = was[c + yxx] == 1 && is[c + yxx] != 2 ? 1 : 0;
+               }
             }
          }
+
+         return out;
       }
-      return out;
    }
 
    /** Whether {@link #loose} takes away the block at a height in a column (0 to 15 each way) of its chunk. */

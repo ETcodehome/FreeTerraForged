@@ -1,11 +1,12 @@
-package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.Glaciers.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierGrids.*;
-import static etcodehome.freeterraforged.world.worldgen.cell.heightmap.GlacierMath.*;
+
+
+import static etcodehome.freeterraforged.world.worldgen.glacier.Glaciers.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierGrids.*;
+import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierMath.*;
 
 import java.util.List;
-import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 
 /** How one glacier is formed at a place: its lakes, streams, front and the ways its ice breaks. */
 final class GlacierForm {
@@ -161,7 +162,7 @@ final class GlacierForm {
       return v > 0.2F + 0.37F * low * (0.35F + 0.65F * low);
    }
 
-   static boolean watery(Cell c) {
+   static boolean watery(WCell c) {
       return c.terrain.isRiver() || c.terrain.isLake() || c.terrain.isWetland();
    }
 

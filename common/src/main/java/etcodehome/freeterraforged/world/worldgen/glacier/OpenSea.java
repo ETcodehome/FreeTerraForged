@@ -1,6 +1,8 @@
-package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
+package etcodehome.freeterraforged.world.worldgen.glacier;
 
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.concurrent.ConcurrentHashMap;
