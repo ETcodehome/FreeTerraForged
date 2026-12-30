@@ -17,15 +17,24 @@ record Billow(float frequency, int octaves, float lacunarity, float gain, Interp
 	).apply(instance, Billow::new));
 	
 	public Billow(float frequency, int octaves, float lacunarity, float gain, Interpolation interpolation) {
-		this(frequency, octaves, lacunarity, gain, interpolation, calculateSpectralWeights(octaves, lacunarity));
+		this(
+			frequency,
+			PerlinRidge.clampOctaves(octaves),
+			PerlinRidge.clampLacunarity(lacunarity),
+			PerlinRidge.clampGain(gain),
+			interpolation,
+			PerlinRidge.calculateSpectralWeights(PerlinRidge.clampOctaves(octaves), PerlinRidge.clampLacunarity(lacunarity))
+		);
 	}
 	
 	private Billow(float frequency, int octaves, float lacunarity, float gain, Interpolation interpolation, float[] spectralWeights) {
-		this(frequency, octaves, lacunarity, gain, interpolation, spectralWeights, 0.0F, calculateMaxBound(spectralWeights, gain));
+		this(frequency, octaves, lacunarity, gain, interpolation, spectralWeights, 0.0F, PerlinRidge.calculateMaxBound(spectralWeights, gain));
 	}
 	
 	public Billow {
-		octaves = Math.min(octaves, 30);
+		octaves = PerlinRidge.clampOctaves(octaves);
+		lacunarity = PerlinRidge.clampLacunarity(lacunarity);
+		gain = PerlinRidge.clampGain(gain);
 	}
 	
 	@Override
@@ -78,30 +87,5 @@ record Billow(float frequency, int octaves, float lacunarity, float gain, Interp
 	@Override
 	public boolean equals(Object o) {
 		return o instanceof Billow other && other.frequency == this.frequency && other.octaves == this.octaves && other.lacunarity == this.lacunarity && other.gain == this.gain && other.interpolation.equals(this.interpolation);
-	}
-	
-	private static float[] calculateSpectralWeights(int octaves, float lacunarity) {
-		float frequency = 1.0F;
-		float[] spectralWeights = new float[octaves];
-		for(int i = 0; i < spectralWeights.length; i++) {
-			spectralWeights[i] = NoiseUtil.pow(frequency, -1.0F);
-			frequency *= lacunarity;
-		}
-		return spectralWeights;
-	}
-	
-	private static float calculateMaxBound(float[] spectralWeights, float gain) {
-        float amp = 2.0F;
-        float value = 0.0F;
-        float weight = 1.0F;
-        for (int curOctave = 0; curOctave < spectralWeights.length; ++curOctave) {
-            float noise = 1.0F;
-            noise *= weight;
-            weight = noise * amp;
-            weight = Math.min(1.0F, Math.max(0.0F, weight));
-            value += noise * spectralWeights[curOctave];
-            amp *= gain;
-        }
-        return value;
 	}
 }
