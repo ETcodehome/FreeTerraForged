@@ -1441,6 +1441,124 @@ public final class HydrologyGraph {
         return false;
     }
 
+    /**
+     * Fast, zero-false-negative check for whether any river channel (accounting for bed width
+     * detail variation, micro-warp displacement, and waterfall features) can intersect the given
+     * world-space bounding box.
+     *
+     * <p>Unlike {@link #hasHydrologyInBounds}, this ignores lakes, deltas, floodplains, and broad
+     * dry valley walls, allowing structure placement to skip cell sampling in O(1) for structures
+     * sitting away from active river channels.
+     */
+    public boolean hasRiverReachNearBounds(int minX, int minZ, int maxX, int maxZ) {
+        if (bucketW <= 0 || bucketH <= 0) {
+            return false;
+        }
+        int bWorldMinX = bucketMinX * BUCKET_SIZE;
+        int bWorldMinZ = bucketMinZ * BUCKET_SIZE;
+        int bWorldMaxX = (bucketMinX + bucketW) * BUCKET_SIZE;
+        int bWorldMaxZ = (bucketMinZ + bucketH) * BUCKET_SIZE;
+        if (maxX < bWorldMinX || minX >= bWorldMaxX || maxZ < bWorldMinZ || minZ >= bWorldMaxZ) {
+            return false;
+        }
+        int bx0 = Math.clamp(Math.floorDiv(minX, BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
+        int bx1 = Math.clamp(Math.floorDiv(maxX, BUCKET_SIZE) - bucketMinX, 0, bucketW - 1);
+        int bz0 = Math.clamp(Math.floorDiv(minZ, BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
+        int bz1 = Math.clamp(Math.floorDiv(maxZ, BUCKET_SIZE) - bucketMinZ, 0, bucketH - 1);
+
+        for (int bz = bz0; bz <= bz1; bz++) {
+            int row = bz * bucketW;
+            for (int bx = bx0; bx <= bx1; bx++) {
+                int bi = row + bx;
+                int[] rSlices = bucketReachSlices[bi];
+                if (rSlices == null) {
+                    continue;
+                }
+                float[] sliceBounds = bucketReachSliceBounds[bi];
+                for (int p = 0, sb = 0; p < rSlices.length; p += 3, sb += 5) {
+                    if (maxX < sliceBounds[sb] || minX > sliceBounds[sb + 2]
+                            || maxZ < sliceBounds[sb + 1] || minZ > sliceBounds[sb + 3]) {
+                        continue;
+                    }
+                    RiverReach r = reaches[rSlices[p]];
+                    int segStart = rSlices[p + 1];
+                    int segEnd = rSlices[p + 2];
+                    float[] xs = r.xs;
+                    float[] zs = r.zs;
+                    float[] bedR = r.bedRadius;
+                    float extraMargin = r.warpSpan + (r.extra != null ? 10.0F : 4.0F);
+                    for (int i = segStart; i <= segEnd; i++) {
+                        float ax = xs[i - 1];
+                        float az = zs[i - 1];
+                        float bxSeg = xs[i];
+                        float bzSeg = zs[i];
+                        float chanR = Math.max(1.0F, Math.max(bedR[i - 1], bedR[i]) * 1.35F) + extraMargin;
+                        if (maxX < Math.min(ax, bxSeg) - chanR || minX > Math.max(ax, bxSeg) + chanR) {
+                            continue;
+                        }
+                        if (maxZ < Math.min(az, bzSeg) - chanR || minZ > Math.max(az, bzSeg) + chanR) {
+                            continue;
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Exact capsule point-to-segment test checking whether column {@code (x, z)} lies within any
+     * river reach's tight channel envelope ({@code bedRadius + warpSpan + margin}).
+     *
+     * <p>Executes in O(1) via a single bucket lookup and precomputed segment vectors, avoiding
+     * expensive full-heightmap cell evaluations for off-channel points inside river-adjacent boxes.
+     */
+    public boolean hasRiverReachNearPoint(int x, int z) {
+        int bi = getBucketIndex(x, z);
+        if (bi < 0) {
+            return false;
+        }
+        int[] rSlices = bucketReachSlices[bi];
+        if (rSlices == null) {
+            return false;
+        }
+        float[] sliceBounds = bucketReachSliceBounds[bi];
+        for (int p = 0, sb = 0; p < rSlices.length; p += 3, sb += 5) {
+            if (x < sliceBounds[sb] || x > sliceBounds[sb + 2]
+                    || z < sliceBounds[sb + 1] || z > sliceBounds[sb + 3]) {
+                continue;
+            }
+            RiverReach r = reaches[rSlices[p]];
+            int segStart = rSlices[p + 1];
+            int segEnd = rSlices[p + 2];
+            float[] xs = r.xs;
+            float[] zs = r.zs;
+            float[] sDx = r.segDx;
+            float[] sDz = r.segDz;
+            float[] sInvLenSq = r.segInvLenSq;
+            float[] bedR = r.bedRadius;
+            float extraMargin = r.warpSpan + (r.extra != null ? 10.0F : 4.0F);
+            for (int i = segStart; i <= segEnd; i++) {
+                float ax = xs[i - 1];
+                float az = zs[i - 1];
+                float dx = sDx[i];
+                float dz = sDz[i];
+                float invL2 = sInvLenSq[i];
+                float t = invL2 == 0.0F ? 0.0F : ((x - ax) * dx + (z - az) * dz) * invL2;
+                if (t < 0.0F) t = 0.0F;
+                else if (t > 1.0F) t = 1.0F;
+                float ex = x - (ax + t * dx);
+                float ez = z - (az + t * dz);
+                float chanR = Math.max(1.0F, Math.max(bedR[i - 1], bedR[i]) * 1.35F) + extraMargin;
+                if (ex * ex + ez * ez <= chanR * chanR) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public TerrainMapGenerator.HydrologyOverlay toOverlay() {
         List<TerrainMapGenerator.RiverStroke> strokes = new ArrayList<>(reaches.length);
         for (RiverReach r : reaches) {

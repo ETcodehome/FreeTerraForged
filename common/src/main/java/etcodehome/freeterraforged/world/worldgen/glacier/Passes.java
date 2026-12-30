@@ -2,6 +2,8 @@ package etcodehome.freeterraforged.world.worldgen.glacier;
 
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.structure.StructureRiverExclusion;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Map;
@@ -58,24 +60,35 @@ public final class Passes {
       }
    }
 
-   /** Nothing is built on a glacier: its ice is laid once more when all else is done, and would go through it. What lies far below the ice stays. */
+   /** Nothing is built on a glacier or its melt river: its ice and water are laid once more when all else is done, and would go through it. What lies far below stays. */
    public static void structures(ChunkAccess chunk, GeneratorContext ctx) {
       Tiles tiles = Tiles.of(ctx);
       if (tiles == null || tiles.glaciers == null || chunk.getAllStarts().isEmpty()) {
          return;
       }
       try {
+         Cell scratch = new Cell();
          for (Map.Entry<Structure, StructureStart> entry : List.copyOf(chunk.getAllStarts().entrySet())) {
-            GenerationStep.Decoration step = entry.getKey().step();
-            if (!entry.getValue().isValid() || step == GenerationStep.Decoration.UNDERGROUND_STRUCTURES || step == GenerationStep.Decoration.UNDERGROUND_DECORATION || step == GenerationStep.Decoration.STRONGHOLDS) {
+            Structure structure = entry.getKey();
+            StructureStart start = entry.getValue();
+            GenerationStep.Decoration step = structure.step();
+            if (!start.isValid() || StructureRiverExclusion.isExempt(structure)) {
                continue;
             }
-            BoundingBox all = entry.getValue().getBoundingBox();
-            if (tiles.glaciers.near(all.minX() - 4, all.minZ() - 4, all.maxX() + 4, all.maxZ() + 4).isEmpty()) {
+            BoundingBox all = start.getBoundingBox();
+            int pad = StructureRiverExclusion.horizontalPadding(structure);
+            int queryPad = Math.max(4, pad);
+            if (tiles.glaciers.near(all.minX() - queryPad, all.minZ() - queryPad, all.maxX() + queryPad, all.maxZ() + queryPad).isEmpty()) {
                continue;
             }
-            if (entry.getValue().getPieces().stream().anyMatch(piece -> onIce(piece.getBoundingBox(), ctx))) {
-               chunk.setStartForStructure(entry.getKey(), StructureStart.INVALID_START);
+            boolean checkIce = step != GenerationStep.Decoration.UNDERGROUND_STRUCTURES
+               && step != GenerationStep.Decoration.UNDERGROUND_DECORATION;
+            boolean blocked = start.getPieces().stream().anyMatch(piece -> {
+               BoundingBox box = piece.getBoundingBox();
+               return (checkIce && onIce(box, ctx)) || onGlacierRiver(box, pad, ctx, scratch);
+            });
+            if (blocked) {
+               chunk.setStartForStructure(structure, StructureStart.INVALID_START);
             }
          }
       } catch (Throwable t) {
@@ -91,5 +104,42 @@ public final class Passes {
          }
       }
       return false;
+   }
+
+   private static boolean onGlacierRiver(BoundingBox box, int pad, GeneratorContext ctx, Cell scratch) {
+      int minX = box.minX() - pad;
+      int maxX = box.maxX() + pad;
+      int minZ = box.minZ() - pad;
+      int maxZ = box.maxZ() + pad;
+      int boxMaxY = box.maxY();
+      for (int x = minX; x <= maxX; x += 2) {
+         for (int z = minZ; z <= maxZ; z += 2) {
+            if (isGlacierRiverAt(ctx, scratch, x, z, boxMaxY)) {
+               return true;
+            }
+         }
+         if (((maxZ - minZ) & 1) != 0 && isGlacierRiverAt(ctx, scratch, x, maxZ, boxMaxY)) {
+            return true;
+         }
+      }
+      if (((maxX - minX) & 1) != 0) {
+         for (int z = minZ; z <= maxZ; z += 2) {
+            if (isGlacierRiverAt(ctx, scratch, maxX, z, boxMaxY)) {
+               return true;
+            }
+         }
+         if (((maxZ - minZ) & 1) != 0 && isGlacierRiverAt(ctx, scratch, maxX, maxZ, boxMaxY)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private static boolean isGlacierRiverAt(GeneratorContext ctx, Cell scratch, int x, int z, int boxMaxY) {
+      scratch.reset();
+      if (Tiles.point(ctx, scratch, x, z) != 1 || !StructureRiverExclusion.isRiverColumn(scratch)) {
+         return false;
+      }
+      return boxMaxY >= ctx.levels.scale(scratch.height) - StructureRiverExclusion.UNDERGROUND_CLEARANCE;
    }
 }
