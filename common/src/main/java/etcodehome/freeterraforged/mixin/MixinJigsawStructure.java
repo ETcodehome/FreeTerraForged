@@ -44,6 +44,7 @@ import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans.StructureAdaptation;
+import etcodehome.freeterraforged.world.worldgen.structure.StructureRiverExclusion;
 
 @Mixin(JigsawStructure.class)
 public class MixinJigsawStructure {
@@ -379,56 +380,11 @@ public class MixinJigsawStructure {
 			|| rtfRandomState.generatorContext() == null) {
 			return false;
 		}
-		GeneratorContext context = rtfRandomState.generatorContext();
-		WorldgenPerfTracker.ApplyCellCaller prevCaller = null;
-		WorldgenPerfTracker.ThreadStats ts = null;
-		if (WorldgenPerfTracker.ACTIVE) {
-			ts = WorldgenPerfTracker.stats();
-			prevCaller = ts.currentCaller;
-			ts.currentCaller = WorldgenPerfTracker.ApplyCellCaller.STRUCTURES;
-		}
-		try {
-			for (var piece : builder.build().pieces()) {
-				BoundingBox box = piece.getBoundingBox();
-				int minX = box.minX();
-				int maxX = box.maxX();
-				int minZ = box.minZ();
-				int maxZ = box.maxZ();
-				for (int x = minX; x <= maxX; x += 4) {
-					for (int z = minZ; z <= maxZ; z += 4) {
-						Cell cell = CellSampler.getCachedOrLookup(context.lookup, x, z, false);
-						if (cell.terrain.isRiver()) {
-							return true;
-						}
-					}
-					if ((maxZ - minZ) % 4 != 0) {
-						Cell cell = CellSampler.getCachedOrLookup(context.lookup, x, maxZ, false);
-						if (cell.terrain.isRiver()) {
-							return true;
-						}
-					}
-				}
-				if ((maxX - minX) % 4 != 0) {
-					for (int z = minZ; z <= maxZ; z += 4) {
-						Cell cell = CellSampler.getCachedOrLookup(context.lookup, maxX, z, false);
-						if (cell.terrain.isRiver()) {
-							return true;
-						}
-					}
-					if ((maxZ - minZ) % 4 != 0) {
-						Cell cell = CellSampler.getCachedOrLookup(context.lookup, maxX, maxZ, false);
-						if (cell.terrain.isRiver()) {
-							return true;
-						}
-					}
-				}
-			}
-			return false;
-		} finally {
-			if (ts != null) {
-				ts.currentCaller = prevCaller;
-			}
-		}
+		return StructureRiverExclusion.builderIntersectsRiver(
+			(Structure) (Object) this,
+			builder,
+			rtfRandomState.generatorContext()
+		);
 	}
 
 	@Unique
@@ -440,22 +396,7 @@ public class MixinJigsawStructure {
 		if (generatorContext == null) {
 			return false;
 		}
-
-		WorldgenPerfTracker.ApplyCellCaller prevCaller = null;
-		WorldgenPerfTracker.ThreadStats ts = null;
-		if (WorldgenPerfTracker.ACTIVE) {
-			ts = WorldgenPerfTracker.stats();
-			prevCaller = ts.currentCaller;
-			ts.currentCaller = WorldgenPerfTracker.ApplyCellCaller.STRUCTURES;
-		}
-		try {
-			Cell cell = CellSampler.getCachedOrLookup(generatorContext.lookup, x, z, false);
-			return cell.terrain.isRiver();
-		} finally {
-			if (ts != null) {
-				ts.currentCaller = prevCaller;
-			}
-		}
+		return StructureRiverExclusion.isRiverColumnAt(generatorContext, x, z);
 	}
 
 	@Unique
