@@ -15,6 +15,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Ch
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Delta;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Floodplain;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Waterfall;
 
 class RiverSettingsPage extends PresetEditorPage {
 	private ValueButton<Integer> seedOffset;
@@ -47,6 +48,8 @@ class RiverSettingsPage extends PresetEditorPage {
 	private CycleButton<Boolean> toggleFlowParticles;
 	private CycleButton<Boolean> toggleBoatFlowDynamics;
 	private CycleButton<Boolean> toggleNavigableWaterfalls;
+	private CycleButton<Boolean> toggleWaterfalls;
+	private CycleButton<Boolean> toggleTallWaterfalls;
 	
 	public RiverSettingsPage(PresetConfigScreen screen) {
 		super(screen);
@@ -197,6 +200,16 @@ class RiverSettingsPage extends PresetEditorPage {
 			return value;
 		});
 
+		Waterfall waterfalls = river.waterfalls;
+		this.toggleWaterfalls = PresetWidgets.createToggle(waterfalls.enabled, "freeterraforged.gui.button.river.waterfalls", (button, value) -> {
+			waterfalls.enabled = value;
+			this.regenerate();
+		});
+		this.toggleTallWaterfalls = PresetWidgets.createToggle(waterfalls.tallFalls, "freeterraforged.gui.button.river.waterfalls.tall", (button, value) -> {
+			waterfalls.tallFalls = value;
+			this.regenerate();
+		});
+
 		this.left.addWidget(this.seedOffset);
 		this.left.addWidget(this.drainageDensity);
 		this.left.addWidget(this.maxBreachDistance);
@@ -232,6 +245,10 @@ class RiverSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.floodplainChance);
 		this.left.addWidget(this.floodplainWidth);
 		this.left.addWidget(this.floodplainBifurcationChance);
+
+		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.waterfalls"));
+		this.left.addWidget(this.toggleWaterfalls);
+		this.left.addWidget(this.toggleTallWaterfalls);
 	}
 
 	@Override

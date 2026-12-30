@@ -17,6 +17,7 @@ public class PresetManager {
         public static FlowSettings flowSettings = FlowSettings.makeDefault();
         public static IslandSettings islandSettings = IslandSettings.makeDefault();
         public static ErosionFilterSettings erosionFilterSettings = ErosionFilterSettings.makeDefault();
+        public static GlacierSettings glacierSettings = GlacierSettings.makeDefault();
         public static MiscellaneousSettings miscellaneousSettings = MiscellaneousSettings.makeDefault();
         public static PresentationSettings presentationSettings = PresentationSettings.makeDefault();
 
@@ -30,6 +31,7 @@ public class PresetManager {
             flowSettings = preset.flow();
             islandSettings = preset.island();
             erosionFilterSettings = preset.erosionFilters();
+            glacierSettings = preset.glaciers();
             miscellaneousSettings = preset.miscellaneous();
             presentationSettings = preset.presentation();
             isLoaded = true;

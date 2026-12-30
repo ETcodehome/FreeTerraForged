@@ -17,13 +17,16 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.CellPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.Modifier;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RegionConfig;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.Terrain;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.TerrainPopulator;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VariedMountainPopulator;
+import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noises;
+import etcodehome.freeterraforged.world.worldgen.util.Seed;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.RegistryAccess;
@@ -118,6 +121,23 @@ public class RegionBlendContinuityTest {
 			}
 		}
 		assertTrue(sawPlateau && sawMountains && sawBlended, "Expected pure plateau, pure mountains, and direct blended transitions");
+	}
+
+	@Test
+	@DisplayName("Legacy volcanoes replace the previous terrain type when reusing a cell")
+	void legacyVolcanoesReplacePreviousTerrain() {
+		Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
+		VolcanoPopulator volcano = new VolcanoPopulator(new Seed(42), testRegionConfig(256), levels,
+			Noises.zero(), Noises.zero(), 1.0F);
+		Cell cell = new Cell();
+		for (int z = -256; z <= 256; z += 8) {
+			for (int x = -256; x <= 256; x += 8) {
+				cell.terrain = TerrainType.PLATEAU;
+				volcano.apply(cell, x, z);
+				assertTrue(cell.terrain == TerrainType.VOLCANO || cell.terrain == TerrainType.VOLCANO_PIPE,
+					"Unexpected terrain at (" + x + ", " + z + "): " + cell.terrain);
+			}
+		}
 	}
 
 	@Test

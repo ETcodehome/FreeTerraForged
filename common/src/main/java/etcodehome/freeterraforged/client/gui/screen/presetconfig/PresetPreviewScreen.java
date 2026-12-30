@@ -13,10 +13,13 @@ import com.google.gson.JsonParser;
 import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.JsonOps;
 
+import org.jetbrains.annotations.Nullable;
+
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.client.gui.widget.Slider;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.ActivePresetSnapshot;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.network.PreviewLocateRequestPayload;
 import etcodehome.freeterraforged.network.PreviewLocationPayload;
 import etcodehome.freeterraforged.network.PreviewTeleportRequestPayload;
@@ -344,7 +347,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 			new ExpandButton(expanded ? this.width - 28 : rightX + previewSize - 22, expandY, () -> this.toggleExpanded(2)));
 
 		this.navigation = PreviewNavigation.forInWorldPreview(
-			this.font, navigationX, navigationWidth, () -> this.width, layout, () -> this.registries, new PreviewNavigation.Handler() {
+			this.font, navigationX, navigationWidth, () -> this.width, layout, () -> this.registries, this::isPreviewUpdating, new PreviewNavigation.Handler() {
 			@Override
 			public void edited() {
 				if (PresetPreviewScreen.this.restoringQuery) return;
@@ -391,6 +394,11 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.addWidget(this.navigation.suggestionsWidget());
 		// In expanded mode the preview renders behind the controls, but receives input after them.
 		if (expanded) this.addWidget(this.expandedPreview == 1 ? this.preview2D : this.preview3D);
+	}
+
+	private boolean isPreviewUpdating() {
+		return (this.expandedPreview != 2 && this.preview2D != null && this.preview2D.isUpdating())
+			|| (this.expandedPreview != 1 && this.preview3D != null && this.preview3D.isUpdating());
 	}
 
 	private void requestLocate(PreviewLocateRequestPayload.TargetType type, String target) {
@@ -695,7 +703,16 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		this.navigated = true;
 	}
 	@Override public void navigatePreviewPoint(int x, int z) { this.navigateTo(x, z); }
-	@Override public void resetPreviewNavigation() { this.navigated = false; }
+	@Override public void resetPreviewNavigation() {
+		this.navigationX = this.snapshot.spawnX();
+		this.navigationZ = this.snapshot.spawnZ();
+		this.navigationY = null;
+		this.navigated = true;
+	}
+	@Override public boolean hasFixedWorldSpawn() { return true; }
+	@Override public SpawnPoint resolveActiveSpawn(@Nullable WorldSettings.Properties frameProperties) {
+		return new SpawnPoint(this.snapshot.spawnX(), this.snapshot.spawnZ());
+	}
 	@Override public void selectPreviewPoint(int x, int z) {
 		this.cancelLocate();
 		this.navigationX = x;
@@ -729,7 +746,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 	static final class SessionState {
 		private double zoom2D = 68.0D;
 		private double zoom3D = 95.0D;
-		private RenderMode renderMode2D = RenderMode.BIOME;
+		private RenderMode renderMode2D = RenderMode.ATLAS;
 		private RenderMode renderMode3D = RenderMode.HYPSOMETRIC;
 		private int expandedPreview = 0;
 
@@ -753,7 +770,7 @@ public final class PresetPreviewScreen extends Screen implements PreviewControll
 		void reset() {
 			this.zoom2D = 68.0D;
 			this.zoom3D = 95.0D;
-			this.renderMode2D = RenderMode.BIOME;
+			this.renderMode2D = RenderMode.ATLAS;
 			this.renderMode3D = RenderMode.HYPSOMETRIC;
 			this.expandedPreview = 0;
 		}

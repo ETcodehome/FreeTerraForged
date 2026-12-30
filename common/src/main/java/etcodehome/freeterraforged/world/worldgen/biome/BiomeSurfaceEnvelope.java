@@ -5,6 +5,7 @@ import net.minecraft.core.QuartPos;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.WorldLookup;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 
@@ -65,6 +66,12 @@ public final class BiomeSurfaceEnvelope {
 	}
 
 	public int minimumSurfaceY(GeneratorContext context, int quartX, int quartZ) {
+		// A sparse locate may have a filtered quart before the world cache does.
+		// Do not read or publish those results in the unscoped world cache.
+		int scoped = CellSampler.scopedMinimumSurfaceY(context.lookup, QuartPos.toBlock(quartX), QuartPos.toBlock(quartZ));
+		if (scoped != Integer.MIN_VALUE) {
+			return scoped;
+		}
 		long key = ((long) quartX << 32) | (quartZ & 0xFFFFFFFFL);
 		WorldgenThreadCaches.ThreadState threadState = WorldgenThreadCaches.current();
 		ThreadCache cache = threadState.biomeSurfaceEnvelope;

@@ -30,6 +30,13 @@ import org.junit.jupiter.api.Test;
 
 public class VoronoiHydrologyPerfTest {
 
+    private static Preset basePreset() {
+        Preset preset = Presets.makeFTFDefault();
+        preset.glaciers().enabled = false;
+        preset.rivers().waterfalls.enabled = false;
+        return preset;
+    }
+
     @BeforeAll
     static void setUpRegistries() {
         SharedConstants.tryDetectVersion();
@@ -49,7 +56,7 @@ public class VoronoiHydrologyPerfTest {
         // 1. Warmup (JIT compilation)
         // -------------------------------------------------------------------------
         {
-            Preset warmupPreset = Presets.makeFTFDefault();
+            Preset warmupPreset = basePreset();
             HolderGetter<Noise> nl = warmupPreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
             try (GeneratorContext ctx = new GeneratorContext(warmupPreset, nl, 99L)) {
                 long c = ctx.heightmap.continent().getNearestCenter(0, 0);
@@ -62,7 +69,7 @@ public class VoronoiHydrologyPerfTest {
         // 2. Cold Solve: Single Unbridged Continent (bridgeChance = 0.0)
         // -------------------------------------------------------------------------
         {
-            Preset singlePreset = Presets.makeFTFDefault();
+            Preset singlePreset = basePreset();
             singlePreset.world().continent.bridgeChance = 0.0F;
             HolderGetter<Noise> nl = singlePreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
             HydrologyPerfMetrics.start();
@@ -89,7 +96,7 @@ public class VoronoiHydrologyPerfTest {
         //    + Chunk-gen Per-Cell Workload (256x256 blocks = 256 chunks)
         // -------------------------------------------------------------------------
         {
-            Preset preset = Presets.makeFTFDefault();
+            Preset preset = basePreset();
             HolderGetter<Noise> nl = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
             try (GeneratorContext ctx = new GeneratorContext(preset, nl, 42L)) {
                 long c = ctx.heightmap.continent().getNearestCenter(0, 0);
@@ -180,7 +187,7 @@ public class VoronoiHydrologyPerfTest {
             int zoom = pc[1];
             int spanKm = (size * zoom) / 1000;
             boolean expectRivers = PreviewGrid.shouldSampleRivers(zoom, size);
-            Preset preset = Presets.makeFTFDefault();
+            Preset preset = basePreset();
             HolderGetter<Noise> nl = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
             try (GeneratorContext ctx = new GeneratorContext(preset, nl, 42L)) {
                 long c = ctx.heightmap.continent().getNearestCenter(0, 0);
@@ -216,7 +223,7 @@ public class VoronoiHydrologyPerfTest {
         // -------------------------------------------------------------------------
         report.add("\n--- 5. WARM-CACHE INTERACTIVE PREVIEW PAN/ZOOM (seed=42, default preset) ---");
         {
-            Preset preset = Presets.makeFTFDefault();
+            Preset preset = basePreset();
             HolderGetter<Noise> nl = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
             try (GeneratorContext ctx = new GeneratorContext(preset, nl, 42L)) {
                 long c = ctx.heightmap.continent().getNearestCenter(0, 0);

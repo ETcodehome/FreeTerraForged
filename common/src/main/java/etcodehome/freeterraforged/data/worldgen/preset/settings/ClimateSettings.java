@@ -1,7 +1,6 @@
 package etcodehome.freeterraforged.data.worldgen.preset.settings;
 
 import java.util.Optional;
-import java.util.function.BiFunction;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -17,7 +16,6 @@ public class ClimateSettings {
 			RangeValue.codec(RangeValue.NoiseType.SIN).fieldOf("temperature").forGetter((o) -> o.temperature),
 			RangeValue.codec(RangeValue.NoiseType.SIMPLEX).fieldOf("moisture").forGetter((o) -> o.moisture),
 			BiomeShape.CODEC.fieldOf("biomeShape").forGetter((o) -> o.biomeShape),
-			BiomeNoise.CODEC.fieldOf("biomeEdgeShape").forGetter((o) -> o.biomeEdgeShape),
 			Codec.FLOAT.optionalFieldOf("altitudeCoolingStrength", makeDefault().altitudeCoolingStrength).forGetter((o) -> o.altitudeCoolingStrength),
 			Codec.FLOAT.optionalFieldOf("rainShadowStrength", makeDefault().rainShadowStrength).forGetter((o) -> o.rainShadowStrength),
 			Codec.FLOAT.optionalFieldOf("coastalMoistureBoost", makeDefault().coastalMoistureBoost).forGetter((o) -> o.coastalMoistureBoost)
@@ -26,7 +24,6 @@ public class ClimateSettings {
 	public RangeValue temperature;
 	public RangeValue moisture;
 	public BiomeShape biomeShape;
-	public BiomeNoise biomeEdgeShape;
 	public float altitudeCoolingStrength;
 	public float rainShadowStrength;
 	public float coastalMoistureBoost;
@@ -35,7 +32,6 @@ public class ClimateSettings {
 			RangeValue temperature,
 			RangeValue moisture,
 			BiomeShape biomeShape,
-			BiomeNoise biomeEdgeShape,
 			float altitudeCoolingStrength,
 			float rainShadowStrength,
 			float coastalMoistureBoost
@@ -43,7 +39,6 @@ public class ClimateSettings {
 		this.temperature = temperature;
 		this.moisture = moisture;
 		this.biomeShape = biomeShape;
-		this.biomeEdgeShape = biomeEdgeShape;
 		this.altitudeCoolingStrength = altitudeCoolingStrength;
 		this.rainShadowStrength = rainShadowStrength;
 		this.coastalMoistureBoost = coastalMoistureBoost;
@@ -54,7 +49,6 @@ public class ClimateSettings {
 				this.temperature.copy(),
 				this.moisture.copy(),
 				this.biomeShape.copy(),
-				this.biomeEdgeShape.copy(),
 				this.altitudeCoolingStrength,
 				this.rainShadowStrength,
 				this.coastalMoistureBoost
@@ -231,10 +225,9 @@ public class ClimateSettings {
 				Codec.FLOAT.optionalFieldOf("undergroundBiomeCoverage", DEFAULT_UNDERGROUND_BIOME_COVERAGE).forGetter((o) -> o.undergroundBiomeCoverage),
 				Codec.FLOAT.optionalFieldOf("undergroundBiomeClimateInfluence", DEFAULT_UNDERGROUND_BIOME_CLIMATE_INFLUENCE).forGetter((o) -> o.undergroundBiomeClimateInfluence),
 				Codec.BOOL.optionalFieldOf("undergroundBiomeBanding", true).forGetter((o) -> o.undergroundBiomeBanding),
-				Codec.INT.fieldOf("macroNoiseSize").forGetter((o) -> o.macroNoiseSize),
 				Codec.INT.fieldOf("biomeWarpScale").forGetter((o) -> o.biomeWarpScale),
 				Codec.INT.fieldOf("biomeWarpStrength").forGetter((o) -> o.biomeWarpStrength)
-		).apply(instance, (biomeSize, undergroundBiomeSize, undergroundBiomeVerticalSize, undergroundBiomeCoverage, undergroundBiomeClimateInfluence, undergroundBiomeBanding, macroNoiseSize, biomeWarpScale, biomeWarpStrength) ->
+		).apply(instance, (biomeSize, undergroundBiomeSize, undergroundBiomeVerticalSize, undergroundBiomeCoverage, undergroundBiomeClimateInfluence, undergroundBiomeBanding, biomeWarpScale, biomeWarpStrength) ->
 				new BiomeShape(
 						biomeSize,
 						undergroundBiomeSize.orElse(biomeSize),
@@ -242,7 +235,6 @@ public class ClimateSettings {
 						undergroundBiomeCoverage,
 						undergroundBiomeClimateInfluence,
 						undergroundBiomeBanding,
-						macroNoiseSize,
 						biomeWarpScale,
 						biomeWarpStrength
 				)
@@ -254,11 +246,10 @@ public class ClimateSettings {
 		public float undergroundBiomeCoverage;
 		public float undergroundBiomeClimateInfluence;
 		public boolean undergroundBiomeBanding;
-		public int macroNoiseSize;
 		public int biomeWarpScale;
 		public int biomeWarpStrength;
 
-		public BiomeShape(int biomeSize, int macroNoiseSize, int biomeWarpScale, int biomeWarpStrength) {
+		public BiomeShape(int biomeSize, int biomeWarpScale, int biomeWarpStrength) {
 			this(
 					biomeSize,
 					biomeSize,
@@ -266,7 +257,6 @@ public class ClimateSettings {
 					DEFAULT_UNDERGROUND_BIOME_COVERAGE,
 					DEFAULT_UNDERGROUND_BIOME_CLIMATE_INFLUENCE,
 					true,
-					macroNoiseSize,
 					biomeWarpScale,
 					biomeWarpStrength
 			);
@@ -279,7 +269,6 @@ public class ClimateSettings {
 				float undergroundBiomeCoverage,
 				float undergroundBiomeClimateInfluence,
 				boolean undergroundBiomeBanding,
-				int macroNoiseSize,
 				int biomeWarpScale,
 				int biomeWarpStrength
 		) {
@@ -289,7 +278,6 @@ public class ClimateSettings {
 			this.undergroundBiomeCoverage = undergroundBiomeCoverage;
 			this.undergroundBiomeClimateInfluence = undergroundBiomeClimateInfluence;
 			this.undergroundBiomeBanding = undergroundBiomeBanding;
-			this.macroNoiseSize = macroNoiseSize;
 			this.biomeWarpScale = biomeWarpScale;
 			this.biomeWarpStrength = biomeWarpStrength;
 		}
@@ -334,82 +322,9 @@ public class ClimateSettings {
 					this.undergroundBiomeCoverage,
 					this.undergroundBiomeClimateInfluence,
 					this.undergroundBiomeBanding,
-					this.macroNoiseSize,
 					this.biomeWarpScale,
 					this.biomeWarpStrength
 			);
-		}
-	}
-
-	public static class BiomeNoise {
-		public static final Codec<BiomeNoise> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-				EdgeType.CODEC.fieldOf("type").forGetter((o) -> o.type),
-				Codec.INT.fieldOf("scale").forGetter((o) -> o.scale),
-				Codec.INT.fieldOf("octaves").forGetter((o) -> o.octaves),
-				Codec.FLOAT.fieldOf("gain").forGetter((o) -> o.gain),
-				Codec.FLOAT.fieldOf("lacunarity").forGetter((o) -> o.lacunarity),
-				Codec.INT.fieldOf("strength").forGetter((o) -> o.strength)
-		).apply(instance, BiomeNoise::new));
-
-		public EdgeType type;
-		public int scale;
-		public int octaves;
-		public float gain;
-		public float lacunarity;
-		public int strength;
-
-		public BiomeNoise(EdgeType type, int scale, int octaves, float gain, float lacunarity, int strength) {
-			this.type = type;
-			this.scale = scale;
-			this.octaves = octaves;
-			this.gain = gain;
-			this.lacunarity = lacunarity;
-			this.strength = strength;
-		}
-
-		public Noise build(int seed) {
-			return Noises.add(this.type.factory.apply(seed, this), Noises.constant(-0.5F));
-		}
-
-		public BiomeNoise copy() {
-			return new BiomeNoise(this.type, this.scale, this.octaves, this.gain, this.lacunarity, this.strength);
-		}
-
-		public enum EdgeType implements StringRepresentable {
-			BILLOW("BILLOW", (seed, settings) -> Noises.billow(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-			VORONOI("CELL", (seed, settings) -> Noises.worley(seed, settings.scale)),
-			VORONOI_EDGE("CELL_EDGE", (seed, settings) -> Noises.worleyEdge(seed, settings.scale)),
-			CONSTANT("CONST", (seed, settings) -> Noises.one()),
-			CUBIC("CUBIC", (seed, settings) -> Noises.cubic(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-			PERLIN("PERLIN", (seed, settings) -> Noises.perlin(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-			PERLIN2("PERLIN2", (seed, settings) -> Noises.perlin2(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-			PERLIN_RIDGE("RIDGE", (seed, settings) -> Noises.perlinRidge(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-			SIMPLEX("SIMPLEX", (seed, settings) -> Noises.simplex(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-			SIMPLEX2("SIMPLEX2", (seed, settings) -> Noises.simplex2(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-
-			// calling simplex2 isn't a mistake, this is for backwards compatibility
-			SIMPLEX_RIDGE("SIMPLEX_RIDGE", (seed, settings) -> Noises.simplex2(seed, settings.scale, settings.octaves, settings.lacunarity, settings.gain)),
-			SIN("SIN", (seed, settings) -> Noises.sin(seed, 1.0F, Noises.zero())),
-			WHITE("RAND", (seed, settings) -> Noises.white(seed, 1));
-
-			public static final Codec<EdgeType> CODEC = StringRepresentable.fromEnum(EdgeType::values);
-
-			private String name;
-			private BiFunction<Integer, BiomeNoise, Noise> factory;
-
-			private EdgeType(String name, BiFunction<Integer, BiomeNoise, Noise> factory) {
-				this.name = name;
-				this.factory = factory;
-			}
-
-			@Override
-			public String getSerializedName() {
-				return this.name;
-			}
-
-			public Noise build(int seed, BiomeNoise settings) {
-				return this.factory.apply(seed, settings);
-			}
 		}
 	}
 
@@ -442,18 +357,8 @@ public class ClimateSettings {
 
 				new BiomeShape(
 						586,
-						4,
 						38,
 						332
-				),
-
-				new BiomeNoise(
-						ClimateSettings.BiomeNoise.EdgeType.SIMPLEX,
-						137,
-						5,
-						1.601F,
-						10.5F,
-						300
 				),
 
 				2.2F,

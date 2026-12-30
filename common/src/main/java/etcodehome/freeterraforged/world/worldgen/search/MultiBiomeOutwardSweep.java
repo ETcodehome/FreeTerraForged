@@ -14,7 +14,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -25,9 +27,11 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.populator.VolcanoPopulator;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
+import etcodehome.freeterraforged.world.worldgen.runtime.BiomePlacementPlan;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerrainBiomeRoleSelection;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenBiomeSelection;
 import etcodehome.freeterraforged.world.worldgen.runtime.WorldgenPlans;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -50,6 +54,7 @@ public final class MultiBiomeOutwardSweep {
 	private static final int CHECK_INTERVAL = 32;
 	private static final int COLUMN_FLUSH_BATCH = 4_096;
 	private static final int TILE_CELLS = 32;
+	private static final int LOCAL_ORIGIN_STEP = 16;
 	private static final int LOCAL_RING_MAX_RADIUS = 16_384;
 	private static final int OCEAN_BURST_MAX_RADIUS = 393_216;
 	private static final long OCEAN_BURST_BUDGET_MILLIS = 3_000L;
@@ -275,6 +280,291 @@ public final class MultiBiomeOutwardSweep {
 		ObservedClimateBounds observedClimate,
 		Set<ResourceLocation> observedBiomes
 	) {
+	}
+
+	public record SingleResult(
+		@Nullable BlockPos match,
+		@Nullable ResourceLocation matchedBiomeId,
+		long columnsSampled,
+		long elapsedMillis,
+		boolean timedOut,
+		boolean targetPossible
+	) {
+	}
+
+	/**
+	 * Fast single-target (biome ID or tag) outward search built on the same {@link #sweep}
+	 * engine used by the preset audit page. Checks a fine-grained 512x512 tile centered directly
+	 * on {@code origin} first so nearby biomes resolve in milliseconds at the nearest match, then
+	 * falls back to the full multi-stage outward sweep and stops immediately on the first match.
+	 */
+	public static SingleResult findFirst(
+		WorldgenBiomeSelection.Executable selection,
+		GeneratorContext context,
+		Climate.Sampler climateSampler,
+		BiomePlacementPlan placement,
+		Predicate<Holder<Biome>> target,
+		BlockPos origin,
+		long timeoutMillis,
+		int workerThreads,
+		BooleanSupplier valid
+	) {
+		Objects.requireNonNull(selection, "selection");
+		Objects.requireNonNull(context, "context");
+		Objects.requireNonNull(climateSampler, "climateSampler");
+		Objects.requireNonNull(placement, "placement");
+		Objects.requireNonNull(target, "target");
+		Objects.requireNonNull(origin, "origin");
+		Objects.requireNonNull(valid, "valid");
+
+		long startNanos = System.nanoTime();
+		BiomePlacementPlan.TargetRoles roles = placement.classify(target);
+		if (!roles.possible()) {
+			return new SingleResult(null, null, 0L, 0L, false, false);
+		}
+
+		Set<ResourceLocation> targetBiomes = new HashSet<>();
+		Set<ResourceLocation> subsurfaceBiomes = new HashSet<>();
+		for (Holder<Biome> candidate : selection.possibleBiomes()) {
+			if (target.test(candidate)) {
+				ResourceLocation id = candidate.unwrapKey().map(ResourceKey::location).orElse(null);
+				if (id != null) {
+					targetBiomes.add(id);
+					if (placement.classify(h -> h.equals(candidate)).searchesUnderground()) {
+						subsurfaceBiomes.add(id);
+					}
+				}
+			}
+		}
+		if (targetBiomes.isEmpty()) {
+			return new SingleResult(null, null, 0L, 0L, false, false);
+		}
+
+		long deadlineNanos = startNanos + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMillis));
+		LocalTileMatch localMatch = scanLocalOriginTile(
+			selection,
+			context,
+			climateSampler,
+			origin,
+			targetBiomes,
+			subsurfaceBiomes,
+			deadlineNanos,
+			valid
+		);
+		if (localMatch.pos() != null) {
+			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
+			return new SingleResult(localMatch.pos(), localMatch.biomeId(), localMatch.columnsSampled(), elapsedMs, false, true);
+		}
+		if (!valid.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
+			return new SingleResult(null, null, localMatch.columnsSampled(), elapsedMs, false, true);
+		}
+		long remainingNanos = deadlineNanos - System.nanoTime();
+		if (remainingNanos <= 0L) {
+			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
+			return new SingleResult(null, null, localMatch.columnsSampled(), elapsedMs, true, true);
+		}
+
+		AtomicReference<BlockPos> foundPos = new AtomicReference<>();
+		AtomicReference<ResourceLocation> foundId = new AtomicReference<>();
+		AtomicBoolean found = new AtomicBoolean(false);
+		BooleanSupplier combinedValid = () -> !found.get() && valid.getAsBoolean();
+
+		Result sweepResult = sweep(
+			selection,
+			context,
+			climateSampler,
+			origin,
+			targetBiomes,
+			targetBiomes,
+			subsurfaceBiomes,
+			Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos)),
+			workerThreads,
+			combinedValid,
+			(biomeId, pos, distanceBlocks, elapsedMillis) -> {
+				if (foundPos.compareAndSet(null, pos)) {
+					foundId.set(biomeId);
+					found.set(true);
+				}
+			}
+		);
+
+		long totalColumns = localMatch.columnsSampled() + sweepResult.columnsSampled();
+		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
+		BlockPos matchedPos = foundPos.get();
+		if (matchedPos != null) {
+			return new SingleResult(matchedPos, foundId.get(), totalColumns, elapsedMs, false, true);
+		}
+		return new SingleResult(null, null, totalColumns, elapsedMs, sweepResult.timedOut(), true);
+	}
+
+	private record LocalTileMatch(@Nullable BlockPos pos, @Nullable ResourceLocation biomeId, long columnsSampled) {
+	}
+
+	private static LocalTileMatch scanLocalOriginTile(
+		WorldgenBiomeSelection.Executable selection,
+		GeneratorContext context,
+		Climate.Sampler climateSampler,
+		BlockPos origin,
+		Set<ResourceLocation> targetBiomes,
+		Set<ResourceLocation> subsurfaceBiomes,
+		long deadlineNanos,
+		BooleanSupplier valid
+	) {
+		int originX = origin.getX();
+		int originZ = origin.getZ();
+		int minY = -context.levels.worldDepth;
+		int maxY = Math.max(minY, context.levels.worldHeight - 1);
+		int halfSpan = (TILE_CELLS / 2) * LOCAL_ORIGIN_STEP;
+		int tileOriginX = alignToQuart(clampCoord((long) originX - halfSpan));
+		int tileOriginZ = alignToQuart(clampCoord((long) originZ - halfSpan));
+
+		SweepTileGrid tileGrid = new SweepTileGrid(TILE_CELLS);
+		tileGrid.resetOrigin(tileOriginX, tileOriginZ, LOCAL_ORIGIN_STEP);
+		Cell[] backing = tileGrid.getBacking();
+		float waterLevel = context.levels.water;
+		float riverSkipCutoff = context.heightmap.controlPoints().shallowOcean * OCEAN_RIVERMAP_SKIP_FACTOR;
+		boolean tileHasLand = false;
+
+		for (int tz = 0; tz < TILE_CELLS; tz++) {
+			int worldZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * LOCAL_ORIGIN_STEP));
+			int rowOffset = tz * TILE_CELLS;
+			for (int tx = 0; tx < TILE_CELLS; tx++) {
+				if ((tx & 7) == 0 && (!valid.getAsBoolean() || System.nanoTime() >= deadlineNanos)) {
+					return new LocalTileMatch(null, null, 0L);
+				}
+				int worldX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * LOCAL_ORIGIN_STEP));
+				Cell cell = backing[rowOffset + tx].reset();
+				context.heightmap.applyTerrain(cell, worldX, worldZ);
+				if (cell.controlPoint > riverSkipCutoff) {
+					context.heightmap.applyRivers(cell, worldX, worldZ, context.heightmap.continent().getRivermap(cell));
+				} else {
+					VolcanoPopulator.modifyVolcanoType(cell, context.levels);
+				}
+				context.heightmap.applyClimate(cell, worldX, worldZ, true);
+				if (cell.height > waterLevel || cell.terrain.isRiver() || cell.terrain.isLake() || cell.terrain.isWetland()) {
+					tileHasLand = true;
+				}
+			}
+		}
+
+		if (tileHasLand && context.filters != null) {
+			context.filters.apply(tileGrid);
+		}
+
+		boolean directSource = selection.plan().providerSelection().directInput().isPresent();
+		boolean checkSubsurface = !subsurfaceBiomes.isEmpty();
+		Cell[] activeCell = new Cell[1];
+		int[] activeCoord = new int[] { Integer.MIN_VALUE, Integer.MIN_VALUE };
+		BlockPos bestPos = null;
+		ResourceLocation bestBiomeId = null;
+		long bestDistSq = Long.MAX_VALUE;
+		long columns = 0L;
+
+		try (CellSampler.LookupScope scope = CellSampler.pushLookupOverride(
+			context.lookup,
+			(bx, bz, sampleClimate) -> (bx == activeCoord[0] && bz == activeCoord[1]) ? activeCell[0] : null
+		)) {
+			for (int tz = 0; tz < TILE_CELLS; tz++) {
+				int blockZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * LOCAL_ORIGIN_STEP));
+				int quartZ = QuartPos.fromBlock(blockZ);
+				int rowOffset = tz * TILE_CELLS;
+				for (int tx = 0; tx < TILE_CELLS; tx++) {
+					if ((tx & 7) == 0 && (!valid.getAsBoolean() || System.nanoTime() >= deadlineNanos)) {
+						return new LocalTileMatch(bestPos, bestBiomeId, columns);
+					}
+					int blockX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * LOCAL_ORIGIN_STEP));
+					long dx = (long) blockX - originX;
+					long dz = (long) blockZ - originZ;
+					long distSq = dx * dx + dz * dz;
+					if (distSq >= bestDistSq) {
+						continue;
+					}
+
+					columns++;
+					Cell cell = backing[rowOffset + tx];
+					activeCell[0] = cell;
+					activeCoord[0] = blockX;
+					activeCoord[1] = blockZ;
+
+					long tileX = 0L;
+					long tileZ = 0L;
+					if (selection.usesSpatialCells()) {
+						long packed = context.heightmap.climate().resolveProviderCell(blockX, blockZ);
+						tileX = PosUtil.unpackLeft(packed);
+						tileZ = PosUtil.unpackRight(packed);
+					}
+
+					int quartX = QuartPos.fromBlock(blockX);
+					int surfaceY = Mth.clamp(context.levels.scale(cell.height), minY, maxY);
+					int surfaceQuartY = QuartPos.fromBlock(surfaceY);
+					Holder<Biome> surfaceBiome = resolveLocalBiome(
+						directSource, selection, climateSampler, quartX, surfaceQuartY, quartZ, tileX, tileZ
+					);
+					ResourceLocation matchedId = matchTargetId(surfaceBiome, targetBiomes);
+					if (matchedId != null) {
+						bestDistSq = distSq;
+						bestPos = new BlockPos(blockX, surfaceY, blockZ);
+						bestBiomeId = matchedId;
+						continue;
+					}
+
+					if (checkSubsurface) {
+						int depthSpan = surfaceY - minY;
+						if (depthSpan >= 24) {
+							int[] sampleYs = {
+								surfaceY - (depthSpan / 4),
+								surfaceY - (depthSpan / 2),
+								minY + (depthSpan / 5),
+								minY + 8
+							};
+							for (int rawY : sampleYs) {
+								int blockY = alignToQuart(Mth.clamp(rawY, minY, maxY));
+								Holder<Biome> caveBiome = resolveLocalBiome(
+									directSource, selection, climateSampler, quartX, QuartPos.fromBlock(blockY), quartZ, tileX, tileZ
+								);
+								ResourceLocation caveId = matchTargetId(caveBiome, targetBiomes);
+								if (caveId != null) {
+									bestDistSq = distSq;
+									bestPos = new BlockPos(blockX, blockY, blockZ);
+									bestBiomeId = caveId;
+									break;
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		return new LocalTileMatch(bestPos, bestBiomeId, columns);
+	}
+
+	private static Holder<Biome> resolveLocalBiome(
+		boolean directSource,
+		WorldgenBiomeSelection.Executable selection,
+		Climate.Sampler climateSampler,
+		int quartX,
+		int quartY,
+		int quartZ,
+		long tileX,
+		long tileZ
+	) {
+		if (directSource) {
+			return selection.resolveInCell(quartX, quartY, quartZ, climateSampler, tileX, tileZ);
+		}
+		Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
+			climateSampler, quartX, quartY, quartZ
+		);
+		return selection.resolveSampledInCell(quartX, quartY, quartZ, climateSampler, climate, tileX, tileZ);
+	}
+
+	@Nullable
+	private static ResourceLocation matchTargetId(@Nullable Holder<Biome> biome, Set<ResourceLocation> targetBiomes) {
+		if (biome == null) {
+			return null;
+		}
+		ResourceLocation id = biome.unwrapKey().map(ResourceKey::location).orElse(null);
+		return id != null && targetBiomes.contains(id) ? id : null;
 	}
 
 	/**
@@ -1381,10 +1671,13 @@ public final class MultiBiomeOutwardSweep {
 						VolcanoPopulator.modifyVolcanoType(cell, context.levels);
 						context.heightmap.applyClimate(cell, blockX, blockZ, true);
 
+						long packed = context.heightmap.climate().resolveProviderCell(blockX, blockZ);
+						long tileX = PosUtil.unpackLeft(packed);
+						long tileZ = PosUtil.unpackRight(packed);
 						if (checkDomain) {
-							if (cell.biomeRegionX != lastRegionX || cell.biomeRegionZ != lastRegionZ) {
-								lastRegionX = cell.biomeRegionX;
-								lastRegionZ = cell.biomeRegionZ;
+							if (tileX != lastRegionX || tileZ != lastRegionZ) {
+								lastRegionX = tileX;
+								lastRegionZ = tileZ;
 								lastRegionActive = snapshot.activeDomains().contains(
 									providerSelection.selectDomain(lastRegionX, lastRegionZ)
 								);
@@ -1404,7 +1697,7 @@ public final class MultiBiomeOutwardSweep {
 						Holder<Biome> surfaceBiome;
 						if (directSource) {
 							surfaceBiome = selection.resolveInCell(
-								quartX, surfaceQuartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
+								quartX, surfaceQuartY, quartZ, climateSampler, tileX, tileZ
 							);
 						} else {
 							Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
@@ -1412,7 +1705,7 @@ public final class MultiBiomeOutwardSweep {
 							);
 							localBounds.record(climate);
 							surfaceBiome = selection.resolveSampledInCell(
-								quartX, surfaceQuartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
+								quartX, surfaceQuartY, quartZ, climateSampler, climate, tileX, tileZ
 							);
 						}
 						recordIfTarget(
@@ -1534,29 +1827,20 @@ public final class MultiBiomeOutwardSweep {
 			int worldZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * step));
 			for (int tx = 0; tx < tileCells; tx += 4) {
 				int worldX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * step));
-				probe.reset();
-				boolean nearEdge = climate.applyInitialRegion(probe, worldX, worldZ);
-				if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
-					lastRegionX = probe.biomeRegionX;
-					lastRegionZ = probe.biomeRegionZ;
+				long packed = climate.resolveProviderCell(worldX, worldZ);
+				long cellX = PosUtil.unpackLeft(packed);
+				long cellZ = PosUtil.unpackRight(packed);
+				if (cellX != lastRegionX || cellZ != lastRegionZ) {
+					lastRegionX = cellX;
+					lastRegionZ = cellZ;
 					if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
 						return true;
-					}
-				}
-				if (nearEdge) {
-					climate.applyEdgeRegion(probe, worldX, worldZ);
-					if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
-						lastRegionX = probe.biomeRegionX;
-						lastRegionZ = probe.biomeRegionZ;
-						if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
-							return true;
-						}
 					}
 				}
 			}
 		}
 
-		// Pass 2: Verify remaining cells in the tile so even narrow Voronoi slivers are never missed
+		// Pass 2: Verify remaining cells in the tile so narrow warped provider slivers are never missed
 		for (int tz = 0; tz < tileCells; tz++) {
 			int worldZ = alignToQuart(clampCoord((long) tileOriginZ + (long) tz * step));
 			boolean zCoarse = (tz & 3) == 0;
@@ -1565,23 +1849,14 @@ public final class MultiBiomeOutwardSweep {
 					continue;
 				}
 				int worldX = alignToQuart(clampCoord((long) tileOriginX + (long) tx * step));
-				probe.reset();
-				boolean nearEdge = climate.applyInitialRegion(probe, worldX, worldZ);
-				if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
-					lastRegionX = probe.biomeRegionX;
-					lastRegionZ = probe.biomeRegionZ;
+				long packed = climate.resolveProviderCell(worldX, worldZ);
+				long cellX = PosUtil.unpackLeft(packed);
+				long cellZ = PosUtil.unpackRight(packed);
+				if (cellX != lastRegionX || cellZ != lastRegionZ) {
+					lastRegionX = cellX;
+					lastRegionZ = cellZ;
 					if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
 						return true;
-					}
-				}
-				if (nearEdge) {
-					climate.applyEdgeRegion(probe, worldX, worldZ);
-					if (probe.biomeRegionX != lastRegionX || probe.biomeRegionZ != lastRegionZ) {
-						lastRegionX = probe.biomeRegionX;
-						lastRegionZ = probe.biomeRegionZ;
-						if (activeDomains.contains(providerSelection.selectDomain(lastRegionX, lastRegionZ))) {
-							return true;
-						}
 					}
 				}
 			}
@@ -1684,9 +1959,12 @@ public final class MultiBiomeOutwardSweep {
 					tileHasLand = true;
 				}
 				if (checkDomain && !tileHasActiveDomain) {
-					if (cell.biomeRegionX != lastRegionX || cell.biomeRegionZ != lastRegionZ) {
-						lastRegionX = cell.biomeRegionX;
-						lastRegionZ = cell.biomeRegionZ;
+					long packed = context.heightmap.climate().resolveProviderCell(worldX, worldZ);
+					long tileX = PosUtil.unpackLeft(packed);
+					long tileZ = PosUtil.unpackRight(packed);
+					if (tileX != lastRegionX || tileZ != lastRegionZ) {
+						lastRegionX = tileX;
+						lastRegionZ = tileZ;
 						lastRegionActive = snapshot.activeDomains().contains(
 							providerSelection.selectDomain(lastRegionX, lastRegionZ)
 						);
@@ -1770,10 +2048,17 @@ public final class MultiBiomeOutwardSweep {
 				}
 
 				// Option B: per-column inactive TerraBlender provider domain skip
+				long tileX = 0L;
+				long tileZ = 0L;
+				if (checkDomain || selection.usesSpatialCells()) {
+					long packed = context.heightmap.climate().resolveProviderCell(blockX, blockZ);
+					tileX = PosUtil.unpackLeft(packed);
+					tileZ = PosUtil.unpackRight(packed);
+				}
 				if (checkDomain) {
-					if (cell.biomeRegionX != lastRegionX || cell.biomeRegionZ != lastRegionZ) {
-						lastRegionX = cell.biomeRegionX;
-						lastRegionZ = cell.biomeRegionZ;
+					if (tileX != lastRegionX || tileZ != lastRegionZ) {
+						lastRegionX = tileX;
+						lastRegionZ = tileZ;
 						lastRegionActive = snapshot.activeDomains().contains(
 							providerSelection.selectDomain(lastRegionX, lastRegionZ)
 						);
@@ -1809,7 +2094,7 @@ public final class MultiBiomeOutwardSweep {
 					Holder<Biome> surfaceBiome;
 					if (directSource) {
 						surfaceBiome = selection.resolveInCell(
-							quartX, surfaceQuartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
+							quartX, surfaceQuartY, quartZ, climateSampler, tileX, tileZ
 						);
 					} else {
 						Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
@@ -1822,7 +2107,7 @@ public final class MultiBiomeOutwardSweep {
 						}
 						localBounds.record(climate);
 						surfaceBiome = selection.resolveSampledInCell(
-							quartX, surfaceQuartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
+							quartX, surfaceQuartY, quartZ, climateSampler, climate, tileX, tileZ
 						);
 					}
 					recordIfTarget(
@@ -1849,14 +2134,14 @@ public final class MultiBiomeOutwardSweep {
 						probeUndergroundBand(
 							surfaceY - (depthSpan / 4),
 							minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-							directSource, cell, selection, climateSampler, localBounds, startNanos,
+							directSource, tileX, tileZ, selection, climateSampler, localBounds, startNanos,
 							remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 						);
 						if (!remainingSubsurface.isEmpty()) {
 							probeUndergroundBand(
 								surfaceY - (depthSpan / 2),
 								minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-								directSource, cell, selection, climateSampler, localBounds, startNanos,
+								directSource, tileX, tileZ, selection, climateSampler, localBounds, startNanos,
 								remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 							);
 						}
@@ -1864,7 +2149,7 @@ public final class MultiBiomeOutwardSweep {
 							probeUndergroundBand(
 								minY + (depthSpan / 5),
 								minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-								directSource, cell, selection, climateSampler, localBounds, startNanos,
+								directSource, tileX, tileZ, selection, climateSampler, localBounds, startNanos,
 								remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 							);
 						}
@@ -1872,7 +2157,7 @@ public final class MultiBiomeOutwardSweep {
 							probeUndergroundBand(
 								minY + 8,
 								minY, maxY, blockX, blockZ, quartX, quartZ, originX, originZ,
-								directSource, cell, selection, climateSampler, localBounds, startNanos,
+								directSource, tileX, tileZ, selection, climateSampler, localBounds, startNanos,
 								remainingTargets, remainingExpected, remainingSubsurface, observedBiomes, foundCount, listener
 							);
 						}
@@ -1912,7 +2197,8 @@ public final class MultiBiomeOutwardSweep {
 		int originX,
 		int originZ,
 		boolean directSource,
-		Cell cell,
+		long tileX,
+		long tileZ,
 		WorldgenBiomeSelection.Executable selection,
 		Climate.Sampler climateSampler,
 		ClimateBoundsAccumulator localBounds,
@@ -1929,7 +2215,7 @@ public final class MultiBiomeOutwardSweep {
 		Holder<Biome> biome;
 		if (directSource) {
 			biome = selection.resolveInCell(
-				quartX, quartY, quartZ, climateSampler, cell.biomeRegionX, cell.biomeRegionZ
+				quartX, quartY, quartZ, climateSampler, tileX, tileZ
 			);
 		} else {
 			Climate.TargetPoint climate = selection.plan().samplerDecoration().sample(
@@ -1937,7 +2223,7 @@ public final class MultiBiomeOutwardSweep {
 			);
 			localBounds.record(climate);
 			biome = selection.resolveSampledInCell(
-				quartX, quartY, quartZ, climateSampler, climate, cell.biomeRegionX, cell.biomeRegionZ
+				quartX, quartY, quartZ, climateSampler, climate, tileX, tileZ
 			);
 		}
 		recordIfTarget(

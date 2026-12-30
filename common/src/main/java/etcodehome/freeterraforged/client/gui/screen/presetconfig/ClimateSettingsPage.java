@@ -33,16 +33,8 @@ class ClimateSettingsPage extends PresetEditorPage {
 	private Slider coastalMoistureBoost;
 	
 	private Slider biomeSize;
-	private Slider macroNoiseSize;
 	private Slider biomeWarpScale;
 	private Slider biomeWarpStrength;
-	
-	private CycleButton<ClimateSettings.BiomeNoise.EdgeType> biomeEdgeType;
-	private Slider biomeEdgeScale;
-	private Slider biomeEdgeOcaves;
-	private Slider biomeEdgeGain;
-	private Slider biomeEdgeLacunarity;
-	private Slider biomeEdgeStrength;
 
 	public ClimateSettingsPage(PresetConfigScreen screen) {
 		super(screen);
@@ -161,11 +153,6 @@ class ClimateSettingsPage extends PresetEditorPage {
 			this.regenerate();
 			return value;
 		});
-		this.macroNoiseSize = PresetWidgets.createIntSlider(biomeShape.macroNoiseSize, 1, 20, "freeterraforged.gui.slider.macroNoiseSize", (slider, value) -> {
-			biomeShape.macroNoiseSize = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
 		this.biomeWarpScale = PresetWidgets.createIntSlider(biomeShape.biomeWarpScale, 1, 500, "freeterraforged.gui.slider.biomeWarpScale", (slider, value) -> {
 			biomeShape.biomeWarpScale = (int) slider.scaleValue(value);
 			this.regenerate();
@@ -173,37 +160,6 @@ class ClimateSettingsPage extends PresetEditorPage {
 		});
 		this.biomeWarpStrength = PresetWidgets.createIntSlider(biomeShape.biomeWarpStrength, 1, 500, "freeterraforged.gui.slider.biomeWarpStrength", (slider, value) -> {
 			biomeShape.biomeWarpStrength = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		
-		ClimateSettings.BiomeNoise biomeEdgeShape = climate.biomeEdgeShape;
-		this.biomeEdgeType = PresetWidgets.createCycle(ClimateSettings.BiomeNoise.EdgeType.values(), biomeEdgeShape.type, "freeterraforged.gui.button.biomeEdgeType", (button, value) -> {
-			biomeEdgeShape.type = value;
-			this.regenerate();
-		});
-		this.biomeEdgeScale = PresetWidgets.createIntSlider(biomeEdgeShape.scale, 1, 500, "freeterraforged.gui.slider.biomeEdgeScale", (slider, value) -> {
-			biomeEdgeShape.scale = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.biomeEdgeOcaves = PresetWidgets.createIntSlider(biomeEdgeShape.octaves, 1, 5, "freeterraforged.gui.slider.biomeEdgeOctaves", (slider, value) -> {
-			biomeEdgeShape.octaves = (int) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.biomeEdgeGain = PresetWidgets.createFloatSlider(biomeEdgeShape.gain, 0.0F, 5.5F, "freeterraforged.gui.slider.biomeEdgeGain", (slider, value) -> {
-			biomeEdgeShape.gain = (float) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.biomeEdgeLacunarity = PresetWidgets.createFloatSlider(biomeEdgeShape.lacunarity, 0.0F, 10.5F, "freeterraforged.gui.slider.biomeEdgeLacunarity", (slider, value) -> {
-			biomeEdgeShape.lacunarity = (float) slider.scaleValue(value);
-			this.regenerate();
-			return value;
-		});
-		this.biomeEdgeStrength = PresetWidgets.createIntSlider(biomeEdgeShape.strength, 1, 500, "freeterraforged.gui.slider.biomeEdgeStrength", (slider, value) -> {
-			biomeEdgeShape.strength = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
 		});
@@ -233,17 +189,8 @@ class ClimateSettingsPage extends PresetEditorPage {
 		
 		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.biomeShape"));
 		this.left.addWidget(this.biomeSize);
-		this.left.addWidget(this.macroNoiseSize);
 		this.left.addWidget(this.biomeWarpScale);
 		this.left.addWidget(this.biomeWarpStrength);
-
-		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.biomeEdgeShape"));
-		this.left.addWidget(this.biomeEdgeType);
-		this.left.addWidget(this.biomeEdgeScale);
-		this.left.addWidget(this.biomeEdgeOcaves);
-		this.left.addWidget(this.biomeEdgeGain);
-		this.left.addWidget(this.biomeEdgeLacunarity);
-		this.left.addWidget(this.biomeEdgeStrength);
 	}
 
 	@Override

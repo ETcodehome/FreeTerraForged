@@ -34,6 +34,13 @@ import org.junit.jupiter.api.Test;
 
 public class AlluvialFloodplainTest {
 
+    private static Preset basePreset() {
+        Preset preset = Presets.makeFTFDefault();
+        preset.glaciers().enabled = false;
+        preset.rivers().waterfalls.enabled = false;
+        return preset;
+    }
+
     @BeforeAll
     static void setUpRegistries() {
         SharedConstants.tryDetectVersion();
@@ -44,7 +51,7 @@ public class AlluvialFloodplainTest {
     @DisplayName("Default preset generates infrequent alluvial floodplains with leveled terraces and oxbow lakes")
     void testInfrequentAlluvialFloodplainsAndOxbows() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
-        Preset preset = Presets.makeFTFDefault();
+        Preset preset = basePreset();
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
@@ -125,7 +132,7 @@ public class AlluvialFloodplainTest {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
 
         // 1. chance = 0 disables floodplains completely
-        Preset disabled = Presets.makeFTFDefault();
+        Preset disabled = basePreset();
         disabled.rivers().floodplains.chance = 0.0F;
         HolderGetter<Noise> nDisabled = disabled.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         try (GeneratorContext ctx = new GeneratorContext(disabled, nDisabled, 42L)) {
@@ -134,11 +141,11 @@ public class AlluvialFloodplainTest {
         }
 
         // 2. High frequency produces more floodplains than low frequency; width scales peakHalfWidth
-        Preset rareNarrow = Presets.makeFTFDefault();
+        Preset rareNarrow = basePreset();
         rareNarrow.rivers().floodplains.chance = 0.12F;
         rareNarrow.rivers().floodplains.width = 0.55F;
 
-        Preset frequentWide = Presets.makeFTFDefault();
+        Preset frequentWide = basePreset();
         frequentWide.rivers().floodplains.chance = 0.90F;
         frequentWide.rivers().floodplains.width = 1.65F;
 
@@ -166,11 +173,11 @@ public class AlluvialFloodplainTest {
                 "Higher floodplain width must produce wider alluvial valleys (wide=" + maxWFreq + ", narrow=" + maxWRare + ")");
 
         // 3. bifurcationChance controls criss-crossing braided distributaries across floodplains
-        Preset noBraids = Presets.makeFTFDefault();
+        Preset noBraids = basePreset();
         noBraids.rivers().floodplains.chance = 0.50F;
         noBraids.rivers().floodplains.bifurcationChance = 0.0F;
 
-        Preset allBraids = Presets.makeFTFDefault();
+        Preset allBraids = basePreset();
         allBraids.rivers().floodplains.chance = 0.50F;
         allBraids.rivers().floodplains.bifurcationChance = 1.0F;
 
@@ -205,11 +212,11 @@ public class AlluvialFloodplainTest {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Climate.ParameterList<ResourceKey<Biome>> overworldBiomes = buildVanillaOverworldParameterList();
 
-        Preset braidedPreset = Presets.makeFTFDefault();
+        Preset braidedPreset = basePreset();
         braidedPreset.rivers().floodplains.chance = 0.60F;
         braidedPreset.rivers().floodplains.bifurcationChance = 1.0F;
 
-        Preset unbraidedPreset = Presets.makeFTFDefault();
+        Preset unbraidedPreset = basePreset();
         unbraidedPreset.rivers().floodplains.chance = 0.60F;
         unbraidedPreset.rivers().floodplains.bifurcationChance = 0.0F;
 

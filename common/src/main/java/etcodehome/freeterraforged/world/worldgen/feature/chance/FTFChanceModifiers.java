@@ -19,14 +19,6 @@ public class FTFChanceModifiers {
 		return new ElevationChanceModifier(from, to, exclusive);
 	}
 	
-	public static BiomeEdgeChanceModifier biomeEdge(float from, float to) {
-		return biomeEdge(from, to, false);
-	}
-	
-	public static BiomeEdgeChanceModifier biomeEdge(float from, float to, boolean exclusive) {
-		return new BiomeEdgeChanceModifier(from, to, exclusive);
-	}
-	
 	private static void register(String name, MapCodec<? extends ChanceModifier> placement) {
 		RegistryUtil.register(FTFBuiltInRegistries.CHANCE_MODIFIER_TYPE, name, placement);
 	}
