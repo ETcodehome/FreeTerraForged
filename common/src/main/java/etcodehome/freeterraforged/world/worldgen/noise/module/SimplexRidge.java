@@ -17,11 +17,24 @@ record SimplexRidge(float frequency, int octaves, float lacunarity, float gain, 
 	).apply(instance, PerlinRidge::new));
 	
 	public SimplexRidge(float frequency, int octaves, float lacunarity, float gain, Interpolation interpolation) {
-		this(frequency, octaves, lacunarity, gain, interpolation, calculateSpectralWeights(lacunarity));
+		this(
+			frequency,
+			PerlinRidge.clampOctaves(octaves),
+			PerlinRidge.clampLacunarity(lacunarity),
+			PerlinRidge.clampGain(gain),
+			interpolation,
+			PerlinRidge.calculateSpectralWeights(PerlinRidge.clampOctaves(octaves), PerlinRidge.clampLacunarity(lacunarity))
+		);
 	}
 	
 	private SimplexRidge(float frequency, int octaves, float lacunarity, float gain, Interpolation interpolation, float[] spectralWeights) {
 		this(frequency, octaves, lacunarity, gain, interpolation, spectralWeights, 0.0F, Simplex2.max(octaves, gain));
+	}
+	
+	public SimplexRidge {
+		octaves = PerlinRidge.clampOctaves(octaves);
+		lacunarity = PerlinRidge.clampLacunarity(lacunarity);
+		gain = PerlinRidge.clampGain(gain);
 	}
 	
 	@Override
@@ -117,15 +130,5 @@ record SimplexRidge(float frequency, int octaves, float lacunarity, float gain, 
 	@Override
 	public boolean equals(Object o) {
 		return o instanceof SimplexRidge other && other.frequency == this.frequency && other.octaves == this.octaves && other.lacunarity == this.lacunarity && other.gain == this.gain && other.interpolation.equals(this.interpolation);
-	}
-	
-	private static float[] calculateSpectralWeights(float lacunarity) {
-		float frequency = 1.0F;
-		float[] spectralWeights = new float[30];
-		for(int i = 0; i < spectralWeights.length; i++) {
-			spectralWeights[i] = NoiseUtil.pow(frequency, -1.0F);
-			frequency *= lacunarity;
-		}
-		return spectralWeights;
 	}
 }

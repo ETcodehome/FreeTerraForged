@@ -8,6 +8,11 @@ import etcodehome.freeterraforged.world.worldgen.noise.function.Interpolation;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 
 record PerlinRidge(float frequency, int octaves, float lacunarity, float gain, Interpolation interpolation, float[] spectralWeights, float min, float max) implements Noise {
+	static final int MIN_OCTAVES = 1;
+	static final int MAX_OCTAVES = 30;
+	static final float MIN_LACUNARITY = 1.0F;
+	static final float MIN_GAIN = 0.01F;
+
 	public static final MapCodec<PerlinRidge> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
 		Codec.FLOAT.fieldOf("frequency").forGetter(PerlinRidge::frequency),
 		Codec.INT.fieldOf("octaves").forGetter(PerlinRidge::octaves),
@@ -17,7 +22,14 @@ record PerlinRidge(float frequency, int octaves, float lacunarity, float gain, I
 	).apply(instance, PerlinRidge::new));
 	
 	public PerlinRidge(float frequency, int octaves, float lacunarity, float gain, Interpolation interpolation) {
-		this(frequency, octaves, lacunarity, gain, interpolation, calculateSpectralWeights(octaves, lacunarity));
+		this(
+			frequency,
+			clampOctaves(octaves),
+			clampLacunarity(lacunarity),
+			clampGain(gain),
+			interpolation,
+			calculateSpectralWeights(clampOctaves(octaves), clampLacunarity(lacunarity))
+		);
 	}
 	
 	private PerlinRidge(float frequency, int octaves, float lacunarity, float gain, Interpolation interpolation, float[] spectralWeights) {
@@ -25,7 +37,9 @@ record PerlinRidge(float frequency, int octaves, float lacunarity, float gain, I
 	}
 	
 	public PerlinRidge {
-		octaves = Math.min(octaves, 30);
+		octaves = clampOctaves(octaves);
+		lacunarity = clampLacunarity(lacunarity);
+		gain = clampGain(gain);
 	}
 
 	@Override
@@ -125,17 +139,32 @@ record PerlinRidge(float frequency, int octaves, float lacunarity, float gain, I
 		return o instanceof PerlinRidge other && other.frequency == this.frequency && other.octaves == this.octaves && other.lacunarity == this.lacunarity && other.gain == this.gain && other.interpolation.equals(this.interpolation);
 	}
 	
-	private static float[] calculateSpectralWeights(int octaves, float lacunarity) {
+	static int clampOctaves(int octaves) {
+		return Math.max(MIN_OCTAVES, Math.min(octaves, MAX_OCTAVES));
+	}
+
+	static float clampLacunarity(float lacunarity) {
+		return (!Float.isFinite(lacunarity) || lacunarity < MIN_LACUNARITY) ? MIN_LACUNARITY : lacunarity;
+	}
+
+	static float clampGain(float gain) {
+		return (!Float.isFinite(gain) || gain < MIN_GAIN) ? MIN_GAIN : gain;
+	}
+
+	static float[] calculateSpectralWeights(int octaves, float lacunarity) {
+		int safeOctaves = clampOctaves(octaves);
+		float safeLacunarity = clampLacunarity(lacunarity);
 		float frequency = 1.0F;
-		float[] spectralWeights = new float[octaves];
-		for(int i = 0; i < spectralWeights.length; i++) {
+		float[] spectralWeights = new float[safeOctaves];
+		for (int i = 0; i < spectralWeights.length; i++) {
 			spectralWeights[i] = NoiseUtil.pow(frequency, -1.0F);
-			frequency *= lacunarity;
+			frequency *= safeLacunarity;
 		}
 		return spectralWeights;
 	}
 	
-	private static float calculateMaxBound(float[] spectralWeights, float gain) {
+	static float calculateMaxBound(float[] spectralWeights, float gain) {
+        float safeGain = clampGain(gain);
         float amp = 2.0F;
         float value = 0.0F;
         float weight = 1.0F;
@@ -145,7 +174,7 @@ record PerlinRidge(float frequency, int octaves, float lacunarity, float gain, I
             weight = noise * amp;
             weight = Math.min(1.0F, Math.max(0.0F, weight));
             value += noise * spectralWeights[curOctave];
-            amp *= gain;
+            amp *= safeGain;
         }
         return value;
 	}
