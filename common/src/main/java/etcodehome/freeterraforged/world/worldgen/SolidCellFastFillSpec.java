@@ -542,29 +542,37 @@ public final class SolidCellFastFillSpec {
 			if (this.verifiedCompiledIndices != null) {
 				return this.verifiedCompiledIndices;
 			}
-			DensityFunction.SinglePointContext p0 = new DensityFunction.SinglePointContext(sampleX + 4, 0, sampleZ + 4);
-			DensityFunction.SinglePointContext p1 = new DensityFunction.SinglePointContext(sampleX + 8, -40, sampleZ + 8);
-			DensityFunction.SinglePointContext p2 = new DensityFunction.SinglePointContext(sampleX + 12, 32, sampleZ + 12);
+			// Probe both underground/mid-altitude points (inside noodle & ore Y-ranges) and
+			// bedrock-slide points (yGradFromY and yGradFromY + 8) where slideOverworld forces
+			// underground toward 15/128 while entrances has no bottom slide, preventing ambiguous
+			// matches when calibrated entrances is the minimum branch of underground.
+			int slideMinY = this.yGradFromY;
+			int slideMidY = this.yGradFromY + 8;
+			DensityFunction.SinglePointContext[] probes = new DensityFunction.SinglePointContext[] {
+				new DensityFunction.SinglePointContext(sampleX + 4, 0, sampleZ + 4),
+				new DensityFunction.SinglePointContext(sampleX + 8, -24, sampleZ + 8),
+				new DensityFunction.SinglePointContext(sampleX + 12, 32, sampleZ + 12),
+				new DensityFunction.SinglePointContext(sampleX + 4, slideMinY, sampleZ + 4),
+				new DensityFunction.SinglePointContext(sampleX + 12, slideMidY, sampleZ + 12)
+			};
 			int n = interpolators.size();
-			double[] a0 = new double[n];
-			double[] a1 = new double[n];
-			double[] a2 = new double[n];
+			double[][] actual = new double[n][probes.length];
 			for (int i = 0; i < n; i++) {
 				DensityFunction df = interpolators.get(i);
 				DensityFunction target = df instanceof DensityFunctions.MarkerOrMarked mm ? mm.wrapped() : df;
-				a0[i] = target.compute(p0);
-				a1[i] = target.compute(p1);
-				a2[i] = target.compute(p2);
+				for (int p = 0; p < probes.length; p++) {
+					actual[i][p] = target.compute(probes[p]);
+				}
 			}
-			int resolvedEnt = this.entrancesUncompiled != null ? findUniqueMatch(this.entrancesUncompiled, p0, p1, p2, a0, a1, a2) : -1;
-			int resolvedUnd = findUniqueMatch(this.undergroundUncompiled, p0, p1, p2, a0, a1, a2);
-			int resolvedNood = this.noodleSelectorUncompiled != null ? findUniqueMatch(this.noodleSelectorUncompiled, p0, p1, p2, a0, a1, a2) : -1;
-			int resolvedOre = findUniqueMatch(this.oreVeininessUncompiled, p0, p1, p2, a0, a1, a2);
-			int resolvedNThick = this.noodleThicknessUncompiled != null ? findUniqueMatch(this.noodleThicknessUncompiled, p0, p1, p2, a0, a1, a2) : -1;
-			int resolvedNRidgeA = this.noodleRidgeAUncompiled != null ? findUniqueMatch(this.noodleRidgeAUncompiled, p0, p1, p2, a0, a1, a2) : -1;
-			int resolvedNRidgeB = this.noodleRidgeBUncompiled != null ? findUniqueMatch(this.noodleRidgeBUncompiled, p0, p1, p2, a0, a1, a2) : -1;
-			int resolvedOreA = this.oreVeinAUncompiled != null ? findUniqueMatch(this.oreVeinAUncompiled, p0, p1, p2, a0, a1, a2) : -1;
-			int resolvedOreB = this.oreVeinBUncompiled != null ? findUniqueMatch(this.oreVeinBUncompiled, p0, p1, p2, a0, a1, a2) : -1;
+			int resolvedEnt = this.entrancesUncompiled != null ? findUniqueMatch(this.entrancesUncompiled, probes, actual) : -1;
+			int resolvedUnd = findUniqueMatch(this.undergroundUncompiled, probes, actual);
+			int resolvedNood = this.noodleSelectorUncompiled != null ? findUniqueMatch(this.noodleSelectorUncompiled, probes, actual) : -1;
+			int resolvedOre = findUniqueMatch(this.oreVeininessUncompiled, probes, actual);
+			int resolvedNThick = this.noodleThicknessUncompiled != null ? findUniqueMatch(this.noodleThicknessUncompiled, probes, actual) : -1;
+			int resolvedNRidgeA = this.noodleRidgeAUncompiled != null ? findUniqueMatch(this.noodleRidgeAUncompiled, probes, actual) : -1;
+			int resolvedNRidgeB = this.noodleRidgeBUncompiled != null ? findUniqueMatch(this.noodleRidgeBUncompiled, probes, actual) : -1;
+			int resolvedOreA = this.oreVeinAUncompiled != null ? findUniqueMatch(this.oreVeinAUncompiled, probes, actual) : -1;
+			int resolvedOreB = this.oreVeinBUncompiled != null ? findUniqueMatch(this.oreVeinBUncompiled, probes, actual) : -1;
 			if ((this.entrancesUncompiled != null && resolvedEnt < 0)
 				|| resolvedUnd < 0
 				|| (this.noodleSelectorUncompiled != null && resolvedNood < 0)
@@ -592,7 +600,7 @@ public final class SolidCellFastFillSpec {
 			};
 			this.verifiedCompiledIndices = result;
 			etcodehome.freeterraforged.FTFCommon.LOGGER.info(
-				"[FTF-SolidCell] Verified compiled interpolators via 3-point identity: ent={}, und={}, nood={}/{}/{}/{}, ore={}/{}/{}",
+				"[FTF-SolidCell] Verified compiled interpolators via 5-point identity: ent={}, und={}, nood={}/{}/{}/{}, ore={}/{}/{}",
 				resolvedEnt, resolvedUnd, resolvedNood, resolvedNThick, resolvedNRidgeA, resolvedNRidgeB,
 				resolvedOre, resolvedOreA, resolvedOreB
 			);
@@ -602,21 +610,23 @@ public final class SolidCellFastFillSpec {
 
 	private static int findUniqueMatch(
 		DensityFunction expected,
-		DensityFunction.SinglePointContext p0,
-		DensityFunction.SinglePointContext p1,
-		DensityFunction.SinglePointContext p2,
-		double[] a0,
-		double[] a1,
-		double[] a2
+		DensityFunction.SinglePointContext[] probes,
+		double[][] actual
 	) {
-		double e0 = expected.compute(p0);
-		double e1 = expected.compute(p1);
-		double e2 = expected.compute(p2);
+		double[] expectedValues = new double[probes.length];
+		for (int p = 0; p < probes.length; p++) {
+			expectedValues[p] = expected.compute(probes[p]);
+		}
 		int match = -1;
-		for (int i = 0; i < a0.length; i++) {
-			if (Math.abs(a0[i] - e0) <= 1.0E-7D
-				&& Math.abs(a1[i] - e1) <= 1.0E-7D
-				&& Math.abs(a2[i] - e2) <= 1.0E-7D) {
+		for (int i = 0; i < actual.length; i++) {
+			boolean allMatch = true;
+			for (int p = 0; p < probes.length; p++) {
+				if (Math.abs(actual[i][p] - expectedValues[p]) > 1.0E-7D) {
+					allMatch = false;
+					break;
+				}
+			}
+			if (allMatch) {
 				if (match >= 0) {
 					return -1; // Ambiguous match
 				}

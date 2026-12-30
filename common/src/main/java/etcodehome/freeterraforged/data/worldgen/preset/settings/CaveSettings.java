@@ -52,9 +52,9 @@ public class CaveSettings {
 			1.0F,
 			1.0F,
 			1.0F,
-			0.4014F,
-			0.1997F,
-			0.0373F,
+			0.15F,
+			0.07F,
+			0.01F,
 			true,
 			false
 		);

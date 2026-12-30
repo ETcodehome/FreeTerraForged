@@ -507,11 +507,24 @@ class CaveGenerationGatingTest {
 			);
 
 			// 13. Verify vanilla carver definitions were not mutated (dimension isolation)
+			// and CaveSettings.makeDefault() carver probabilities match vanilla 1.21.1 defaults.
+			CaveSettings defaultCaves = CaveSettings.makeDefault();
 			for (Holder<ConfiguredWorldCarver<?>> vanillaCarver : vanillaOverworldCarvers) {
+				float vanillaProb = vanillaCarver.value().config().probability;
 				assertTrue(
-					vanillaCarver.value().config().probability > 0.0F,
+					vanillaProb > 0.0F,
 					"Vanilla carver registry entry must remain unmutated for other dimensions: " + vanillaCarver
 				);
+				if (vanillaCarver.is(Carvers.CAVE)) {
+					assertEquals(vanillaProb, defaultCaves.caveCarverProbability, 1.0E-6F,
+						"Default caveCarverProbability must match vanilla Carvers.CAVE");
+				} else if (vanillaCarver.is(Carvers.CAVE_EXTRA_UNDERGROUND)) {
+					assertEquals(vanillaProb, defaultCaves.deepCaveCarverProbability, 1.0E-6F,
+						"Default deepCaveCarverProbability must match vanilla Carvers.CAVE_EXTRA_UNDERGROUND");
+				} else if (vanillaCarver.is(Carvers.CANYON)) {
+					assertEquals(vanillaProb, defaultCaves.ravineCarverProbability, 1.0E-6F,
+						"Default ravineCarverProbability must match vanilla Carvers.CANYON");
+				}
 			}
 		}
 	}
@@ -725,6 +738,134 @@ class CaveGenerationGatingTest {
 			assertEquals(0, riverBreaches, "Zero entrance caves may breach underneath rivers (checked " + riverColsChecked + ")");
 			assertEquals(0, lakeBreaches, "Zero entrance caves may breach underneath lakes (checked " + lakeColsChecked + ")");
 			assertEquals(0, calderaBreaches, "Zero entrance caves may breach underneath volcano calderas (checked " + calderaColsChecked + ")");
+		}
+	}
+
+	@Test
+	@DisplayName("SolidCellFastFillSpec verifies C2ME erased-bounds interpolators unambiguously across cave configs")
+	void testSolidCellFastFillC2meCompiledInterpolatorVerification() {
+		long benchSeed = -7442486958049957310L;
+		Preset ftfDefault = Presets.makeFTFDefault().copy();
+
+		Preset entranceOnly = Presets.makeFTFDefault().copy();
+		zeroAllCarvers(entranceOnly.caves());
+		entranceOnly.caves().entranceCaveProbability = 1.0F;
+
+		Preset allZero = Presets.makeFTFDefault().copy();
+		zeroAllCarvers(allZero.caves());
+
+		Preset allMax = Presets.makeFTFDefault().copy();
+		maxAllCarvers(allMax.caves());
+
+		Preset[] presets = { ftfDefault, entranceOnly, allZero, allMax };
+		String[] names = { "FTF_DEFAULT", "ENTRANCE_ONLY", "ALL_ZERO", "ALL_MAX" };
+		int[][] sampleCoords = { { 0, 0 }, { 105024, 105643 } };
+
+		for (int i = 0; i < presets.length; i++) {
+			Preset preset = presets[i];
+			HolderLookup.Provider lookups = preset.buildPreviewLookups(baseRegistries);
+			HolderGetter<Noise> noises = lookups.lookupOrThrow(FTFRegistries.NOISE);
+			try (GeneratorContext genCtx = GeneratorContext.makeUncached(
+				preset, noises, benchSeed, IPreviewHandler.FACTOR, 0, 1
+			)) {
+				int seaLevel = preset.world().properties.seaLevel;
+				NoiseRouter router = buildBoundRouter(preset, genCtx, seaLevel);
+				List<DensityFunction> erasedForward = extractErasedBoundsInterpolators(router);
+				List<DensityFunction> erasedReversed = new ArrayList<>(erasedForward);
+				java.util.Collections.reverse(erasedReversed);
+				int n = erasedForward.size();
+
+				for (int[] coord : sampleCoords) {
+					SolidCellFastFillSpec specFwd = SolidCellFastFillSpec.analyze(router);
+					assertNotNull(specFwd, "SolidCellFastFillSpec.analyze failed for " + names[i]);
+					assertEquals(n, specFwd.totalInterpolators, "Interpolator count mismatch for " + names[i]);
+					int[] fwdIndices = specFwd.resolveAndVerifyIndices(erasedForward, coord[0], coord[1]);
+					assertNotNull(
+						fwdIndices,
+						"C2ME erased-bounds verification failed (forward) for " + names[i]
+							+ " at (" + coord[0] + "," + coord[1] + ")"
+					);
+					assertEquals(specFwd.entrancesIdx, fwdIndices[0], names[i] + " forward entrancesIdx");
+					assertEquals(specFwd.undergroundIdx, fwdIndices[1], names[i] + " forward undergroundIdx");
+					assertEquals(specFwd.noodleSelectorIdx, fwdIndices[2], names[i] + " forward noodleSelectorIdx");
+					assertEquals(specFwd.oreVeininessIdx, fwdIndices[3], names[i] + " forward oreVeininessIdx");
+
+					SolidCellFastFillSpec specRev = SolidCellFastFillSpec.analyze(router);
+					assertNotNull(specRev, "SolidCellFastFillSpec.analyze failed (rev) for " + names[i]);
+					int[] revIndices = specRev.resolveAndVerifyIndices(erasedReversed, coord[0], coord[1]);
+					assertNotNull(
+						revIndices,
+						"C2ME erased-bounds verification failed (reversed) for " + names[i]
+							+ " at (" + coord[0] + "," + coord[1] + ")"
+					);
+					assertEquals(
+						specRev.entrancesIdx >= 0 ? (n - 1 - specRev.entrancesIdx) : -1,
+						revIndices[0],
+						names[i] + " reversed entrancesIdx"
+					);
+					assertEquals(n - 1 - specRev.undergroundIdx, revIndices[1], names[i] + " reversed undergroundIdx");
+					assertEquals(
+						specRev.noodleSelectorIdx >= 0 ? (n - 1 - specRev.noodleSelectorIdx) : -1,
+						revIndices[2],
+						names[i] + " reversed noodleSelectorIdx"
+					);
+					assertEquals(n - 1 - specRev.oreVeininessIdx, revIndices[3], names[i] + " reversed oreVeininessIdx");
+				}
+			}
+		}
+	}
+
+	private static List<DensityFunction> extractErasedBoundsInterpolators(NoiseRouter boundRouter) {
+		NoiseRouter unwrapped = boundRouter.mapAll(
+			fn -> fn instanceof DensityFunctions.HolderHolder hh ? hh.function().value() : fn
+		);
+		List<DensityFunction> result = new ArrayList<>();
+		Map<DensityFunction, DensityFunction> seen = new java.util.HashMap<>();
+		unwrapped.mapAll(fn -> {
+			DensityFunction existing = seen.get(fn);
+			if (existing != null) {
+				return existing;
+			}
+			seen.put(fn, fn);
+			if (fn instanceof DensityFunctions.Marker marker
+				&& marker.type() == DensityFunctions.Marker.Type.Interpolated) {
+				result.add(new ErasedBoundsInterpolator(marker.wrapped()));
+			}
+			return fn;
+		});
+		return result;
+	}
+
+	/** Simulates C2ME opts-dfc compiled interpolators whose static min/max bounds are erased. */
+	private record ErasedBoundsInterpolator(DensityFunction wrapped) implements DensityFunction {
+		@Override
+		public double compute(FunctionContext ctx) {
+			return this.wrapped.compute(ctx);
+		}
+
+		@Override
+		public void fillArray(double[] arr, ContextProvider ctx) {
+			this.wrapped.fillArray(arr, ctx);
+		}
+
+		@Override
+		public DensityFunction mapAll(Visitor visitor) {
+			return visitor.apply(this);
+		}
+
+		@Override
+		public double minValue() {
+			return -Double.MAX_VALUE;
+		}
+
+		@Override
+		public double maxValue() {
+			return Double.MAX_VALUE;
+		}
+
+		@Override
+		public net.minecraft.util.KeyDispatchDataCodec<? extends DensityFunction> codec() {
+			return this.wrapped.codec();
 		}
 	}
 
