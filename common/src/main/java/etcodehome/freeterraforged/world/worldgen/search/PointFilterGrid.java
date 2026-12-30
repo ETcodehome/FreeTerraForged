@@ -7,12 +7,13 @@ import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 
 /** A single terrain column or a full biome quart with the same filter border as a generated chunk. */
-final class PointFilterGrid implements FilterGrid {
+public final class PointFilterGrid implements FilterGrid {
 	static final int BORDER = ChunkFilterGrid.BORDER;
 	static final int TOTAL_SIZE = BORDER * 2 + 1;
 	static final int QUART_WIDTH = BORDER * 2 + QuartPos.SIZE;
 	static final int TOTAL_CELLS = TOTAL_SIZE * TOTAL_SIZE;
 	private static final ThreadLocal<PointFilterGrid> THREAD_LOCAL = ThreadLocal.withInitial(() -> new PointFilterGrid(TOTAL_SIZE));
+	private static final ThreadLocal<PointFilterGrid> COASTAL_THREAD_LOCAL = ThreadLocal.withInitial(() -> new PointFilterGrid(TOTAL_SIZE));
 
 	private final int width;
 	private final Cell[] cells;
@@ -40,6 +41,14 @@ final class PointFilterGrid implements FilterGrid {
 		boolean sampleCenterClimate
 	) {
 		return populate(THREAD_LOCAL.get(), centerX, centerZ, context, sampleCenterClimate);
+	}
+
+	/**
+	 * Borrow the filtered center cell with climate using a dedicated coastal grid so it cannot
+	 * clobber an active locate sample on this worker thread.
+	 */
+	public static Cell sampleCoastal(GeneratorContext context, int blockX, int blockZ) {
+		return populate(COASTAL_THREAD_LOCAL.get(), blockX, blockZ, context, true).center();
 	}
 
 	static PointFilterGrid populate(

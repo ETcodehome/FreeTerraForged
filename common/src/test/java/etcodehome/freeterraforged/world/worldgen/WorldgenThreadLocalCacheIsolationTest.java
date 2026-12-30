@@ -139,6 +139,19 @@ class WorldgenThreadLocalCacheIsolationTest {
 	}
 
 	@Test
+	void coastalCellCacheIsolatesContextsOnSameThread() {
+		try (GeneratorContext high = plateau(220, 42L); GeneratorContext low = plateau(100, 99L)) {
+			assertEquals(220, high.levels.scale(CellSampler.getCoastalCell(high.lookup, 4, 4).height));
+			assertEquals(0, high.filteredChunkCache.size());
+
+			assertEquals(100, low.levels.scale(CellSampler.getCoastalCell(low.lookup, 4, 4).height));
+			assertEquals(0, low.filteredChunkCache.size());
+
+			assertEquals(220, high.levels.scale(CellSampler.getCoastalCell(high.lookup, 4, 4).height));
+		}
+	}
+
+	@Test
 	void gridRefreshCannotReturnAnotherColumnForTheLastSample() {
 		Preset preset = Presets.makeFTFDefault();
 		var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
@@ -280,6 +293,7 @@ class WorldgenThreadLocalCacheIsolationTest {
 					ctx.filteredChunkCache.getExistingFilteredCell(cx << 4, 0);
 					ctx.biomeSurfaceEnvelope.minimumSurfaceY(ctx, cx << 2, 0);
 					CellSampler.getCachedOrLookup(ctx.lookup, cx << 4, 0, true);
+					CellSampler.getCoastalCell(ctx.lookup, cx << 4, 0);
 					depthFn.compute(new DensityFunction.SinglePointContext(cx << 4, 150, 0));
 					return null;
 				});

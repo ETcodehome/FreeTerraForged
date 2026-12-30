@@ -30,6 +30,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainCategory;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
+import etcodehome.freeterraforged.world.worldgen.search.PointFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, DensityFunction fallback) implements MarkerFunction.Mapped {
@@ -50,6 +51,39 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 
 	public static Cell getCachedOrLookup(WorldLookup lookup, int blockX, int blockZ, boolean sampleClimate) {
 		return WorldgenThreadCaches.current().cellSampler2d.getAndUpdate(lookup, blockX, blockZ, sampleClimate);
+	}
+
+	/** Check all nested scopes so locate and preview queries keep their own source. */
+	public static boolean hasLookupOverride(WorldLookup lookup) {
+		for (LookupFrame frame = LOOKUP_OVERRIDE.get(); frame != null; frame = frame.previous) {
+			if (frame.owner == lookup) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Return the filtered climate cell at a coastal candidate without materializing a whole region.
+	 * Bounded queries keep their own source, including when a different lookup is on top of the scope stack.
+	 */
+	public static Cell getCoastalCell(WorldLookup lookup, int blockX, int blockZ) {
+		var context = lookup.getContext();
+		if (context == null || context.filteredChunkCache == null || hasLookupOverride(lookup)) {
+			return getCachedOrLookup(lookup, blockX, blockZ, true);
+		}
+		Cell cached = context.filteredChunkCache.getExistingFilteredCell(blockX, blockZ);
+		if (cached != null) {
+			return cached;
+		}
+		long ownerId = lookup.cacheGenerationId();
+		long packedPos = PosUtil.pack(blockX, blockZ);
+		WorldgenThreadCaches.CoastalCellCache coastalCache = WorldgenThreadCaches.current().coastalCellCache;
+		Cell pointCached = coastalCache.getIfPresent(ownerId, packedPos);
+		if (pointCached != null) {
+			return pointCached;
+		}
+		return coastalCache.put(ownerId, packedPos, PointFilterGrid.sampleCoastal(context, blockX, blockZ));
 	}
 
 	/**

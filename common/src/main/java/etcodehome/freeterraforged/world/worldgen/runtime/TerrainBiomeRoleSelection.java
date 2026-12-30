@@ -12,6 +12,7 @@ import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
 import etcodehome.freeterraforged.world.worldgen.biome.DeterministicParameterIndex;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
 import etcodehome.freeterraforged.world.worldgen.biome.WetlandBiomeTags;
@@ -30,6 +31,23 @@ public final class TerrainBiomeRoleSelection {
 	 */
 	static final int QUART_VORONOI_MIN_OFFSET = -2;
 	static final int QUART_VORONOI_MAX_OFFSET = 5;
+	private static final int QUART_WIDTH = QUART_VORONOI_MAX_OFFSET - QUART_VORONOI_MIN_OFFSET + 1;
+	private static final int[] COASTAL_PROBES = coastalProbeOrder();
+
+	// Sort once by squared distance to the center (1.5, 1.5), then by the original Z/X visit order.
+	private static int[] coastalProbeOrder() {
+		int[] order = new int[QUART_WIDTH * QUART_WIDTH];
+		for (int i = 0; i < order.length; i++) {
+			int dx = 2 * (i % QUART_WIDTH + QUART_VORONOI_MIN_OFFSET) - 3;
+			int dz = 2 * (i / QUART_WIDTH + QUART_VORONOI_MIN_OFFSET) - 3;
+			order[i] = (dx * dx + dz * dz) * order.length + i;
+		}
+		java.util.Arrays.sort(order);
+		for (int i = 0; i < order.length; i++) {
+			order[i] %= order.length;
+		}
+		return order;
+	}
 
 	/**
 	 * Depth margin (blocks below {@code levels.water}) beyond which an open-ocean quart outside
@@ -218,40 +236,51 @@ public final class TerrainBiomeRoleSelection {
 			return null;
 		}
 
-		// Find the closest dry land cell inside this quart's exact 8x8 BiomeManager Voronoi footprint
-		int centerX2 = baseX * 2 + 3;
-		int centerZ2 = baseZ * 2 + 3;
-		int bestDistSq = Integer.MAX_VALUE;
-		int bestX = 0;
-		int bestZ = 0;
-
-		for (int dz = QUART_VORONOI_MIN_OFFSET; dz <= QUART_VORONOI_MAX_OFFSET; dz++) {
-			int bz = baseZ + dz;
-			int ddz = (bz * 2) - centerZ2;
-			for (int dx = QUART_VORONOI_MIN_OFFSET; dx <= QUART_VORONOI_MAX_OFFSET; dx++) {
-				int bx = baseX + dx;
-				int ddx = (bx * 2) - centerX2;
-				int distSq = ddx * ddx + ddz * ddz;
-				if (distSq >= bestDistSq) {
-					continue;
-				}
-				Cell probe = CellSampler.getCachedOrLookup(lookup, bx, bz, false);
-				if (levels.scale(probe.height) >= levels.waterLevel && !isSubmerged(probe, levels.water)) {
-					bestDistSq = distSq;
-					bestX = bx;
-					bestZ = bz;
-				}
+		// Reuse the climate point across heights. Each provider still applies its own biome table.
+		WorldgenThreadCaches.CoastalColumnMru column = lookup.getContext() != null && !CellSampler.hasLookupOverride(lookup)
+			? WorldgenThreadCaches.current().coastalColumnMru : null;
+		long owner = lookup.cacheGenerationId();
+		Climate.TargetPoint target;
+		if (column != null && column.matches(owner, quartX, quartZ)) {
+			target = column.target();
+		} else {
+			target = coastalTarget(lookup, heightmap, levels, baseX, baseZ);
+			if (column != null) {
+				column.remember(owner, quartX, quartZ, target);
 			}
 		}
+		return target == null ? null : nonOceanCandidates.findValue(target);
+	}
 
-		if (bestDistSq == Integer.MAX_VALUE) {
+	private static Climate.TargetPoint coastalTarget(
+		WorldLookup lookup, Heightmap heightmap, Levels levels, int baseX, int baseZ
+	) {
+		Cell dryCell = null;
+		for (int index : COASTAL_PROBES) {
+			int bx = baseX + index % QUART_WIDTH + QUART_VORONOI_MIN_OFFSET;
+			int bz = baseZ + index / QUART_WIDTH + QUART_VORONOI_MIN_OFFSET;
+			// Cliff relaxation and erosion leave columns below ground at their original
+			// height. A fractional height above water can still be below the first dry block.
+			Cell local = CellSampler.getCachedOrLookup(lookup, bx, bz, false);
+			if (local.height <= levels.ground && levels.scale(local.height) < levels.waterLevel) {
+				continue;
+			}
+			Cell probe = CellSampler.getCoastalCell(lookup, bx, bz);
+			if (levels.scale(probe.height) >= levels.waterLevel && !isSubmerged(probe, levels.water)) {
+				dryCell = probe;
+				break;
+			}
+		}
+		if (dryCell == null) {
 			return null;
 		}
-
-		Cell dryCell = CellSampler.getCachedOrLookup(lookup, bestX, bestZ, true);
-		float c = CellSampler.Field.CONTINENT.readFinite(dryCell, heightmap);
+		// Field.CONTINENT writes back to the cell. Filtered region cells are shared.
+		float c = CellSampler.computeContinentalness(dryCell, levels, heightmap.controlPoints());
+		if (!Float.isFinite(c)) {
+			throw new IllegalStateException("Non-finite coastal continentalness " + c);
+		}
 		float w = CellSampler.Field.WEIRDNESS.readFinite(dryCell, heightmap);
-		Climate.TargetPoint dryTarget = new Climate.TargetPoint(
+		return new Climate.TargetPoint(
 			Climate.quantizeCoord(dryCell.temperature),
 			Climate.quantizeCoord(dryCell.moisture),
 			Climate.quantizeCoord(c),
@@ -259,7 +288,6 @@ public final class TerrainBiomeRoleSelection {
 			Climate.quantizeCoord(0.0F),
 			Climate.quantizeCoord(w)
 		);
-		return nonOceanCandidates.findValue(dryTarget);
 	}
 
 	public static boolean isOceanBiome(Holder<Biome> holder) {
