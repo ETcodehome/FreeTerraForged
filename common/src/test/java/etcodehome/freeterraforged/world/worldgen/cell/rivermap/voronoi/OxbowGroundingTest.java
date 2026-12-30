@@ -144,6 +144,9 @@ public class OxbowGroundingTest {
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(presetJson)).getOrThrow();
+        // Historical Issue #431 oxbow grounding regression test authored prior to glaciers and waterfalls
+        preset.glaciers().enabled = false;
+        preset.rivers().waterfalls.enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 1510588915648571752L)) {
@@ -260,6 +263,9 @@ public class OxbowGroundingTest {
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(presetJson)).getOrThrow();
+        // Historical Issue #431 tall-mountains oxbow regression test authored prior to glaciers and waterfalls
+        preset.glaciers().enabled = false;
+        preset.rivers().waterfalls.enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 377185327963139333L)) {

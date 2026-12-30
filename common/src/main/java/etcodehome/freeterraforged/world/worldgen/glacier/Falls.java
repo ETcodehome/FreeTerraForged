@@ -407,19 +407,65 @@ public final class Falls {
             return r;
         }
         // block by block: the water as it lies, how steep it is, and what it becomes
-        float[] was = new float[m + 1], now = new float[m + 1];
-        boolean[] steep = new boolean[m + 1], lake = new boolean[m + 1];
+        float[] was = new float[m + 1];
+        boolean[] steep = new boolean[m + 1];
+        int seg = 0;
         for (int i = 0; i <= m; i++) {
-            was[i] = at(s, r.waterY, i) / unit;
+            while (seg < n - 2 && s[seg + 1] <= i) {
+                seg++;
+            }
+            float wy = s[seg + 1] <= i ? r.waterY[n - 1]
+                : r.waterY[seg] + (r.waterY[seg + 1] - r.waterY[seg]) * (i - s[seg]) / Math.max(1.0E-4F, s[seg + 1] - s[seg]);
+            was[i] = wy / unit;
         }
+        boolean anySteep = false;
         for (int i = 0; i <= m; i++) {
             int a = Math.max(0, i - (int) OVER / 2), b = Math.min(m, a + (int) OVER);
-            steep[i] = (was[a] - was[b]) / Math.max(1, b - a) > STEEP;
-            float x = at(s, r.xs, i), z = at(s, r.zs, i);
-            for (int l = 0; l < lakes.length && !lake[i]; l++) {
-                lake[i] = Ground.covers(lakes[l], x, z, 0.0F);
+            boolean st = (was[a] - was[b]) / Math.max(1, b - a) > STEEP;
+            steep[i] = st;
+            anySteep |= st;
+        }
+        if (!anySteep) {
+            return r;
+        }
+        // Only check lakes whose bounding box overlaps this reach
+        boolean[] lake = new boolean[m + 1];
+        int nearLakeCount = 0;
+        HydrologyGraph.LakeBasin[] nearLakes = null;
+        if (lakes.length > 0) {
+            for (int l = 0; l < lakes.length; l++) {
+                HydrologyGraph.LakeBasin lb = lakes[l];
+                if (!(lb.maxX < r.minX || lb.minX > r.maxX || lb.maxZ < r.minZ || lb.minZ > r.maxZ)) {
+                    if (nearLakes == null) {
+                        nearLakes = new HydrologyGraph.LakeBasin[Math.min(lakes.length, 8)];
+                    } else if (nearLakeCount == nearLakes.length) {
+                        nearLakes = Arrays.copyOf(nearLakes, nearLakes.length * 2);
+                    }
+                    nearLakes[nearLakeCount++] = lb;
+                }
             }
         }
+        if (nearLakeCount > 0) {
+            seg = 0;
+            for (int i = 0; i <= m; i++) {
+                while (seg < n - 2 && s[seg + 1] <= i) {
+                    seg++;
+                }
+                float x, z;
+                if (s[seg + 1] <= i) {
+                    x = r.xs[n - 1];
+                    z = r.zs[n - 1];
+                } else {
+                    float t = (i - s[seg]) / Math.max(1.0E-4F, s[seg + 1] - s[seg]);
+                    x = r.xs[seg] + (r.xs[seg + 1] - r.xs[seg]) * t;
+                    z = r.zs[seg] + (r.zs[seg + 1] - r.zs[seg]) * t;
+                }
+                for (int l = 0; l < nearLakeCount && !lake[i]; l++) {
+                    lake[i] = Ground.covers(nearLakes[l], x, z, 0.0F);
+                }
+            }
+        }
+        float[] now = new float[m + 1];
         // no fall in a lake or right at its edge, and none to below one that is still to come: the river cut a trench through it
         float[] least = new float[m + 1];
         for (int i = m; i >= 0; i--) {

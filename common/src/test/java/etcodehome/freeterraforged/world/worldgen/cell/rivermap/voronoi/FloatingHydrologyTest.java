@@ -301,6 +301,8 @@ public class FloatingHydrologyTest {
     void testNoFloatingLakesAbovePerimeterOrInletsOutlets() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeFTFDefault();
+        // Lake perimeter rim audit; avoid triggering unrelated multi-square glacier builds on scattered lake chunks
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         long[] seeds = { 42L, 1337L };
@@ -525,8 +527,9 @@ public class FloatingHydrologyTest {
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(brisingrJson)).getOrThrow();
-        // Historical coordinate regression test authored prior to stepped waterfalls
+        // Historical coordinate regression test authored prior to stepped waterfalls and glaciers
         preset.rivers().waterfalls.enabled = false;
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         long seed = 377185327963139333L;
@@ -720,8 +723,9 @@ public class FloatingHydrologyTest {
 
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Preset.DIRECT_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(vanillaProJson)).getOrThrow();
-        // Historical coordinate regression test authored prior to stepped waterfalls
+        // Historical coordinate regression test authored prior to stepped waterfalls and glaciers
         preset.rivers().waterfalls.enabled = false;
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
         long seed = WorldOptions.parseSeed("meow").orElseThrow();
 

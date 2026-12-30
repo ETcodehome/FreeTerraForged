@@ -80,6 +80,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -120,9 +121,10 @@ class RiverMaskingAndObstructionRegressionTest {
     private static HolderLookup.Provider vanillaLookup;
     private static MappedRegistry<Biome> biomeRegistry;
     private static Climate.ParameterList<Holder<Biome>> biomeParams;
+    private static WorldgenHarness sharedHarness;
 
     @BeforeAll
-    static void bootstrap() {
+    static void bootstrap() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         vanillaLookup = VanillaRegistries.createLookup();
@@ -153,195 +155,194 @@ class RiverMaskingAndObstructionRegressionTest {
             mapped.add(com.mojang.datafixers.util.Pair.of(pair.getFirst(), biomeRegistry.getHolderOrThrow(key)));
         }
         biomeParams = new Climate.ParameterList<>(mapped);
+        sharedHarness = WorldgenHarness.create(Presets.makeFTFDefault(), SEED);
+    }
+
+    @AfterAll
+    static void tearDown() {
+        if (sharedHarness != null) {
+            sharedHarness.close();
+            sharedHarness = null;
+        }
     }
 
     @Test
     @DisplayName("Root Cause 1: ScreeFeature.erodeDesert must not overwrite river water columns with sandstone or terracotta")
     void desertScreeMustNotFillRiverWaterColumns() throws Exception {
-        Preset preset = Presets.makeFTFDefault();
-        try (WorldgenHarness h = WorldgenHarness.create(preset, SEED)) {
-            ChunkResult res = h.generateChunk(DESERT_RIVER_CHUNK, true);
-            Levels levels = h.ctx.levels;
-            int oceanY = levels.scale(levels.water);
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        WorldgenHarness h = sharedHarness;
+        ChunkResult res = h.generateChunk(DESERT_RIVER_CHUNK, true);
+        Levels levels = h.ctx.levels;
+        int oceanY = levels.scale(levels.water);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
-            List<String> filledCols = new ArrayList<>();
-            for (int idx = 0; idx < 256; idx++) {
-                Cell cell = res.filteredCells[idx];
-                if (!cell.terrain.isRiver() || cell.riverWaterLevel <= 0.0F) {
-                    continue;
-                }
-                int bedY = levels.scale(cell.height);
-                int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
-                if (waterY <= bedY) {
-                    continue;
-                }
-                int wx = DESERT_RIVER_CHUNK.getBlockX(idx & 15);
-                int wz = DESERT_RIVER_CHUNK.getBlockZ(idx >> 4);
-                BlockState atWaterY = res.chunk.getBlockState(pos.set(wx, waterY, wz));
-                if (!atWaterY.is(Blocks.WATER) && !atWaterY.is(Blocks.ICE)) {
-                    filledCols.add(String.format(Locale.ROOT,
-                            "(%d,%d) bedY=%d waterY=%d grad=%.3f block=%s flow=%s",
-                            wx, wz, bedY, waterY, cell.gradient,
-                            BuiltInRegistries.BLOCK.getKey(atWaterY.getBlock()).getPath(), cell.hasFlow));
-                }
+        List<String> filledCols = new ArrayList<>();
+        for (int idx = 0; idx < 256; idx++) {
+            Cell cell = res.filteredCells[idx];
+            if (!cell.terrain.isRiver() || cell.riverWaterLevel <= 0.0F) {
+                continue;
             }
-
-            assertEquals(0, filledCols.size(), () ->
-                    "ScreeFeature.erodeDesert overwrote " + filledCols.size()
-                            + " desert river water columns with solid blocks (first 5: "
-                            + filledCols.subList(0, Math.min(5, filledCols.size())) + ")");
+            int bedY = levels.scale(cell.height);
+            int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
+            if (waterY <= bedY) {
+                continue;
+            }
+            int wx = DESERT_RIVER_CHUNK.getBlockX(idx & 15);
+            int wz = DESERT_RIVER_CHUNK.getBlockZ(idx >> 4);
+            BlockState atWaterY = res.chunk.getBlockState(pos.set(wx, waterY, wz));
+            if (!atWaterY.is(Blocks.WATER) && !atWaterY.is(Blocks.ICE)) {
+                filledCols.add(String.format(Locale.ROOT,
+                        "(%d,%d) bedY=%d waterY=%d grad=%.3f block=%s flow=%s",
+                        wx, wz, bedY, waterY, cell.gradient,
+                        BuiltInRegistries.BLOCK.getKey(atWaterY.getBlock()).getPath(), cell.hasFlow));
+            }
         }
+
+        assertEquals(0, filledCols.size(), () ->
+                "ScreeFeature.erodeDesert overwrote " + filledCols.size()
+                        + " desert river water columns with solid blocks (first 5: "
+                        + filledCols.subList(0, Math.min(5, filledCols.size())) + ")");
     }
 
     @Test
     @DisplayName("Root Cause 2: Every hasFlow river column must have integer waterY > scaledBedY so placeRiverWater places water")
     void riverFlowColumnsMustHavePositiveIntegerWaterDepth() throws Exception {
-        Preset preset = Presets.makeFTFDefault();
-        try (WorldgenHarness h = WorldgenHarness.create(preset, SEED)) {
-            Levels levels = h.ctx.levels;
-            int oceanY = levels.scale(levels.water);
-            List<String> dryFlowCols = new ArrayList<>();
+        WorldgenHarness h = sharedHarness;
+        Levels levels = h.ctx.levels;
+        int oceanY = levels.scale(levels.water);
+        List<String> dryFlowCols = new ArrayList<>();
 
-            for (ChunkPos cp : List.of(DESERT_RIVER_CHUNK, BADLANDS_RIVER_CHUNK)) {
-                Cell[] raw = h.ctx.rawChunkCache.getRawChunk(cp.x, cp.z);
-                for (int idx = 0; idx < 256; idx++) {
-                    Cell cell = raw[idx];
-                    if (!cell.hasFlow || !cell.terrain.isRiver()) {
-                        continue;
-                    }
-                    int bedY = levels.scale(cell.height);
-                    int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
-                    if (waterY <= bedY) {
-                        dryFlowCols.add(String.format(Locale.ROOT,
-                                "(%d,%d) bed=%d(%.2f) water=%d(%.2f) flowMag=%d",
-                                cp.getBlockX(idx & 15), cp.getBlockZ(idx >> 4),
-                                bedY, cell.height * levels.terrainScaleFactor,
-                                waterY, cell.riverWaterLevel * levels.terrainScaleFactor,
-                                (cell.flowAngle >>> 5) & 7));
-                    }
-                }
-            }
-
-            assertEquals(0, dryFlowCols.size(), () ->
-                    "VoronoiRiverCarver emitted " + dryFlowCols.size()
-                            + " hasFlow=true RIVER cells where integer scaledBedY >= waterY, leaving solid biome-painted blocks at waterY (first 5: "
-                            + dryFlowCols.subList(0, Math.min(5, dryFlowCols.size())) + ")");
-        }
-    }
-
-    @Test
-    @DisplayName("Root Cause 3: TerrainFilters/Tiles.closeSides must never raise a hasFlow river cell above its raw bed or water level")
-    void tilesCloseSidesMustNotRaiseRiverFlowCells() throws Exception {
-        Preset preset = Presets.makeFTFDefault();
-        try (WorldgenHarness h = WorldgenHarness.create(preset, SEED)) {
-            Levels levels = h.ctx.levels;
-            Cell[] raw = h.ctx.rawChunkCache.getRawChunk(CANYON_CLOSE_SIDES_CHUNK.x, CANYON_CLOSE_SIDES_CHUNK.z);
-            Cell[] filtered = h.ctx.filteredChunkCache.getFilteredChunk(CANYON_CLOSE_SIDES_CHUNK.x, CANYON_CLOSE_SIDES_CHUNK.z);
-
-            List<String> raisedRiverCols = new ArrayList<>();
+        for (ChunkPos cp : List.of(DESERT_RIVER_CHUNK, BADLANDS_RIVER_CHUNK)) {
+            Cell[] raw = h.ctx.rawChunkCache.getRawChunk(cp.x, cp.z);
             for (int idx = 0; idx < 256; idx++) {
-                Cell r = raw[idx];
-                Cell f = filtered[idx];
-                if (!r.hasFlow || !r.terrain.isRiver()) {
-                    continue;
-                }
-                if (f.height > r.height + 1.0e-5F || (f.riverWaterLevel > 0.0F && f.height >= f.riverWaterLevel)) {
-                    raisedRiverCols.add(String.format(Locale.ROOT,
-                            "(%d,%d) rawBed=%.2f filtBed=%.2f water=%.2f rawTerr=%s filtTerr=%s filtFlow=%s",
-                            CANYON_CLOSE_SIDES_CHUNK.getBlockX(idx & 15),
-                            CANYON_CLOSE_SIDES_CHUNK.getBlockZ(idx >> 4),
-                            r.height * levels.terrainScaleFactor,
-                            f.height * levels.terrainScaleFactor,
-                            f.riverWaterLevel * levels.terrainScaleFactor,
-                            r.terrain.getName(), f.terrain.getName(), f.hasFlow));
-                }
-            }
-
-            assertEquals(0, raisedRiverCols.size(), () ->
-                    "TerrainFilters/Tiles.closeSides raised " + raisedRiverCols.size()
-                            + " hasFlow=true river cells above their carved bed/water level (first 5: "
-                            + raisedRiverCols.subList(0, Math.min(5, raisedRiverCols.size())) + ")");
-        }
-    }
-
-    @Test
-    @DisplayName("Root Cause 4: No solid blocks may remain directly above river water surfaces after placeRiverWater and buildSurface")
-    void riverColumnsMustHaveNoSolidBlocksAboveWaterSurface() throws Exception {
-        Preset preset = Presets.makeFTFDefault();
-        try (WorldgenHarness h = WorldgenHarness.create(preset, SEED)) {
-            ChunkResult res = h.generateChunk(AQUIFER_OVERHANG_CHUNK, false);
-            Levels levels = h.ctx.levels;
-            int oceanY = levels.scale(levels.water);
-            int maxY = h.boundSettings.noiseSettings().minY() + h.boundSettings.noiseSettings().height() - 1;
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-
-            List<String> roofedCols = new ArrayList<>();
-            for (int idx = 0; idx < 256; idx++) {
-                Cell cell = res.filteredCells[idx];
-                if (!cell.terrain.isRiver() || cell.riverWaterLevel <= 0.0F) {
+                Cell cell = raw[idx];
+                if (!cell.hasFlow || !cell.terrain.isRiver()) {
                     continue;
                 }
                 int bedY = levels.scale(cell.height);
                 int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
                 if (waterY <= bedY) {
-                    continue;
-                }
-                int wx = AQUIFER_OVERHANG_CHUNK.getBlockX(idx & 15);
-                int wz = AQUIFER_OVERHANG_CHUNK.getBlockZ(idx >> 4);
-                for (int y = waterY + 1; y <= Math.min(maxY, waterY + 16); y++) {
-                    BlockState st = res.chunk.getBlockState(pos.set(wx, y, wz));
-                    if (!st.isAir() && st.getFluidState().isEmpty()) {
-                        roofedCols.add(String.format(Locale.ROOT,
-                                "(%d,%d) bedY=%d waterY=%d solidAtY=%d block=%s atWaterY=%s",
-                                wx, wz, bedY, waterY, y,
-                                BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath(),
-                                BuiltInRegistries.BLOCK.getKey(res.chunk.getBlockState(pos.set(wx, waterY, wz)).getBlock()).getPath()));
-                        break;
-                    }
+                    dryFlowCols.add(String.format(Locale.ROOT,
+                            "(%d,%d) bed=%d(%.2f) water=%d(%.2f) flowMag=%d",
+                            cp.getBlockX(idx & 15), cp.getBlockZ(idx >> 4),
+                            bedY, cell.height * levels.terrainScaleFactor,
+                            waterY, cell.riverWaterLevel * levels.terrainScaleFactor,
+                            (cell.flowAngle >>> 5) & 7));
                 }
             }
-
-            assertEquals(0, roofedCols.size(), () ->
-                    "Found " + roofedCols.size()
-                            + " river columns with solid blocks floating above waterY after fillFromNoise + placeRiverWater + buildSurface: "
-                            + roofedCols);
         }
+
+        assertEquals(0, dryFlowCols.size(), () ->
+                "VoronoiRiverCarver emitted " + dryFlowCols.size()
+                        + " hasFlow=true RIVER cells where integer scaledBedY >= waterY, leaving solid biome-painted blocks at waterY (first 5: "
+                        + dryFlowCols.subList(0, Math.min(5, dryFlowCols.size())) + ")");
+    }
+
+    @Test
+    @DisplayName("Root Cause 3: TerrainFilters/Tiles.closeSides must never raise a hasFlow river cell above its raw bed or water level")
+    void tilesCloseSidesMustNotRaiseRiverFlowCells() throws Exception {
+        WorldgenHarness h = sharedHarness;
+        Levels levels = h.ctx.levels;
+        Cell[] raw = h.ctx.rawChunkCache.getRawChunk(CANYON_CLOSE_SIDES_CHUNK.x, CANYON_CLOSE_SIDES_CHUNK.z);
+        Cell[] filtered = h.ctx.filteredChunkCache.getFilteredChunk(CANYON_CLOSE_SIDES_CHUNK.x, CANYON_CLOSE_SIDES_CHUNK.z);
+
+        List<String> raisedRiverCols = new ArrayList<>();
+        for (int idx = 0; idx < 256; idx++) {
+            Cell r = raw[idx];
+            Cell f = filtered[idx];
+            if (!r.hasFlow || !r.terrain.isRiver()) {
+                continue;
+            }
+            if (f.height > r.height + 1.0e-5F || (f.riverWaterLevel > 0.0F && f.height >= f.riverWaterLevel)) {
+                raisedRiverCols.add(String.format(Locale.ROOT,
+                        "(%d,%d) rawBed=%.2f filtBed=%.2f water=%.2f rawTerr=%s filtTerr=%s filtFlow=%s",
+                        CANYON_CLOSE_SIDES_CHUNK.getBlockX(idx & 15),
+                        CANYON_CLOSE_SIDES_CHUNK.getBlockZ(idx >> 4),
+                        r.height * levels.terrainScaleFactor,
+                        f.height * levels.terrainScaleFactor,
+                        f.riverWaterLevel * levels.terrainScaleFactor,
+                        r.terrain.getName(), f.terrain.getName(), f.hasFlow));
+            }
+        }
+
+        assertEquals(0, raisedRiverCols.size(), () ->
+                "TerrainFilters/Tiles.closeSides raised " + raisedRiverCols.size()
+                        + " hasFlow=true river cells above their carved bed/water level (first 5: "
+                        + raisedRiverCols.subList(0, Math.min(5, raisedRiverCols.size())) + ")");
+    }
+
+    @Test
+    @DisplayName("Root Cause 4: No solid blocks may remain directly above river water surfaces after placeRiverWater and buildSurface")
+    void riverColumnsMustHaveNoSolidBlocksAboveWaterSurface() throws Exception {
+        WorldgenHarness h = sharedHarness;
+        ChunkResult res = h.generateChunk(AQUIFER_OVERHANG_CHUNK, false);
+        Levels levels = h.ctx.levels;
+        int oceanY = levels.scale(levels.water);
+        int maxY = h.boundSettings.noiseSettings().minY() + h.boundSettings.noiseSettings().height() - 1;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        List<String> roofedCols = new ArrayList<>();
+        for (int idx = 0; idx < 256; idx++) {
+            Cell cell = res.filteredCells[idx];
+            if (!cell.terrain.isRiver() || cell.riverWaterLevel <= 0.0F) {
+                continue;
+            }
+            int bedY = levels.scale(cell.height);
+            int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
+            if (waterY <= bedY) {
+                continue;
+            }
+            int wx = AQUIFER_OVERHANG_CHUNK.getBlockX(idx & 15);
+            int wz = AQUIFER_OVERHANG_CHUNK.getBlockZ(idx >> 4);
+            for (int y = waterY + 1; y <= Math.min(maxY, waterY + 16); y++) {
+                BlockState st = res.chunk.getBlockState(pos.set(wx, y, wz));
+                if (!st.isAir() && st.getFluidState().isEmpty()) {
+                    roofedCols.add(String.format(Locale.ROOT,
+                            "(%d,%d) bedY=%d waterY=%d solidAtY=%d block=%s atWaterY=%s",
+                            wx, wz, bedY, waterY, y,
+                            BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath(),
+                            BuiltInRegistries.BLOCK.getKey(res.chunk.getBlockState(pos.set(wx, waterY, wz)).getBlock()).getPath()));
+                    break;
+                }
+            }
+        }
+
+        assertEquals(0, roofedCols.size(), () ->
+                "Found " + roofedCols.size()
+                        + " river columns with solid blocks floating above waterY after fillFromNoise + placeRiverWater + buildSurface: "
+                        + roofedCols);
     }
 
     @Test
     @DisplayName("Root Cause 5: RiverGasketFeature horizontal gasket ceiling on neighboring river columns must never enter the water column")
     void riverGasketNeighborCeilingMustNotEnterRiverWaterColumn() throws Exception {
-        Preset preset = Presets.makeFTFDefault();
-        try (WorldgenHarness h = WorldgenHarness.create(preset, SEED)) {
-            Levels levels = h.ctx.levels;
-            Cell[] filtered = h.ctx.filteredChunkCache.getFilteredChunk(DESERT_RIVER_CHUNK.x, DESERT_RIVER_CHUNK.z);
-            int riverColsChecked = 0;
-            List<String> violations = new ArrayList<>();
-            for (int idx = 0; idx < 256; idx++) {
-                Cell cell = filtered[idx];
-                if (!RiverGasketFeature.isGasketWaterColumn(cell)) {
-                    continue;
-                }
-                int bedY = levels.scale(cell.height);
-                int waterY = RiverGasketFeature.resolveTargetWaterY(cell, levels);
-                if (waterY <= bedY) {
-                    continue;
-                }
-                riverColsChecked++;
-                int gasketCeilingY = RiverGasketFeature.resolveNeighborGasketCeilingY(cell, levels);
-                if (gasketCeilingY > bedY) {
-                    violations.add(String.format(Locale.ROOT,
-                            "(%d,%d) bedY=%d waterY=%d gasketCeilingY=%d",
-                            DESERT_RIVER_CHUNK.getBlockX(idx & 15), DESERT_RIVER_CHUNK.getBlockZ(idx >> 4),
-                            bedY, waterY, gasketCeilingY));
-                }
+        WorldgenHarness h = sharedHarness;
+        Levels levels = h.ctx.levels;
+        Cell[] filtered = h.ctx.filteredChunkCache.getFilteredChunk(DESERT_RIVER_CHUNK.x, DESERT_RIVER_CHUNK.z);
+        int riverColsChecked = 0;
+        List<String> violations = new ArrayList<>();
+        for (int idx = 0; idx < 256; idx++) {
+            Cell cell = filtered[idx];
+            if (!RiverGasketFeature.isGasketWaterColumn(cell)) {
+                continue;
             }
-            assertTrue(riverColsChecked > 10, "Expected river water columns in DESERT_RIVER_CHUNK");
-            assertEquals(0, violations.size(), () ->
-                    "RiverGasketFeature horizontal gasket ceiling entered river water volume on "
-                            + violations.size() + " columns: " + violations.subList(0, Math.min(5, violations.size())));
+            int bedY = levels.scale(cell.height);
+            int waterY = RiverGasketFeature.resolveTargetWaterY(cell, levels);
+            if (waterY <= bedY) {
+                continue;
+            }
+            riverColsChecked++;
+            int gasketCeilingY = RiverGasketFeature.resolveNeighborGasketCeilingY(cell, levels);
+            if (gasketCeilingY > bedY) {
+                violations.add(String.format(Locale.ROOT,
+                        "(%d,%d) bedY=%d waterY=%d gasketCeilingY=%d",
+                        DESERT_RIVER_CHUNK.getBlockX(idx & 15), DESERT_RIVER_CHUNK.getBlockZ(idx >> 4),
+                        bedY, waterY, gasketCeilingY));
+            }
         }
+        assertTrue(riverColsChecked > 10, "Expected river water columns in DESERT_RIVER_CHUNK");
+        assertEquals(0, violations.size(), () ->
+                "RiverGasketFeature horizontal gasket ceiling entered river water volume on "
+                        + violations.size() + " columns: " + violations.subList(0, Math.min(5, violations.size())));
     }
 
     // ---- Shared minimal real-worldgen harness (no Mixin runtime required) ----

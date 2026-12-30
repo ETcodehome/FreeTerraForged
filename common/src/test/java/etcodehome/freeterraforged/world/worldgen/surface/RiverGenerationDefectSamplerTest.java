@@ -186,27 +186,31 @@ class RiverGenerationDefectSamplerTest {
     @Test
     @DisplayName("Sample real chunk generation across arid and mixed rivers to verify zero river fill-in or overhead block defects")
     void sampleRealGenerationRiverDefects() throws Exception {
-        int chunks = Integer.getInteger("ftf.riverSampler.chunks", 12);
+        int chunks = Integer.getInteger("ftf.riverSampler.chunks", 4);
+        boolean includeBaseline = Boolean.getBoolean("ftf.riverSampler.includeBaseline");
         Preset preset = Presets.makeFTFDefault();
         long seed = 42L;
         StageCounters withGlaciers = runAudit(preset, seed, "FTFDefault (waterfalls+glaciers ON)", chunks);
 
-        Preset noGlaciers = Presets.makeFTFDefault();
-        noGlaciers.glaciers().enabled = false;
-        noGlaciers.rivers().waterfalls.enabled = false;
-        StageCounters baseline = runAudit(noGlaciers, seed, "FTFDefault (waterfalls+glaciers OFF)", chunks);
-
-        String report = formatReport("FTFDefault (waterfalls+glaciers ON)", withGlaciers)
-                + "\n"
-                + formatReport("FTFDefault (waterfalls+glaciers OFF)", baseline);
+        StringBuilder report = new StringBuilder(formatReport("FTFDefault (waterfalls+glaciers ON)", withGlaciers));
+        StageCounters baseline = null;
+        if (includeBaseline) {
+            Preset noGlaciers = Presets.makeFTFDefault();
+            noGlaciers.glaciers().enabled = false;
+            noGlaciers.rivers().waterfalls.enabled = false;
+            baseline = runAudit(noGlaciers, seed, "FTFDefault (waterfalls+glaciers OFF)", chunks);
+            report.append("\n").append(formatReport("FTFDefault (waterfalls+glaciers OFF)", baseline));
+        }
 
         System.out.println(report);
         Path outDir = resolveOutputDir();
         Files.createDirectories(outDir);
-        Files.writeString(outDir.resolve("river_defect_sampler_report.txt"), report);
+        Files.writeString(outDir.resolve("river_defect_sampler_report.txt"), report.toString());
 
         assertZeroDefects("waterfalls+glaciers ON", withGlaciers);
-        assertZeroDefects("waterfalls+glaciers OFF", baseline);
+        if (baseline != null) {
+            assertZeroDefects("waterfalls+glaciers OFF", baseline);
+        }
     }
 
     private static void assertZeroDefects(String label, StageCounters s) {

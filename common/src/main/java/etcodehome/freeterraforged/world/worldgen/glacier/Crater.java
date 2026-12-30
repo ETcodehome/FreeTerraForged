@@ -29,9 +29,19 @@ final class Crater {
       return Crater.Volcanoes.cones(heightmap, x0, z0, side);
    }
 
+   /** Pre-collects all active stratovolcano instances inside a world-space bounding box. */
+   static List<MetaRegionInstance> activeCalderasInBounds(Heightmap heightmap, int minX, int minZ, int maxX, int maxZ) {
+      return Crater.Volcanoes.activeCalderasInBounds(heightmap, minX, minZ, maxX, maxZ);
+   }
+
    /** Whether a river reach's carving influence intersects an active stratovolcano caldera rim. */
    static boolean touchesActiveCaldera(Heightmap heightmap, HydrologyGraph.RiverReach reach) {
       return Crater.Volcanoes.touchesActiveCaldera(heightmap, reach);
+   }
+
+   /** Fast overload using pre-collected active stratovolcano instances for the continent domain. */
+   static boolean touchesActiveCaldera(List<MetaRegionInstance> activeVolcanoes, HydrologyGraph.RiverReach reach) {
+      return Crater.Volcanoes.touchesActiveCaldera(activeVolcanoes, reach);
    }
 
    record Cone(int x, int z, float radius) {
@@ -54,6 +64,22 @@ final class Crater {
          return cones;
       }
 
+      static List<MetaRegionInstance> activeCalderasInBounds(Heightmap heightmap, int minX, int minZ, int maxX, int maxZ) {
+         if (heightmap == null || heightmap.metaRegions() == null) {
+            return List.of();
+         }
+         List<MetaRegionInstance> out = null;
+         for (MetaRegionInstance m : heightmap.metaRegions().collectInstancesInBounds(minX, minZ, maxX, maxZ)) {
+            if (m.payload instanceof StratovolcanoSpec volcano && volcano.activeCrater) {
+               if (out == null) {
+                  out = new ArrayList<>();
+               }
+               out.add(m);
+            }
+         }
+         return out == null ? List.of() : out;
+      }
+
       static boolean touchesActiveCaldera(Heightmap heightmap, HydrologyGraph.RiverReach reach) {
          if (heightmap == null || heightmap.metaRegions() == null || reach == null) {
             return false;
@@ -65,6 +91,13 @@ final class Crater {
             (int)Math.ceil(reach.maxX + pad),
             (int)Math.ceil(reach.maxZ + pad)
          );
+         return touchesActiveCaldera(nearby, reach);
+      }
+
+      static boolean touchesActiveCaldera(List<MetaRegionInstance> nearby, HydrologyGraph.RiverReach reach) {
+         if (nearby == null || nearby.isEmpty() || reach == null) {
+            return false;
+         }
          for (MetaRegionInstance m : nearby) {
             if (!(m.payload instanceof StratovolcanoSpec volcano) || !volcano.activeCrater) {
                continue;

@@ -70,8 +70,9 @@ public class HydrologyTopologyRealismTest {
     void testSmoothDrainageTransitionsWithoutSheerCliffsOrSinkholes() throws IOException {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeFTFDefault();
-        // Smooth bank-step audit (<= 4 blk/step); intentional waterfall drops are audited separately
+        // Smooth bank-step audit (<= 4 blk/step); intentional waterfall drops and glaciers are audited separately
         preset.rivers().waterfalls.enabled = false;
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         long[] seeds = { 42L, 1337L };
@@ -87,8 +88,9 @@ public class HydrologyTopologyRealismTest {
     void testNoVerticalRiverEmbankmentWalls() throws IOException {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeFTFDefault();
-        // Smooth valley-wall audit; intentional waterfall cliff faces are audited separately
+        // Smooth valley-wall audit; intentional waterfall cliff faces and glaciers are audited separately
         preset.rivers().waterfalls.enabled = false;
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {

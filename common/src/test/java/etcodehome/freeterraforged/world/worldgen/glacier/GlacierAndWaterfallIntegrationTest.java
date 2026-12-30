@@ -144,11 +144,12 @@ public class GlacierAndWaterfallIntegrationTest {
 	public void testWaterfallPlanningToggle() {
 		RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
 
+		// Single-continent box around (-6929, -8302) on seed 42 (avoids solving 3 continents twice)
 		Preset enabled = Presets.makeFTFDefault();
 		enabled.glaciers().enabled = false;
 		HolderGetter<Noise> enabledNoise = enabled.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 		try (GeneratorContext ctx = new GeneratorContext(enabled, enabledNoise, 42L)) {
-			java.util.List<Places.Fall> falls = Places.falls(ctx, -4000, -4000, 4000, 4000);
+			java.util.List<Places.Fall> falls = Places.falls(ctx, -9000, -10000, -5000, -6000);
 			assertFalse(falls.isEmpty(), "Expected planned waterfalls in default preset on seed 42");
 		}
 
@@ -157,7 +158,7 @@ public class GlacierAndWaterfallIntegrationTest {
 		disabled.rivers().waterfalls.enabled = false;
 		HolderGetter<Noise> disabledNoise = disabled.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 		try (GeneratorContext ctx = new GeneratorContext(disabled, disabledNoise, 42L)) {
-			java.util.List<Places.Fall> falls = Places.falls(ctx, -4000, -4000, 4000, 4000);
+			java.util.List<Places.Fall> falls = Places.falls(ctx, -9000, -10000, -5000, -6000);
 			assertTrue(falls.isEmpty(), "Expected zero waterfalls when rivers.waterfalls.enabled=false");
 		}
 	}
