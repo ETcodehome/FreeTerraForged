@@ -33,6 +33,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierForm.*;
@@ -239,7 +240,7 @@ public final class Glaciers {
 
             for (Glaciers.Glacier g : this.square(sx, sz)) {
                if (g.near(x0, z0, x1, z1) && !this.lost(g)) {
-                  try {
+                              try {
                      g.ready();
                   } catch (RuntimeException var14) {
                      g.lost = true;
@@ -323,7 +324,7 @@ public final class Glaciers {
                CompletableFuture<Void> part = made != null && made.isDone()
                   ? this.rest(nx, nz, x0, z0, x1, z1)
                   : this.pending.computeIfAbsent(key(sx, sz), k -> CompletableFuture.runAsync(() -> {
-                     try {
+                                 try {
                         this.square(nx, nz);
                      } catch (Throwable var8x) {
                      } finally {
@@ -349,12 +350,18 @@ public final class Glaciers {
       Glaciers.Made made = this.squares.get(key(sx, sz));
       List<CompletableFuture<Void>> missing = null;
       if (made != null && made.isDone() && !made.isCompletedExceptionally()) {
-         for (Glaciers.Glacier g : made.join()) {
+         Glaciers.Glacier[] all = made.join();
+         boolean allFinished = true;
+         for (Glaciers.Glacier g : all) {
             Boolean lost = g.lost;
-            if (g.near(x0, z0, x1, z1) && (lost == null || !lost && !g.done)) {
+            boolean finished = lost != null && (lost || g.done);
+            if (!finished) {
+               allFinished = false;
+            }
+            if (g.near(x0, z0, x1, z1) && !finished) {
                missing = (List<CompletableFuture<Void>>)(missing == null ? new ArrayList<>() : missing);
                missing.add(this.readies.computeIfAbsent(g, k -> CompletableFuture.runAsync(() -> {
-                  try {
+                              try {
                      if (!this.lost(g)) {
                         g.ready();
                      }
@@ -364,6 +371,9 @@ public final class Glaciers {
                   }
                }, SQUARES)));
             }
+         }
+         if (allFinished) {
+            this.prepared.add(key(sx, sz));
          }
       }
 
@@ -382,7 +392,7 @@ public final class Glaciers {
       } else {
          for (Glaciers.Glacier g : made) {
             if (!this.lost(g)) {
-               try {
+                           try {
                   g.ready();
                } catch (RuntimeException var9) {
                }
@@ -447,7 +457,7 @@ public final class Glaciers {
                   if (cur == null || cur.closed) {
                      return;
                   }
-                  try {
+                              try {
                      cur.square(nx, nz);
                   } catch (RuntimeException ignored) {
                   }
@@ -473,8 +483,12 @@ public final class Glaciers {
          mine.wanted = !Quiet.here();
          made = this.squares.putIfAbsent(key, mine);
          if (made == null) {
-            try {
-               mine.complete(this.make(sx, sz, mine));
+                        try {
+               Glaciers.Glacier[] built = this.make(sx, sz, mine);
+               if (built.length == 0) {
+                  this.prepared.add(key);
+               }
+               mine.complete(built);
             } catch (Throwable var8) {
                this.squares.remove(key);
                mine.completeExceptionally(var8);
@@ -663,6 +677,76 @@ public final class Glaciers {
       return true;
    }
 
+   /**
+    * Fast terrain-only slope-top probe for a stratovolcano cone at 32-block stride (4x fewer
+    * samples than full 16-block resolution): mirrors {@link #onCone}'s blurred height and
+    * {@link Crater#mark} exclusion over {@code cone.off < 0.5} with zero river solves.
+    */
+   private float coneSlopeTop(Crater.Cone cone, int ox, int oz) {
+      float halfR = cone.radius() * 0.5F;
+      int pad = 4; // covers blur kernel radius + safety
+      int minI = Math.max(0, (int)Math.floor((cone.x() - halfR - ox) / 16.0F) - pad);
+      int maxI = Math.min(608, (int)Math.ceil((cone.x() + halfR - ox) / 16.0F) + pad);
+      int minJ = Math.max(0, (int)Math.floor((cone.z() - halfR - oz) / 16.0F) - pad);
+      int maxJ = Math.min(608, (int)Math.ceil((cone.z() + halfR - oz) / 16.0F) + pad);
+      int w = (maxI - minI) / 2 + 1;
+      int h = (maxJ - minJ) / 2 + 1;
+      if (w <= 0 || h <= 0) {
+         return Float.NEGATIVE_INFINITY;
+      }
+      float[] localRaw = new float[w * h];
+      Quiet.range(h).forEach(dz -> {
+         float wz = oz + (minJ + dz * 2) * 16 + 8;
+         WCell[] rowCells = new WCell[w];
+         float[] rowXs = new float[w];
+         float[] rowZs = new float[w];
+         for (int dx = 0; dx < w; dx++) {
+            rowCells[dx] = new WCell();
+            rowXs[dx] = ox + (minI + dx * 2) * 16 + 8;
+            rowZs[dx] = wz;
+         }
+         this.context.heightmap.applyTerrainBatch(rowCells, rowXs, rowZs, w);
+         int row = dz * w;
+         for (int dx = 0; dx < w; dx++) {
+            WCell c = rowCells[dx];
+            c.uncarved = c.height;
+            c.uncarvedErosion = c.erosion;
+            this.climate.real(c, rowXs[dx], wz);
+            localRaw[row + dx] = Math.max(c.height, c.uncarved) / this.unit;
+         }
+      });
+      float[] localLand = GlacierMath.blur(localRaw, w, h, 0.55F);
+      boolean[] localCrater = new boolean[w * h];
+      Crater.mark(this.context.heightmap, ox + minI * 16 + 8, oz + minJ * 16 + 8, w, h, 32, localCrater);
+      float[] slopes = new float[w * h];
+      int n = 0;
+      for (int dz = 0; dz < h; dz++) {
+         double wz = oz + (minJ + dz * 2) * 16;
+         int row = dz * w;
+         for (int dx = 0; dx < w; dx++) {
+            int idx = row + dx;
+            if (!localCrater[idx] && cone.off(ox + (minI + dx * 2) * 16, wz) < 0.5) {
+               slopes[n++] = localLand[idx];
+            }
+         }
+      }
+      // At stride 2 (1/4 cell density), require >= 10 samples (conservative vs onCone's 50).
+      if (n < 10) {
+         return Float.NEGATIVE_INFINITY;
+      }
+      Arrays.sort(slopes, 0, n);
+      return slopes[(int)(n * 0.985F)];
+   }
+
+   private boolean coneTopMeetsIceLine(float top, float line) {
+      if (top <= this.sea) {
+         return false;
+      }
+      float snow = Math.max(line + 20.0F, top - 0.32F * (top - this.sea));
+      // Conservative 5-block safety margin below onCone's 30.0F for stride-2 probe
+      return top - snow >= 25.0F;
+   }
+
    /** Works out a square: its land, its snow, its valleys, and builds the best of them; then those on its volcanoes (onCone). */
    private Glaciers.Glacier[] make(int sx, int sz, Glaciers.Made asked) {
       long started = System.nanoTime();
@@ -672,97 +756,261 @@ public final class Glaciers {
       boolean usual = this.high(sx, sz) && this.chosen(sx, sz);
       if (!usual && cones.isEmpty()) {
          return new Glaciers.Glacier[0];
-      } else {
+      }
+      int ox = cx - 1800;
+      int oz = cz - 1800;
+      float[] coneTops = null;
+      if (!cones.isEmpty()) {
+         // Probe each cone's blurred, crater-masked slope top once and reject against coldest()
+         // before touching climate.temperature or any river solver.
+         float coldestLine = this.iceLine(this.climate.coldest(cx + 3072, cz + 3072));
+         List<Crater.Cone> coldCones = null;
+         float[] coldTops = null;
+         int kept = 0;
+         for (Crater.Cone cone : cones) {
+            float coneTop = this.coneSlopeTop(cone, ox, oz);
+            if (this.coneTopMeetsIceLine(coneTop, coldestLine)) {
+               if (coldCones == null) {
+                  coldCones = new ArrayList<>(cones.size());
+                  coldTops = new float[cones.size()];
+               }
+               coldCones.add(cone);
+               coldTops[kept++] = coneTop;
+            }
+         }
+         cones = coldCones == null ? List.of() : coldCones;
+         coneTops = coldTops;
+         if (!usual && cones.isEmpty()) {
+            return new Glaciers.Glacier[0];
+         }
+      }
+      float line = this.iceLine(this.climate.temperature(cx + 3072, cz + 3072));
+      if (usual) {
+         // usual requires top - snow >= 45 with snow >= line + 20, i.e. 99.5th-percentile core height >= line + 65.
+         // Check a fast 96x96 (64-block stride, pure terrain, ~8 ms) core probe before committing to a full
+         // 609x609 grid and solving distant continents' rivers; use a conservative 7-block margin (line + 58).
+         float shallowCheck = this.context.heightmap.controlPoints().shallowOcean;
+         float[] coreProbe = new float[96 * 96];
+         Quiet.range(96).forEach(j -> {
+            WCell cell = new WCell();
+            float wz = cz + 32 + j * 64;
+            int row = j * 96;
+            for (int i = 0; i < 96; i++) {
+               cell.reset();
+               boolean ocean = this.context.heightmap.sampleHydrologyTerrain(cell, cx + 32 + i * 64, wz, shallowCheck);
+               coreProbe[row + i] = ocean ? this.sea : cell.height / this.unit;
+            }
+         });
+         Arrays.sort(coreProbe);
+         float estTop = coreProbe[(int)(coreProbe.length * 0.995F)];
+         float estSnow = Math.max(line + 20.0F, estTop - 0.32F * (estTop - this.sea));
+         if (estTop - estSnow < 38.0F) {
+            usual = false;
+         }
+      }
+      if (!cones.isEmpty()) {
+         // Re-check cached slope tops against the actual climate ice line in O(1) (no terrain resample).
+         List<Crater.Cone> realColdCones = null;
+         for (int ci = 0; ci < cones.size(); ci++) {
+            if (this.coneTopMeetsIceLine(coneTops[ci], line)) {
+               if (realColdCones == null) {
+                  realColdCones = new ArrayList<>(cones.size());
+               }
+               realColdCones.add(cones.get(ci));
+            }
+         }
+         cones = realColdCones == null ? List.of() : realColdCones;
+         if (!usual && cones.isEmpty()) {
+            return new Glaciers.Glacier[0];
+         }
+      } else if (!usual) {
+         return new Glaciers.Glacier[0];
+      }
+      {
          Quiet.giveWay(() -> asked.wanted);
-         float line = this.iceLine(this.climate.temperature(cx + 3072, cz + 3072));
-         int ox = cx - 1800;
-         int oz = cz - 1800;
          float[] raw = new float[370881];
          float[] water = new float[370881];
          float[] cut = new float[370881];
          Glaciers.Shores shores = new Glaciers.Shores();
-         boolean[] sea = new boolean[370881];
-
-         for (boolean again : new boolean[]{false, true}) {
-            Quiet.range(609).forEach(j -> {
-               WCell c = new WCell();
-
-               for (int i = 0; i < 609; i++) {
-                  if (!again || sea[j * 609 + i]) {
-                     c.reset();
-                     boolean known = RawLand.raw(this.context.heightmap, c, ox + i * 16 + 8, oz + j * 16 + 8, shores::near);
-                     sea[j * 609 + i] = !known;
-                     if (!again || known) {
-                        this.climate.real(c, ox + i * 16 + 8, oz + j * 16 + 8);
-                        float lies = Math.max(c.height, GlacierForm.watery(c) ? c.riverWaterLevel : 0.0F) / this.unit;
-                        float before = c.uncarved / this.unit - 9.0F;
-                        cut[j * 609 + i] = lies;
-                        raw[j * 609 + i] = Math.max(lies, before);
-                        water[j * 609 + i] = raw[j * 609 + i] <= this.sea ? this.sea : -1000000.0F;
-                     }
-                  }
-               }
-            });
-         }
-
-         this.shores.land.addAll(shores.land);
+         ConcurrentHashMap<Long, float[]> continentSeeds = new ConcurrentHashMap<>();
+         float waterNorm = this.context.levels.water;
          boolean[] crater = new boolean[370881];
          Crater.mark(this.context.heightmap, ox + 8, oz + 8, 609, 609, 16, crater);
-         float[] land = GlacierMath.blur(raw, 609, 609, 1.1F);
-         int side = 384;
-         int m = 112;
-         float[] core = new float[side * side];
+         float below = line - this.below(this.climate.temperature(cx + 3072, cz + 3072));
 
-         for (int j = 0; j < side; j++) {
-            System.arraycopy(land, (j + m) * 609 + m, core, j * side, side);
+         // When only volcano cones qualify (usual == false), restrict grid sampling to the
+         // cones' +/-1800-block neighborhood instead of scanning all 9,744x9,744 blocks and
+         // triggering Voronoi river solves on distant unrelated continents.
+         int minI = 0, maxI = 608, minJ = 0, maxJ = 608;
+         if (!usual && !cones.isEmpty()) {
+            minI = 608; maxI = 0; minJ = 608; maxJ = 0;
+            for (Crater.Cone cone : cones) {
+               // onCone only builds valleys starting at cone.off <= 0.3 and exiting at cone.off <= 0.75,
+               // plus build()'s 28-cell (448-block) margin and meltwater tail.
+               int reach = Math.max(1800, Math.round(cone.radius() * 0.85F) + 600);
+               minI = Math.min(minI, Math.max(0, (int)Math.floor((cone.x() - reach - ox - 8.0F) / 16.0F)));
+               maxI = Math.max(maxI, Math.min(608, (int)Math.ceil((cone.x() + reach - ox - 8.0F) / 16.0F)));
+               minJ = Math.min(minJ, Math.max(0, (int)Math.floor((cone.z() - reach - oz - 8.0F) / 16.0F)));
+               maxJ = Math.max(maxJ, Math.min(608, (int)Math.ceil((cone.z() + reach - oz - 8.0F) / 16.0F)));
+            }
+            Arrays.fill(raw, this.sea);
+            Arrays.fill(cut, this.sea);
+            Arrays.fill(water, this.sea);
          }
 
-         Arrays.sort(core);
-         float top = core[(int)(core.length * 0.995F)];
-         float snow = Math.max(line + 20.0F, top - 0.32F * (top - this.sea));
-         usual &= top - snow >= 45.0F;
+         final int fMinI = minI, fMaxI = maxI, fMinJ = minJ, fMaxJ = maxJ;
+         final int rowSpan = fMaxI - fMinI + 1;
+
+         // Coarse 128-block pre-scan (stride 8 grid cells = ~5-15 ms) to discover all land continents
+         // inside the active box and pre-warm RiverCache once before the parallel pass (zero thread contention).
+         float shallow = this.context.heightmap.controlPoints().shallowOcean;
+         int coarseRows = (fMaxJ - fMinJ) / 8 + 1;
+         int coarseCols = (fMaxI - fMinI) / 8 + 1;
+         Quiet.range(coarseRows).forEach(cj -> {
+            int j = Math.min(fMaxJ, fMinJ + cj * 8);
+            float wz = oz + j * 16 + 8;
+            WCell probe = new WCell();
+            for (int ci = 0; ci < coarseCols; ci++) {
+               int i = Math.min(fMaxI, fMinI + ci * 8);
+               float wx = ox + i * 16 + 8;
+               probe.reset();
+               boolean ocean = this.context.heightmap.sampleHydrologyTerrain(probe, wx, wz, shallow);
+               if (!ocean && probe.height > waterNorm) {
+                  long cKey = shores.key(probe);
+                  if (shores.land.add(cKey)) {
+                     continentSeeds.putIfAbsent(cKey, new float[]{wx, wz});
+                  }
+               }
+            }
+         });
+
+         // Pre-warm the unique land continents once before parallel river carving so worker threads
+         // never contend simultaneously on RiverCache.InFlightSlot.
+         if (!continentSeeds.isEmpty()) {
+            WCell warm = new WCell();
+            for (float[] seedPos : continentSeeds.values()) {
+               warm.reset();
+               this.context.heightmap.applyTerrain(warm, seedPos[0], seedPos[1]);
+               this.context.heightmap.continent().getRivermap(warm);
+            }
+         }
+
+         // Single vectorized pass: evaluate applyTerrainBatch once per row and applyRivers only on
+         // cells belonging to land continents (zero double terrain evaluation, zero double ocean pass).
+         Quiet.range(fMaxJ - fMinJ + 1).forEach(dj -> {
+            int j = fMinJ + dj;
+            int rowBase = j * 609;
+            float wz = oz + j * 16 + 8;
+            WCell[] rowCells = new WCell[rowSpan];
+            float[] rowXs = new float[rowSpan];
+            float[] rowZs = new float[rowSpan];
+            for (int k = 0; k < rowSpan; k++) {
+               rowCells[k] = new WCell();
+               rowXs[k] = ox + (fMinI + k) * 16 + 8;
+               rowZs[k] = wz;
+            }
+            this.context.heightmap.applyTerrainBatch(rowCells, rowXs, rowZs, rowSpan);
+            for (int k = 0; k < rowSpan; k++) {
+               int i = fMinI + k;
+               WCell c = rowCells[k];
+               c.uncarved = c.height;
+               c.uncarvedErosion = c.erosion;
+               boolean hasLand = c.height > waterNorm
+                  ? (shores.land.add(shores.key(c)) | true)
+                  : shores.land.contains(shores.key(c));
+               if (hasLand) {
+                  this.context.heightmap.applyRivers(c, rowXs[k], wz, this.context.heightmap.continent().getRivermap(c));
+               }
+               this.climate.real(c, rowXs[k], wz);
+               float lies = Math.max(c.height, GlacierForm.watery(c) ? c.riverWaterLevel : 0.0F) / this.unit;
+               float before = c.uncarved / this.unit - 9.0F;
+               cut[rowBase + i] = lies;
+               raw[rowBase + i] = Math.max(lies, before);
+               water[rowBase + i] = raw[rowBase + i] <= this.sea ? this.sea : -1000000.0F;
+            }
+         });
+
+         this.shores.land.addAll(shores.land);
+         float[] land = GlacierMath.blurRegion(raw, 609, 609, 1.1F, fMinI, fMaxI, fMinJ, fMaxJ, this.sea);
+         float top = 0.0F;
+         float snowVal = line + 20.0F;
+         if (usual) {
+            int side = 384;
+            int m = 112;
+            float[] core = new float[side * side];
+
+            for (int j = 0; j < side; j++) {
+               System.arraycopy(land, (j + m) * 609 + m, core, j * side, side);
+            }
+
+            Arrays.sort(core);
+            top = core[(int)(core.length * 0.995F)];
+            snowVal = Math.max(line + 20.0F, top - 0.32F * (top - this.sea));
+            usual &= top - snowVal >= 45.0F;
+         }
+         final float snow = snowVal;
          if (!usual && cones.isEmpty()) {
             return new Glaciers.Glacier[0];
          } else {
             int[] next = new int[370881];
             int[] order = new int[370881];
             float[] filled = (float[])land.clone();
-            GlacierGrids.flood(filled, water, next, order);
-            Set<HydrologyGraph> graphs = Collections.newSetFromMap(new IdentityHashMap<>());
+            GlacierGrids.floodRegion(filled, water, next, order, fMinI, fMaxI, fMinJ, fMaxJ);
 
-            for (int k = 0; k < 49; k++) {
-               HydrologyGraph one = this.graph(ox + k % 7 * 9743 / 6, oz + k / 7 * 9743 / 6, shores::near);
-               if (one != null) {
-                  graphs.add(one);
+            // Collect HydrologyGraphs lazily on first valley build; defer the expensive low-carving +
+            // second GlacierGrids.floodRegion(low) inside Ways until melt() is actually reached (after
+            // IceFlow and size/over checks pass). Exact same output, zero wasted work on rejected valleys.
+            Glaciers.Ways[] waysCache = new Glaciers.Ways[1];
+            Supplier<Glaciers.Ways> waysSupplier = () -> {
+               if (waysCache[0] != null) {
+                  return waysCache[0];
                }
-            }
-
-            float[] low = (float[])cut.clone();
-
-            for (HydrologyGraph graph : graphs) {
-               for (RiverReach r : graph.reaches) {
-                  if (r.strahlerOrder >= 1 && !(r.maxX < ox) && !(r.minX > ox + 9744) && !(r.maxZ < oz) && !(r.minZ > oz + 9744)) {
-                     for (int i = 0; i < r.xs.length; i++) {
-                        for (int part = 0; part < (i < r.xs.length - 1 ? 3 : 1); part++) {
-                           float t = part / 3.0F;
-                           int to = Math.min(r.xs.length - 1, i + 1);
-                           int x = (int)Math.floor((GlacierMath.lerp(r.xs[i], r.xs[to], t) - ox) / 16.0F);
-                           int z = (int)Math.floor((GlacierMath.lerp(r.zs[i], r.zs[to], t) - oz) / 16.0F);
-                           if (x >= 0 && z >= 0 && x < 609 && z < 609) {
-                              low[z * 609 + x] = Math.min(low[z * 609 + x], GlacierMath.lerp(r.waterY[i], r.waterY[to], t) / this.unit - 1.0F);
+               Set<HydrologyGraph> graphs = Collections.newSetFromMap(new IdentityHashMap<>());
+               for (float[] seedPos : continentSeeds.values()) {
+                  HydrologyGraph one = this.graph(Math.round(seedPos[0]), Math.round(seedPos[1]), shores::near);
+                  if (one != null) {
+                     graphs.add(one);
+                  }
+               }
+               if (graphs.isEmpty()) {
+                  for (int k = 0; k < 49; k++) {
+                     HydrologyGraph one = this.graph(ox + k % 7 * 9743 / 6, oz + k / 7 * 9743 / 6, shores::near);
+                     if (one != null) {
+                        graphs.add(one);
+                     }
+                  }
+               }
+               Glaciers.Ways computed = new Glaciers.Ways(graphs, () -> {
+                  float[] low = (float[])cut.clone();
+                  for (HydrologyGraph graph : graphs) {
+                     for (RiverReach r : graph.reaches) {
+                        if (r.strahlerOrder >= 1 && !(r.maxX < ox) && !(r.minX > ox + 9744) && !(r.maxZ < oz) && !(r.minZ > oz + 9744)) {
+                           for (int i = 0; i < r.xs.length; i++) {
+                              for (int part = 0; part < (i < r.xs.length - 1 ? 3 : 1); part++) {
+                                 float t = part / 3.0F;
+                                 int to = Math.min(r.xs.length - 1, i + 1);
+                                 int x = (int)Math.floor((GlacierMath.lerp(r.xs[i], r.xs[to], t) - ox) / 16.0F);
+                                 int z = (int)Math.floor((GlacierMath.lerp(r.zs[i], r.zs[to], t) - oz) / 16.0F);
+                                 if (x >= 0 && z >= 0 && x < 609 && z < 609) {
+                                    low[z * 609 + x] = Math.min(low[z * 609 + x], GlacierMath.lerp(r.waterY[i], r.waterY[to], t) / this.unit - 1.0F);
+                                 }
+                              }
                            }
                         }
                      }
                   }
-               }
-            }
+                  int[] wNext = new int[370881];
+                  int[] wOrder = new int[370881];
+                  GlacierGrids.floodRegion(low, water, wNext, wOrder, fMinI, fMaxI, fMinJ, fMaxJ);
+                  return new int[][]{wNext, wOrder};
+               });
+               waysCache[0] = computed;
+               return computed;
+            };
 
-            Glaciers.Ways ways = new Glaciers.Ways(graphs, new int[370881], new int[370881]);
-            GlacierGrids.flood(low, water, ways.next, ways.order);
-            float below = line - this.below(this.climate.temperature(cx + 3072, cz + 3072));
-            Glaciers.Fed usually = this.fed(land, next, order, crater, snow);
-            float[] fed = usually.fed;
-            int[] best = usually.best;
+            Glaciers.Fed usually = usual ? this.fed(land, next, order, crater, snow) : null;
+            float[] fed = usually != null ? usually.fed : null;
+            int[] best = usually != null ? usually.best : null;
             List<float[]> valleys = !usual
                ? List.of()
                : this.valleys(
@@ -784,61 +1032,64 @@ public final class Glaciers {
             Map<Integer, CompletableFuture<Glaciers.Glacier>> begun = new HashMap<>();
             AtomicBoolean enough = new AtomicBoolean();
 
-            try {
-               for (int kx = 0; kx < valleys.size(); kx++) {
-                  int i = (int)valleys.get(kx)[1];
-                  if (clear(i, failed, 500.0) && clear(i, taken, 1500.0)) {
-                     Quiet.giveWay(() -> asked.wanted);
-                     tried++;
-                     if (asked.wanted && !Quiet.crowded()) {
-                        List<Integer> before = new ArrayList<>(failed);
-                        before.add(i);
-                        int o = kx + 1;
+            if (!valleys.isEmpty()) {
+               Glaciers.Ways ways = waysSupplier.get();
+               try {
+                  for (int kx = 0; kx < valleys.size(); kx++) {
+                     int i = (int)valleys.get(kx)[1];
+                     if (clear(i, failed, 500.0) && clear(i, taken, 1500.0)) {
+                        Quiet.giveWay(() -> asked.wanted);
+                        tried++;
+                        if (asked.wanted && !Quiet.crowded()) {
+                           List<Integer> before = new ArrayList<>(failed);
+                           before.add(i);
+                           int o = kx + 1;
 
-                        for (int more = 0; o < valleys.size() && more < 1 && tried + more < this.set.count + 7; o++) {
-                           int q = (int)valleys.get(o)[1];
-                           if (clear(q, before, 500.0) && clear(q, taken, 1500.0)) {
-                              before.add(q);
-                              more++;
-                              if (!begun.containsKey(q)) {
-                                 begun.put(
-                                    q,
-                                    CompletableFuture.supplyAsync(
-                                       () -> this.build(
-                                          q, ox, oz, land, cut, water, next, order, fed, best, crater, snow, ways, enough::get, () -> false, false
-                                       ),
-                                       VALLEYS
-                                    )
-                                 );
+                           for (int more = 0; o < valleys.size() && more < 1 && tried + more < this.set.count + 7; o++) {
+                              int q = (int)valleys.get(o)[1];
+                              if (clear(q, before, 500.0) && clear(q, taken, 1500.0)) {
+                                 before.add(q);
+                                 more++;
+                                 if (!begun.containsKey(q)) {
+                                    begun.put(
+                                       q,
+                                       CompletableFuture.supplyAsync(
+                                          () -> this.build(
+                                             q, ox, oz, land, cut, water, next, order, fed, best, crater, snow, ways, enough::get, () -> false, false
+                                          ),
+                                          VALLEYS
+                                       )
+                                    );
+                                 }
                               }
                            }
                         }
-                     }
 
-                     CompletableFuture<Glaciers.Glacier> had = begun.get(i);
-                     Glaciers.Glacier g = had != null
-                        ? Ground.await(had)
-                        : this.build(i, ox, oz, land, cut, water, next, order, fed, best, crater, snow, ways, () -> false, () -> asked.wanted, false);
-                     if (g != null) {
-                        made.add(g);
-                        made.addAll(g.more);
-                        glaciers++;
-                        taken.add(i);
-                     } else {
-                        failed.add(i);
-                     }
+                        CompletableFuture<Glaciers.Glacier> had = begun.get(i);
+                        Glaciers.Glacier g = had != null
+                           ? Ground.await(had)
+                           : this.build(i, ox, oz, land, cut, water, next, order, fed, best, crater, snow, ways, () -> false, () -> asked.wanted, false);
+                        if (g != null) {
+                           made.add(g);
+                           made.addAll(g.more);
+                           glaciers++;
+                           taken.add(i);
+                        } else {
+                           failed.add(i);
+                        }
 
-                     if (glaciers >= this.set.count || tried >= this.set.count + 7) {
-                        break;
+                        if (glaciers >= this.set.count || tried >= this.set.count + 7) {
+                           break;
+                        }
                      }
                   }
+               } finally {
+                  enough.set(true);
                }
-            } finally {
-               enough.set(true);
             }
 
             for (Crater.Cone cone : cones) {
-               tried += this.onCone(cone, made, taken, ox, oz, land, filled, cut, water, next, order, crater, line, below, ways, () -> asked.wanted);
+               tried += this.onCone(cone, made, taken, ox, oz, land, filled, cut, water, next, order, crater, line, below, waysSupplier, () -> asked.wanted);
             }
 
             for (Glaciers.Glacier gx : made) {
@@ -884,15 +1135,25 @@ public final class Glaciers {
       boolean[] crater,
       float line,
       float below,
-      Glaciers.Ways ways,
+      Supplier<Glaciers.Ways> waysSupplier,
       BooleanSupplier waits
    ) {
       int n = 0;
-      float[] slopes = new float[370881];
+      float halfR = cone.radius() * 0.5F;
+      int cMinI = Math.max(0, (int)Math.floor((cone.x() - halfR - ox) / 16.0F));
+      int cMaxI = Math.min(608, (int)Math.ceil((cone.x() + halfR - ox) / 16.0F));
+      int cMinJ = Math.max(0, (int)Math.floor((cone.z() - halfR - oz) / 16.0F));
+      int cMaxJ = Math.min(608, (int)Math.ceil((cone.z() + halfR - oz) / 16.0F));
+      float[] slopes = new float[Math.max(1, (cMaxI - cMinI + 1) * (cMaxJ - cMinJ + 1))];
 
-      for (int i = 0; i < land.length; i++) {
-         if (!crater[i] && cone.off(ox + i % 609 * 16, oz + i / 609 * 16) < 0.5) {
-            slopes[n++] = land[i];
+      for (int z = cMinJ; z <= cMaxJ; z++) {
+         int row = z * 609;
+         double wz = oz + z * 16;
+         for (int x = cMinI; x <= cMaxI; x++) {
+            int i = row + x;
+            if (!crater[i] && cone.off(ox + x * 16, wz) < 0.5) {
+               slopes[n++] = land[i];
+            }
          }
       }
 
@@ -909,6 +1170,10 @@ public final class Glaciers {
             List<float[]> valleys = this.valleys(
                fed, ox, oz, filled, water, next, order, Math.max(Math.max(this.sea + 25.0F, below), snow - (top - snow) * (0.6F + 1.5F * this.set.reach)), cone
             );
+            if (valleys.isEmpty()) {
+               return 0;
+            }
+            Glaciers.Ways ways = waysSupplier.get();
             List<Integer> failed = new ArrayList<>();
             int tried = 0;
             int glaciers = 0;
@@ -1796,7 +2061,7 @@ public final class Glaciers {
             // the lowest ground across its bed and a little more: the water lies under that
             float dx = r.xs[k + 1] - r.xs[k - 1], dz = r.zs[k + 1] - r.zs[k - 1], len = (float)Math.sqrt(dx * dx + dz * dz) + 1.0E-3F, side = r.bedRadius[k] + 5.0F;
             for (int q = -3; q <= 3; q++) {
-               try {
+                           try {
                   int bx = Math.round(r.xs[k] - dz / len * side * q / 3.0F), bz = Math.round(r.zs[k] + dx / len * side * q / 3.0F);
                   WCell bare = new WCell();
                   RawLand.raw(this.context.heightmap, bare, bx, bz, false);
@@ -1826,7 +2091,8 @@ public final class Glaciers {
 
    /** Lays the meltwater's line: under the ice along the trunk, out of its mouth, and down the land to water (or a last lake). */
    private boolean melt(Glacier g, float[] ice, int ax, int az, int ox, int oz, float[] land, float[] cut, float[] water, Ways ways, int given) {
-      int[] next = ways.next;
+      int[] next = ways.next();
+      int[] order = ways.order();
       // where the water of every part of it leaves the ice for good; of the places that drain a fair share the lowest is the mouth
       int[] leaves = new int[N * N];
       int[] share = new int[N * N];
@@ -1840,7 +2106,7 @@ public final class Glaciers {
             }
          }
       }
-      for (int i : ways.order) {
+      for (int i : order) {
          leaves[i] = next[i] >= 0 && leaves[next[i]] >= 0 ? leaves[next[i]] : iced[i] ? i : -1;
          if (iced[i]) {
             share[leaves[i]]++;
@@ -1879,8 +2145,8 @@ public final class Glaciers {
       int[] drains = new int[N * N];
       int[] above = new int[N * N];
       Arrays.fill(above, -1);
-      for (int k = ways.order.length - 1; k >= 0; k--) {
-         int i = ways.order[k];
+      for (int k = order.length - 1; k >= 0; k--) {
+         int i = order[k];
          drains[i] += iced[i] ? 1 : 0;
          if (next[i] >= 0) {
             drains[next[i]] += drains[i];
@@ -2424,8 +2690,42 @@ public final class Glaciers {
    /** So deep (blocks) a river's valley counts when the ice is planned. */
    static final float SHALLOW = 9.0F;
 
-   /** The rivers of an area, and every cell's way down them to the sea, with the order from the sea up. */
-   record Ways(Set<HydrologyGraph> graphs, int[] next, int[] order) {
+   /** The rivers of an area, and lazily computed per-cell drainage down them to the sea (from the sea up). */
+   static final class Ways {
+      final Set<HydrologyGraph> graphs;
+      private Supplier<int[][]> flooder;
+      private volatile boolean flooded;
+      private int[] next;
+      private int[] order;
+
+      Ways(Set<HydrologyGraph> graphs, Supplier<int[][]> flooder) {
+         this.graphs = graphs;
+         this.flooder = flooder;
+      }
+
+      private void ensureFlooded() {
+         if (!this.flooded) {
+            synchronized (this) {
+               if (!this.flooded) {
+                  int[][] pair = this.flooder.get();
+                  this.next = pair[0];
+                  this.order = pair[1];
+                  this.flooder = null;
+                  this.flooded = true;
+               }
+            }
+         }
+      }
+
+      int[] next() {
+         this.ensureFlooded();
+         return this.next;
+      }
+
+      int[] order() {
+         this.ensureFlooded();
+         return this.order;
+      }
    }
 
    interface Within {

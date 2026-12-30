@@ -4,15 +4,17 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 
 /** Threads that give way. While 24 or more chunk passes ran within about two seconds, planning that nobody waits for sleeps. */
 final class Quiet extends Thread {
    private boolean soon;
-   private static long second;
-   private static int begun;
-   private static int before;
+   private static final AtomicLong SECOND = new AtomicLong();
+   private static final AtomicInteger BEGUN = new AtomicInteger();
+   private static volatile int before;
 
    private Quiet(Runnable task, String name) {
       super(task, name);
@@ -20,20 +22,19 @@ final class Quiet extends Thread {
       this.setPriority(3);
    }
 
-   static synchronized void chunk() {
+   static void chunk() {
       long now = System.nanoTime() >> 30;
-      if (now != second) {
-         before = now == second + 1L ? begun : 0;
-         begun = 0;
-         second = now;
+      long prev = SECOND.get();
+      if (now != prev && SECOND.compareAndSet(prev, now)) {
+         int prevBegun = BEGUN.getAndSet(0);
+         before = now == prev + 1L ? prevBegun : 0;
       }
-
-      begun++;
+      BEGUN.incrementAndGet();
    }
 
-   static synchronized boolean crowded() {
-      long gone = (System.nanoTime() >> 30) - second;
-      return gone == 0L ? begun + before >= 24 : gone == 1L && begun >= 24;
+   static boolean crowded() {
+      long gone = (System.nanoTime() >> 30) - SECOND.get();
+      return gone == 0L ? BEGUN.get() + before >= 24 : gone == 1L && BEGUN.get() >= 24;
    }
 
    static void soon(boolean soon) {

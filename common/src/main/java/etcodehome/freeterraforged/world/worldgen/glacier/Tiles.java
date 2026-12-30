@@ -151,10 +151,6 @@ public final class Tiles {
          WCell cell = new WCell();
          Heightmap heightmap = this.context.heightmap;
          heightmap.applyTerrain(cell, x, z);
-         if (cell.height > this.context.levels.ground || Crater.hot(cell)) {
-            heightmap.applyRivers(cell, x, z, heightmap.continent().getRivermap(cell));
-         }
-
          heightmap.applyClimate(cell, x, z, true);
          known = cell.temperature;
          if (this.temperatures.size() > 20000) {
@@ -447,8 +443,9 @@ public final class Tiles {
          return found;
       }
       Set<FallCarver> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+      Cell cell = new Cell();
       for (int k = 0; k < 9; k++) {
-         Cell cell = new Cell();
+         cell.reset();
          float x = x0 + k % 3 * (TOTAL - 1) / 2, z = z0 + k / 3 * (TOTAL - 1) / 2;
          this.context.heightmap.continent().apply(cell, x, z);
          Rivermap map = this.context.heightmap.continent().getRivermap(cell);

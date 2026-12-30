@@ -14,19 +14,67 @@ final class GlacierGrids {
 
    /** Priority flood: from the edges and the water inwards, lowest first. */
    static void flood(float[] land, float[] water, int[] next, int[] order) {
+      floodRegion(land, water, next, order, 0, N - 1, 0, N - 1);
+   }
+
+   /**
+    * Priority flood restricted to an active sub-rectangle {@code [minX..maxX] x [minZ..maxZ]}
+    * when all cells outside that rectangle are sea ({@code water[i] != NONE}). Cells outside the
+    * 1-cell halo of the active rectangle are emitted straight into {@code order} without 3x3
+    * neighbor scans or heap churn.
+    */
+   static void floodRegion(float[] land, float[] water, int[] next, int[] order, int minX, int maxX, int minZ, int maxZ) {
       int size = land.length;
       int[] heap = new int[size + 1];
       int[] count = {0};
       boolean[] seen = new boolean[size];
       Arrays.fill(next, -1);
-      for (int i = 0; i < size; i++) {
-         int x = i % N, z = i / N;
-         if (x == 0 || z == 0 || x == N - 1 || z == N - 1 || water[i] != NONE) {
-            seen[i] = true;
-            push(heap, count, land, i);
+      int k = 0;
+      int ax0 = Math.max(0, minX - 1);
+      int ax1 = Math.min(N - 1, maxX + 1);
+      int az0 = Math.max(0, minZ - 1);
+      int az1 = Math.min(N - 1, maxZ + 1);
+      for (int z = 0; z < N; z++) {
+         int row = z * N;
+         if (z < az0 || z > az1) {
+            for (int x = 0; x < N; x++) {
+               order[k++] = row + x;
+            }
+            continue;
+         }
+         boolean zEdge = (z == 0 || z == N - 1);
+         for (int x = 0; x < ax0; x++) {
+            order[k++] = row + x;
+         }
+         for (int x = ax0; x <= ax1; x++) {
+            int i = row + x;
+            if (zEdge || x == 0 || x == N - 1 || water[i] != NONE) {
+               seen[i] = true;
+               // Interior sea cells surrounded solely by sea/boundary cells have no unseen
+               // land neighbors to relax; emit them into order directly without heap churn.
+               boolean touchesLand = false;
+               int z0 = Math.max(0, z - 1), z1 = Math.min(N - 1, z + 1);
+               int x0 = Math.max(0, x - 1), x1 = Math.min(N - 1, x + 1);
+               for (int nz = z0; nz <= z1 && !touchesLand; nz++) {
+                  int nRow = nz * N;
+                  for (int nx = x0; nx <= x1; nx++) {
+                     if (nx > 0 && nx < N - 1 && nz > 0 && nz < N - 1 && water[nRow + nx] == NONE) {
+                        touchesLand = true;
+                        break;
+                     }
+                  }
+               }
+               if (touchesLand) {
+                  push(heap, count, land, i);
+               } else {
+                  order[k++] = i;
+               }
+            }
+         }
+         for (int x = ax1 + 1; x < N; x++) {
+            order[k++] = row + x;
          }
       }
-      int k = 0;
       while (count[0] > 0) {
          int i = pop(heap, count, land);
          order[k++] = i;
@@ -34,7 +82,7 @@ final class GlacierGrids {
          for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
                int nx = x + dx, nz = z + dz;
-               if (nx < 0 || nz < 0 || nx >= N || nz >= N) {
+               if (nx < ax0 || nz < az0 || nx > ax1 || nz > az1) {
                   continue;
                }
                int j = nz * N + nx;

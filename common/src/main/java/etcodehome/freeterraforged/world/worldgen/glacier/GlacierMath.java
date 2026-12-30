@@ -1,6 +1,6 @@
 package etcodehome.freeterraforged.world.worldgen.glacier;
 
-
+import java.util.Arrays;
 
 import static etcodehome.freeterraforged.world.worldgen.glacier.Glaciers.*;
 import static etcodehome.freeterraforged.world.worldgen.glacier.GlacierGrids.*;
@@ -124,6 +124,51 @@ final class GlacierMath {
                s += k[i + r] * mid[Math.max(0, Math.min(h - 1, z + i)) * w + x];
             }
             out[z * w + x] = s;
+         }
+      }
+      return out;
+   }
+
+   /**
+    * Gaussian blur over a sub-rectangle {@code [minX..maxX] x [minZ..maxZ]} when every cell outside
+    * that rectangle holds the constant {@code fill} value. Produces values identical to
+    * {@link #blur(float[], int, int, float)} while skipping untouched constant-fill cells.
+    */
+   static float[] blurRegion(float[] v, int w, int h, float sigma, int minX, int maxX, int minZ, int maxZ, float fill) {
+      if (minX <= 0 && maxX >= w - 1 && minZ <= 0 && maxZ >= h - 1) {
+         return blur(v, w, h, sigma);
+      }
+      float[] k = kernel(sigma);
+      int r = k.length / 2;
+      int hx0 = Math.max(0, minX - r);
+      int hx1 = Math.min(w - 1, maxX + r);
+      int hz0 = Math.max(0, minZ - r);
+      int hz1 = Math.min(h - 1, maxZ + r);
+      float[] mid = new float[v.length];
+      Arrays.fill(mid, fill);
+      for (int z = minZ; z <= maxZ; z++) {
+         int row = z * w;
+         for (int x = hx0; x <= hx1; x++) {
+            float s = 0.0F;
+            for (int i = -r; i <= r; i++) {
+               s += k[i + r] * v[row + Math.max(0, Math.min(w - 1, x + i))];
+            }
+            mid[row + x] = s;
+         }
+      }
+      if (h == 1) {
+         return mid;
+      }
+      float[] out = new float[v.length];
+      Arrays.fill(out, fill);
+      for (int z = hz0; z <= hz1; z++) {
+         int row = z * w;
+         for (int x = hx0; x <= hx1; x++) {
+            float s = 0.0F;
+            for (int i = -r; i <= r; i++) {
+               s += k[i + r] * mid[Math.max(0, Math.min(h - 1, z + i)) * w + x];
+            }
+            out[row + x] = s;
          }
       }
       return out;
