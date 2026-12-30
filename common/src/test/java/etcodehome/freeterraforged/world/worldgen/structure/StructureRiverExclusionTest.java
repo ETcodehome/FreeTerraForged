@@ -41,6 +41,7 @@ import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePiecesBuilder;
+import net.minecraft.world.level.levelgen.structure.structures.StrongholdStructure;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -316,12 +317,26 @@ class StructureRiverExclusionTest {
 		assertTrue(StructureRiverExclusion.startIntersectsRiver(undergroundStruct, breachingStart, ctx),
 			"Underground StructureStart breaching into a river must be rejected");
 
-		// 4. Strongholds are never rejected
+		// 4. Strongholds are never rejected (including vanilla StrongholdStructure registered under SURFACE_STRUCTURES)
 		StructureStart strongholdStart = singlePieceStart(
 			strongholdStruct, new BoundingBox(rx - 10, bedY, rz - 10, rx + 10, waterY + 8, rz + 10)
 		);
 		assertFalse(StructureRiverExclusion.startIntersectsRiver(strongholdStruct, strongholdStart, ctx),
 			"Strongholds must never be rejected by river exclusion");
+
+		StrongholdStructure vanillaStyleStronghold = new StrongholdStructure(
+			new Structure.StructureSettings.Builder(HolderSet.empty())
+				.generationStep(GenerationStep.Decoration.SURFACE_STRUCTURES)
+				.terrainAdapation(TerrainAdjustment.BURY)
+				.build()
+		);
+		assertTrue(StructureRiverExclusion.isExempt(vanillaStyleStronghold),
+			"StrongholdStructure registered under SURFACE_STRUCTURES must be exempt");
+		StructureStart vanillaStrongholdStart = singlePieceStart(
+			vanillaStyleStronghold, new BoundingBox(rx - 10, bedY, rz - 10, rx + 10, waterY + 8, rz + 10)
+		);
+		assertFalse(StructureRiverExclusion.startIntersectsRiver(vanillaStyleStronghold, vanillaStrongholdStart, ctx),
+			"Vanilla StrongholdStructure must never be rejected by river exclusion");
 
 		// 5. Eager jigsaw stub (Either.right) checks piece footprints directly at stub stage
 		StructurePiecesBuilder jigsawBuilder = new StructurePiecesBuilder();

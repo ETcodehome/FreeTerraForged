@@ -20,6 +20,7 @@ import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePiecesBuilder;
+import net.minecraft.world.level.levelgen.structure.structures.StrongholdStructure;
 
 /**
  * High-performance river exclusion for structure placement across all vanilla and modded structures.
@@ -111,6 +112,15 @@ public final class StructureRiverExclusion {
 	}
 
 	/**
+	 * Returns {@code true} if {@code structure} is exempt from river exclusion (strongholds,
+	 * which vanilla registers under {@code SURFACE_STRUCTURES} as a fixed-count ring).
+	 */
+	public static boolean isExempt(Structure structure) {
+		return structure instanceof StrongholdStructure
+			|| structure.step() == GenerationStep.Decoration.STRONGHOLDS;
+	}
+
+	/**
 	 * Fast pre-check invoked from {@code Structure.findValidGenerationPoint} once biome validation
 	 * has passed. Rejects already-built jigsaw stubs whose pieces intersect a river, and rejects
 	 * lazy surface-structure stubs whose anchor already sits on a river before pieces are built.
@@ -120,7 +130,7 @@ public final class StructureRiverExclusion {
 		Structure.GenerationStub stub,
 		GeneratorContext ctx
 	) {
-		if (structure.step() == GenerationStep.Decoration.STRONGHOLDS) {
+		if (isExempt(structure)) {
 			return false;
 		}
 		var rightBuilder = stub.generator().right();
@@ -157,7 +167,7 @@ public final class StructureRiverExclusion {
 		StructureStart start,
 		GeneratorContext ctx
 	) {
-		if (structure.step() == GenerationStep.Decoration.STRONGHOLDS) {
+		if (isExempt(structure)) {
 			return false;
 		}
 		List<StructurePiece> pieces = start.getPieces();
@@ -191,7 +201,7 @@ public final class StructureRiverExclusion {
 		@Nullable BoundingBox precomputedBounds,
 		GeneratorContext ctx
 	) {
-		if (structure.step() == GenerationStep.Decoration.STRONGHOLDS || pieces.isEmpty()) {
+		if (isExempt(structure) || pieces.isEmpty()) {
 			return false;
 		}
 		int pad = horizontalPadding(structure);

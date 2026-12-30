@@ -72,7 +72,7 @@ public final class Passes {
             Structure structure = entry.getKey();
             StructureStart start = entry.getValue();
             GenerationStep.Decoration step = structure.step();
-            if (!start.isValid() || step == GenerationStep.Decoration.STRONGHOLDS) {
+            if (!start.isValid() || StructureRiverExclusion.isExempt(structure)) {
                continue;
             }
             BoundingBox all = start.getBoundingBox();
