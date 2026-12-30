@@ -767,12 +767,16 @@ public final class PresetValidationRunner {
 	}
 
 	private static void verifySnowCoverCompatibility() {
-		// Presets enable snowCoversSmallPlants by default.
+		// Presets enable snowCoversSmallPlants and snowUnderLeaves by default.
 		MiscellaneousSettings defaults = MiscellaneousSettings.makeDefault();
 		if (!defaults.snowCoversSmallPlants) {
 			throw new AssertionError("Default miscellaneous settings must enable snow cover");
 		}
+		if (!defaults.snowUnderLeaves) {
+			throw new AssertionError("Default miscellaneous settings must enable snow under leaves");
+		}
 		defaults.snowCoversSmallPlants = false;
+		defaults.snowUnderLeaves = false;
 		JsonObject miscJson = MiscellaneousSettings.CODEC.encodeStart(JsonOps.INSTANCE, defaults)
 			.getOrThrow(msg -> new IllegalStateException("Failed to encode miscellaneous settings: " + msg))
 			.getAsJsonObject();
@@ -781,29 +785,48 @@ public final class PresetValidationRunner {
 		if (roundTrip.snowCoversSmallPlants) {
 			throw new AssertionError("snowCoversSmallPlants=false did not survive a codec round trip");
 		}
+		if (roundTrip.snowUnderLeaves) {
+			throw new AssertionError("snowUnderLeaves=false did not survive a codec round trip");
+		}
 		if (defaults.copy().snowCoversSmallPlants) {
 			throw new AssertionError("MiscellaneousSettings.copy() dropped snowCoversSmallPlants=false");
 		}
+		if (defaults.copy().snowUnderLeaves) {
+			throw new AssertionError("MiscellaneousSettings.copy() dropped snowUnderLeaves=false");
+		}
 		miscJson.remove("snowCoversSmallPlants");
+		miscJson.remove("snowUnderLeaves");
 		MiscellaneousSettings legacy = MiscellaneousSettings.CODEC.parse(JsonOps.INSTANCE, miscJson)
 			.getOrThrow(msg -> new IllegalStateException("Legacy miscellaneous settings failed to decode: " + msg));
 		if (!legacy.snowCoversSmallPlants) {
 			throw new AssertionError("Legacy miscellaneous settings without snowCoversSmallPlants failed to decode as default enabled");
 		}
+		if (!legacy.snowUnderLeaves) {
+			throw new AssertionError("Legacy miscellaneous settings without snowUnderLeaves failed to decode as default enabled");
+		}
 
 		// Generated preset packs in existing worlds store decorate_snow configs.
-		DecorateSnowFeature.Config config = new DecorateSnowFeature.Config(true, true, new ScreeFeature.Config(0, 0, 0, 0, 0F, 0F, 0F, 0F, 0F), false);
+		DecorateSnowFeature.Config config = new DecorateSnowFeature.Config(true, true, new ScreeFeature.Config(0, 0, 0, 0, 0F, 0F, 0F, 0F, 0F), false, false);
 		JsonObject configJson = DecorateSnowFeature.Config.CODEC.encodeStart(JsonOps.INSTANCE, config)
 			.getOrThrow(msg -> new IllegalStateException("Failed to encode decorate_snow config: " + msg))
 			.getAsJsonObject();
-		if (DecorateSnowFeature.Config.CODEC.parse(JsonOps.INSTANCE, configJson)
-			.getOrThrow(msg -> new IllegalStateException("Failed to decode decorate_snow config: " + msg)).coverPlants()) {
+		DecorateSnowFeature.Config decodedConfig = DecorateSnowFeature.Config.CODEC.parse(JsonOps.INSTANCE, configJson)
+			.getOrThrow(msg -> new IllegalStateException("Failed to decode decorate_snow config: " + msg));
+		if (decodedConfig.coverPlants()) {
 			throw new AssertionError("cover_plants=false did not survive a codec round trip");
 		}
+		if (decodedConfig.snowUnderLeaves()) {
+			throw new AssertionError("snow_under_leaves=false did not survive a codec round trip");
+		}
 		configJson.remove("cover_plants");
-		if (!DecorateSnowFeature.Config.CODEC.parse(JsonOps.INSTANCE, configJson)
-			.getOrThrow(msg -> new IllegalStateException("Legacy decorate_snow config failed to decode: " + msg)).coverPlants()) {
+		configJson.remove("snow_under_leaves");
+		DecorateSnowFeature.Config legacyConfig = DecorateSnowFeature.Config.CODEC.parse(JsonOps.INSTANCE, configJson)
+			.getOrThrow(msg -> new IllegalStateException("Legacy decorate_snow config failed to decode: " + msg));
+		if (!legacyConfig.coverPlants()) {
 			throw new AssertionError("Legacy decorate_snow config without cover_plants failed to decode as default enabled");
+		}
+		if (!legacyConfig.snowUnderLeaves()) {
+			throw new AssertionError("Legacy decorate_snow config without snow_under_leaves failed to decode as default enabled");
 		}
 
 		// The bundled tag must resolve to small ground plants only.

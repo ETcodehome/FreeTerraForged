@@ -334,6 +334,8 @@ public final class EffectivePresetSnapshot {
 		result.addProperty("vanillaLavaSprings", settings.vanillaLavaSprings);
 		result.addProperty("mountainBiomeUsage", settings.mountainBiomeUsage);
 		result.addProperty("volcanoBiomeUsage", settings.volcanoBiomeUsage);
+		result.addProperty("snowCoversSmallPlants", settings.snowCoversSmallPlants);
+		result.addProperty("snowUnderLeaves", settings.snowUnderLeaves);
 		return result;
 	}
 

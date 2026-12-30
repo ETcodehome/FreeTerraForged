@@ -101,9 +101,7 @@ public class PresetPlacedFeatures {
 			PlacementUtils.register(ctx, SCREE, features.getOrThrow(PresetConfiguredFeatures.ERODE));
 		}
 
-		if(miscellaneous.naturalSnowDecorator || miscellaneous.smoothLayerDecorator) {
-			PlacementUtils.register(ctx, DECORATE_SNOW, features.getOrThrow(PresetConfiguredFeatures.DECORATE_SNOW));
-		}
+		PlacementUtils.register(ctx, DECORATE_SNOW, features.getOrThrow(PresetConfiguredFeatures.DECORATE_SNOW));
 
 		PlacementUtils.register(ctx, RIVER_GASKET, features.getOrThrow(PresetConfiguredFeatures.RIVER_GASKET));
 
