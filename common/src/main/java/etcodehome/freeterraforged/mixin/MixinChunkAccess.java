@@ -8,12 +8,13 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import etcodehome.freeterraforged.world.worldgen.IFlowFieldHolder;
 import etcodehome.freeterraforged.world.worldgen.ChunkFlowField;
 import etcodehome.freeterraforged.world.worldgen.IChunkCellsHolder;
+import etcodehome.freeterraforged.world.worldgen.ISnowDecorationState;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 
 @Mixin(ChunkAccess.class)
-public abstract class MixinChunkAccess implements IFlowFieldHolder, IChunkCellsHolder {
+public abstract class MixinChunkAccess implements IFlowFieldHolder, IChunkCellsHolder, ISnowDecorationState {
 	@Unique
 	@Nullable
 	private volatile ChunkFlowField freeterraforged$flowField;
@@ -24,6 +25,9 @@ public abstract class MixinChunkAccess implements IFlowFieldHolder, IChunkCellsH
 
 	@Unique
 	private volatile int freeterraforged$clampedCellCountY = -1;
+
+	@Unique
+	private volatile boolean freeterraforged$snowPassStarted;
 
 	@Override
 	public ChunkFlowField freeterraforged$getFlowField() {
@@ -91,5 +95,15 @@ public abstract class MixinChunkAccess implements IFlowFieldHolder, IChunkCellsH
 	@Override
 	public void freeterraforged$setClampedCellCountY(int cellCountY) {
 		this.freeterraforged$clampedCellCountY = cellCountY;
+	}
+
+	@Override
+	public boolean freeterraforged$hasSnowPassStarted() {
+		return this.freeterraforged$snowPassStarted;
+	}
+
+	@Override
+	public void freeterraforged$markSnowPassStarted() {
+		this.freeterraforged$snowPassStarted = true;
 	}
 }

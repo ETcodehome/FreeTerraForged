@@ -64,6 +64,8 @@ public class ActivePresetSnapshotTest {
 			assertEquals(original.island().density, parsed.island().density);
 			assertEquals(original.erosionFilters().scale, parsed.erosionFilters().scale);
 			assertEquals(original.miscellaneous().smoothLayerDecorator, parsed.miscellaneous().smoothLayerDecorator);
+			assertEquals(original.miscellaneous().snowCoversSmallPlants, parsed.miscellaneous().snowCoversSmallPlants);
+			assertEquals(original.miscellaneous().snowUnderLeaves, parsed.miscellaneous().snowUnderLeaves);
 		}
 	}
 

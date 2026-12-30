@@ -128,9 +128,15 @@ public class PresetConfiguredFeatures {
 			FeatureUtils.register(ctx, ERODE, FTFFeatures.ERODE, erodeConfig);
 		}
 		
-		if(miscellaneous.naturalSnowDecorator || miscellaneous.smoothLayerDecorator) {
-			FeatureUtils.register(ctx, DECORATE_SNOW, FTFFeatures.DECORATE_SNOW, new DecorateSnowFeature.Config(miscellaneous.naturalSnowDecorator, miscellaneous.smoothLayerDecorator, erodeConfig, miscellaneous.snowCoversSmallPlants));
-		}
+		// Always register decorate_snow so cross-chunk tree snow coverage and snow-under-leaves
+		// remain active even when natural snow erosion and layer smoothing are both disabled.
+		FeatureUtils.register(ctx, DECORATE_SNOW, FTFFeatures.DECORATE_SNOW, new DecorateSnowFeature.Config(
+			miscellaneous.naturalSnowDecorator,
+			miscellaneous.smoothLayerDecorator,
+			erodeConfig,
+			miscellaneous.snowCoversSmallPlants,
+			miscellaneous.snowUnderLeaves
+		));
 		
 		FeatureUtils.register(ctx, RIVER_GASKET, FTFFeatures.RIVER_GASKET, FeatureConfiguration.NONE);
 		

@@ -39,6 +39,7 @@
     "MixinBiomeRunningWater",
     "MixinBlock",
     "MixinPlayerChunkSender",
+    "MixinSnowAndFreezeFeature",
     "MixinWorldGenRegionCache",
     "MixinHeightRangePlacement",
     "MixinCountPlacement",
