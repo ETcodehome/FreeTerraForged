@@ -1425,6 +1425,7 @@ public final class VoronoiRiverCarver {
                             cell.riverWaterLevel = effWy;
                         }
                     }
+                    ensureSubmergedRiverBed(cell, cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : effWy);
                     cell.erosionMask = true;
                     cell.moisture = 1.0F;
                     bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0],
@@ -1443,6 +1444,7 @@ public final class VoronoiRiverCarver {
                         cell.riverWaterLevel = effWy;
                     }
                 }
+                ensureSubmergedRiverBed(cell, cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : effWy);
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;
                 cell.riverZone = RiverZone.Riverbed;
@@ -1452,6 +1454,21 @@ public final class VoronoiRiverCarver {
         }
         // Clear reach object references to avoid retaining HydrologyGraph instances in ThreadLocal
         Arrays.fill(scratch.reach, 0, count, null);
+    }
+
+    /**
+     * Guarantees every carved river channel column sits strictly below the integer block height
+     * of its water surface ({@code levels.scale(bed) < waterY}), preventing sub-block float-to-int
+     * quantization from leaving dry biome-painted ledges inside {@code hasFlow=true} channels.
+     */
+    private void ensureSubmergedRiverBed(Cell cell, float waterNorm) {
+        int waterIntY = Math.max(levels.waterY, levels.scale(waterNorm));
+        if (levels.scale(cell.height) >= waterIntY) {
+            float maxBed = (waterIntY - 0.08F) * levels.unit;
+            if (maxBed < cell.height) {
+                cell.height = maxBed;
+            }
+        }
     }
 
     private void carveLake(

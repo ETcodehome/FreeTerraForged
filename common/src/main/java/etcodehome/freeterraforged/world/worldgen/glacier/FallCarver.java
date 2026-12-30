@@ -672,6 +672,7 @@ public final class FallCarver {
                         cell.riverWaterLevel = targetWaterY;
                     }
                 }
+                ensureSubmergedRiverBed(cell, cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : targetWaterY);
                 cell.erosionMask = true;
                 cell.moisture = 1.0F;
                 bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0], bestProjX - wx, bestProjZ - wz, dist, zone1Radius);
@@ -687,10 +688,21 @@ public final class FallCarver {
                     cell.riverWaterLevel = targetWaterY;
                 }
             }
+            ensureSubmergedRiverBed(cell, cell.riverWaterLevel > 0.0F ? cell.riverWaterLevel : targetWaterY);
             cell.erosionMask = true;
             cell.moisture = 1.0F;
             cell.riverZone = RiverZone.Riverbed;
             bakeFlowVector(cell, xs[i1] - xs[i0], zs[i1] - zs[i0], bestProjX - wx, bestProjZ - wz, dist, zone1Radius);
+        }
+    }
+
+    private void ensureSubmergedRiverBed(Cell cell, float waterNorm) {
+        int waterIntY = Math.max(levels.waterY, levels.scale(waterNorm));
+        if (levels.scale(cell.height) >= waterIntY) {
+            float maxBed = (waterIntY - 0.08F) * levels.unit;
+            if (maxBed < cell.height) {
+                cell.height = maxBed;
+            }
         }
     }
 

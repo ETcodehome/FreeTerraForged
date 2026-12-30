@@ -1001,7 +1001,7 @@ public final class Tiles {
          for (int x = 1; x < TOTAL - 1; x++) {
             int i = z * TOTAL + x;
             WCell c = cells[i];
-            if (c.ice != 0.0F || covered(c, unit)) {
+            if (c.ice != 0.0F || covered(c, unit) || wet(c) || c.hasFlow || c.terrain.isRiver() || c.terrain.isLake()) {
                continue;
             }
             float water = 0.0F;

@@ -28,6 +28,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.rivermap.ContinentalHydrol
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.ClimateDepthFunction;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.NoiseFunction;
+import etcodehome.freeterraforged.world.worldgen.feature.RiverGasketFeature;
 import etcodehome.freeterraforged.world.worldgen.feature.ScreeFeature;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.util.Seed;
@@ -171,7 +172,7 @@ class RiverMaskingAndObstructionRegressionTest {
                     continue;
                 }
                 int bedY = levels.scale(cell.height);
-                int waterY = resolveWaterY(cell, levels, levels.water, oceanY);
+                int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
                 if (waterY <= bedY) {
                     continue;
                 }
@@ -210,7 +211,7 @@ class RiverMaskingAndObstructionRegressionTest {
                         continue;
                     }
                     int bedY = levels.scale(cell.height);
-                    int waterY = resolveWaterY(cell, levels, levels.water, oceanY);
+                    int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
                     if (waterY <= bedY) {
                         dryFlowCols.add(String.format(Locale.ROOT,
                                 "(%d,%d) bed=%d(%.2f) water=%d(%.2f) flowMag=%d",
@@ -282,7 +283,7 @@ class RiverMaskingAndObstructionRegressionTest {
                     continue;
                 }
                 int bedY = levels.scale(cell.height);
-                int waterY = resolveWaterY(cell, levels, levels.water, oceanY);
+                int waterY = RiverSurfacePlacer.resolveWaterY(cell, levels, levels.water, oceanY);
                 if (waterY <= bedY) {
                     continue;
                 }
@@ -305,6 +306,41 @@ class RiverMaskingAndObstructionRegressionTest {
                     "Found " + roofedCols.size()
                             + " river columns with solid blocks floating above waterY after fillFromNoise + placeRiverWater + buildSurface: "
                             + roofedCols);
+        }
+    }
+
+    @Test
+    @DisplayName("Root Cause 5: RiverGasketFeature horizontal gasket ceiling on neighboring river columns must never enter the water column")
+    void riverGasketNeighborCeilingMustNotEnterRiverWaterColumn() throws Exception {
+        Preset preset = Presets.makeFTFDefault();
+        try (WorldgenHarness h = WorldgenHarness.create(preset, SEED)) {
+            Levels levels = h.ctx.levels;
+            Cell[] filtered = h.ctx.filteredChunkCache.getFilteredChunk(DESERT_RIVER_CHUNK.x, DESERT_RIVER_CHUNK.z);
+            int riverColsChecked = 0;
+            List<String> violations = new ArrayList<>();
+            for (int idx = 0; idx < 256; idx++) {
+                Cell cell = filtered[idx];
+                if (!RiverGasketFeature.isGasketWaterColumn(cell)) {
+                    continue;
+                }
+                int bedY = levels.scale(cell.height);
+                int waterY = RiverGasketFeature.resolveTargetWaterY(cell, levels);
+                if (waterY <= bedY) {
+                    continue;
+                }
+                riverColsChecked++;
+                int gasketCeilingY = RiverGasketFeature.resolveNeighborGasketCeilingY(cell, levels);
+                if (gasketCeilingY > bedY) {
+                    violations.add(String.format(Locale.ROOT,
+                            "(%d,%d) bedY=%d waterY=%d gasketCeilingY=%d",
+                            DESERT_RIVER_CHUNK.getBlockX(idx & 15), DESERT_RIVER_CHUNK.getBlockZ(idx >> 4),
+                            bedY, waterY, gasketCeilingY));
+                }
+            }
+            assertTrue(riverColsChecked > 10, "Expected river water columns in DESERT_RIVER_CHUNK");
+            assertEquals(0, violations.size(), () ->
+                    "RiverGasketFeature horizontal gasket ceiling entered river water volume on "
+                            + violations.size() + " columns: " + violations.subList(0, Math.min(5, violations.size())));
         }
     }
 
@@ -423,7 +459,7 @@ class RiverMaskingAndObstructionRegressionTest {
                     chunk, randomState, DensityFunctions.BeardifierMarker.INSTANCE, boundSettings, fluidPicker, Blender.empty()
             );
             fillChunkFromNoise(noiseChunk, chunk, boundSettings);
-            placeRiverWaterLikeMixin(chunk, biomeManager, ctx, filteredCells);
+            RiverSurfacePlacer.placeRiverWater(chunk, biomeManager, ctx, noiseChunk, filteredCells);
             randomState.surfaceSystem().buildSurface(
                     randomState, biomeManager, biomeRegistry, boundSettings.useLegacyRandomSource(),
                     worldGenCtx, chunk, noiseChunk, boundSettings.surfaceRule()
@@ -597,113 +633,5 @@ class RiverMaskingAndObstructionRegressionTest {
             noiseChunk.swapSlices();
         }
         noiseChunk.stopInterpolation();
-    }
-
-    private static void placeRiverWaterLikeMixin(ChunkAccess chunk, BiomeManager biomeManager, GeneratorContext genCtx, Cell[] chunkCells) {
-        ChunkPos chunkPos = chunk.getPos();
-        int minBlockX = chunkPos.getMinBlockX();
-        int minBlockZ = chunkPos.getMinBlockZ();
-        BiFunction<Integer, Integer, Cell> cellGetter = (gx, gz) -> {
-            int lx = gx - minBlockX;
-            int lz = gz - minBlockZ;
-            if (lx >= -1 && lx <= 16 && lz >= -1 && lz <= 16 && chunkCells.length >= ChunkFilterGrid.HOLDER_ARRAY_LENGTH) {
-                return ChunkFilterGrid.getPaddedCell(chunkCells, lx, lz);
-            }
-            return CellSampler.getCachedOrLookup(genCtx.lookup, gx, gz, false);
-        };
-
-        Levels levels = genCtx.heightmap.levels();
-        float oceanLevel = levels.water;
-        int oceanY = levels.scale(oceanLevel);
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        BlockState water = Blocks.WATER.defaultBlockState();
-        BlockState flowingWater = water.setValue(BlockStateProperties.LEVEL, 1);
-        BlockState stone = Blocks.STONE.defaultBlockState();
-
-        for (int lx = 0; lx < 16; lx++) {
-            for (int lz = 0; lz < 16; lz++) {
-                int gx = minBlockX + lx;
-                int gz = minBlockZ + lz;
-                Cell cell = chunkCells[lz * 16 + lx];
-                boolean isWaterCell = cell.terrain.isWetland()
-                        || ((cell.terrain.isRiver() || cell.terrain.isLake()) && cell.riverWaterLevel > 0);
-                int scaledY = levels.scale(cell.height);
-                if (isWaterCell) {
-                    int waterY = resolveWaterY(cell, levels, oceanLevel, oceanY);
-                    if (waterY > scaledY) {
-                        boolean isTransition = false;
-                        boolean multiDrop = false;
-                        int lowestNb = waterY;
-                        for (int i = 0; i < 4; i++) {
-                            Cell nb = cellGetter.apply(gx + NEIGHBOR_X[i], gz + NEIGHBOR_Z[i]);
-                            boolean nWet = nb.terrain.isWetland() || ((nb.terrain.isRiver() || nb.terrain.isLake()) && nb.riverWaterLevel > 0);
-                            int nWy = Integer.MIN_VALUE;
-                            if (nWet) {
-                                int res = resolveWaterY(nb, levels, oceanLevel, oceanY);
-                                if (res > levels.scale(nb.height)) {
-                                    nWy = res;
-                                }
-                            } else if (levels.scale(nb.height) < oceanY) {
-                                nWy = oceanY;
-                            }
-                            if (nWy != Integer.MIN_VALUE && nWy < waterY) {
-                                isTransition = true;
-                                lowestNb = Math.min(lowestNb, nWy);
-                                if (waterY - nWy > 1) {
-                                    multiDrop = true;
-                                }
-                            }
-                        }
-                        if (waterY - lowestNb > 3) {
-                            isTransition = false;
-                            multiDrop = false;
-                        }
-                        if (isTransition && multiDrop) {
-                            scaledY = (scaledY + lowestNb) / 2;
-                        }
-                        for (int wy = scaledY + 1; wy <= waterY; wy++) {
-                            boolean isTop = wy == waterY;
-                            pos.set(gx, wy, gz);
-                            if (isTop && isTransition && multiDrop) {
-                                chunk.setBlockState(pos, water, false);
-                            } else if (isTop && isTransition) {
-                                if (biomeManager.getBiome(pos).value().coldEnoughToSnow(pos)) {
-                                    chunk.setBlockState(pos, Blocks.ICE.defaultBlockState(), false);
-                                } else {
-                                    chunk.setBlockState(pos, flowingWater, false);
-                                }
-                            } else if (!isTop && multiDrop) {
-                                chunk.setBlockState(pos, wy > lowestNb ? flowingWater : stone, false);
-                            } else {
-                                chunk.setBlockState(pos, water, false);
-                            }
-                        }
-                    }
-                } else if (scaledY >= oceanY) {
-                    int maxNbWy = scaledY;
-                    for (int i = 0; i < 4; i++) {
-                        Cell nb = cellGetter.apply(gx + NEIGHBOR_X[i], gz + NEIGHBOR_Z[i]);
-                        if ((nb.terrain.isRiver() || nb.terrain.isLake()) && nb.riverWaterLevel > 0) {
-                            int nWy = resolveWaterY(nb, levels, oceanLevel, oceanY);
-                            if (nWy > maxNbWy) {
-                                maxNbWy = nWy;
-                            }
-                        }
-                    }
-                    if (maxNbWy > scaledY) {
-                        for (int wy = scaledY + 1; wy <= maxNbWy; wy++) {
-                            chunk.setBlockState(pos.set(gx, wy, gz), stone, false);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private static int resolveWaterY(Cell cell, Levels levels, float oceanLevel, int oceanY) {
-        float waterNorm = cell.riverWaterLevel > 0.0F
-                ? cell.riverWaterLevel
-                : (ContinentalHydrology.getComplexWaterHeight(cell.waterTable, cell.upliftVerticalScale, cell.continentSizeModifier, levels) + oceanLevel);
-        return Math.max(oceanY, levels.scale(waterNorm));
     }
 }

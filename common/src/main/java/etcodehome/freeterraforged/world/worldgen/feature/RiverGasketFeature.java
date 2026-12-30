@@ -304,13 +304,14 @@ public class RiverGasketFeature extends Feature<NoneFeatureConfiguration> {
 
     /**
      * Resolves the maximum safe gasket ceiling Y at a neighboring column:
-     * for water columns this is their water surface Y (never walling above a lower waterfall),
-     * and for dry land columns this is their terrain surface Y (sealing subsurface cave holes
-     * under banks without ever building vertical walls into open air above dry land).
+     * for water columns this is their riverbed Y (sealing subsurface cave holes underneath the bed
+     * without ever filling cave-carved river water with solid stone/terrain paint or walling above
+     * a lower waterfall), and for dry land columns this is their terrain surface Y (sealing subsurface
+     * cave holes under banks without ever building vertical walls into open air above dry land).
      */
     public static int resolveNeighborGasketCeilingY(Cell cell, Levels levels) {
         if (isGasketWaterColumn(cell)) {
-            return resolveTargetWaterY(cell, levels);
+            return levels.scale(cell.height);
         }
         return Math.max(levels.scale(levels.water), levels.scale(cell.height));
     }
