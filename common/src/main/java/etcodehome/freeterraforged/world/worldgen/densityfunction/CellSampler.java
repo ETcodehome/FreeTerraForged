@@ -208,12 +208,18 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 
 	@Override
 	public double minValue() {
+		if (this.field == Field.SURFACE_CAVE_PROTECTION) {
+			return 0.0D;
+		}
 		// Fields exceed unit-noise bounds; finite float bounds avoid infinity * zero in vanilla.
 		return -Float.MAX_VALUE;
 	}
 
 	@Override
 	public double maxValue() {
+		if (this.field == Field.SURFACE_CAVE_PROTECTION) {
+			return 1.0D;
+		}
 		return Float.MAX_VALUE;
 	}
 
@@ -620,6 +626,13 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			public float read(Cell cell, Heightmap heightmap) {
 				return cell.sediment;
 			}
+		},
+		SURFACE_CAVE_PROTECTION("surface_cave_protection") {
+
+			@Override
+			public float read(Cell cell, Heightmap heightmap) {
+				return isProtectedFromSurfaceCaveBreach(cell) ? 1.0F : 0.0F;
+			}
 		};
 
 		public static final Codec<Field> CODEC = StringRepresentable.fromEnum(Field::values);
@@ -644,6 +657,27 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 			}
 			return value;
 		}
+	}
+
+	public static boolean isProtectedFromSurfaceCaveBreach(@Nullable Cell cell) {
+		if (cell == null) {
+			return false;
+		}
+		if (cell.terrain != null && (
+			cell.terrain.isRiver()
+			|| cell.terrain.isLake()
+			|| cell.terrain.isWetland()
+			|| cell.terrain == TerrainType.VOLCANO_PIPE
+		)) {
+			return true;
+		}
+		if (cell.riverWaterLevel > 0.0F || cell.lakeRimFloor > 0.0F) {
+			return true;
+		}
+		if (Float.isFinite(cell.riverMask) && cell.riverMask < 0.75F) {
+			return true;
+		}
+		return cell.geothermalHeat > 0.35F;
 	}
 
 	public static int submergedWaterDepthBlocks(Cell cell, Levels levels) {

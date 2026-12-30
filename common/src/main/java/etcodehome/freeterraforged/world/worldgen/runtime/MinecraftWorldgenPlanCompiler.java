@@ -41,6 +41,8 @@ import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeBanding;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeSurfaceProtection;
 import etcodehome.freeterraforged.world.worldgen.biome.SurfaceBiomeFilter;
 import etcodehome.freeterraforged.world.worldgen.biome.UndergroundBiomeTags;
+import etcodehome.freeterraforged.data.worldgen.preset.PresetConfiguredCarvers;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.CaveSettings;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.feature.placement.ChunkLocalPlacementClassifier;
@@ -484,6 +486,7 @@ public final class MinecraftWorldgenPlanCompiler {
 		ChunkGenerator generator,
 		List<Holder<Biome>> biomes
 	) {
+		CaveSettings caveSettings = optionalPreset(owner).map(Preset::caves).orElse(null);
 		List<WorldgenPlans.CarverPipeline> pipelines = new ArrayList<>();
 		for (Holder<Biome> biome : biomes) {
 			ResourceKey<Biome> biomeKey = biome.unwrapKey().orElseThrow(
@@ -493,7 +496,10 @@ public final class MinecraftWorldgenPlanCompiler {
 			for (GenerationStep.Carving step : GenerationStep.Carving.values()) {
 				int index = 0;
 				for (Holder<ConfiguredWorldCarver<?>> carver : settings.getCarvers(step)) {
-					pipelines.add(new WorldgenPlans.CarverPipeline(biomeKey, step, index++, carver));
+					Holder<ConfiguredWorldCarver<?>> gated = PresetConfiguredCarvers.applyCaveSettings(caveSettings, carver);
+					if (gated != null) {
+						pipelines.add(new WorldgenPlans.CarverPipeline(biomeKey, step, index++, gated));
+					}
 				}
 			}
 		}
@@ -502,6 +508,12 @@ public final class MinecraftWorldgenPlanCompiler {
 				"Final biome carver steps are ordered typed pipelines with public executable leaves"),
 			pipelines
 		);
+	}
+
+	private static Optional<Preset> optionalPreset(WorldgenOwner owner) {
+		return owner.lookups().lookup(FTFRegistries.PRESET)
+			.flatMap(lookup -> lookup.get(Preset.KEY))
+			.map(Holder::value);
 	}
 
 	static WorldgenPlan materializeGraphDependentFacets(
@@ -1370,9 +1382,15 @@ public final class MinecraftWorldgenPlanCompiler {
 			);
 			features.set(step, net.minecraft.core.HolderSet.direct(updated));
 		}
+		CaveSettings caveSettings = optionalPreset(owner).map(Preset::caves).orElse(null);
 		BiomeGenerationSettings.PlainBuilder builder = new BiomeGenerationSettings.PlainBuilder();
 		for (GenerationStep.Carving step : GenerationStep.Carving.values()) {
-			realized.getCarvers(step).forEach(carver -> builder.addCarver(step, carver));
+			realized.getCarvers(step).forEach(carver -> {
+				Holder<ConfiguredWorldCarver<?>> gated = PresetConfiguredCarvers.applyCaveSettings(caveSettings, carver);
+				if (gated != null) {
+					builder.addCarver(step, gated);
+				}
+			});
 		}
 		for (int step = 0; step < features.size(); step++) {
 			for (Holder<PlacedFeature> feature : features.get(step)) {

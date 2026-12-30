@@ -229,7 +229,9 @@ class DimensionIsolationTest {
 			.lookupOrThrow(Registries.DENSITY_FUNCTION);
 		DensityFunction.FunctionContext ctx = new DensityFunction.SinglePointContext(16, 32, 16);
 
-		double expectedEntrances = (1.0F - vanillaHeightPreset.caves().entranceCaveProbability) + entranceSentinel;
+		double expectedEntrances = (1.0F - vanillaHeightPreset.caves().entranceCaveProbability)
+			* PresetNoiseRouterData.ENTRANCE_PROBABILITY_MAX_OFFSET
+			+ entranceSentinel;
 		assertEquals(
 			expectedEntrances,
 			unwrapHolders(vanillaHeightFull.getOrThrow(PresetNoiseRouterData.ENTRANCES).value()).compute(ctx),
@@ -254,7 +256,9 @@ class DimensionIsolationTest {
 			.full()
 			.lookupOrThrow(Registries.DENSITY_FUNCTION);
 		assertEquals(
-			(1.0F - deepPreset.caves().entranceCaveProbability) + entranceSentinel,
+			(1.0F - deepPreset.caves().entranceCaveProbability)
+				* PresetNoiseRouterData.ENTRANCE_PROBABILITY_MAX_OFFSET
+				+ entranceSentinel,
 			unwrapHolders(deepFull.getOrThrow(PresetNoiseRouterData.ENTRANCES).value()).compute(ctx),
 			1e-5D,
 			"FTF entrances should still wrap modded minecraft:overworld/caves/entrances even at extended FTF world depth"
