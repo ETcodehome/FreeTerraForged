@@ -167,7 +167,7 @@ public interface IChunkCellsHolder {
             }
         }
         int maxTerrainY = levels.scale(maxHeight);
-        int targetMaxY = Math.max(maxTerrainY, seaLevel) + 16;
+        int targetMaxY = Math.max(maxTerrainY, seaLevel) + 16 + etcodehome.freeterraforged.compat.reflowing.RiverHandover.headroom();
         int neededCells = Math.floorDiv(targetMaxY - minY + cellHeight - 1, cellHeight);
         return Math.min(fullCellCountY, Math.max(1, neededCells));
     }

@@ -50,6 +50,14 @@ public final class RiverHandover {
 		}
 	}
 
+	/**
+	 * Blocks a chunk may stand over FTF's own ground where the core shapes the rivers: it banks up a river that runs
+	 * above the land beside it, and terrain cut off at FTF's height came out as a flat-topped square chunk.
+	 */
+	public static int headroom() {
+		return registered && handedOver.get() != null ? 48 : 0;
+	}
+
 	/** Whether Reflowing Core is there and takes rivers, so its settings mean something. */
 	public static boolean isAvailable() {
 		return registered;
