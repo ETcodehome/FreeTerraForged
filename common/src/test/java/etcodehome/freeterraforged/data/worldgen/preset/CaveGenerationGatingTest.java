@@ -1226,13 +1226,13 @@ class CaveGenerationGatingTest {
 	}
 
 	@Test
-	@DisplayName("Measure before-vs-after cave coverage on Modern Default and Tall Mountains presets")
-	void testMeasurePresetCaveCoverageParity() throws IOException {
+	@DisplayName("Modern Default and Tall Mountains maintain overall cave coverage parity with pre-change behavior")
+	void testPresetCaveCoverageParity() throws IOException {
 		StringBuilder report = new StringBuilder();
-		report.append("FreeTerraForged Preset Cave Coverage Audit (Before 0c4a72f7 vs Current)\n");
-		report.append("======================================================================\n\n");
+		report.append("FreeTerraForged Preset Cave Coverage Parity Report (Before 0c4a72f7 vs Retuned)\n");
+		report.append("==============================================================================\n\n");
 
-		// --- 1. Modern Default (FTF Default) over a 24-chunk wide land strip ---
+		// --- 1. Modern Default (FTF Default): verify both moderate terrain (plains/hills) and highland strip ---
 		Preset defPreset = Presets.makeFTFDefault().copy();
 		HolderLookup.Provider defLookups = defPreset.buildPreviewLookups(baseRegistries);
 		HolderGetter<Noise> defNoises = defLookups.lookupOrThrow(FTFRegistries.NOISE);
@@ -1244,16 +1244,15 @@ class CaveGenerationGatingTest {
 			MountainStrip defStrip = locateMountainousStrip(defCtx, seaLevel);
 			int sliceMaxY = Math.min(defPreset.world().properties.worldHeight - 1, defStrip.peakY + 12);
 
-			report.append(String.format(Locale.ROOT,
-				"=== MODERN DEFAULT (PeakY=%d, MeanSurfY=%.1f, MinSurfY=%d) ===%n",
-				defStrip.peakY, defStrip.meanSurfaceY, defStrip.minSurfaceY
-			));
+			// Also build a normal lowland/plains strip near origin for Modern Default
+			MountainStrip plainsStrip = buildStripAt(defCtx, 0, 0);
+			int plainsMaxY = Math.min(defPreset.world().properties.worldHeight - 1, plainsStrip.peakY + 12);
 
-			SliceResult defBefore = evaluateScenario(
-				"DEF_BEFORE_EFFECTIVE", "Default BEFORE (0c4a72f7 effective)", defPreset,
+			SliceResult defHighBefore = evaluateScenario(
+				"DEF_HIGH_BEFORE", "Default Highlands BEFORE", defPreset,
 				c -> {
-					c.entranceCaveProbability = 0.0F; // dead under old +0.801 offset
-					c.cheeseCaveDepthOffset = 0.0F;   // old 0.15 was slopedCheese (~1 blk = SURFACE_SHELL_THRESHOLD)
+					c.entranceCaveProbability = 0.0F;
+					c.cheeseCaveDepthOffset = 0.0F;
 					c.cheeseCaveProbability = 1.0F;
 					c.spaghettiCaveProbability = 1.0F;
 					c.noodleCaveProbability = 1.0F;
@@ -1263,34 +1262,67 @@ class CaveGenerationGatingTest {
 				},
 				defCtx, defStrip, minY, sliceMaxY, seaLevel
 			);
-			SliceResult defNow = evaluateScenario(
-				"DEF_CURRENT", "Default CURRENT", defPreset,
+			SliceResult defHighNow = evaluateScenario(
+				"DEF_HIGH_NOW", "Default Highlands NOW", defPreset,
 				c -> {},
 				defCtx, defStrip, minY, sliceMaxY, seaLevel
 			);
-			SliceResult defCandA = evaluateScenario(
-				"DEF_CAND_ENT010_OFF015", "Default ent=0.10, off=0.15", defPreset,
-				c -> { c.entranceCaveProbability = 0.10F; c.cheeseCaveDepthOffset = 0.15F; },
-				defCtx, defStrip, minY, sliceMaxY, seaLevel
+			SliceResult defLowBefore = evaluateScenario(
+				"DEF_LOW_BEFORE", "Default Lowlands BEFORE", defPreset,
+				c -> {
+					c.entranceCaveProbability = 0.0F;
+					c.cheeseCaveDepthOffset = 0.0F;
+					c.cheeseCaveProbability = 1.0F;
+					c.spaghettiCaveProbability = 1.0F;
+					c.noodleCaveProbability = 1.0F;
+					c.caveCarverProbability = 0.15F;
+					c.deepCaveCarverProbability = 0.07F;
+					c.ravineCarverProbability = 0.01F;
+				},
+				defCtx, plainsStrip, minY, plainsMaxY, seaLevel
 			);
-			SliceResult defCandB = evaluateScenario(
-				"DEF_CAND_ENT005_OFF015", "Default ent=0.05, off=0.15", defPreset,
-				c -> { c.entranceCaveProbability = 0.05F; c.cheeseCaveDepthOffset = 0.15F; },
-				defCtx, defStrip, minY, sliceMaxY, seaLevel
+			SliceResult defLowNow = evaluateScenario(
+				"DEF_LOW_NOW", "Default Lowlands NOW", defPreset,
+				c -> {},
+				defCtx, plainsStrip, minY, plainsMaxY, seaLevel
 			);
-			SliceResult defCandC = evaluateScenario(
-				"DEF_CAND_ENT015_OFF020", "Default ent=0.15, off=0.20, cheese=0.90", defPreset,
-				c -> { c.entranceCaveProbability = 0.15F; c.cheeseCaveDepthOffset = 0.20F; c.cheeseCaveProbability = 0.90F; },
-				defCtx, defStrip, minY, sliceMaxY, seaLevel
-			);
-			for (SliceResult r : List.of(defBefore, defNow, defCandA, defCandB, defCandC)) {
+
+			report.append(String.format(Locale.ROOT,
+				"=== MODERN DEFAULT HIGHLANDS (PeakY=%d, MeanSurfY=%.1f) ===%n",
+				defStrip.peakY, defStrip.meanSurfaceY
+			));
+			for (SliceResult r : List.of(defHighBefore, defHighNow)) {
 				report.append(String.format(Locale.ROOT,
-					"%-24s Total=%6d (%5.2f%%) Noise=%6d Carver=%5d AbvSea=%6d BlwSea=%6d NearSurf=%4d%n",
+					"%-20s Total=%6d (%5.2f%%) Noise=%6d Carver=%5d AbvSea=%6d BlwSea=%6d NearSurf=%4d%n",
+					r.id, r.carvedBlocks, r.caveFraction * 100.0, r.noiseCarvedBlocks, r.worldCarverBlocks,
+					r.carvedAboveSeaLevel, r.carvedBelowSeaLevel, r.nearSurfaceCarved
+				));
+			}
+			report.append(String.format(Locale.ROOT,
+				"=== MODERN DEFAULT LOWLANDS (PeakY=%d, MeanSurfY=%.1f) ===%n",
+				plainsStrip.peakY, plainsStrip.meanSurfaceY
+			));
+			for (SliceResult r : List.of(defLowBefore, defLowNow)) {
+				report.append(String.format(Locale.ROOT,
+					"%-20s Total=%6d (%5.2f%%) Noise=%6d Carver=%5d AbvSea=%6d BlwSea=%6d NearSurf=%4d%n",
 					r.id, r.carvedBlocks, r.caveFraction * 100.0, r.noiseCarvedBlocks, r.worldCarverBlocks,
 					r.carvedAboveSeaLevel, r.carvedBelowSeaLevel, r.nearSurfaceCarved
 				));
 			}
 			report.append("\n");
+
+			double highDeltaPct = Math.abs(defHighNow.caveFraction - defHighBefore.caveFraction) * 100.0D;
+			double lowDeltaPct = Math.abs(defLowNow.caveFraction - defLowBefore.caveFraction) * 100.0D;
+			assertTrue(
+				highDeltaPct <= 1.0D,
+				String.format(Locale.ROOT, "Modern Default highlands cave coverage drifted by %.2f pp (before=%.2f%%, now=%.2f%%)",
+					highDeltaPct, defHighBefore.caveFraction * 100.0D, defHighNow.caveFraction * 100.0D)
+			);
+			assertTrue(
+				lowDeltaPct <= 1.5D,
+				String.format(Locale.ROOT, "Modern Default lowlands cave coverage drifted by %.2f pp (before=%.2f%%, now=%.2f%%)",
+					lowDeltaPct, defLowBefore.caveFraction * 100.0D, defLowNow.caveFraction * 100.0D)
+			);
 		}
 
 		// --- 2. Tall Mountains over the 24-chunk wide mountainous strip ---
@@ -1305,76 +1337,65 @@ class CaveGenerationGatingTest {
 			MountainStrip tallStrip = locateMountainousStrip(tallCtx, seaLevel);
 			int sliceMaxY = Math.min(tallPreset.world().properties.worldHeight - 1, tallStrip.peakY + 12);
 
-			report.append(String.format(Locale.ROOT,
-				"=== TALL MOUNTAINS (PeakY=%d, MeanSurfY=%.1f, MinSurfY=%d) ===%n",
-				tallStrip.peakY, tallStrip.meanSurfaceY, tallStrip.minSurfaceY
-			));
-
 			SliceResult tallBefore = evaluateScenario(
-				"TALL_BEFORE_EFFECTIVE", "TallMtns BEFORE (0c4a72f7 effective)", tallPreset,
+				"TALL_BEFORE", "TallMtns BEFORE (0c4a72f7 effective)", tallPreset,
 				c -> {
-					c.entranceCaveProbability = 0.0F;  // dead under old +0.2885 offset
+					c.entranceCaveProbability = 0.0F;
 					c.cheeseCaveDepthOffset = 0.0F;
 					c.cheeseCaveProbability = 1.0F;
-					c.spaghettiCaveProbability = 0.0F; // dead under old +0.495 offset
+					c.spaghettiCaveProbability = 0.0F;
 					c.noodleCaveProbability = 0.50515735F;
-					c.caveCarverProbability = 0.15F;   // vanilla carver ran because preset ignored!
-					c.deepCaveCarverProbability = 0.07F;
-					c.ravineCarverProbability = 0.01F;
-				},
-				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
-			);
-			SliceResult tallNow = evaluateScenario(
-				"TALL_CURRENT", "TallMtns CURRENT", tallPreset,
-				c -> {},
-				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
-			);
-			SliceResult tallCandA = evaluateScenario(
-				"TALL_CAND_A", "TallMtns ent=0.20, off=0.10, cave=0.10, deep=0.05, rav=0.01", tallPreset,
-				c -> {
-					c.entranceCaveProbability = 0.20F;
-					c.cheeseCaveDepthOffset = 0.10F;
-					c.caveCarverProbability = 0.10F;
-					c.deepCaveCarverProbability = 0.05F;
-					c.ravineCarverProbability = 0.01F;
-				},
-				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
-			);
-			SliceResult tallCandB = evaluateScenario(
-				"TALL_CAND_B", "TallMtns ent=0.25, off=0.15, cave=0.15, deep=0.07, rav=0.01", tallPreset,
-				c -> {
-					c.entranceCaveProbability = 0.25F;
-					c.cheeseCaveDepthOffset = 0.15F;
 					c.caveCarverProbability = 0.15F;
 					c.deepCaveCarverProbability = 0.07F;
 					c.ravineCarverProbability = 0.01F;
 				},
 				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
 			);
-			SliceResult tallCandC = evaluateScenario(
-				"TALL_CAND_C", "TallMtns ent=0.35, off=0.15, cave=0.05, deep=0.03, rav=0.01", tallPreset,
-				c -> {
-					c.entranceCaveProbability = 0.35F;
-					c.cheeseCaveDepthOffset = 0.15F;
-					c.caveCarverProbability = 0.05F;
-					c.deepCaveCarverProbability = 0.03F;
-					c.ravineCarverProbability = 0.01F;
-				},
+			SliceResult tallNow = evaluateScenario(
+				"TALL_NOW", "TallMtns NOW (retuned)", tallPreset,
+				c -> {},
 				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
 			);
-			for (SliceResult r : List.of(tallBefore, tallNow, tallCandA, tallCandB, tallCandC)) {
+
+			report.append(String.format(Locale.ROOT,
+				"=== TALL MOUNTAINS (PeakY=%d, MeanSurfY=%.1f) ===%n",
+				tallStrip.peakY, tallStrip.meanSurfaceY
+			));
+			for (SliceResult r : List.of(tallBefore, tallNow)) {
 				report.append(String.format(Locale.ROOT,
-					"%-24s Total=%6d (%5.2f%%) Noise=%6d Carver=%5d AbvSea=%6d BlwSea=%6d NearSurf=%4d%n",
+					"%-20s Total=%6d (%5.2f%%) Noise=%6d Carver=%5d AbvSea=%6d BlwSea=%6d NearSurf=%4d%n",
 					r.id, r.carvedBlocks, r.caveFraction * 100.0, r.noiseCarvedBlocks, r.worldCarverBlocks,
 					r.carvedAboveSeaLevel, r.carvedBelowSeaLevel, r.nearSurfaceCarved
 				));
 			}
+
+			double tallDeltaPct = Math.abs(tallNow.caveFraction - tallBefore.caveFraction) * 100.0D;
+			assertTrue(
+				tallDeltaPct <= 1.0D,
+				String.format(Locale.ROOT, "Tall Mountains cave coverage drifted by %.2f pp (before=%.2f%%, now=%.2f%%)",
+					tallDeltaPct, tallBefore.caveFraction * 100.0D, tallNow.caveFraction * 100.0D)
+			);
 		}
 
 		Path outDir = resolveOutputDir();
 		Files.createDirectories(outDir);
 		Files.writeString(outDir.resolve("cave_preset_tuning_report.txt"), report.toString(), StandardCharsets.UTF_8);
-		System.out.println(report);
+	}
+
+	private static MountainStrip buildStripAt(GeneratorContext genCtx, int startChunkX, int sliceZ) {
+		int startX = startChunkX << 4;
+		int[] surfaceY = new int[SLICE_WIDTH];
+		int peakY = Integer.MIN_VALUE;
+		int minSurfY = Integer.MAX_VALUE;
+		long sumY = 0L;
+		for (int ix = 0; ix < SLICE_WIDTH; ix++) {
+			int sy = genCtx.levels.scale(CellSampler.getCachedOrLookup(genCtx.lookup, startX + ix, sliceZ, false).height);
+			surfaceY[ix] = sy;
+			if (sy > peakY) peakY = sy;
+			if (sy < minSurfY) minSurfY = sy;
+			sumY += sy;
+		}
+		return new MountainStrip(startChunkX, startX, sliceZ, surfaceY, peakY, minSurfY, (double) sumY / SLICE_WIDTH);
 	}
 
 	@Test
