@@ -44,6 +44,10 @@ public class PresetNoiseRouterData {
 	private static final int VANILLA_WORLD_HEIGHT = 320;
 	private static final float SCALER = 128.0F;
 	private static final float UNIT = 1.0F / SCALER;
+	private static final double SURFACE_SHELL_THRESHOLD = 0.15D;
+	private static final float MAX_CLIMATE_DEPTH = 1.5F;
+	public static final float ENTRANCE_PROBABILITY_MAX_OFFSET = 0.055F;
+	public static final float SPAGHETTI_PROBABILITY_MAX_OFFSET = 0.09F;
 	
     public static void bootstrap(Preset preset, BootstrapContext<DensityFunction> ctx) {
         HolderGetter<DensityFunction> densityFunctions = ctx.lookup(Registries.DENSITY_FUNCTION);
@@ -77,20 +81,32 @@ public class PresetNoiseRouterData {
         ctx.register(OFFSET, DensityFunctions.add(DensityFunctions.constant(-1.0D), DensityFunctions.mul(height, DensityFunctions.constant(2.0D))));
         ctx.register(DEPTH, FTFDensityFunctions.climateDepth(worldDepth, worldHeight));
                 
-        DensityFunction noodleFunction = defaultVerticalRange && caveSettings.noodleCaveProbability == 1.0F
-            ? DensityFunctions.cacheOnce(NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.NOODLE))
-            : noodle(-worldDepth, worldHeight, 1.0F - caveSettings.noodleCaveProbability, densityFunctions, noiseParams);
+        DensityFunction noodleFunction;
+        if (caveSettings.noodleCaveProbability <= 0.0F) {
+            noodleFunction = DensityFunctions.constant(64.0D);
+        } else if (defaultVerticalRange && caveSettings.noodleCaveProbability >= 1.0F) {
+            noodleFunction = DensityFunctions.cacheOnce(NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.NOODLE));
+        } else {
+            noodleFunction = noodle(
+                -worldDepth,
+                worldHeight,
+                1.0F - Math.min(1.0F, caveSettings.noodleCaveProbability),
+                densityFunctions,
+                noiseParams
+            );
+        }
         ctx.register(NOODLE, noodleFunction);
 
         ctx.register(ENTRANCES, probabilityDensity(
             caveSettings.entranceCaveProbability,
-            NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.ENTRANCES)
+            NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.ENTRANCES),
+            ENTRANCE_PROBABILITY_MAX_OFFSET
         ));
 
         DensityFunction baseSpaghetti2D = defaultVerticalRange
             ? NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.SPAGHETTI_2D)
             : spaghetti2D(-worldDepth, worldHeight, densityFunctions, noiseParams);
-        ctx.register(SPAGHETTI_2D, probabilityDensity(caveSettings.spaghettiCaveProbability, baseSpaghetti2D));
+        ctx.register(SPAGHETTI_2D, probabilityDensity(caveSettings.spaghettiCaveProbability, baseSpaghetti2D, SPAGHETTI_PROBABILITY_MAX_OFFSET));
         
         ctx.register(GRADIENT, FTFDensityFunctions.cell(CellSampler.Field.GRADIENT));
         ctx.register(HEIGHT_EROSION, FTFDensityFunctions.cell(CellSampler.Field.HEIGHT_EROSION));
@@ -104,7 +120,6 @@ public class PresetNoiseRouterData {
     	int worldHeight = properties.worldHeight;
     	
     	CaveSettings caves = preset.caves();
-    	float cheeseCaveDepthOffset = caves.cheeseCaveDepthOffset;
     	DensityFunction aquiferBarrier = DensityFunctions.noise(noiseParams.getOrThrow(Noises.AQUIFER_BARRIER), 0.5);
         DensityFunction aquiferFluidLevelFloodedness = DensityFunctions.noise(noiseParams.getOrThrow(Noises.AQUIFER_FLUID_LEVEL_FLOODEDNESS), 0.67);
         DensityFunction aquiferFluidLevelSpread = DensityFunctions.noise(noiseParams.getOrThrow(Noises.AQUIFER_FLUID_LEVEL_SPREAD), 0.7142857142857143);
@@ -123,10 +138,20 @@ public class PresetNoiseRouterData {
         DensityFunction ridges = NoiseRouterData.getFunction(densityFunctions, RIDGES);
         DensityFunction initialDensity = NoiseRouterData.noiseGradientDensity(factor, terrainDensity);
         DensityFunction slopedCheese = DensityFunctions.cacheOnce(initialDensity);
-        DensityFunction entrances = caves.entranceCaveProbability > 0.0F ? DensityFunctions.min(slopedCheese, DensityFunctions.mul(DensityFunctions.constant(5.0D), DensityFunctions.interpolated(NoiseRouterData.getFunction(densityFunctions, ENTRANCES)))) : slopedCheese;
+        DensityFunction guardedEntrances = caves.entranceCaveProbability > 0.0F
+            ? DensityFunctions.add(
+                NoiseRouterData.getFunction(densityFunctions, ENTRANCES),
+                FTFDensityFunctions.cell(CellSampler.Field.SURFACE_CAVE_PROTECTION)
+            )
+            : null;
+        DensityFunction entrances = guardedEntrances != null
+            ? DensityFunctions.min(slopedCheese, DensityFunctions.mul(DensityFunctions.constant(5.0D), DensityFunctions.interpolated(guardedEntrances)))
+            : slopedCheese;
 
-        DensityFunction slopedCheeseRange = DensityFunctions.mul(DensityFunctions.rangeChoice(slopedCheese, -1000000.0D, cheeseCaveDepthOffset, entrances, DensityFunctions.interpolated(slideOverworld(underground(caves.cheeseCaveProbability, densityFunctions, noiseParams, slopedCheese), -worldDepth))), DensityFunctions.constant(0.64)).squeeze();
-        DensityFunction finalDensity = DensityFunctions.min(slopedCheeseRange, NoiseRouterData.getFunction(densityFunctions, NOODLE));
+        DensityFunction slopedCheeseRange = DensityFunctions.mul(DensityFunctions.rangeChoice(slopedCheese, -1000000.0D, SURFACE_SHELL_THRESHOLD, entrances, DensityFunctions.interpolated(slideOverworld(underground(caves, guardedEntrances, depth, densityFunctions, noiseParams, slopedCheese), -worldDepth))), DensityFunctions.constant(0.64)).squeeze();
+        DensityFunction finalDensity = caves.noodleCaveProbability > 0.0F
+            ? DensityFunctions.min(slopedCheeseRange, NoiseRouterData.getFunction(densityFunctions, NOODLE))
+            : slopedCheeseRange;
         DensityFunction y = NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.Y);
         int minY = Stream.of(OreVeinifier.VeinType.values()).mapToInt(veinType -> veinType.minY).min().orElse(-DimensionType.MIN_Y * 2);
         int maxY = Stream.of(OreVeinifier.VeinType.values()).mapToInt(veinType -> veinType.maxY).max().orElse(-DimensionType.MIN_Y * 2);
@@ -138,15 +163,42 @@ public class PresetNoiseRouterData {
         return new NoiseRouter(aquiferBarrier, aquiferFluidLevelFloodedness, aquiferFluidLevelSpread, aquiferLava, temperature, vegetation, continents, erosion, depth, ridges, slideOverworld(DensityFunctions.add(initialDensity, DensityFunctions.constant(UNIT * -90)).clamp(-64.0, 64.0), -worldDepth), finalDensity, oreVeininess, oreVein, oreGap);
 	}
 
-    private static DensityFunction underground(float cheeseCaveProbability, HolderGetter<DensityFunction> densityFunctions, HolderGetter<NormalNoise.NoiseParameters> noiseParams, DensityFunction slopedCheese) {
-        DensityFunction spaghetti2d = NoiseRouterData.getFunction(densityFunctions, SPAGHETTI_2D);
-        DensityFunction spaghettiRoughnessFunction = NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.SPAGHETTI_ROUGHNESS_FUNCTION);
-        DensityFunction caveLayerNoise = DensityFunctions.noise(noiseParams.getOrThrow(Noises.CAVE_LAYER), 8.0);
-        DensityFunction caveLayer = DensityFunctions.mul(DensityFunctions.constant(4.0), caveLayerNoise.square());
-        DensityFunction caveCheese = probabilityDensity(cheeseCaveProbability, DensityFunctions.noise(noiseParams.getOrThrow(Noises.CAVE_CHEESE), 0.6666666666666666));
-        DensityFunction slopedCaves = DensityFunctions.add(DensityFunctions.add(DensityFunctions.constant(0.27), caveCheese).clamp(-1.0, 1.0), DensityFunctions.add(DensityFunctions.constant(1.5), DensityFunctions.mul(DensityFunctions.constant(-0.64), slopedCheese)).clamp(0.0, 0.5));
-        DensityFunction slopedCaveLayered = DensityFunctions.add(caveLayer, slopedCaves);
-        DensityFunction underground = DensityFunctions.min(DensityFunctions.min(slopedCaveLayered, NoiseRouterData.getFunction(densityFunctions, ENTRANCES)), DensityFunctions.add(spaghetti2d, spaghettiRoughnessFunction));
+    private static DensityFunction underground(CaveSettings caves, DensityFunction guardedEntrances, DensityFunction depth, HolderGetter<DensityFunction> densityFunctions, HolderGetter<NormalNoise.NoiseParameters> noiseParams, DensityFunction slopedCheese) {
+        DensityFunction underground = null;
+
+        if (caves.cheeseCaveProbability > 0.0F && caves.cheeseCaveDepthOffset < MAX_CLIMATE_DEPTH) {
+            DensityFunction caveLayerNoise = DensityFunctions.noise(noiseParams.getOrThrow(Noises.CAVE_LAYER), 8.0);
+            DensityFunction caveLayer = DensityFunctions.mul(DensityFunctions.constant(4.0), caveLayerNoise.square());
+            DensityFunction caveCheese = probabilityDensity(caves.cheeseCaveProbability, DensityFunctions.noise(noiseParams.getOrThrow(Noises.CAVE_CHEESE), 0.6666666666666666));
+            DensityFunction slopedCaves = DensityFunctions.add(DensityFunctions.add(DensityFunctions.constant(0.27), caveCheese).clamp(-1.0, 1.0), DensityFunctions.add(DensityFunctions.constant(1.5), DensityFunctions.mul(DensityFunctions.constant(-0.64), slopedCheese)).clamp(0.0, 0.5));
+            DensityFunction cheese = DensityFunctions.add(caveLayer, slopedCaves);
+            if (caves.cheeseCaveDepthOffset > 0.0F) {
+                cheese = DensityFunctions.rangeChoice(
+                    depth,
+                    -1000000.0D,
+                    caves.cheeseCaveDepthOffset,
+                    DensityFunctions.constant(64.0D),
+                    cheese
+                );
+            }
+            underground = cheese;
+        }
+
+        if (guardedEntrances != null) {
+            underground = underground == null ? guardedEntrances : DensityFunctions.min(underground, guardedEntrances);
+        }
+
+        if (caves.spaghettiCaveProbability > 0.0F) {
+            DensityFunction spaghetti2d = NoiseRouterData.getFunction(densityFunctions, SPAGHETTI_2D);
+            DensityFunction spaghettiRoughnessFunction = NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.SPAGHETTI_ROUGHNESS_FUNCTION);
+            DensityFunction spaghetti = DensityFunctions.add(spaghetti2d, spaghettiRoughnessFunction);
+            underground = underground == null ? spaghetti : DensityFunctions.min(underground, spaghetti);
+        }
+
+        if (underground == null) {
+            return DensityFunctions.constant(1.0D);
+        }
+
         DensityFunction pillars = NoiseRouterData.getFunction(densityFunctions, NoiseRouterData.PILLARS);
         DensityFunction pillarRange = DensityFunctions.rangeChoice(pillars, -1000000.0, 0.03, DensityFunctions.constant(-1000000.0), pillars);
         return DensityFunctions.max(underground, pillarRange);
@@ -194,16 +246,18 @@ public class PresetNoiseRouterData {
         );
     }
 
-    // do this a different way, since this affects the size of the cave as well
-    @Deprecated
     private static DensityFunction probabilityDensity(float probability, DensityFunction function) {
-    	if (probability == 0.0F) {
-    		return DensityFunctions.constant(1.0F);
+    	return probabilityDensity(probability, function, 1.0F);
+    }
+
+    private static DensityFunction probabilityDensity(float probability, DensityFunction function, float maxOffset) {
+    	if (probability <= 0.0F) {
+    		return DensityFunctions.constant(1.0D);
     	}
-    	if (probability == 1.0F) {
+    	if (probability >= 1.0F) {
     		return function instanceof DensityFunctions.HolderHolder ? DensityFunctions.cacheOnce(function) : function;
     	}
-    	return DensityFunctions.add(DensityFunctions.constant(1.0F - probability), function);
+    	return DensityFunctions.add(DensityFunctions.constant((1.0F - probability) * maxOffset), function);
     }
     
     private static float yGradientRange(float range) {

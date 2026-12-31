@@ -17,6 +17,8 @@ public class UndergroundSettingsPage extends PresetEditorPage {
 	private Slider cheeseCaveProbability;
 	private Slider spaghettiProbability;
 	private Slider noodleCaveProbability;
+	private Slider carverCaveProbability;
+	private Slider deepCarverCaveProbability;
 	private Slider ravineProbability;
 	private CycleButton<Boolean> largeOreVeins;
 
@@ -74,6 +76,14 @@ public class UndergroundSettingsPage extends PresetEditorPage {
 			caves.noodleCaveProbability = (float) slider.scaleValue(value);
 			return value;
 		});
+		this.carverCaveProbability = PresetWidgets.createFloatSlider(caves.caveCarverProbability, 0.0F, 1.0F, "freeterraforged.gui.slider.carverCaveProbability", (slider, value) -> {
+			caves.caveCarverProbability = (float) slider.scaleValue(value);
+			return value;
+		});
+		this.deepCarverCaveProbability = PresetWidgets.createFloatSlider(caves.deepCaveCarverProbability, 0.0F, 1.0F, "freeterraforged.gui.slider.deepCarverCaveProbability", (slider, value) -> {
+			caves.deepCaveCarverProbability = (float) slider.scaleValue(value);
+			return value;
+		});
 		this.ravineProbability = PresetWidgets.createFloatSlider(caves.ravineCarverProbability, 0.0F, 1.0F, "freeterraforged.gui.slider.ravineProbability", (slider, value) -> {
 			caves.ravineCarverProbability = (float) slider.scaleValue(value);
 			return value;
@@ -110,6 +120,8 @@ public class UndergroundSettingsPage extends PresetEditorPage {
 		this.left.addWidget(this.noodleCaveProbability);
 
 		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.carvers"));
+		this.left.addWidget(this.carverCaveProbability);
+		this.left.addWidget(this.deepCarverCaveProbability);
 		this.left.addWidget(this.ravineProbability);
 		this.left.addWidget(this.largeOreVeins);
 

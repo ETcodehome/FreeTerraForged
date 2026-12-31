@@ -343,7 +343,7 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		}
 		NoiseChunk.NoiseInterpolator entrances = indices[0] >= 0 ? this.interpolators.get(indices[0]) : null;
 		NoiseChunk.NoiseInterpolator underground = this.interpolators.get(indices[1]);
-		NoiseChunk.NoiseInterpolator noodleSel = this.interpolators.get(indices[2]);
+		NoiseChunk.NoiseInterpolator noodleSel = indices[2] >= 0 ? this.interpolators.get(indices[2]) : null;
 		NoiseChunk.NoiseInterpolator oreVein = this.interpolators.get(indices[3]);
 		NoiseChunk.NoiseInterpolator noodleThick = indices[4] >= 0 ? this.interpolators.get(indices[4]) : null;
 		NoiseChunk.NoiseInterpolator noodleRidgeA = indices[5] >= 0 ? this.interpolators.get(indices[5]) : null;
@@ -357,7 +357,7 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		);
 		this.freeterraforged$entrancesInterp = entrances != null ? (INoiseInterpolatorRange) (Object) entrances : null;
 		this.freeterraforged$undergroundInterp = (INoiseInterpolatorRange) (Object) underground;
-		this.freeterraforged$noodleSelectorInterp = (INoiseInterpolatorRange) (Object) noodleSel;
+		this.freeterraforged$noodleSelectorInterp = noodleSel != null ? (INoiseInterpolatorRange) (Object) noodleSel : null;
 		this.freeterraforged$noodleThicknessInterp = noodleThick != null ? (INoiseInterpolatorRange) (Object) noodleThick : null;
 		this.freeterraforged$noodleRidgeAInterp = noodleRidgeA != null ? (INoiseInterpolatorRange) (Object) noodleRidgeA : null;
 		this.freeterraforged$noodleRidgeBInterp = noodleRidgeB != null ? (INoiseInterpolatorRange) (Object) noodleRidgeB : null;

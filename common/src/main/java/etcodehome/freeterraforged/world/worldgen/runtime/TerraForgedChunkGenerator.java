@@ -644,9 +644,11 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		boolean perfActive = WorldgenPerfTracker.isActive();
 		long t0 = perfActive ? System.nanoTime() : 0L;
 		try {
-			this.requireStage(WorldgenFacet.CARVERS);
+			WorldgenPlan plan = this.requireStage(WorldgenFacet.CARVERS);
 			this.requireStage(WorldgenFacet.SURFACE);
-			super.applyCarvers(region, seed, randomState, biomeManager, structureManager, chunk, step);
+			if (!plan.carvers().pipelines().isEmpty()) {
+				super.applyCarvers(region, seed, randomState, biomeManager, structureManager, chunk, step);
+			}
 		} finally {
 			if (perfActive) {
 				WorldgenPerfTracker.recordStage(
