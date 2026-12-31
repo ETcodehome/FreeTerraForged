@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import etcodehome.freeterraforged.concurrent.ThreadPools;
@@ -18,6 +19,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionInstance;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionLayer;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.StratovolcanoFeature;
+import etcodehome.freeterraforged.world.worldgen.glacier.Ground;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
@@ -1914,11 +1916,10 @@ final class HydrologyGrounding {
             return false;
         }
         HydrologyGraph.LakeBasin[] retiredArr = prevElev.toArray(new HydrologyGraph.LakeBasin[0]);
-        Cell probe = new Cell();
         float recess = BANK_RECESS_BLOCKS * unit;
         float nearMargin = 10.0F * unit;
         float steepMargin = 7.0F * unit;
-        boolean changed = false;
+        List<HydrologyGraph.RiverReach> overlapping = new ArrayList<>();
 
         for (HydrologyGraph.RiverReach r : reaches) {
             if (r.distributary || r.xs.length < 2 || r.waterY[0] <= seaEps) continue;
@@ -1929,8 +1930,16 @@ final class HydrologyGrounding {
                     break;
                 }
             }
-            if (!overlapsRetired) continue;
+            if (overlapsRetired) {
+                overlapping.add(r);
+            }
+        }
 
+        // Each reach is lowered from the land and the lakes alone, so they do not depend on each other.
+        AtomicBoolean changed = new AtomicBoolean();
+        Ground.each(overlapping.size(), i -> {
+            HydrologyGraph.RiverReach r = overlapping.get(i);
+            Cell probe = new Cell();
             int n = r.xs.length;
             for (int k = 0; k < n; k++) {
                 if (r.waterY[k] <= seaEps) break;
@@ -1941,12 +1950,12 @@ final class HydrologyGrounding {
                             survivingLakes, minElevY);
                     if (c < r.waterY[k] - 1.0e-5F) {
                         r.waterY[k] = c;
-                        changed = true;
+                        changed.set(true);
                     }
                 }
             }
-        }
-        return changed;
+        });
+        return changed.get();
     }
 
     private static boolean clampReachesToLoweredLakes(

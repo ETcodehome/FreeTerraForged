@@ -216,17 +216,24 @@ final class TallFalls {
 
             RiverReach[] made = new RiverReach[look.size()];
 
+            // Every cliff at once: in rounds of 16, all cores waited for the slowest cliff of each round.
+            Ground.each(made.length, kx -> {
+               TallFalls at = new TallFalls(heightmap, continentX, continentZ, open, carver, least);
+               TallFalls.Cliff lip = at.lip(look.get(kx));
+               made[kx] = lip == null ? null : at.stream(lip, graph, settings, seed);
+            });
+
             for (int from = 0; from < made.length; from += 16) {
-               int start = from;
                int to = Math.min(made.length, from + 16);
-               Ground.each(to - from, kx -> {
-                  TallFalls.Cliff cx = look.get(start + kx);
-                  if (tallestBy(taken, falls, cx) * 1.2F < cx.drop / luck(cx.x, cx.z, seed)) {
-                     TallFalls at = new TallFalls(heightmap, continentX, continentZ, open, carver, least);
-                     TallFalls.Cliff lip = at.lip(cx);
-                     made[start + kx] = lip == null ? null : at.stream(lip, graph, settings, seed);
+
+               // A cliff that cannot beat what the rounds before it took is out.
+               for (int k = from; k < to; k++) {
+                  TallFalls.Cliff cx = look.get(k);
+                  if (!(tallestBy(taken, falls, cx) * 1.2F < cx.drop / luck(cx.x, cx.z, seed))) {
+                     made[k] = null;
                   }
-               });
+               }
+
                List<Integer> order = new ArrayList<>();
 
                for (int k = from; k < to; k++) {
@@ -328,6 +335,9 @@ final class TallFalls {
       }
    }
 
+    /** More than {@link #lip} can count for a place beyond how far the land falls there: 18 for the edge, 8 for the dip, and room for rounding. */
+    private static final float MOST_EXTRA = 31.0F;
+
     /** Where exactly the cliff near a place begins, and which way it faces, or null where the land comes down too slowly. */
     private Cliff lip(Cliff c) {
         float bestX = 0.0F, bestZ = 0.0F, bestDx = 0.0F, bestDz = 0.0F, best = 0.0F, drop = 0.0F;
@@ -337,8 +347,12 @@ final class TallFalls {
             for (int side = -56; side <= 56; side += 8) {
                 for (int s = -32; s <= 56; s += 6) {
                     float x = c.x + dx * s - dz * side, z = c.z + dz * s + dx * side, top = this.land(x, z);
+                    // (too low, or no match for the best even with the sea at its foot: no need to look further)
+                    if (top - this.sea < this.least || top - this.sea + MOST_EXTRA <= best) {
+                        continue;
+                    }
                     float foot = Math.max(this.sea, this.land(x + dx * FOOT, z + dz * FOOT)), fall = top - foot;
-                    if (fall < this.least || top > 0.5F * OTHER) {
+                    if (fall < this.least || top > 0.5F * OTHER || fall + MOST_EXTRA <= best) {
                         continue;
                     }
                     // right at the edge: steep from here on, and not yet before; low for the cliff's edge, where a stream would come

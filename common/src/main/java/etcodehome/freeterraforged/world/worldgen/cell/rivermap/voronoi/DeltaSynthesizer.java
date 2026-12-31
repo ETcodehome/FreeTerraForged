@@ -10,6 +10,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
+import etcodehome.freeterraforged.world.worldgen.glacier.Ground;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
@@ -339,7 +340,7 @@ final class DeltaSynthesizer {
             float probeLimit = Math.max(initialMaxProdelta, abyssalRadius) + 128.0F;
 
             float[] ownerSafeRadii = computeOwnerSafeRadii(
-                    heightmap, probe,
+                    heightmap,
                     apexX, apexZ,
                     dirX, dirZ,
                     ownerSectorHalfAngle, probeLimit,
@@ -352,7 +353,7 @@ final class DeltaSynthesizer {
 
             if (deltaRadius > 0.001F) {
                 CoastProfile coast = measureCoastlineProfile(
-                        heightmap, probe,
+                        heightmap,
                         apexX, apexZ,
                         dirX, dirZ,
                         ownerSectorHalfAngle, halfAngle,
@@ -368,14 +369,14 @@ final class DeltaSynthesizer {
                     dirX = (float) Math.cos(newAng);
                     dirZ = (float) Math.sin(newAng);
                     ownerSafeRadii = computeOwnerSafeRadii(
-                            heightmap, probe,
+                            heightmap,
                             apexX, apexZ,
                             dirX, dirZ,
                             ownerSectorHalfAngle, probeLimit,
                             enforceOwnerCluster, ownerClusterKey
                     );
                     coast = measureCoastlineProfile(
-                            heightmap, probe,
+                            heightmap,
                             apexX, apexZ,
                             dirX, dirZ,
                             ownerSectorHalfAngle, Math.min(desiredHalfAngle, coast.refinedHalfAngle),
@@ -990,7 +991,6 @@ final class DeltaSynthesizer {
      */
     private static CoastProfile measureCoastlineProfile(
             Heightmap heightmap,
-            Cell probe,
             float apexX,
             float apexZ,
             float dirX,
@@ -1008,7 +1008,9 @@ final class DeltaSynthesizer {
         boolean[] openSea = new boolean[SECTOR_COUNT];
         float maxCoastSearch = Math.max(approxDeltaRadius * 1.45F, 480.0F);
 
-        for (int i = 0; i < SECTOR_COUNT; i++) {
+        // Each sector only looks along its own ray.
+        Ground.each(SECTOR_COUNT, i -> {
+            Cell probe = new Cell();
             float rel = -sectorHalfAngle + (2.0F * sectorHalfAngle * i) / (SECTOR_COUNT - 1);
             float ang = baseAng + rel;
             float cx = (float) Math.cos(ang);
@@ -1075,7 +1077,7 @@ final class DeltaSynthesizer {
                         : Math.min(approxDeltaRadius * 0.65F, limit);
                 openSea[i] = false;
             }
-        }
+        });
 
         // Find the widest contiguous open-sea sector span overlapping the central band
         // so a single offshore shoal/islet dead-ahead never discards a major open-bay delta.
@@ -1925,7 +1927,6 @@ final class DeltaSynthesizer {
      */
     private static float[] computeOwnerSafeRadii(
             Heightmap heightmap,
-            Cell probe,
             float apexX,
             float apexZ,
             float dirX,
@@ -1950,7 +1951,8 @@ final class DeltaSynthesizer {
         final float warpMargin = 72.0F;
         final float coarseStep = 32.0F;
 
-        for (int i = 0; i < SECTOR_COUNT; i++) {
+        Ground.each(SECTOR_COUNT, i -> {
+            Cell probe = new Cell();
             float rel = -sectorHalfAngle + (2.0F * sectorHalfAngle * i) / (SECTOR_COUNT - 1);
             float ang = baseAng + rel;
             float cx = (float) Math.cos(ang);
@@ -1977,7 +1979,7 @@ final class DeltaSynthesizer {
                 }
             }
             radii[i] = Math.max(0.0F, safeDist - warpMargin);
-        }
+        });
 
         // Two-pass forward+backward Lipschitz tightening so adjacent sectors never jump steeply
         // and chord interpolation between rays never pokes outside a concave Voronoi seam.
