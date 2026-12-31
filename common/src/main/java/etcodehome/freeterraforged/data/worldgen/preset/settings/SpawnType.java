@@ -2,7 +2,6 @@ package etcodehome.freeterraforged.data.worldgen.preset.settings;
 
 import java.util.List;
 
-import com.google.common.collect.ImmutableList;
 import com.mojang.serialization.Codec;
 
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
@@ -17,7 +16,7 @@ public enum SpawnType implements StringRepresentable {
     CONTINENT_CENTER("CONTINENT_CENTER") {
         private static final Climate.Parameter FULL_RANGE = Climate.Parameter.span(-1.0F, 1.0F);
         private static final Climate.Parameter SURFACE_DEPTH = Climate.Parameter.point(0.0F);
-        private static final Climate.Parameter INLAND_CONTINENTALNESS = Climate.Parameter.span(-0.11F, 0.55F);
+        private static final Climate.Parameter INLAND_CONTINENTALNESS = Climate.Parameter.span(-0.11F, 1.0F);
 
 		@Override
     	public BlockPos getSearchCenter(GeneratorContext ctx, WorldSettings.Properties properties) {
@@ -27,10 +26,16 @@ public enum SpawnType implements StringRepresentable {
     	
 		@Override
 		public List<ParameterPoint> getParameterPoints() {
-			return List.of(new Climate.ParameterPoint(FULL_RANGE, FULL_RANGE, Climate.Parameter.span(INLAND_CONTINENTALNESS, FULL_RANGE), FULL_RANGE, SURFACE_DEPTH, FULL_RANGE, 0L), new Climate.ParameterPoint(FULL_RANGE, FULL_RANGE, Climate.Parameter.span(INLAND_CONTINENTALNESS, FULL_RANGE), FULL_RANGE, SURFACE_DEPTH, FULL_RANGE, 0L));
+			return List.of(
+				new Climate.ParameterPoint(FULL_RANGE, FULL_RANGE, INLAND_CONTINENTALNESS, FULL_RANGE, SURFACE_DEPTH, FULL_RANGE, 0L)
+			);
 		}
 	}, 
     ISLANDS("ISLANDS") {
+        private static final Climate.Parameter FULL_RANGE = Climate.Parameter.span(-1.0F, 1.0F);
+        private static final Climate.Parameter SURFACE_DEPTH = Climate.Parameter.point(0.0F);
+        private static final Climate.Parameter LAND_CONTINENTALNESS = Climate.Parameter.span(-0.185F, 1.0F);
+        private static final Climate.Parameter MUSHROOM_ISLAND_CONTINENTALNESS = Climate.Parameter.span(-1.20F, -1.05F);
 
 		@Override
 		public BlockPos getSearchCenter(GeneratorContext ctx, WorldSettings.Properties properties) {
@@ -39,10 +44,17 @@ public enum SpawnType implements StringRepresentable {
 
 		@Override
 		public List<ParameterPoint> getParameterPoints() {
-			return ImmutableList.of();
+			return List.of(
+				new Climate.ParameterPoint(FULL_RANGE, FULL_RANGE, LAND_CONTINENTALNESS, FULL_RANGE, SURFACE_DEPTH, FULL_RANGE, 0L),
+				new Climate.ParameterPoint(FULL_RANGE, FULL_RANGE, MUSHROOM_ISLAND_CONTINENTALNESS, FULL_RANGE, SURFACE_DEPTH, FULL_RANGE, 0L)
+			);
 		}
 	},
     WORLD_ORIGIN("WORLD_ORIGIN") {
+        private static final Climate.Parameter FULL_RANGE = Climate.Parameter.span(-1.0F, 1.0F);
+        private static final Climate.Parameter SURFACE_DEPTH = Climate.Parameter.point(0.0F);
+        private static final Climate.Parameter LAND_CONTINENTALNESS = Climate.Parameter.span(-0.185F, 1.0F);
+        private static final Climate.Parameter MUSHROOM_ISLAND_CONTINENTALNESS = Climate.Parameter.span(-1.20F, -1.05F);
 
 		@Override
 		public BlockPos getSearchCenter(GeneratorContext ctx, WorldSettings.Properties properties) {
@@ -51,7 +63,10 @@ public enum SpawnType implements StringRepresentable {
 
 		@Override
 		public List<ParameterPoint> getParameterPoints() {
-			return ImmutableList.of();
+			return List.of(
+				new Climate.ParameterPoint(FULL_RANGE, FULL_RANGE, LAND_CONTINENTALNESS, FULL_RANGE, SURFACE_DEPTH, FULL_RANGE, 0L),
+				new Climate.ParameterPoint(FULL_RANGE, FULL_RANGE, MUSHROOM_ISLAND_CONTINENTALNESS, FULL_RANGE, SURFACE_DEPTH, FULL_RANGE, 0L)
+			);
 		}
 	},
 	USER_SELECTED("USER_SELECTED") {

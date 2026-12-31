@@ -32,6 +32,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresetDataPacks;
 import etcodehome.freeterraforged.data.worldgen.preset.FTFWorldPresets;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.SpawnType;
 import etcodehome.freeterraforged.platform.ConfigUtil;
 import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
@@ -197,6 +198,15 @@ public final class HeightmapValidator {
 
 		// 4. Deterministic evaluation of step deltas, chunk boundaries, and single-pixel outliers
 		List<String> violations = new ArrayList<>();
+		if (ctx.preset.world().properties.spawnType != SpawnType.USER_SELECTED
+			&& (spawnCell.terrain.isDeepOcean()
+				|| (spawnBlockY <= ctx.levels.waterLevel && spawnCell.continentalness <= -0.455F && spawnCell.continentalness > -1.05F))) {
+			violations.add(String.format(
+				"Spawn landed in DEEP_OCEAN at (%d, %d, Y=%d, terrain=%s, continentalness=%.4f) for spawnType=%s",
+				spawnPos.getX(), spawnPos.getZ(), spawnBlockY, spawnTerrainName, spawnCell.continentalness,
+				ctx.preset.world().properties.spawnType
+			));
+		}
 		// Validate image content against false positives (black, blank, or flat image failure modes)
 		TerrainMapGenerator.ImageValidationReport rawReport = TerrainMapGenerator.validateImageContent(
 			rawHeightmap, TerrainMapGenerator.MapType.RAW_HEIGHTMAP, width, height
