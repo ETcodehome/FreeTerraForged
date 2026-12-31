@@ -28,6 +28,7 @@
     "MixinChunkStatusTasks",
     "MixinClimateSampler",
     "MixinWorldCarver",
+    "MixinCanyonWorldCarver",
     "MixinChunkAccess",
     "MixinLevel",
     "MixinLevelChunk",

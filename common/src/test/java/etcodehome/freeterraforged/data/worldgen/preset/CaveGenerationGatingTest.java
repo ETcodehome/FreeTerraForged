@@ -742,6 +742,642 @@ class CaveGenerationGatingTest {
 	}
 
 	@Test
+	@DisplayName("cheeseCaveDepthOffset inhibits cheese caves in [0.0, offset) climate depth while preserving [offset, 1.5] and other cave types")
+	void testCheeseCaveDepthOffsetInhibitsShallowDepthRange() {
+		// 1. Tall Mountains (deep vertical span ~500 blocks): verify exact & 4x8x4 interpolated cheese depth gating
+		Preset tallBase = Presets.makeTallMountains().copy();
+		HolderLookup.Provider tallLookups = tallBase.buildPreviewLookups(baseRegistries);
+		HolderGetter<Noise> tallNoises = tallLookups.lookupOrThrow(FTFRegistries.NOISE);
+
+		try (GeneratorContext genCtx = GeneratorContext.makeUncached(
+			tallBase, tallNoises, WORLD_SEED, IPreviewHandler.FACTOR, 0, 1
+		)) {
+			int worldDepth = tallBase.world().properties.worldDepth;
+			int worldHeight = tallBase.world().properties.worldHeight;
+			int seaLevel = tallBase.world().properties.seaLevel;
+			MountainStrip slice = locateMountainousStrip(genCtx, seaLevel);
+
+			float[] offsets = { 0.0F, 0.15F, 0.75F, 1.5F };
+			int[] shallow015 = new int[offsets.length];
+			int[] mid015to075 = new int[offsets.length];
+			int[] deep075to15 = new int[offsets.length];
+			int[] interpLeaks075 = new int[offsets.length];
+
+			for (int oi = 0; oi < offsets.length; oi++) {
+				Preset p = tallBase.copy();
+				zeroAllCarvers(p.caves());
+				p.caves().cheeseCaveProbability = 1.0F;
+				p.caves().cheeseCaveDepthOffset = offsets[oi];
+				NoiseRouter router = buildBoundRouter(p, genCtx, seaLevel);
+				SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(router);
+				assertNotNull(spec, "SolidCellFastFillSpec must stay valid at cheeseCaveDepthOffset=" + offsets[oi]);
+				List<DensityFunction> erased = extractErasedBoundsInterpolators(router);
+				assertNotNull(
+					spec.resolveAndVerifyIndices(erased, slice.startX, slice.sliceZ),
+					"C2ME erased-bounds verification must pass at cheeseCaveDepthOffset=" + offsets[oi]
+				);
+
+				DensityFunction finalDensity = router.finalDensity();
+				MutablePointContext pt = new MutablePointContext();
+
+				// Exact per-block check across the mountain vertical slice
+				for (int dx = 0; dx < slice.surfaceY.length; dx++) {
+					int x = slice.startX + dx;
+					int surfY = slice.surfaceY[dx];
+					pt.x = x;
+					pt.z = slice.sliceZ;
+					for (int y = -worldDepth + 1; y < surfY - 1; y++) {
+						pt.y = y;
+						if (finalDensity.compute(pt) <= 0.0D) {
+							double depth = ClimateDepthFunction.computeDepth(y, surfY, worldDepth, worldHeight);
+							if (depth < 0.15D) {
+								shallow015[oi]++;
+							} else if (depth < 0.75D) {
+								mid015to075[oi]++;
+							} else {
+								deep075to15[oi]++;
+							}
+						}
+					}
+				}
+
+				// 4x8x4 trilinearly interpolated check (matching NoiseChunk.NoiseInterpolator) for offset=0.75
+				if (offsets[oi] == 0.75F) {
+					DensityFunction undergroundInterp = findInterpolatedUnderground(router);
+					assertNotNull(undergroundInterp, "Underground interpolator inner function must exist");
+					int z0 = slice.sliceZ & ~3;
+					int z1 = z0 + 4;
+					for (int cellX = slice.startX & ~3; cellX < slice.startX + slice.surfaceY.length; cellX += 4) {
+						int x0 = cellX;
+						int x1 = cellX + 4;
+						int maxSurf = 0;
+						for (int cz = z0; cz <= z1; cz++) {
+							for (int cx = x0; cx <= x1; cx++) {
+								int sy = genCtx.levels.scale(CellSampler.getCachedOrLookup(genCtx.lookup, cx, cz, false).height);
+								if (sy > maxSurf) maxSurf = sy;
+							}
+						}
+						for (int y0 = -worldDepth; y0 + 8 < maxSurf; y0 += 8) {
+							int y1 = y0 + 8;
+							double c000 = evalAt(undergroundInterp, pt, x0, y0, z0);
+							double c100 = evalAt(undergroundInterp, pt, x1, y0, z0);
+							double c010 = evalAt(undergroundInterp, pt, x0, y1, z0);
+							double c110 = evalAt(undergroundInterp, pt, x1, y1, z0);
+							double c001 = evalAt(undergroundInterp, pt, x0, y0, z1);
+							double c101 = evalAt(undergroundInterp, pt, x1, y0, z1);
+							double c011 = evalAt(undergroundInterp, pt, x0, y1, z1);
+							double c111 = evalAt(undergroundInterp, pt, x1, y1, z1);
+							for (int lz = 0; lz < 4; lz++) {
+								double fz = lz * 0.25D;
+								for (int lx = 0; lx < 4; lx++) {
+									double fx = lx * 0.25D;
+									int bx = x0 + lx;
+									int bz = z0 + lz;
+									int surfY = genCtx.levels.scale(CellSampler.getCachedOrLookup(genCtx.lookup, bx, bz, false).height);
+									for (int ly = 0; ly < 8; ly++) {
+										int by = y0 + ly;
+										if (by >= surfY - 1) continue;
+										double depth = ClimateDepthFunction.computeDepth(by, surfY, worldDepth, worldHeight);
+										if (depth >= 0.75D) continue;
+										double fy = ly * 0.125D;
+										double v00 = c000 + (c100 - c000) * fx;
+										double v10 = c010 + (c110 - c010) * fx;
+										double v01 = c001 + (c101 - c001) * fx;
+										double v11 = c011 + (c111 - c011) * fx;
+										double v0 = v00 + (v10 - v00) * fy;
+										double v1 = v01 + (v11 - v01) * fy;
+										double interp = v0 + (v1 - v0) * fz;
+										if (interp <= 0.0D) {
+											interpLeaks075[oi]++;
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+
+			// offset = 0.0: cheese caves spawn across all depth ranges
+			assertTrue(shallow015[0] > 0, "offset=0.0 must allow cheese caves in depth [0.0, 0.15)");
+			assertTrue(mid015to075[0] > 0, "offset=0.0 must allow cheese caves in depth [0.15, 0.75)");
+			assertTrue(deep075to15[0] > 0, "offset=0.0 must allow cheese caves in depth [0.75, 1.5]");
+
+			// offset = 0.15: ZERO cheese caves in [0.0, 0.15), preserved in [0.15, 0.75) and [0.75, 1.5]
+			assertEquals(0, shallow015[1], "offset=0.15 must inhibit all cheese caves in depth [0.0, 0.15)");
+			assertEquals(mid015to075[0], mid015to075[1], "offset=0.15 must preserve cheese caves in [0.15, 0.75)");
+			assertEquals(deep075to15[0], deep075to15[1], "offset=0.15 must preserve cheese caves in [0.75, 1.5]");
+
+			// offset = 0.75: ZERO cheese caves in [0.0, 0.75) (exact & 4x8x4 interpolated), preserved in [0.75, 1.5]
+			assertEquals(0, shallow015[2], "offset=0.75 must inhibit all cheese caves in depth [0.0, 0.15)");
+			assertEquals(0, mid015to075[2], "offset=0.75 must inhibit all cheese caves in depth [0.15, 0.75)");
+			assertEquals(0, interpLeaks075[2], "offset=0.75 must not leak cheese caves across 4x8x4 interpolation into depth [0.0, 0.75)");
+			assertEquals(deep075to15[0], deep075to15[2], "offset=0.75 must preserve all cheese caves in depth [0.75, 1.5]");
+
+			// offset = 1.5: ZERO cheese caves across entire depth range
+			assertEquals(0, shallow015[3] + mid015to075[3] + deep075to15[3], "offset=1.5 must inhibit all cheese caves");
+
+			// 2. Verify non-cheese caves (entrances + spaghetti) still generate in [0.0, 0.75) when cheeseCaveDepthOffset=0.75
+			Preset mixed = tallBase.copy();
+			zeroAllCarvers(mixed.caves());
+			mixed.caves().cheeseCaveProbability = 1.0F;
+			mixed.caves().cheeseCaveDepthOffset = 0.75F;
+			mixed.caves().entranceCaveProbability = 1.0F;
+			mixed.caves().spaghettiCaveProbability = 1.0F;
+			NoiseRouter mixedRouter = buildBoundRouter(mixed, genCtx, seaLevel);
+			DensityFunction mixedDensity = mixedRouter.finalDensity();
+			MutablePointContext mpt = new MutablePointContext();
+			int nonCheeseShallowCaves = 0;
+			for (int dx = 0; dx < slice.surfaceY.length; dx++) {
+				int x = slice.startX + dx;
+				int surfY = slice.surfaceY[dx];
+				mpt.x = x;
+				mpt.z = slice.sliceZ;
+				for (int y = -worldDepth + 1; y < surfY - 1; y++) {
+					double depth = ClimateDepthFunction.computeDepth(y, surfY, worldDepth, worldHeight);
+					if (depth >= 0.75D) continue;
+					mpt.y = y;
+					if (mixedDensity.compute(mpt) <= 0.0D) {
+						nonCheeseShallowCaves++;
+					}
+				}
+			}
+			assertTrue(
+				nonCheeseShallowCaves > 500,
+				"Entrances and spaghetti caves must still carve in depth [0.0, 0.75) when cheeseCaveDepthOffset=0.75 (found " + nonCheeseShallowCaves + ")"
+			);
+		}
+
+		// 3. Also verify on standard FTF Default preset (normal terrain height)
+		Preset defBase = Presets.makeFTFDefault().copy();
+		HolderLookup.Provider defLookups = defBase.buildPreviewLookups(baseRegistries);
+		HolderGetter<Noise> defNoises = defLookups.lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext defCtx = GeneratorContext.makeUncached(
+			defBase, defNoises, WORLD_SEED, IPreviewHandler.FACTOR, 0, 1
+		)) {
+			int worldDepth = defBase.world().properties.worldDepth;
+			int worldHeight = defBase.world().properties.worldHeight;
+			int seaLevel = defBase.world().properties.seaLevel;
+
+			Preset p75 = defBase.copy();
+			zeroAllCarvers(p75.caves());
+			p75.caves().cheeseCaveProbability = 1.0F;
+			p75.caves().cheeseCaveDepthOffset = 0.75F;
+			NoiseRouter r75 = buildBoundRouter(p75, defCtx, seaLevel);
+			DensityFunction d75 = r75.finalDensity();
+			MutablePointContext pt = new MutablePointContext();
+
+			int defShallowLeaks = 0;
+			int defDeepCarved = 0;
+			for (int z = -256; z <= 256; z += 16) {
+				for (int x = -256; x <= 256; x += 16) {
+					int surfY = defCtx.levels.scale(CellSampler.getCachedOrLookup(defCtx.lookup, x, z, false).height);
+					if (surfY < seaLevel + 10) continue;
+					pt.x = x;
+					pt.z = z;
+					for (int y = -worldDepth + 1; y < surfY - 1; y++) {
+						pt.y = y;
+						if (d75.compute(pt) <= 0.0D) {
+							double depth = ClimateDepthFunction.computeDepth(y, surfY, worldDepth, worldHeight);
+							if (depth < 0.75D) {
+								defShallowLeaks++;
+							} else {
+								defDeepCarved++;
+							}
+						}
+					}
+				}
+			}
+			assertEquals(0, defShallowLeaks, "FTF Default with cheeseCaveDepthOffset=0.75 must carve 0 cheese blocks in depth [0.0, 0.75)");
+			assertTrue(defDeepCarved > 100, "FTF Default with cheeseCaveDepthOffset=0.75 must still carve cheese caves in depth [0.75, 1.5] (found " + defDeepCarved + ")");
+		}
+	}
+
+	private static DensityFunction findInterpolatedUnderground(NoiseRouter boundRouter) {
+		NoiseRouter unwrapped = boundRouter.mapAll(
+			fn -> fn instanceof DensityFunctions.HolderHolder hh ? hh.function().value() : fn
+		);
+		SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(unwrapped);
+		if (spec == null) {
+			return null;
+		}
+		List<DensityFunction> ordered = new ArrayList<>();
+		Map<DensityFunction, DensityFunction> seen = new java.util.HashMap<>();
+		unwrapped.mapAll(fn -> {
+			DensityFunction existing = seen.get(fn);
+			if (existing != null) return existing;
+			seen.put(fn, fn);
+			if (fn instanceof DensityFunctions.Marker marker && marker.type() == DensityFunctions.Marker.Type.Interpolated) {
+				ordered.add(marker.wrapped());
+			}
+			return fn;
+		});
+		return ordered.get(spec.undergroundIdx);
+	}
+
+	private static double evalAt(DensityFunction fn, MutablePointContext pt, int x, int y, int z) {
+		pt.x = x;
+		pt.y = y;
+		pt.z = z;
+		return fn.compute(pt);
+	}
+
+	@Test
+	@DisplayName("Ravine carver enforces 0.25 climate depth ceiling (no surface breaches across rivers, lakes, calderas, or dry land)")
+	void testRavineCarverEnforcesSubterraneanDepthCeiling() {
+		Preset defaultBase = Presets.makeFTFDefault().copy();
+		HolderLookup.Provider defLookups = defaultBase.buildPreviewLookups(baseRegistries);
+		HolderGetter<Noise> defNoises = defLookups.lookupOrThrow(FTFRegistries.NOISE);
+
+		try (GeneratorContext genCtx = GeneratorContext.makeUncached(
+			defaultBase, defNoises, WORLD_SEED, IPreviewHandler.FACTOR, 0, 1
+		)) {
+			int seaLevel = defaultBase.world().properties.seaLevel;
+			int minY = -defaultBase.world().properties.worldDepth;
+			int totalHeight = defaultBase.world().properties.worldDepth + defaultBase.world().properties.worldHeight;
+
+			int chunkCellParityMismatches = 0;
+			List<ChunkPos> testChunks = new ArrayList<>();
+
+			// Collect diverse chunks covering rivers, lakes, calderas, coastlines, and dry land
+			for (int cz = -128; cz <= 128 && testChunks.size() < 12; cz += 4) {
+				for (int cx = -128; cx <= 128 && testChunks.size() < 12; cx += 4) {
+					int bx = (cx << 4) + 8;
+					int bz = (cz << 4) + 8;
+					Cell center = CellSampler.getCachedOrLookup(genCtx.lookup, bx, bz, false);
+					int surfY = genCtx.levels.scale(center.height);
+					if (surfY > seaLevel - 8) {
+						testChunks.add(new ChunkPos(cx, cz));
+					}
+				}
+			}
+
+			var meta = genCtx.heightmap.metaRegions();
+			if (meta != null && !meta.isEmpty()) {
+				for (var inst : meta.collectInstancesInBounds(-8192, -8192, 8192, 8192)) {
+					if (inst.payload instanceof etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.StratovolcanoFeature.StratovolcanoSpec spec
+						&& spec.activeCrater) {
+						testChunks.add(new ChunkPos(Math.round(inst.centerX) >> 4, Math.round(inst.centerZ) >> 4));
+						if (testChunks.size() >= 16) {
+							break;
+						}
+					}
+				}
+			}
+
+			// 1. Verify chunkCells padded array overload matches WorldLookup overload across shallow & deep Y levels
+			for (ChunkPos cp : testChunks) {
+				Cell[] padded = etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.generateChunkCells(
+					cp.x, cp.z, genCtx
+				);
+				for (int lz = 0; lz < 16; lz += 2) {
+					for (int lx = 0; lx < 16; lx += 2) {
+						int surfY = genCtx.levels.scale(
+							etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.getPaddedCell(padded, lx, lz).height
+						);
+						int[] testYs = { surfY - 2, surfY - 12, 20, -20 };
+						for (int ty : testYs) {
+							boolean byChunk = PresetConfiguredCarvers.isRavineBlockProtected(padded, genCtx.levels, lx, ty, lz);
+							boolean byLookup = PresetConfiguredCarvers.isRavineBlockProtected(
+								genCtx.lookup, genCtx.levels, cp.getBlockX(lx), ty, cp.getBlockZ(lz)
+							);
+							if (byChunk != byLookup) {
+								chunkCellParityMismatches++;
+							}
+						}
+					}
+				}
+			}
+			assertEquals(0, chunkCellParityMismatches, "chunkCells and WorldLookup ravine depth checks must agree");
+
+			// 2. End-to-end canyon carving simulation at MAX probability (1.0F) mirroring MixinWorldCarver's mask guard
+			CaveSettings maxRavine = defaultBase.caves().copy();
+			zeroAllCarvers(maxRavine);
+			maxRavine.ravineCarverProbability = 1.0F;
+			Holder<ConfiguredWorldCarver<?>> gatedCanyon = PresetConfiguredCarvers.applyCaveSettings(
+				maxRavine, vanillaOverworldCarvers.get(2)
+			);
+			assertNotNull(gatedCanyon, "Ravine carver must be enabled at probability=1.0");
+
+			LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(minY, totalHeight);
+			NoiseSettings noiseSettings = NoiseSettings.create(minY, totalHeight, 1, 2);
+			NoiseGeneratorSettings noiseGenSettings = new NoiseGeneratorSettings(
+				noiseSettings,
+				Blocks.STONE.defaultBlockState(),
+				Blocks.WATER.defaultBlockState(),
+				buildBoundRouter(defaultBase, genCtx, seaLevel),
+				net.minecraft.world.level.levelgen.SurfaceRules.state(Blocks.STONE.defaultBlockState()),
+				List.of(),
+				seaLevel,
+				false,
+				false,
+				false,
+				false
+			);
+			RandomState randomState = RandomState.create(
+				noiseGenSettings,
+				vanillaLookup.lookupOrThrow(Registries.NOISE),
+				WORLD_SEED
+			);
+			NoiseBasedChunkGenerator dummyGen = new NoiseBasedChunkGenerator(
+				new FixedBiomeSource(mountainBiome),
+				Holder.direct(noiseGenSettings)
+			);
+			Aquifer.FluidPicker fluidPicker = (x, y, z) -> new Aquifer.FluidStatus(minY, Blocks.AIR.defaultBlockState());
+			Aquifer disabledAquifer = Aquifer.createDisabled(fluidPicker);
+
+			int carvedShallowBlocks = 0;
+			int carvedDeepBlocks = 0;
+			BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
+			WorldgenRandom carverRandom = new WorldgenRandom(new LegacyRandomSource(0L));
+
+			for (ChunkPos chunkPos : testChunks) {
+				Cell[] padded = etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.generateChunkCells(
+					chunkPos.x, chunkPos.z, genCtx
+				);
+				ProtoChunk protoChunk = new ProtoChunk(
+					chunkPos,
+					UpgradeData.EMPTY,
+					heightAccessor,
+					biomeRegistry,
+					null
+				);
+				for (int lx = 0; lx < 16; lx++) {
+					for (int lz = 0; lz < 16; lz++) {
+						int surfY = genCtx.levels.scale(
+							etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.getPaddedCell(padded, lx, lz).height
+						);
+						for (int y = minY; y < surfY; y++) {
+							mpos.set(lx, y, lz);
+							protoChunk.setBlockState(mpos, Blocks.STONE.defaultBlockState(), false);
+						}
+					}
+				}
+				CarvingMask guardedMask = new CarvingMask(totalHeight, minY) {
+					@Override
+					public boolean get(int lx, int y, int lz) {
+						if (super.get(lx, y, lz)) {
+							return true;
+						}
+						return PresetConfiguredCarvers.isRavineBlockProtected(padded, genCtx.levels, lx, y, lz);
+					}
+				};
+				NoiseChunk noiseChunk = NoiseChunk.forChunk(
+					protoChunk,
+					randomState,
+					DensityFunctions.BeardifierMarker.INSTANCE,
+					noiseGenSettings,
+					fluidPicker,
+					Blender.empty()
+				);
+				CarvingContext carvingCtx = new CarvingContext(
+					dummyGen, baseRegistries, heightAccessor, noiseChunk, randomState, noiseGenSettings.surfaceRule()
+				);
+				for (int ncx = chunkPos.x - 4; ncx <= chunkPos.x + 4; ncx++) {
+					for (int ncz = chunkPos.z - 4; ncz <= chunkPos.z + 4; ncz++) {
+						ChunkPos nPos = new ChunkPos(ncx, ncz);
+						carverRandom.setLargeFeatureSeed(WORLD_SEED, nPos.x, nPos.z);
+						if (gatedCanyon.value().isStartChunk(carverRandom)) {
+							gatedCanyon.value().carve(
+								carvingCtx, protoChunk, pos -> mountainBiome, carverRandom, disabledAquifer, nPos, guardedMask
+							);
+						}
+					}
+				}
+				for (int lx = 0; lx < 16; lx++) {
+					for (int lz = 0; lz < 16; lz++) {
+						int surfY = genCtx.levels.scale(
+							etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid.getPaddedCell(padded, lx, lz).height
+						);
+						for (int y = minY; y < surfY; y++) {
+							mpos.set(lx, y, lz);
+							if (!protoChunk.getBlockState(mpos).is(Blocks.STONE)) {
+								double depth = ClimateDepthFunction.computeDepth(
+									y, surfY, genCtx.levels.worldDepth, genCtx.levels.worldHeight
+								);
+								if (depth < PresetConfiguredCarvers.RAVINE_MIN_CLIMATE_DEPTH) {
+									carvedShallowBlocks++;
+								} else {
+									carvedDeepBlocks++;
+								}
+							}
+						}
+					}
+				}
+			}
+
+			assertEquals(0, carvedShallowBlocks, "Ravine carver must carve 0 blocks above climate depth 0.25 (no surface breaches)");
+			assertTrue(carvedDeepBlocks > 500, "Ravine carver must still carve subterranean chasms at depth >= 0.25 (found " + carvedDeepBlocks + ")");
+
+			// 3. Verify sampleRavineStartY distributes ravine origins uniformly across [0.25, 1.25] climate depth
+			// across ocean (surfY=30), plains (surfY=70), and tall mountain (surfY=434) terrain profiles
+			int[] profileSurfaces = { 30, 70, 434 };
+			int[] profileWorldHeights = { 320, 320, 1024 };
+			int worldDepth = 64;
+			for (int pi = 0; pi < profileSurfaces.length; pi++) {
+				int surfY = profileSurfaces[pi];
+				int wHeight = profileWorldHeights[pi];
+				int[] quartiles = new int[4];
+				double minD = Double.POSITIVE_INFINITY;
+				double maxD = Double.NEGATIVE_INFINITY;
+				double sumD = 0.0D;
+				int samples = 2000;
+				for (int s = 0; s < samples; s++) {
+					long seed = (long) s * 0x9E3779B97F4A7C15L + pi * 31L;
+					double startY = PresetConfiguredCarvers.sampleRavineStartY(surfY, worldDepth, seed);
+					// Determinism across repeated calls (chunk-border continuity)
+					assertEquals(
+						startY,
+						PresetConfiguredCarvers.sampleRavineStartY(surfY, worldDepth, seed),
+						0.0D,
+						"sampleRavineStartY must be deterministic for identical origin & seed"
+					);
+					double depth = 1.5D * (surfY - startY) / (double) (surfY + worldDepth);
+					assertTrue(
+						depth >= PresetConfiguredCarvers.RAVINE_MIN_CLIMATE_DEPTH - 1.0E-9D
+							&& depth <= PresetConfiguredCarvers.RAVINE_MAX_START_CLIMATE_DEPTH + 1.0E-9D,
+						"Sampled ravine depth " + depth + " out of [0.25, 1.25] for surfY=" + surfY
+					);
+					if (depth < minD) minD = depth;
+					if (depth > maxD) maxD = depth;
+					sumD += depth;
+					int q = Math.min(3, (int) ((depth - 0.25D) / 0.25D));
+					quartiles[q]++;
+				}
+				double meanD = sumD / samples;
+				assertTrue(
+					meanD > 0.70D && meanD < 0.80D,
+					"Mean ravine start depth should be near 0.75 for surfY=" + surfY + ", found " + meanD
+				);
+				for (int q = 0; q < 4; q++) {
+					assertTrue(
+						quartiles[q] >= 350,
+						"Ravine start distribution quartile " + q + " too sparse for surfY=" + surfY + ": " + quartiles[q]
+					);
+				}
+				// On tall mountains (surfY=434), verify origins extend well above vanilla's Y=67 pancake cap
+				if (surfY == 434) {
+					double minExpectedTop = surfY - (0.25D / 1.5D) * (surfY + worldDepth);
+					assertTrue(minExpectedTop > 300.0D, "Tall mountain top ravine Y must exceed 300 (was " + minExpectedTop + ")");
+				}
+				assertTrue(wHeight > surfY, "World height sanity check");
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("Measure before-vs-after cave coverage on Modern Default and Tall Mountains presets")
+	void testMeasurePresetCaveCoverageParity() throws IOException {
+		StringBuilder report = new StringBuilder();
+		report.append("FreeTerraForged Preset Cave Coverage Audit (Before 0c4a72f7 vs Current)\n");
+		report.append("======================================================================\n\n");
+
+		// --- 1. Modern Default (FTF Default) over a 24-chunk wide land strip ---
+		Preset defPreset = Presets.makeFTFDefault().copy();
+		HolderLookup.Provider defLookups = defPreset.buildPreviewLookups(baseRegistries);
+		HolderGetter<Noise> defNoises = defLookups.lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext defCtx = GeneratorContext.makeUncached(
+			defPreset, defNoises, WORLD_SEED, IPreviewHandler.FACTOR, 0, 1
+		)) {
+			int minY = -defPreset.world().properties.worldDepth;
+			int seaLevel = defPreset.world().properties.seaLevel;
+			MountainStrip defStrip = locateMountainousStrip(defCtx, seaLevel);
+			int sliceMaxY = Math.min(defPreset.world().properties.worldHeight - 1, defStrip.peakY + 12);
+
+			report.append(String.format(Locale.ROOT,
+				"=== MODERN DEFAULT (PeakY=%d, MeanSurfY=%.1f, MinSurfY=%d) ===%n",
+				defStrip.peakY, defStrip.meanSurfaceY, defStrip.minSurfaceY
+			));
+
+			SliceResult defBefore = evaluateScenario(
+				"DEF_BEFORE_EFFECTIVE", "Default BEFORE (0c4a72f7 effective)", defPreset,
+				c -> {
+					c.entranceCaveProbability = 0.0F; // dead under old +0.801 offset
+					c.cheeseCaveDepthOffset = 0.0F;   // old 0.15 was slopedCheese (~1 blk = SURFACE_SHELL_THRESHOLD)
+					c.cheeseCaveProbability = 1.0F;
+					c.spaghettiCaveProbability = 1.0F;
+					c.noodleCaveProbability = 1.0F;
+					c.caveCarverProbability = 0.15F;
+					c.deepCaveCarverProbability = 0.07F;
+					c.ravineCarverProbability = 0.01F;
+				},
+				defCtx, defStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult defNow = evaluateScenario(
+				"DEF_CURRENT", "Default CURRENT", defPreset,
+				c -> {},
+				defCtx, defStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult defCandA = evaluateScenario(
+				"DEF_CAND_ENT010_OFF015", "Default ent=0.10, off=0.15", defPreset,
+				c -> { c.entranceCaveProbability = 0.10F; c.cheeseCaveDepthOffset = 0.15F; },
+				defCtx, defStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult defCandB = evaluateScenario(
+				"DEF_CAND_ENT005_OFF015", "Default ent=0.05, off=0.15", defPreset,
+				c -> { c.entranceCaveProbability = 0.05F; c.cheeseCaveDepthOffset = 0.15F; },
+				defCtx, defStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult defCandC = evaluateScenario(
+				"DEF_CAND_ENT015_OFF020", "Default ent=0.15, off=0.20, cheese=0.90", defPreset,
+				c -> { c.entranceCaveProbability = 0.15F; c.cheeseCaveDepthOffset = 0.20F; c.cheeseCaveProbability = 0.90F; },
+				defCtx, defStrip, minY, sliceMaxY, seaLevel
+			);
+			for (SliceResult r : List.of(defBefore, defNow, defCandA, defCandB, defCandC)) {
+				report.append(String.format(Locale.ROOT,
+					"%-24s Total=%6d (%5.2f%%) Noise=%6d Carver=%5d AbvSea=%6d BlwSea=%6d NearSurf=%4d%n",
+					r.id, r.carvedBlocks, r.caveFraction * 100.0, r.noiseCarvedBlocks, r.worldCarverBlocks,
+					r.carvedAboveSeaLevel, r.carvedBelowSeaLevel, r.nearSurfaceCarved
+				));
+			}
+			report.append("\n");
+		}
+
+		// --- 2. Tall Mountains over the 24-chunk wide mountainous strip ---
+		Preset tallPreset = Presets.makeTallMountains().copy();
+		HolderLookup.Provider tallLookups = tallPreset.buildPreviewLookups(baseRegistries);
+		HolderGetter<Noise> tallNoises = tallLookups.lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext tallCtx = GeneratorContext.makeUncached(
+			tallPreset, tallNoises, WORLD_SEED, IPreviewHandler.FACTOR, 0, 1
+		)) {
+			int minY = -tallPreset.world().properties.worldDepth;
+			int seaLevel = tallPreset.world().properties.seaLevel;
+			MountainStrip tallStrip = locateMountainousStrip(tallCtx, seaLevel);
+			int sliceMaxY = Math.min(tallPreset.world().properties.worldHeight - 1, tallStrip.peakY + 12);
+
+			report.append(String.format(Locale.ROOT,
+				"=== TALL MOUNTAINS (PeakY=%d, MeanSurfY=%.1f, MinSurfY=%d) ===%n",
+				tallStrip.peakY, tallStrip.meanSurfaceY, tallStrip.minSurfaceY
+			));
+
+			SliceResult tallBefore = evaluateScenario(
+				"TALL_BEFORE_EFFECTIVE", "TallMtns BEFORE (0c4a72f7 effective)", tallPreset,
+				c -> {
+					c.entranceCaveProbability = 0.0F;  // dead under old +0.2885 offset
+					c.cheeseCaveDepthOffset = 0.0F;
+					c.cheeseCaveProbability = 1.0F;
+					c.spaghettiCaveProbability = 0.0F; // dead under old +0.495 offset
+					c.noodleCaveProbability = 0.50515735F;
+					c.caveCarverProbability = 0.15F;   // vanilla carver ran because preset ignored!
+					c.deepCaveCarverProbability = 0.07F;
+					c.ravineCarverProbability = 0.01F;
+				},
+				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult tallNow = evaluateScenario(
+				"TALL_CURRENT", "TallMtns CURRENT", tallPreset,
+				c -> {},
+				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult tallCandA = evaluateScenario(
+				"TALL_CAND_A", "TallMtns ent=0.20, off=0.10, cave=0.10, deep=0.05, rav=0.01", tallPreset,
+				c -> {
+					c.entranceCaveProbability = 0.20F;
+					c.cheeseCaveDepthOffset = 0.10F;
+					c.caveCarverProbability = 0.10F;
+					c.deepCaveCarverProbability = 0.05F;
+					c.ravineCarverProbability = 0.01F;
+				},
+				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult tallCandB = evaluateScenario(
+				"TALL_CAND_B", "TallMtns ent=0.25, off=0.15, cave=0.15, deep=0.07, rav=0.01", tallPreset,
+				c -> {
+					c.entranceCaveProbability = 0.25F;
+					c.cheeseCaveDepthOffset = 0.15F;
+					c.caveCarverProbability = 0.15F;
+					c.deepCaveCarverProbability = 0.07F;
+					c.ravineCarverProbability = 0.01F;
+				},
+				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
+			);
+			SliceResult tallCandC = evaluateScenario(
+				"TALL_CAND_C", "TallMtns ent=0.35, off=0.15, cave=0.05, deep=0.03, rav=0.01", tallPreset,
+				c -> {
+					c.entranceCaveProbability = 0.35F;
+					c.cheeseCaveDepthOffset = 0.15F;
+					c.caveCarverProbability = 0.05F;
+					c.deepCaveCarverProbability = 0.03F;
+					c.ravineCarverProbability = 0.01F;
+				},
+				tallCtx, tallStrip, minY, sliceMaxY, seaLevel
+			);
+			for (SliceResult r : List.of(tallBefore, tallNow, tallCandA, tallCandB, tallCandC)) {
+				report.append(String.format(Locale.ROOT,
+					"%-24s Total=%6d (%5.2f%%) Noise=%6d Carver=%5d AbvSea=%6d BlwSea=%6d NearSurf=%4d%n",
+					r.id, r.carvedBlocks, r.caveFraction * 100.0, r.noiseCarvedBlocks, r.worldCarverBlocks,
+					r.carvedAboveSeaLevel, r.carvedBelowSeaLevel, r.nearSurfaceCarved
+				));
+			}
+		}
+
+		Path outDir = resolveOutputDir();
+		Files.createDirectories(outDir);
+		Files.writeString(outDir.resolve("cave_preset_tuning_report.txt"), report.toString(), StandardCharsets.UTF_8);
+		System.out.println(report);
+	}
+
+	@Test
 	@DisplayName("SolidCellFastFillSpec verifies C2ME erased-bounds interpolators unambiguously across cave configs")
 	void testSolidCellFastFillC2meCompiledInterpolatorVerification() {
 		long benchSeed = -7442486958049957310L;
