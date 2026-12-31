@@ -808,5 +808,10 @@
   "freeterraforged.gui.button.river.waterfalls": "Enable Waterfalls",
   "freeterraforged.gui.button.river.waterfalls.tooltip": "Turn steep river runs into stepped waterfalls with plunge pools, boulders, and mossy stone.",
   "freeterraforged.gui.button.river.waterfalls.tall": "Tall Cliff Waterfalls",
-  "freeterraforged.gui.button.river.waterfalls.tall.tooltip": "Add dramatic cliffside waterfall streams dropping from high mountain ledges."
+  "freeterraforged.gui.button.river.waterfalls.tall.tooltip": "Add dramatic cliffside waterfall streams dropping from high mountain ledges.",
+  "freeterraforged.gui.label.reflowing": "Reflowing Core",
+  "freeterraforged.gui.button.river.reflowing.rivers": "Shape Rivers",
+  "freeterraforged.gui.button.river.reflowing.rivers.tooltip": "Let Reflowing Core carve the rivers along their courses: its banks, bars and canyons. Off keeps FTF's own rivers.",
+  "freeterraforged.gui.button.river.reflowing.waterfalls": "Shape Waterfall Rivers",
+  "freeterraforged.gui.button.river.reflowing.waterfalls.tooltip": "Let Reflowing Core carve the rivers that have waterfalls too. Off keeps FTF's own waterfalls."
 }

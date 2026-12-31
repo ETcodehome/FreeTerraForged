@@ -14,6 +14,7 @@ import dev.reflowing.api.v1.Reflowing;
 import dev.reflowing.api.v1.ReflowingApi;
 import dev.reflowing.api.v1.spi.RiverCourses;
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
@@ -55,7 +56,7 @@ final class ReflowingRivers implements RiverCourses {
 	/** Raise this when the same seed and preset give other courses. The core records it with each world. */
 	@Override
 	public int version() {
-		return 1;
+		return 2;
 	}
 
 	@Override
@@ -64,11 +65,11 @@ final class ReflowingRivers implements RiverCourses {
 		return open;
 	}
 
-	/** The reaches of one solved graph. Braids and delta arms are left out: the core draws its own bars and deltas. */
-	static Basin basin(HydrologyGraph graph, float worldScale) {
+	/** The reaches of one solved graph that the core carves. */
+	static Basin basin(HydrologyGraph graph, float worldScale, RiverSettings.Reflowing settings) {
 		List<Reach> reaches = new ArrayList<>(graph.reaches.length);
 		for (HydrologyGraph.RiverReach reach : graph.reaches) {
-			if (reach.xs.length >= 2 && !reach.distributary && !reach.floodplainBraid) {
+			if (RiverHandover.gives(reach, settings)) {
 				reaches.add(new Reach(
 						scaled(reach.xs, 1.0F),
 						scaled(reach.zs, 1.0F),
@@ -119,7 +120,7 @@ final class ReflowingRivers implements RiverCourses {
 						continue;
 					}
 					Key key = new Key(map.getX(), map.getZ(), graph.domainMinX, graph.domainMinZ);
-					Basin basin = this.basins.computeIfAbsent(key, k -> basin(graph, ctx.levels.terrainScaleFactor));
+					Basin basin = this.basins.computeIfAbsent(key, k -> basin(graph, ctx.levels.terrainScaleFactor, ctx.preset.rivers().reflowing));
 					if (found.add(basin)) {
 						out.add(basin);
 					}

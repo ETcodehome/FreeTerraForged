@@ -9,6 +9,8 @@ import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
+import etcodehome.freeterraforged.world.worldgen.glacier.Extra;
 import etcodehome.freeterraforged.world.worldgen.noise.module.Noise;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.SharedConstants;
@@ -42,7 +44,7 @@ public class ReflowingRiversTest {
 			assertNotNull(graph);
 			assertNull(map.getHandedOverRivers(), "without Reflowing Core FTF carves its own rivers");
 
-			RiverCourses.Basin basin = ReflowingRivers.basin(graph, ctx.levels.terrainScaleFactor);
+			RiverCourses.Basin basin = ReflowingRivers.basin(graph, ctx.levels.terrainScaleFactor, RiverSettings.Reflowing.makeDefault());
 			assertFalse(basin.reaches().isEmpty());
 			for (RiverCourses.Reach reach : basin.reaches()) {
 				int n = reach.x().length;
@@ -54,9 +56,21 @@ public class ReflowingRiversTest {
 				}
 			}
 
-			HydrologyGraph still = graph.lakesOnly();
-			assertEquals(0, still.reaches.length);
-			assertSame(graph.lakes, still.lakes);
+			// whatever the settings, every river is carved by one side only
+			for (int i = 0; i < 4; i++) {
+				RiverSettings.Reflowing settings = new RiverSettings.Reflowing((i & 1) != 0, (i & 2) != 0);
+				HydrologyGraph kept = graph.keeping(r -> RiverHandover.keeps(r, settings));
+				assertSame(graph.lakes, kept.lakes);
+				for (HydrologyGraph.RiverReach reach : graph.reaches) {
+					assertFalse(RiverHandover.gives(reach, settings) && RiverHandover.keeps(reach, settings));
+					if (i == 0) {
+						assertTrue(RiverHandover.keeps(reach, settings));
+					}
+					if (Extra.falls(reach) && !reach.distributary && !reach.floodplainBraid) {
+						assertEquals(settings.waterfalls, RiverHandover.gives(reach, settings));
+					}
+				}
+			}
 		}
 	}
 }

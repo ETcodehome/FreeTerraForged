@@ -714,10 +714,12 @@ public final class HydrologyGraph {
     private final int[][] bucketDeltas;
     private final int[][] bucketFloodplains;
 
-    /** The same domain with its lakes and nothing that flows. */
-    public HydrologyGraph lakesOnly() {
+    /** The same domain with its lakes and only the rivers of that kind. */
+    public HydrologyGraph keeping(java.util.function.Predicate<RiverReach> kept) {
         return new HydrologyGraph(this.domainMinX, this.domainMinZ, this.domainMaxX, this.domainMaxZ,
-                new RiverReach[0], this.lakes, this.stats);
+                java.util.Arrays.stream(this.reaches)
+                        .filter(kept)
+                        .toArray(RiverReach[]::new), this.lakes, this.stats);
     }
 
     public HydrologyGraph(

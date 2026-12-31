@@ -308,6 +308,9 @@ final class PresetViewModel {
 				default -> "";
 			});
 		}
+		if (category.equals("reflowing")) {
+			candidates.add(GUI + "button.river.reflowing." + key);
+		}
 		if (category.equals("presentation")) {
 			candidates.add(VIEW + "setting." + snakeCase(key));
 		}

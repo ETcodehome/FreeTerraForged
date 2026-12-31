@@ -14,7 +14,7 @@ public class Rivermap implements ExpiringEntry {
     private final int z;
     @Nullable
     private final VoronoiRiverCarver voronoiCarver;
-    /** The rivers another mod carves along their courses; this map's own carver then holds the lakes alone. */
+    /** The rivers another mod carves along their courses; this map's own carver then holds the lakes and the rivers FTF keeps. */
     @Nullable
     private final HydrologyGraph handedOverRivers;
     private volatile long timestamp;

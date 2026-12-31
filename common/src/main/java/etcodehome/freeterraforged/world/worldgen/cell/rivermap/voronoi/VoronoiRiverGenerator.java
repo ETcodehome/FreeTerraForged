@@ -85,9 +85,8 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
 
     private Rivermap rivermap(int x, int z, HydrologyGraph graph) {
         boolean handedOver = RiverHandover.isHandedOver(heightmap);
-        // (falls are cut by this map's own carver: rivers another mod carves go over as they were planned)
-        HydrologyGraph carved = handedOver ? graph.lakesOnly()
-                : etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
+        graph = etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
+        HydrologyGraph carved = handedOver ? graph.keeping(r -> RiverHandover.keeps(r, settings.reflowing)) : graph;
         VoronoiRiverCarver carver = new VoronoiRiverCarver(carved, heightmap.levels(), settings, worldSeed);
         return new Rivermap(x, z, carver, handedOver ? graph : null);
     }
