@@ -581,33 +581,343 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
 
     @Override
     public long getNearestCenter(float x, float z) {
-        float wx = this.warp.getX(x, z, 0);
-        float wy = this.warp.getZ(x, z, 0);
-        float px = wx * this.frequency;
-        float py = wy * this.frequency;
-        int xi = NoiseUtil.floor(px);
-        int yi = NoiseUtil.floor(py);
-        float nearest = Float.MAX_VALUE;
-        int bestCellX = xi;
-        int bestCellY = yi;
+        if (this.plateUpliftBridge == null) {
+            return PosUtil.pack(Math.round(x), Math.round(z));
+        }
 
-        for (int cy = yi - 1; cy <= yi + 1; ++cy) {
-            for (int cx = xi - 1; cx <= xi + 1; ++cx) {
-                NoiseUtil.Vec2f vec = NoiseUtil.cell(this.seed, cx, cy);
-                float cpx = cx + vec.x() * this.jitter;
-                float cpy = cy + vec.y() * this.jitter;
-                float dist2 = Line.distSq(px, py, cpx, cpy);
-                if (dist2 < nearest) {
-                    nearest = dist2;
-                    bestCellX = cx;
-                    bestCellY = cy;
+        float tectonicScale = 1.0F / this.frequency;
+        float maxWarpOffset = this.computeMaxWarpOffset(tectonicScale);
+        double maxWarpMargin = maxWarpOffset * Math.sqrt(2.0D);
+        float minContinentEdge = this.computeMinContinentEdge();
+
+        // Fast path: only the default continent (0, 0) can spawn when skipping is 100% or spawn radius is 0.
+        if (this.skipThreshold >= 1.0F || !(this.maxSpawnRadiusBlocks > 0.0D)) {
+            return this.resolveWorldCenterForCell(0, 0, x, z, maxWarpOffset);
+        }
+
+        int baseCellX = NoiseUtil.floor(x * this.frequency);
+        int baseCellY = NoiseUtil.floor(z * this.frequency);
+
+        // If continent spawn radius is finite and query (x, z) is far outside it, search around (0, 0) instead
+        // of expanding empty rings out in the unbounded void.
+        int searchOriginCellX = baseCellX;
+        int searchOriginCellY = baseCellY;
+        int maxRings = 32;
+        if (Double.isFinite(this.maxSpawnRadiusBlocks)) {
+            double queryDist = Math.hypot(x, z);
+            if (queryDist > this.maxSpawnRadiusBlocks + 2.0D * tectonicScale) {
+                searchOriginCellX = 0;
+                searchOriginCellY = 0;
+                maxRings = Math.max(2, Math.min(32, (int) Math.ceil(this.maxSpawnRadiusBlocks / tectonicScale) + 2));
+            }
+        }
+
+        boolean found = false;
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        int bestWorldX = 0;
+        int bestWorldZ = 0;
+
+        for (int ring = 0; ring <= maxRings; ring++) {
+            if (found && searchOriginCellX == baseCellX && searchOriginCellY == baseCellY) {
+                double minRingDist = (ring - 2.5D) * tectonicScale - maxWarpMargin;
+                if (minRingDist > 0.0D && minRingDist * minRingDist >= bestDistSq) {
+                    break;
+                }
+            }
+
+            int minCx = searchOriginCellX - ring;
+            int maxCx = searchOriginCellX + ring;
+            int minCy = searchOriginCellY - ring;
+            int maxCy = searchOriginCellY + ring;
+
+            for (int cy = minCy; cy <= maxCy; cy++) {
+                for (int cx = minCx; cx <= maxCx; cx++) {
+                    if (ring > 0 && cx > minCx && cx < maxCx && cy > minCy && cy < maxCy) {
+                        continue;
+                    }
+                    if (this.shouldSkip(cx, cy)) {
+                        continue;
+                    }
+
+                    PlateUpliftBridge.CellVoronoi voronoi = this.plateUpliftBridge.getVoronoi(cx, cy);
+                    float targetWx = voronoi.centroidX / this.frequency;
+                    float targetWz = voronoi.centroidY / this.frequency;
+
+                    if (found) {
+                        double warpedDist = Math.hypot(targetWx - x, targetWz - z);
+                        double minCellDist = warpedDist - maxWarpMargin;
+                        if (minCellDist > 0.0D && minCellDist * minCellDist >= bestDistSq) {
+                            continue;
+                        }
+                    }
+
+                    // Reject non-skipped cells whose size variance shrinks them entirely below coastline.
+                    if (!this.isDefaultContinent(cx, cy)) {
+                        float centroidDistSq = this.getBoundaryDistanceSq(
+                                voronoi.centroidX, voronoi.centroidY, cx, cy, voronoi.seedX, voronoi.seedY);
+                        float centroidEdge = this.getDistanceValue(
+                                voronoi.centroidX, voronoi.centroidY, cx, cy, centroidDistSq);
+                        if (centroidEdge < minContinentEdge) {
+                            continue;
+                        }
+                    }
+
+                    long worldCenter = this.resolveWorldCenterForCell(cx, cy, x, z, maxWarpOffset);
+                    int worldCx = PosUtil.unpackLeft(worldCenter);
+                    int worldCz = PosUtil.unpackRight(worldCenter);
+
+                    if (!this.isDefaultContinent(cx, cy) && this.getEdgeValue(worldCx, worldCz) < minContinentEdge) {
+                        continue;
+                    }
+
+                    double dx = worldCx - (double) x;
+                    double dz = worldCz - (double) z;
+                    double distSq = dx * dx + dz * dz;
+                    if (distSq < bestDistSq) {
+                        found = true;
+                        bestDistSq = distSq;
+                        bestWorldX = worldCx;
+                        bestWorldZ = worldCz;
+                    }
                 }
             }
         }
-        PlateUpliftBridge.CellVoronoi voronoi = this.plateUpliftBridge.getVoronoi(bestCellX, bestCellY);
-        int cx = Math.round(voronoi.centroidX / this.frequency);
-        int cz = Math.round(voronoi.centroidY / this.frequency);
-        return PosUtil.pack(cx, cz);
+
+        if (found) {
+            return PosUtil.pack(bestWorldX, bestWorldZ);
+        }
+
+        // Guaranteed fallback: the default continent (0, 0) is never skipped and always has sizeModifier == 1.0.
+        return this.resolveWorldCenterForCell(0, 0, x, z, maxWarpOffset);
+    }
+
+    private float computeMaxWarpOffset(float tectonicScale) {
+        if (this.warp == null) {
+            return 0.0F;
+        }
+        float mesoHalf = 0.5F * NoiseUtil.round(tectonicScale * 0.33F);
+        float macroHalf = this.macroWarpStrength > 0.0F
+                ? 0.5F * (tectonicScale * 0.40F * this.macroWarpStrength)
+                : 0.0F;
+        return mesoHalf + macroHalf;
+    }
+
+    private float computeMinContinentEdge() {
+        float beach = this.controlPoints != null ? this.controlPoints.beach : 0.2210F;
+        float coast = this.controlPoints != null ? this.controlPoints.coast : 0.3576F;
+        return Math.min(Math.max(coast, beach + 0.01F), 0.95F);
+    }
+
+    /**
+     * Inverts the continent domain warp {@code W(worldX, worldZ) = (targetWx, targetWz)} for a given
+     * Voronoi cell's geometric centroid so callers receive true world-space coordinates centered on the
+     * continent landmass rather than warped-domain coordinates.
+     *
+     * <p>When strong domain warping folds multiple pre-images onto the same centroid, selects the exact
+     * pre-image closest to {@code (queryX, queryZ)}.
+     */
+    private long resolveWorldCenterForCell(int cellX, int cellY, float queryX, float queryZ, float maxWarpOffset) {
+        PlateUpliftBridge.CellVoronoi voronoi = this.plateUpliftBridge.getVoronoi(cellX, cellY);
+        float targetWx = voronoi.centroidX / this.frequency;
+        float targetWz = voronoi.centroidY / this.frequency;
+        if (this.warp == null || maxWarpOffset <= 1.0F) {
+            return PosUtil.pack(Math.round(targetWx), Math.round(targetWz));
+        }
+
+        double minX = targetWx - maxWarpOffset * 1.1D;
+        double maxX = targetWx + maxWarpOffset * 1.1D;
+        double minZ = targetWz - maxWarpOffset * 1.1D;
+        double maxZ = targetWz + maxWarpOffset * 1.1D;
+
+        // Collect canonical, query-independent starting points inside the Brouwer box:
+        // 1) one-step fixed-point estimate, 2) top 3 candidates from a 5x5 coarse grid.
+        // Keeping starting points independent of (queryX, queryZ) guarantees every continent cell
+        // resolves to a single deterministic world-space center (except distinct fold pre-images >512 blocks apart).
+        double[] seedX = new double[4];
+        double[] seedZ = new double[4];
+        int seedCount = 0;
+
+        seedX[seedCount] = Math.max(minX, Math.min(maxX, targetWx - this.warp.getOffsetX(targetWx, targetWz, 0)));
+        seedZ[seedCount] = Math.max(minZ, Math.min(maxZ, targetWz - this.warp.getOffsetZ(targetWx, targetWz, 0)));
+        seedCount++;
+
+        double[] topErr = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY };
+        double[] topX = new double[3];
+        double[] topZ = new double[3];
+        for (int gz = -2; gz <= 2; gz++) {
+            float wz = targetWz + (gz * 0.5F) * maxWarpOffset;
+            for (int gx = -2; gx <= 2; gx++) {
+                float wx = targetWx + (gx * 0.5F) * maxWarpOffset;
+                double rx = this.warp.getX(wx, wz, 0) - targetWx;
+                double rz = this.warp.getZ(wx, wz, 0) - targetWz;
+                double err2 = rx * rx + rz * rz;
+                if (err2 < topErr[2]) {
+                    if (err2 < topErr[0]) {
+                        topErr[2] = topErr[1]; topX[2] = topX[1]; topZ[2] = topZ[1];
+                        topErr[1] = topErr[0]; topX[1] = topX[0]; topZ[1] = topZ[0];
+                        topErr[0] = err2; topX[0] = wx; topZ[0] = wz;
+                    } else if (err2 < topErr[1]) {
+                        topErr[2] = topErr[1]; topX[2] = topX[1]; topZ[2] = topZ[1];
+                        topErr[1] = err2; topX[1] = wx; topZ[1] = wz;
+                    } else {
+                        topErr[2] = err2; topX[2] = wx; topZ[2] = wz;
+                    }
+                }
+            }
+        }
+        for (int k = 0; k < 3 && seedCount < seedX.length; k++) {
+            if (Double.isFinite(topErr[k])) {
+                seedX[seedCount] = topX[k];
+                seedZ[seedCount] = topZ[k];
+                seedCount++;
+            }
+        }
+
+        boolean foundExact = false;
+        double bestQueryDistSq = Double.POSITIVE_INFINITY;
+        double bestExactErr2 = Double.POSITIVE_INFINITY;
+        double bestExactX = targetWx;
+        double bestExactZ = targetWz;
+
+        double bestFallbackErr2 = Double.POSITIVE_INFINITY;
+        double bestFallbackX = targetWx;
+        double bestFallbackZ = targetWz;
+
+        double[] solved = new double[3]; // [worldX, worldZ, err2]
+        for (int i = 0; i < seedCount; i++) {
+            this.solveWarpInverse(targetWx, targetWz, seedX[i], seedZ[i], maxWarpOffset, solved);
+            double sx = solved[0];
+            double sz = solved[1];
+            double err2 = solved[2];
+            if (err2 < bestFallbackErr2) {
+                bestFallbackErr2 = err2;
+                bestFallbackX = sx;
+                bestFallbackZ = sz;
+            }
+            if (err2 <= 1.0D) {
+                double dx = sx - queryX;
+                double dz = sz - queryZ;
+                double qDistSq = dx * dx + dz * dz;
+                if (!foundExact) {
+                    foundExact = true;
+                    bestQueryDistSq = qDistSq;
+                    bestExactErr2 = err2;
+                    bestExactX = sx;
+                    bestExactZ = sz;
+                } else {
+                    double rootSepSq = (sx - bestExactX) * (sx - bestExactX) + (sz - bestExactZ) * (sz - bestExactZ);
+                    if (rootSepSq <= 512.0D * 512.0D) {
+                        // Same root basin: keep the more accurate solution independent of query point.
+                        if (err2 < bestExactErr2) {
+                            bestQueryDistSq = qDistSq;
+                            bestExactErr2 = err2;
+                            bestExactX = sx;
+                            bestExactZ = sz;
+                        }
+                    } else if (qDistSq < bestQueryDistSq) {
+                        // Distinct pre-image from a warp fold: prefer the pre-image closest to the query point.
+                        bestQueryDistSq = qDistSq;
+                        bestExactErr2 = err2;
+                        bestExactX = sx;
+                        bestExactZ = sz;
+                    }
+                }
+            }
+        }
+
+        // Dense 9x9 refinement fallback if none of the initial seeds converged within 1 block.
+        if (!foundExact) {
+            double denseBestErr = Double.POSITIVE_INFINITY;
+            double denseX = bestFallbackX;
+            double denseZ = bestFallbackZ;
+            for (int gz = -4; gz <= 4; gz++) {
+                float wz = targetWz + (gz * 0.25F) * maxWarpOffset;
+                for (int gx = -4; gx <= 4; gx++) {
+                    float wx = targetWx + (gx * 0.25F) * maxWarpOffset;
+                    double rx = this.warp.getX(wx, wz, 0) - targetWx;
+                    double rz = this.warp.getZ(wx, wz, 0) - targetWz;
+                    double err2 = rx * rx + rz * rz;
+                    if (err2 < denseBestErr) {
+                        denseBestErr = err2;
+                        denseX = wx;
+                        denseZ = wz;
+                    }
+                }
+            }
+            this.solveWarpInverse(targetWx, targetWz, denseX, denseZ, maxWarpOffset, solved);
+            if (solved[2] < bestFallbackErr2) {
+                bestFallbackX = solved[0];
+                bestFallbackZ = solved[1];
+            }
+        }
+
+        int finalX = (int) Math.round(foundExact ? bestExactX : bestFallbackX);
+        int finalZ = (int) Math.round(foundExact ? bestExactZ : bestFallbackZ);
+        return PosUtil.pack(finalX, finalZ);
+    }
+
+    private void solveWarpInverse(float targetWx, float targetWz, double startX, double startZ, float maxWarpOffset, double[] out) {
+        double minX = targetWx - maxWarpOffset * 1.1D;
+        double maxX = targetWx + maxWarpOffset * 1.1D;
+        double minZ = targetWz - maxWarpOffset * 1.1D;
+        double maxZ = targetWz + maxWarpOffset * 1.1D;
+        double maxStep = Math.max(256.0D, maxWarpOffset * 0.5D);
+
+        double cx = Math.max(minX, Math.min(maxX, startX));
+        double cz = Math.max(minZ, Math.min(maxZ, startZ));
+        double rx = this.warp.getX((float) cx, (float) cz, 0) - targetWx;
+        double rz = this.warp.getZ((float) cx, (float) cz, 0) - targetWz;
+        double err2 = rx * rx + rz * rz;
+        double lambda = 1.0e-3D;
+
+        for (int iter = 0; iter < 24 && err2 > 0.25D; iter++) {
+            float h = (float) Math.max(1.0D, Math.min(128.0D, Math.sqrt(err2) * 0.1D));
+            double inv2h = 0.5D / h;
+            double j00 = (this.warp.getX((float) (cx + h), (float) cz, 0) - this.warp.getX((float) (cx - h), (float) cz, 0)) * inv2h;
+            double j10 = (this.warp.getZ((float) (cx + h), (float) cz, 0) - this.warp.getZ((float) (cx - h), (float) cz, 0)) * inv2h;
+            double j01 = (this.warp.getX((float) cx, (float) (cz + h), 0) - this.warp.getX((float) cx, (float) (cz - h), 0)) * inv2h;
+            double j11 = (this.warp.getZ((float) cx, (float) (cz + h), 0) - this.warp.getZ((float) cx, (float) (cz - h), 0)) * inv2h;
+
+            double a00 = j00 * j00 + j10 * j10 + lambda;
+            double a01 = j00 * j01 + j10 * j11;
+            double a11 = j01 * j01 + j11 * j11 + lambda;
+            double b0 = -(j00 * rx + j10 * rz);
+            double b1 = -(j01 * rx + j11 * rz);
+
+            double det = a00 * a11 - a01 * a01;
+            if (Math.abs(det) < 1.0e-12D) {
+                lambda = Math.min(1.0e6D, lambda * 10.0D);
+                continue;
+            }
+            double dx = (a11 * b0 - a01 * b1) / det;
+            double dz = (a00 * b1 - a01 * b0) / det;
+            double stepLen = Math.hypot(dx, dz);
+            if (stepLen > maxStep) {
+                double scale = maxStep / stepLen;
+                dx *= scale;
+                dz *= scale;
+            }
+
+            double nx = Math.max(minX, Math.min(maxX, cx + dx));
+            double nz = Math.max(minZ, Math.min(maxZ, cz + dz));
+            double nrx = this.warp.getX((float) nx, (float) nz, 0) - targetWx;
+            double nrz = this.warp.getZ((float) nx, (float) nz, 0) - targetWz;
+            double nErr2 = nrx * nrx + nrz * nrz;
+            if (nErr2 < err2) {
+                cx = nx;
+                cz = nz;
+                rx = nrx;
+                rz = nrz;
+                err2 = nErr2;
+                lambda = Math.max(1.0e-6D, lambda * 0.3D);
+            } else {
+                lambda = Math.min(1.0e6D, lambda * 10.0D);
+            }
+        }
+
+        out[0] = cx;
+        out[1] = cz;
+        out[2] = err2;
     }
 
     public record HydrologyCluster(int canonicalX, int canonicalZ, int minX, int minZ, int maxX, int maxZ, boolean hasLand) {}
@@ -789,19 +1099,75 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
         }
     }
 
+    /**
+     * Maps {@code (x, z)} to its exact Voronoi centroid key for hydrology lookup.
+     * When {@code (x, z)} is already an exact Voronoi centroid (the hot path for
+     * {@code getRivermap(Cell)} via {@code cell.continentX/continentZ}), returns it unchanged.
+     * When a caller passes a world-space coordinate (such as the return value of
+     * {@link #getNearestCenter(float, float)}), warps it to the owning Voronoi cell centroid.
+     */
+    private long resolveCentroidForRivermap(int x, int z) {
+        if (this.plateUpliftBridge == null || this.warp == null) {
+            return PosUtil.pack(x, z);
+        }
+        int cellX = NoiseUtil.floor(x * this.frequency);
+        int cellY = NoiseUtil.floor(z * this.frequency);
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                PlateUpliftBridge.CellVoronoi v = this.plateUpliftBridge.getVoronoi(cellX + dx, cellY + dy);
+                int vx = Math.round(v.centroidX / this.frequency);
+                int vz = Math.round(v.centroidY / this.frequency);
+                if (vx == x && vz == z) {
+                    return PosUtil.pack(x, z);
+                }
+            }
+        }
+
+        float wx = this.warp.getX(x, z, 0) * this.frequency;
+        float wy = this.warp.getZ(x, z, 0) * this.frequency;
+        int xi = NoiseUtil.floor(wx);
+        int yi = NoiseUtil.floor(wy);
+        int bestCellX = xi;
+        int bestCellY = yi;
+        float nearest = Float.MAX_VALUE;
+        float[] cellXs = NoiseUtil.CELL_2D_X;
+        float[] cellYs = NoiseUtil.CELL_2D_Y;
+        for (int cy = yi - 1; cy <= yi + 1; ++cy) {
+            int hy = this.seed ^ (31337 * cy);
+            for (int cx = xi - 1; cx <= xi + 1; ++cx) {
+                int h = hy ^ (1619 * cx);
+                h = h * h * h * 60493;
+                int idx = (h ^ (h >> 13)) & 0xFF;
+                float px = cx + cellXs[idx] * this.jitter;
+                float py = cy + cellYs[idx] * this.jitter;
+                float dist2 = Line.distSq(wx, wy, px, py);
+                if (dist2 < nearest) {
+                    nearest = dist2;
+                    bestCellX = cx;
+                    bestCellY = cy;
+                }
+            }
+        }
+        PlateUpliftBridge.CellVoronoi v = this.plateUpliftBridge.getVoronoi(bestCellX, bestCellY);
+        return PosUtil.pack(Math.round(v.centroidX / this.frequency), Math.round(v.centroidY / this.frequency));
+    }
+
     @Override
     public Rivermap getRivermap(int x, int z) {
+        Rivermap mru = this.riverCache.getMruIfPresent(x, z);
+        if (mru != null) {
+            return mru;
+        }
         if (this.bridgeChance > 0.0F && this.plateUpliftBridge != null) {
-            Rivermap mru = this.riverCache.getMruIfPresent(x, z);
-            if (mru != null) {
-                return mru;
-            }
             long rawKey = PosUtil.pack(x, z);
             HydrologyCluster cluster = this.clusterCache.get(rawKey);
             if (cluster == null) {
+                long centroidKey = this.resolveCentroidForRivermap(x, z);
+                int cx = PosUtil.unpackLeft(centroidKey);
+                int cz = PosUtil.unpackRight(centroidKey);
                 boolean perf = HydrologyPerfMetrics.isActive();
                 long t0 = perf ? System.nanoTime() : 0L;
-                cluster = this.resolveHydrologyCluster(x, z);
+                cluster = this.resolveHydrologyCluster(cx, cz);
                 if (perf) {
                     HydrologyPerfMetrics.ThreadMetrics hm = HydrologyPerfMetrics.current();
                     hm.clusterResolveCount++;
@@ -814,7 +1180,13 @@ public class UpliftContinentGenerator extends AbstractContinent implements Plate
             }
             return this.riverCache.getRiversForAlias(x, z, cluster.canonicalX(), cluster.canonicalZ());
         }
-        return this.riverCache.getRivers(x, z);
+        long centroidKey = this.resolveCentroidForRivermap(x, z);
+        int cx = PosUtil.unpackLeft(centroidKey);
+        int cz = PosUtil.unpackRight(centroidKey);
+        if (cx == x && cz == z) {
+            return this.riverCache.getRivers(x, z);
+        }
+        return this.riverCache.getRiversForAlias(x, z, cx, cz);
     }
 
     public PlateUpliftBridge getPlateUpliftBridge() {

@@ -64,8 +64,10 @@ class StructureRiverExclusionTest {
 		HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 		ctx = new GeneratorContext(preset, noiseLookup, SEED);
 		long center = ctx.heightmap.continent().getNearestCenter(0, 0);
-		continentX = PosUtil.unpackLeft(center);
-		continentZ = PosUtil.unpackRight(center);
+		Cell centerCell = new Cell();
+		ctx.heightmap.continent().apply(centerCell, PosUtil.unpackLeft(center), PosUtil.unpackRight(center));
+		continentX = centerCell.continentX;
+		continentZ = centerCell.continentZ;
 		Rivermap rm = ctx.heightmap.continent().getRivermap(continentX, continentZ);
 		graph = rm.getHydrologyGraph();
 		assertNotNull(graph, "Expected a non-null HydrologyGraph for seed 42 continent");
