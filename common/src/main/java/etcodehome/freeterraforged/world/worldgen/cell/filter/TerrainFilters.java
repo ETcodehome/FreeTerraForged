@@ -43,7 +43,7 @@ public class TerrainFilters {
         int seedX = grid.getBlockX();
         int seedZ = grid.getBlockZ();
 
-        if (!WorldgenPerfTracker.ACTIVE) {
+        if (!WorldgenPerfTracker.ACTIVE || grid instanceof etcodehome.freeterraforged.world.worldgen.glacier.Tiles.Grid) {
             // 1. Pre-erosion cliff relaxation: smooths spikes/pits and records preErosionHeight
             this.cliffRelaxation1.apply(grid, seedX, seedZ, 1);
 
@@ -54,6 +54,7 @@ public class TerrainFilters {
             this.cliffRelaxation2.apply(grid, seedX, seedZ, 1);
 
             // Waterfalls and glaciers. The squares they are worked out in run through this method themselves and stop here
+            // (and their total cost is accounted under filterTilesNanos in the enclosing RegionFilterGrid call).
             if (grid instanceof etcodehome.freeterraforged.world.worldgen.glacier.Tiles.Grid) {
                 return;
             }
@@ -84,15 +85,13 @@ public class TerrainFilters {
         long t3 = System.nanoTime();
         ts.filterCliff2Nanos += (t3 - t2);
 
-        if (grid instanceof etcodehome.freeterraforged.world.worldgen.glacier.Tiles.Grid) {
-            return;
-        }
         this.tiles.lay(grid);
-        t3 = System.nanoTime();
+        long t3b = System.nanoTime();
+        ts.filterTilesNanos += (t3b - t3);
 
         this.beachDetect.apply(grid, seedX, seedZ, 1);
         long t4 = System.nanoTime();
-        ts.filterBeachNanos += (t4 - t3);
+        ts.filterBeachNanos += (t4 - t3b);
 
         this.steepness.apply(grid, seedX, seedZ, 1);
         long t5 = System.nanoTime();

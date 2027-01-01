@@ -23,4 +23,18 @@ public abstract class MixinChunkStatusTasks {
 		CompletableFuture<Void> there = Gate.begin(context.generator(), chunk.getPos());
 		return there == null ? original.call(context, step, cache, chunk) : there.thenComposeAsync(done -> original.call(context, step, cache, chunk), Gate.ON_WITH);
 	}
+
+	@WrapMethod(method = "generateBiomes")
+	private static CompletableFuture<ChunkAccess> freeterraforged$beforeBiomes(WorldGenContext context, ChunkStep step, StaticCache2D<GenerationChunkHolder> cache, ChunkAccess chunk, Operation<CompletableFuture<ChunkAccess>> original) {
+		CompletableFuture<Void> ready = Gate.beforeBiomes(context.generator(), chunk.getPos());
+		if (ready == null) {
+			return original.call(context, step, cache, chunk);
+		}
+		return ready.thenComposeAsync(done -> {
+			CompletableFuture<Void> next = Gate.beforeBiomes(context.generator(), chunk.getPos());
+			return next == null
+				? original.call(context, step, cache, chunk)
+				: next.thenComposeAsync(done2 -> original.call(context, step, cache, chunk), Gate.ON_WITH);
+		}, Gate.ON_WITH);
+	}
 }

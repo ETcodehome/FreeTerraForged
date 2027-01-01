@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.glacier;
 
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GlacierSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
@@ -8,7 +9,9 @@ import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.FilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.RegionFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
+import etcodehome.freeterraforged.world.worldgen.cell.heightmap.RawChunkCache;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
+import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,8 +24,10 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.LongStream;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The land round glaciers and waterfalls, worked out in squares of 128 blocks and laid over what FTF's own filters give there
@@ -40,7 +45,62 @@ public final class Tiles {
    public final Glaciers glaciers;
    private final boolean falls;
    private final Map<Long, CompletableFuture<Tile>> tiles = new ConcurrentHashMap<>();
+   private final Map<Long, InFlightTile> inFlightTiles = new ConcurrentHashMap<>();
    private final ConcurrentLinkedQueue<Long> order = new ConcurrentLinkedQueue<>();
+
+   private static final class InFlightTile {
+      static final int RAW_CHUNK_COUNT = CHUNKS_WIDE * CHUNKS_WIDE; // 100
+      final int startChunkX;
+      final int startChunkZ;
+      final AtomicInteger nextIndex = new AtomicInteger(0);
+      final Cell[][] rawChunks = new Cell[RAW_CHUNK_COUNT][];
+      final CountDownLatch rawDone = new CountDownLatch(RAW_CHUNK_COUNT);
+      final CompletableFuture<Void> voidFuture;
+      volatile Throwable rawFailure;
+
+      InFlightTile(int startChunkX, int startChunkZ, CompletableFuture<Tile> tileFuture) {
+         this.startChunkX = startChunkX;
+         this.startChunkZ = startChunkZ;
+         this.voidFuture = tileFuture.thenApply(ignored -> null);
+      }
+
+      void helpExtractRawChunks(RawChunkCache rawCache) {
+         if (rawCache == null) {
+            while (this.nextIndex.getAndIncrement() < RAW_CHUNK_COUNT) {
+               this.rawDone.countDown();
+            }
+            return;
+         }
+         boolean perfActive = WorldgenPerfTracker.ACTIVE;
+         WorldgenPerfTracker.ThreadStats ts = perfActive ? WorldgenPerfTracker.stats() : null;
+         boolean prevInside = false;
+         if (ts != null) {
+            prevInside = ts.insideGridInit;
+            ts.insideGridInit = true;
+         }
+         try {
+            while (true) {
+               int idx = this.nextIndex.getAndIncrement();
+               if (idx >= RAW_CHUNK_COUNT) {
+                  return;
+               }
+               try {
+                  int cz = idx / CHUNKS_WIDE;
+                  int cx = idx - cz * CHUNKS_WIDE;
+                  this.rawChunks[idx] = rawCache.getRawChunk(this.startChunkX + cx, this.startChunkZ + cz);
+               } catch (Throwable t) {
+                  this.rawFailure = t;
+               } finally {
+                  this.rawDone.countDown();
+               }
+            }
+         } finally {
+            if (ts != null) {
+               ts.insideGridInit = prevInside;
+            }
+         }
+      }
+   }
    private final Map<Long, WCell[]> chunks = new ConcurrentHashMap<>();
    private final Map<Long, Float> temperatures = new ConcurrentHashMap<>();
    private final AtomicInteger refs = new AtomicInteger(1);
@@ -129,6 +189,7 @@ public final class Tiles {
          this.glaciers.close();
       }
       this.tiles.clear();
+      this.inFlightTiles.clear();
       this.order.clear();
       this.chunks.clear();
       this.temperatures.clear();
@@ -200,16 +261,18 @@ public final class Tiles {
             Tiles.Tile tile = NONE;
 
             try {
-               tile = this.build(tx, tz);
+               tile = this.build(tx, tz, key, mine);
             } catch (Throwable var9) {
                if (!this.failed) {
                   this.failed = true;
                   FTFCommon.LOGGER
                      .error("No glacier or waterfall in the square at {}, {}; further errors are not logged", new Object[]{tx * 128, tz * 128, var9});
                }
+            } finally {
+               this.inFlightTiles.remove(key);
+               mine.complete(tile);
             }
 
-            mine.complete(tile);
             if (tile != NONE) {
                this.order.add(key);
 
@@ -227,7 +290,47 @@ public final class Tiles {
          }
       }
 
+      if (!made.isDone()) {
+         InFlightTile inFlight = this.inFlightTiles.get(key);
+         if (inFlight != null) {
+            inFlight.helpExtractRawChunks(this.context.rawChunkCache);
+         }
+      }
       return Ground.await(made);
+   }
+
+   /**
+    * Non-blocking C2ME check: if any glacier/waterfall tile overlapping the 4x4 chunk
+    * {@link RegionFilterGrid} at {@code (regionChunkX, regionChunkZ)} is currently being built
+    * on another thread, helps extract remaining raw chunks cooperatively and returns its completion
+    * future so the caller can suspend without pinning a worker thread.
+    */
+   @Nullable
+   public CompletableFuture<Void> awaitInFlightTileForRegion(int regionChunkX, int regionChunkZ) {
+      if (this.glaciers == null && !this.falls) {
+         return null;
+      }
+      int x0 = (regionChunkX << 4) - RegionFilterGrid.BORDER;
+      int z0 = (regionChunkZ << 4) - RegionFilterGrid.BORDER;
+      int n = RegionFilterGrid.TOTAL_SIZE;
+      for (int tz = z0 >> SHIFT; tz <= (z0 + n - 1) >> SHIFT; tz++) {
+         for (int tx = x0 >> SHIFT; tx <= (x0 + n - 1) >> SHIFT; tx++) {
+            long key = key(tx, tz);
+            CompletableFuture<Tile> existing = this.tiles.get(key);
+            if (existing != null && !existing.isDone()) {
+               InFlightTile inFlight = this.inFlightTiles.get(key);
+               if (inFlight != null) {
+                  inFlight.helpExtractRawChunks(this.context.rawChunkCache);
+                  if (!existing.isDone()) {
+                     return inFlight.voidFuture;
+                  }
+               } else if (!existing.isDone()) {
+                  return existing.thenApply(ignored -> null);
+               }
+            }
+         }
+      }
+      return null;
    }
 
    /** Called by FTF's filters after erosion, before they look for beaches and slopes. */
@@ -463,15 +566,41 @@ public final class Tiles {
       return found;
    }
 
-   private Tile build(int tx, int tz) {
+   private Tile build(int tx, int tz, long key, CompletableFuture<Tile> tileFuture) {
       int x0 = tx * SIZE - BORDER, z0 = tz * SIZE - BORDER;
       List<float[]> spots = this.spots(x0, z0);
       List<Glaciers.Glacier> near = this.glaciers == null ? List.of() : this.glaciers.near(x0, z0, x0 + TOTAL - 1, z0 + TOTAL - 1);
       if (near.isEmpty() && spots.isEmpty()) {
          return NONE;
       }
+      int startChunkX = x0 >> 4;
+      int startChunkZ = z0 >> 4;
+      InFlightTile inFlight = new InFlightTile(startChunkX, startChunkZ, tileFuture);
+      this.inFlightTiles.put(key, inFlight);
+      Cell[][] rawChunks;
+      try {
+         inFlight.helpExtractRawChunks(this.context.rawChunkCache);
+         ThreadPools.awaitUncompensated(inFlight.rawDone);
+         Throwable failure = inFlight.rawFailure;
+         if (failure != null) {
+            if (failure instanceof RuntimeException re) {
+               throw re;
+            }
+            if (failure instanceof Error err) {
+               throw err;
+            }
+            throw new RuntimeException(failure);
+         }
+         rawChunks = inFlight.rawChunks;
+      } finally {
+         this.inFlightTiles.remove(key, inFlight);
+      }
+
       WCell[][] changed = new WCell[1][];
-      WCell[] cells = this.erode(x0, z0, near, spots, changed), wet = changed[0];
+      WCell[] cells = this.erode(x0, z0, near, spots, changed, rawChunks), wet = changed[0];
+      if (cells == null) {
+         return NONE;
+      }
       if (!near.isEmpty()) {
          float[] was = new float[cells.length];
          for (int i = 0; i < cells.length; i++) {
@@ -498,8 +627,13 @@ public final class Tiles {
          tile.ice = new float[SIZE * SIZE];
       }
       for (int z = 0; z < SIZE; z++) {
+         int wz = z0 + BORDER + z;
+         int chunkLocalZ = (wz >> 4) - startChunkZ;
+         int cellRowOffset = (wz & 15) << 4;
+         int fromRow = (z + BORDER) * TOTAL + BORDER;
+         int tileRow = z * SIZE;
          for (int x = 0; x < SIZE; x++) {
-            int from = (z + BORDER) * TOTAL + x + BORDER, i = z * SIZE + x, wx = x0 + BORDER + x, wz = z0 + BORDER + z;
+            int from = fromRow + x, i = tileRow + x, wx = x0 + BORDER + x;
             WCell c = cells[from];
             boolean mine = c.fall > 0.0F || c.ice != 0.0F;
             for (int g = 0; g < near.size() && !mine; g++) {
@@ -524,7 +658,8 @@ public final class Tiles {
             if (tile.ice != null) {
                tile.ice[i] = c.ice;
             }
-            Cell own = this.context.rawChunkCache.getRawChunk(wx >> 4, wz >> 4)[(wz & 15) << 4 | wx & 15];
+            int chunkLocalX = (wx >> 4) - startChunkX;
+            Cell own = rawChunks[chunkLocalZ * CHUNKS_WIDE + chunkLocalX][cellRowOffset | (wx & 15)];
             WCell water = wet != null && wet[from] != null ? wet[from] : otherWater(c, own) ? c : null;
             if (water != null) {
                tile.wet = tile.wet == null ? new WCell[SIZE * SIZE] : tile.wet;
@@ -541,13 +676,15 @@ public final class Tiles {
    }
 
    /** The land with its lakes and rivers after FTF's erosion, and with its waterfalls, but nothing of the glaciers themselves yet. Into wet[0]: the places whose water they changed. */
-   private WCell[] erode(int x0, int z0, List<Glaciers.Glacier> near, List<float[]> spots, WCell[][] wet) {
+   private WCell[] erode(int x0, int z0, List<Glaciers.Glacier> near, List<float[]> spots, WCell[][] wet, @Nullable Cell[][] preExtractedRawChunks) {
       WCell[] cells = new WCell[25600];
 
       for (int c = 0; c < 100; c++) {
          int cx = c % 10;
          int cz = c / 10;
-         Cell[] raw = this.context.rawChunkCache.getRawChunk((x0 >> 4) + cx, (z0 >> 4) + cz);
+         Cell[] raw = preExtractedRawChunks != null
+            ? preExtractedRawChunks[c]
+            : this.context.rawChunkCache.getRawChunk((x0 >> 4) + cx, (z0 >> 4) + cz);
 
          for (int k = 0; k < 256; k++) {
             WCell cell = cells[(cz * 16 + (k >> 4)) * 160 + cx * 16 + (k & 15)] = new WCell();
@@ -555,37 +692,136 @@ public final class Tiles {
          }
       }
 
-      Quiet.range(160).forEach(z -> {
-         WCell bare = new WCell();
+      boolean hasGlaciers = !near.isEmpty();
+      boolean hasSpots = !spots.isEmpty();
 
-         for (int x = 0; x < 160; x++) {
-            WCell cellx = cells[z * 160 + x];
-            int wx = x0 + x;
-            int wz = z0 + z;
-            boolean fall = false;
-
-            for (int s = 0; s < spots.size() && !fall; s++) {
-               float[] spot = spots.get(s);
-               float dx = wx - spot[0];
-               float dz = wz - spot[1];
-               fall = dx * dx + dz * dz < spot[2] * spot[2];
-            }
-
-            if (fall) {
-               bare.reset();
-               RawLand.raw(this.context.heightmap, bare, wx, wz, false);
-               cellx.uncarved = bare.uncarved;
-               cellx.uncarvedErosion = bare.uncarvedErosion;
-               cellx.gorge = bare.gorge;
-               cellx.rock = bare.rock;
-            } else if (!near.isEmpty() && (cellx.riverMask < 1.0F || cellx.terrain.isRiver() || cellx.terrain.isLake())) {
-               bare.reset();
-               this.context.heightmap.applyTerrain(bare, wx, wz);
-               cellx.uncarved = bare.height;
-               cellx.uncarvedErosion = bare.erosion;
+      // Fast path for waterfall-only tiles (no glaciers):
+      // TerrainFilters (CliffRelaxation + Erosion) skip all erosionMask=true wet river/lake cells,
+      // so byFalls(cells) is invariant before vs after filtering. Computing it upfront lets us:
+      //  1. Return null (NONE) immediately when no interior tile cell has fall > 0.
+      //  2. Restrict flushFallBatch to only fall > 0 (+1-block halo) cells instead of full ~52-block spot circles.
+      //  3. Restrict TerrainFilters to a 20-block-padded square SubGrid around fall > 0 instead of all 25,600 cells.
+      float[] precomputedFalls = null;
+      int fallMinX = 0, fallMaxX = TOTAL - 1, fallMinZ = 0, fallMaxZ = TOTAL - 1;
+      if (!hasGlaciers && hasSpots) {
+         precomputedFalls = this.byFalls(cells);
+         if (precomputedFalls == null) {
+            return null;
+         }
+         boolean anyInterior = false;
+         for (int z = BORDER; z < BORDER + SIZE && !anyInterior; z++) {
+            int row = z * TOTAL;
+            for (int x = BORDER; x < BORDER + SIZE; x++) {
+               if (precomputedFalls[row + x] > 0.0F) {
+                  anyInterior = true;
+                  break;
+               }
             }
          }
-      });
+         if (!anyInterior) {
+            return null;
+         }
+         fallMinX = TOTAL;
+         fallMaxX = -1;
+         fallMinZ = TOTAL;
+         fallMaxZ = -1;
+         for (int z = 0; z < TOTAL; z++) {
+            int row = z * TOTAL;
+            for (int x = 0; x < TOTAL; x++) {
+               if (precomputedFalls[row + x] > 0.0F) {
+                  if (x < fallMinX) fallMinX = x;
+                  if (x > fallMaxX) fallMaxX = x;
+                  if (z < fallMinZ) fallMinZ = z;
+                  if (z > fallMaxZ) fallMaxZ = z;
+               }
+            }
+         }
+      }
+
+      if (hasSpots || hasGlaciers) {
+         int zMin = 0, zMax = TOTAL - 1, xMin = 0, xMax = TOTAL - 1;
+         if (!hasGlaciers) {
+            xMin = Math.max(0, fallMinX - 1);
+            xMax = Math.min(TOTAL - 1, fallMaxX + 1);
+            zMin = Math.max(0, fallMinZ - 1);
+            zMax = Math.min(TOTAL - 1, fallMaxZ + 1);
+         }
+
+         final int BATCH_CAP = 64;
+         WCell[] fallCells = hasSpots ? new WCell[BATCH_CAP] : null;
+         float[] fallXs = hasSpots ? new float[BATCH_CAP] : null;
+         float[] fallZs = hasSpots ? new float[BATCH_CAP] : null;
+         int[] fallTargets = hasSpots ? new int[BATCH_CAP] : null;
+         int fallCount = 0;
+
+         WCell[] glacCells = hasGlaciers ? new WCell[BATCH_CAP] : null;
+         float[] glacXs = hasGlaciers ? new float[BATCH_CAP] : null;
+         float[] glacZs = hasGlaciers ? new float[BATCH_CAP] : null;
+         int[] glacTargets = hasGlaciers ? new int[BATCH_CAP] : null;
+         int glacCount = 0;
+
+         if (hasSpots) {
+            for (int i = 0; i < BATCH_CAP; i++) fallCells[i] = new WCell();
+         }
+         if (hasGlaciers) {
+            for (int i = 0; i < BATCH_CAP; i++) glacCells[i] = new WCell();
+         }
+
+         Heightmap hm = this.context.heightmap;
+         for (int z = zMin; z <= zMax; z++) {
+            int wz = z0 + z;
+            int row = z * TOTAL;
+            for (int x = xMin; x <= xMax; x++) {
+               int idx = row + x;
+               WCell cellx = cells[idx];
+               int wx = x0 + x;
+               boolean fall = false;
+               if (precomputedFalls == null || hasFallHalo(precomputedFalls, x, z)) {
+                  for (int s = 0; s < spots.size(); s++) {
+                     float[] spot = spots.get(s);
+                     float dx = wx - spot[0];
+                     float dz = wz - spot[1];
+                     if (dx * dx + dz * dz < spot[2] * spot[2]) {
+                        fall = true;
+                        break;
+                     }
+                  }
+               }
+               if (fall) {
+                  WCell slot = fallCells[fallCount];
+                  slot.reset();
+                  slot.gorge = 0.0F;
+                  slot.rock = false;
+                  fallXs[fallCount] = wx;
+                  fallZs[fallCount] = wz;
+                  fallTargets[fallCount] = idx;
+                  fallCount++;
+                  if (fallCount == BATCH_CAP) {
+                     flushFallBatch(hm, cells, fallCells, fallXs, fallZs, fallTargets, fallCount);
+                     fallCount = 0;
+                  }
+               } else if (hasGlaciers && (cellx.riverMask < 1.0F || cellx.terrain.isRiver() || cellx.terrain.isLake())) {
+                  WCell slot = glacCells[glacCount];
+                  slot.reset();
+                  glacXs[glacCount] = wx;
+                  glacZs[glacCount] = wz;
+                  glacTargets[glacCount] = idx;
+                  glacCount++;
+                  if (glacCount == BATCH_CAP) {
+                     flushGlacierTerrainBatch(hm, cells, glacCells, glacXs, glacZs, glacTargets, glacCount);
+                     glacCount = 0;
+                  }
+               }
+            }
+         }
+         if (fallCount > 0) {
+            flushFallBatch(hm, cells, fallCells, fallXs, fallZs, fallTargets, fallCount);
+         }
+         if (glacCount > 0) {
+            flushGlacierTerrainBatch(hm, cells, glacCells, glacXs, glacZs, glacTargets, glacCount);
+         }
+      }
+
       float[] natural = new float[cells.length];
 
       for (int i = 0; i < cells.length; i++) {
@@ -593,8 +829,29 @@ public final class Tiles {
       }
 
       wet[0] = near.isEmpty() ? null : this.glaciers.drain(near, cells, x0, z0, 160);
-      this.context.filters.apply(new Tiles.Grid(x0, z0, cells));
-      float[] falls = spots.isEmpty() ? null : this.byFalls(cells);
+      if (precomputedFalls != null) {
+         // 8 blocks for noRims (2 * BROAD) + 12 blocks for CliffRelaxation1 + Erosion + CliffRelaxation2
+         int pad = 20;
+         int needMinX = Math.max(0, fallMinX - pad);
+         int needMaxX = Math.min(TOTAL - 1, fallMaxX + pad);
+         int needMinZ = Math.max(0, fallMinZ - pad);
+         int needMaxZ = Math.min(TOTAL - 1, fallMaxZ + pad);
+         int subSize = Math.max(needMaxX - needMinX + 1, needMaxZ - needMinZ + 1);
+         if (subSize >= TOTAL - 8) {
+            this.context.filters.apply(new Tiles.Grid(x0, z0, cells));
+         } else {
+            int subX0 = Math.clamp(needMinX, 0, TOTAL - subSize);
+            int subZ0 = Math.clamp(needMinZ, 0, TOTAL - subSize);
+            WCell[] subBacking = new WCell[subSize * subSize];
+            for (int rz = 0; rz < subSize; rz++) {
+               System.arraycopy(cells, (subZ0 + rz) * TOTAL + subX0, subBacking, rz * subSize, subSize);
+            }
+            this.context.filters.apply(new Tiles.Grid(x0 + subX0, z0 + subZ0, subBacking, subSize));
+         }
+      } else {
+         this.context.filters.apply(new Tiles.Grid(x0, z0, cells));
+      }
+      float[] falls = precomputedFalls != null ? precomputedFalls : (spots.isEmpty() ? null : this.byFalls(cells));
       if (falls != null) {
          this.noRims(cells, falls);
 
@@ -610,10 +867,52 @@ public final class Tiles {
       return cells;
    }
 
+   private static boolean hasFallHalo(float[] falls, int x, int z) {
+      int z0 = Math.max(0, z - 1), z1 = Math.min(TOTAL - 1, z + 1);
+      int x0 = Math.max(0, x - 1), x1 = Math.min(TOTAL - 1, x + 1);
+      for (int oz = z0; oz <= z1; oz++) {
+         int row = oz * TOTAL;
+         for (int ox = x0; ox <= x1; ox++) {
+            if (falls[row + ox] > 0.0F) {
+               return true;
+            }
+         }
+      }
+      return false;
+   }
+
+   private static void flushFallBatch(Heightmap hm, WCell[] dest, WCell[] batch, float[] xs, float[] zs, int[] targets, int count) {
+      hm.applyTerrainBatch(batch, xs, zs, count);
+      for (int i = 0; i < count; i++) {
+         WCell c = batch[i];
+         c.uncarved = c.height;
+         c.uncarvedErosion = c.erosion;
+      }
+      hm.applyFallMarksBatch(batch, xs, zs, count);
+      for (int i = 0; i < count; i++) {
+         WCell src = batch[i];
+         WCell dst = dest[targets[i]];
+         dst.uncarved = src.uncarved;
+         dst.uncarvedErosion = src.uncarvedErosion;
+         dst.gorge = src.gorge;
+         dst.rock = src.rock;
+      }
+   }
+
+   private static void flushGlacierTerrainBatch(Heightmap hm, WCell[] dest, WCell[] batch, float[] xs, float[] zs, int[] targets, int count) {
+      hm.applyTerrainBatch(batch, xs, zs, count);
+      for (int i = 0; i < count; i++) {
+         WCell src = batch[i];
+         WCell dst = dest[targets[i]];
+         dst.uncarved = src.height;
+         dst.uncarvedErosion = src.erosion;
+      }
+   }
+
    /** A square's land (blocks) with its lakes and rivers but without any glacier: what a glacier's water is laid out on. */
    private float[] eroded(int tx, int tz, Glaciers.Glacier g) {
       int x0 = tx * SIZE - BORDER, z0 = tz * SIZE - BORDER;
-      WCell[] cells = this.erode(x0, z0, List.of(g), this.spots(x0, z0), new WCell[1][]);
+      WCell[] cells = this.erode(x0, z0, List.of(g), this.spots(x0, z0), new WCell[1][], null);
       float[] land = new float[SIZE * SIZE];
       for (int i = 0; i < land.length; i++) {
          land[i] = cells[(i / SIZE + BORDER) * TOTAL + i % SIZE + BORDER].height / this.unit;
@@ -633,13 +932,18 @@ public final class Tiles {
    /** One square, as FTF's filters see it. */
    public static final class Grid implements FilterGrid {
       private static final Cell NOTHING = new Cell();
-      private final int x0, z0;
+      private final int x0, z0, totalSize;
       private final WCell[] cells;
 
       Grid(int x0, int z0, WCell[] cells) {
+         this(x0, z0, cells, TOTAL);
+      }
+
+      Grid(int x0, int z0, WCell[] cells, int totalSize) {
          this.x0 = x0;
          this.z0 = z0;
          this.cells = cells;
+         this.totalSize = totalSize;
       }
 
       @Override
@@ -664,7 +968,7 @@ public final class Tiles {
 
       @Override
       public int getTotalSize() {
-         return TOTAL;
+         return this.totalSize;
       }
 
       @Override
@@ -674,7 +978,7 @@ public final class Tiles {
 
       @Override
       public Cell getCellRaw(int x, int z) {
-         return x < 0 || x >= TOTAL || z < 0 || z >= TOTAL ? NOTHING : this.cells[z * TOTAL + x];
+         return x < 0 || x >= this.totalSize || z < 0 || z >= this.totalSize ? NOTHING : this.cells[z * this.totalSize + x];
       }
    }
 
