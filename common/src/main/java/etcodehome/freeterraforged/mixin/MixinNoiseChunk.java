@@ -111,6 +111,11 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 	@Nullable
 	private SolidCellFastFillSpec freeterraforged$solidSpec;
 	@Unique
+	@Nullable
+	private double[] freeterraforged$warpedHeightOffsets;
+	@Unique
+	private int freeterraforged$initMonotonicMinY = Integer.MIN_VALUE;
+	@Unique
 	private boolean freeterraforged$oreVeinsEnabled;
 	@Unique
 	private boolean freeterraforged$allowDirectAquiferFastPath;
@@ -252,7 +257,10 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 							generatorSettings.seaLevel(),
 							noiseSettings.minY(),
 							this.cellHeight,
-							this.cellCountY
+							this.cellCountY,
+							generatorContext.heightmap,
+							this.chunkX,
+							this.chunkZ
 						);
 						this.cellCountY = clamped;
 						this.freeterraforged$clampedCellCountY = clamped;
@@ -286,22 +294,132 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		if (cellCountXZ <= 1 || blender != Blender.empty()) {
 			return;
 		}
+		if (!((Object) randomState instanceof FTFRandomState ftfRs)) {
+			return;
+		}
+		net.minecraft.world.level.levelgen.NoiseRouter liveRouter = randomState.router();
+		SolidCellFastFillSpec spec = ftfRs.solidCellFastFillSpec(liveRouter);
+		int initMonoMinY = ftfRs.initialDensityMonotonicMinY(liveRouter, noiseSettings.minY());
+		if (initMonoMinY != Integer.MIN_VALUE) {
+			int[] pCoords = this.freeterraforged$prelimCoords;
+			pCoords[0] = minBlockX;
+			pCoords[2] = minBlockZ;
+			pCoords[1] = Math.max(noiseSettings.minY() + 32, initMonoMinY);
+			double d0 = this.initialDensityNoJaggedness.compute(this.freeterraforged$prelimCtx);
+			pCoords[1] = 0;
+			double d1 = this.initialDensityNoJaggedness.compute(this.freeterraforged$prelimCtx);
+			pCoords[1] = 64;
+			double d2 = this.initialDensityNoJaggedness.compute(this.freeterraforged$prelimCtx);
+			pCoords[1] = 192;
+			double d3 = this.initialDensityNoJaggedness.compute(this.freeterraforged$prelimCtx);
+			if (Double.isFinite(d0) && Double.isFinite(d1) && Double.isFinite(d2) && Double.isFinite(d3)
+				&& d0 >= d1 - 1.0E-9D && d1 >= d2 - 1.0E-9D && d2 >= d3 - 1.0E-9D) {
+				this.freeterraforged$initMonotonicMinY = initMonoMinY;
+			}
+		}
 		int[] beardBoxes = WorldgenFastPathHooks.extractVanillaBeardifierBoxes(
 			this.chunkX, this.chunkZ, beardifierOrMarker
 		);
 		if (beardBoxes == null) {
 			return;
 		}
-		if (!((Object) randomState instanceof FTFRandomState ftfRs)) {
-			return;
-		}
-		SolidCellFastFillSpec spec = ftfRs.solidCellFastFillSpec();
 		if (spec == null || this.interpolators == null || this.interpolators.size() != spec.totalInterpolators) {
 			return;
 		}
 		int[] indices = spec.resolveAndVerifyIndices(this.interpolators, minBlockX, minBlockZ);
 		if (indices == null) {
 			return;
+		}
+		double[] warpedOffsets = null;
+		if (spec.wrappedYGradUncompiled != null) {
+			if (this.freeterraforged$chunkCells == null || this.cellWidth != 4 || this.cellHeight != 8) {
+				return;
+			}
+			Cell[] cells = this.freeterraforged$chunkCells;
+			int chunkMinX = this.chunkX << 4;
+			int chunkMinZ = this.chunkZ << 4;
+			DensityFunction boundYGrad = spec.wrappedYGradUncompiled;
+			int[] hCoords = this.freeterraforged$prelimCoords;
+			int yLo = noiseSettings.minY();
+			int yHi = Math.min(spec.yGradToY, yLo + this.cellCountY * this.cellHeight - 1);
+			int yMid = (yLo + yHi) >> 1;
+			double gLo = spec.yGradient(yLo);
+			double gMid = spec.yGradient(yMid);
+			double gHi = spec.yGradient(yHi);
+			warpedOffsets = new double[256];
+			for (int lz = 0; lz < 16; lz++) {
+				hCoords[2] = chunkMinZ + lz;
+				int row = lz << 4;
+				for (int lx = 0; lx < 16; lx++) {
+					hCoords[0] = chunkMinX + lx;
+					hCoords[1] = yMid;
+					double vMid = boundYGrad.compute(this.freeterraforged$prelimCtx);
+					if (!Double.isFinite(vMid)) {
+						return;
+					}
+					double delta = vMid - gMid;
+					hCoords[1] = yLo;
+					double vLo = boundYGrad.compute(this.freeterraforged$prelimCtx);
+					hCoords[1] = yHi;
+					double vHi = boundYGrad.compute(this.freeterraforged$prelimCtx);
+					if (!Double.isFinite(vLo) || !Double.isFinite(vHi)
+						|| Math.abs((vLo - gLo) - delta) > 1.0E-9D
+						|| Math.abs((vHi - gHi) - delta) > 1.0E-9D) {
+						return;
+					}
+					int idx = row | lx;
+					warpedOffsets[idx] = (-1.0D + 2.0D * (double) cells[idx].height) + delta;
+				}
+			}
+		} else if (spec.heightOffsetUncompiled != null) {
+			if (this.freeterraforged$chunkCells == null || this.cellWidth != 4 || this.cellHeight != 8) {
+				return;
+			}
+			Cell[] cells = this.freeterraforged$chunkCells;
+			int chunkMinX = this.chunkX << 4;
+			int chunkMinZ = this.chunkZ << 4;
+			DensityFunction boundHOff = spec.heightOffsetUncompiled.mapAll(fn -> {
+				DensityFunction cur = fn instanceof DensityFunctions.HolderHolder hh ? hh.function().value() : fn;
+				if (cur instanceof CellSampler cs) {
+					return cs.new CacheChunk(cells, chunkMinX, chunkMinZ, null);
+				}
+				return cur;
+			});
+			int[] hCoords = this.freeterraforged$prelimCoords;
+			int testY0 = noiseSettings.minY() + 32;
+			int[] testYs = { testY0, 0, 64, 192 };
+			int[] cornerXs = { chunkMinX, chunkMinX + 15, chunkMinX, chunkMinX + 15 };
+			int[] cornerZs = { chunkMinZ, chunkMinZ, chunkMinZ + 15, chunkMinZ + 15 };
+			for (int c = 0; c < 4; c++) {
+				hCoords[0] = cornerXs[c];
+				hCoords[2] = cornerZs[c];
+				hCoords[1] = testYs[0];
+				double ref = boundHOff.compute(this.freeterraforged$prelimCtx);
+				if (!Double.isFinite(ref)) {
+					return;
+				}
+				for (int yIdx = 1; yIdx < testYs.length; yIdx++) {
+					hCoords[1] = testYs[yIdx];
+					double v = boundHOff.compute(this.freeterraforged$prelimCtx);
+					if (!Double.isFinite(v) || Math.abs(v - ref) > 1.0E-9D) {
+						return;
+					}
+				}
+			}
+			warpedOffsets = new double[256];
+			hCoords[1] = 0;
+			for (int lz = 0; lz < 16; lz++) {
+				hCoords[2] = chunkMinZ + lz;
+				int row = lz << 4;
+				for (int lx = 0; lx < 16; lx++) {
+					hCoords[0] = chunkMinX + lx;
+					double v = boundHOff.compute(this.freeterraforged$prelimCtx);
+					if (!Double.isFinite(v)) {
+						return;
+					}
+					warpedOffsets[row | lx] = v;
+				}
+			}
 		}
 		if (beardBoxes.length > 0) {
 			this.freeterraforged$beardifierBoxes = beardBoxes;
@@ -351,6 +469,7 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		NoiseChunk.NoiseInterpolator oreVeinA = indices.length > 7 && indices[7] >= 0 ? this.interpolators.get(indices[7]) : null;
 		NoiseChunk.NoiseInterpolator oreVeinB = indices.length > 8 && indices[8] >= 0 ? this.interpolators.get(indices[8]) : null;
 		this.freeterraforged$solidSpec = spec;
+		this.freeterraforged$warpedHeightOffsets = warpedOffsets;
 		this.freeterraforged$oreVeinsEnabled = generatorSettings.oreVeinsEnabled();
 		this.freeterraforged$allowDirectAquiferFastPath = WorldgenFastPathHooks.canBypassGetInterpolatedState(
 			this.getClass(), this.blockStateRule, this.freeterraforged$oreVeinsEnabled
@@ -405,9 +524,10 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		}
 		if (freeterraforged$SOLID_LOGGED.compareAndSet(false, true)) {
 			etcodehome.freeterraforged.FTFCommon.LOGGER.info(
-				"[FTF-SolidCell] Bound fast path: allowDirect={}, cellFactors={}, oreVeins={}, blockStateRule={}, singleCellCache={}",
+				"[FTF-SolidCell] Bound fast path: allowDirect={}, cellFactors={}, warpedHeight={}, oreVeins={}, blockStateRule={}, singleCellCache={}",
 				this.freeterraforged$allowDirectAquiferFastPath,
 				this.freeterraforged$cellFactors != null,
+				this.freeterraforged$warpedHeightOffsets != null,
 				this.freeterraforged$oreVeinsEnabled,
 				this.blockStateRule != null ? this.blockStateRule.getClass().getName() : "null",
 				this.freeterraforged$singleCellCacheValues != null
@@ -753,6 +873,12 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 	}
 
 	@Override
+	@Nullable
+	public double[] freeterraforged$getWarpedHeightOffsets() {
+		return this.freeterraforged$warpedHeightOffsets;
+	}
+
+	@Override
 	public boolean freeterraforged$canSkipOreVeinInCell(int cellY, int cellZ, int cellBaseY) {
 		if (!this.freeterraforged$allowDirectAquiferFastPath) {
 			return false;
@@ -781,7 +907,15 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		long t0 = perfActive ? System.nanoTime() : 0L;
 		try {
 			SolidCellFastFillSpec spec = this.freeterraforged$solidSpec;
-			if (spec == null || !spec.initialDensityMonotonicAboveSlide || this.cellHeight <= 0) {
+			int monotonicMinY;
+			if (spec != null && spec.initialDensityMonotonicAboveSlide) {
+				monotonicMinY = spec.initialDensityMonotonicMinY;
+			} else if (this.freeterraforged$initMonotonicMinY != Integer.MIN_VALUE) {
+				monotonicMinY = this.freeterraforged$initMonotonicMinY;
+			} else {
+				return original.call(packedPos);
+			}
+			if (this.cellHeight <= 0) {
 				return original.call(packedPos);
 			}
 			int x = ColumnPos.getX(packedPos);
@@ -790,7 +924,6 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 			int height = this.noiseSettings.height();
 			int step = this.cellHeight;
 			int topK = height / step;
-			int monotonicMinY = spec.initialDensityMonotonicMinY;
 			int monotonicMinK = monotonicMinY <= minY
 				? 0
 				: Math.min(topK, (monotonicMinY - minY + step - 1) / step);

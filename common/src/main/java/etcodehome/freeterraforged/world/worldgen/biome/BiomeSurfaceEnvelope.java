@@ -15,7 +15,7 @@ public final class BiomeSurfaceEnvelope {
 	static final int MAX_VERTICAL_OFFSET = 5;
 
 	public static final class ThreadCache {
-		private static final int TABLE_SIZE = 128;
+		private static final int TABLE_SIZE = 2048;
 		private static final int TABLE_MASK = TABLE_SIZE - 1;
 
 		long lastKey = Long.MIN_VALUE;
@@ -114,18 +114,10 @@ public final class BiomeSurfaceEnvelope {
 			ts.biomeEnvelopeMisses++;
 		}
 		try {
-			Cell cell = threadState.biomeEnvelopeScratchCell;
-			lookup.applyCell(cell.reset(), blockX, blockZ, false, false);
-			int minY = context.levels.scale(cell.height);
-
-			lookup.applyCell(cell.reset(), blockX + 3, blockZ, false, false);
-			minY = Math.min(minY, context.levels.scale(cell.height));
-
-			lookup.applyCell(cell.reset(), blockX, blockZ + 3, false, false);
-			minY = Math.min(minY, context.levels.scale(cell.height));
-
-			lookup.applyCell(cell.reset(), blockX + 3, blockZ + 3, false, false);
-			minY = Math.min(minY, context.levels.scale(cell.height));
+			int minY = context.levels.scale(CellSampler.getCachedOrLookup(lookup, blockX, blockZ, false).height);
+			minY = Math.min(minY, context.levels.scale(CellSampler.getCachedOrLookup(lookup, blockX + 3, blockZ, false).height));
+			minY = Math.min(minY, context.levels.scale(CellSampler.getCachedOrLookup(lookup, blockX, blockZ + 3, false).height));
+			minY = Math.min(minY, context.levels.scale(CellSampler.getCachedOrLookup(lookup, blockX + 3, blockZ + 3, false).height));
 
 			int result = Math.min(context.levels.worldHeight - 1, minY);
 

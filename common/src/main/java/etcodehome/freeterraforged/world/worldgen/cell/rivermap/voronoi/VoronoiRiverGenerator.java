@@ -84,9 +84,11 @@ public final class VoronoiRiverGenerator implements RiverGenerator {
     }
 
     private Rivermap rivermap(int x, int z, HydrologyGraph graph) {
-        boolean handedOver = RiverHandover.isHandedOver(heightmap);
+        boolean handedOver = RiverHandover.isHandedOver(heightmap) && RiverHandover.anyEnabled(settings.reflowing);
         graph = etcodehome.freeterraforged.world.worldgen.glacier.FallPlan.plan(graph, heightmap, settings, worldSeed, x, z);
-        HydrologyGraph carved = handedOver ? graph.keeping(r -> RiverHandover.keeps(r, settings.reflowing)) : graph;
+        HydrologyGraph carved = handedOver
+                ? graph.keeping(r -> RiverHandover.keeps(r, settings.reflowing), !settings.reflowing.rivers)
+                : graph;
         VoronoiRiverCarver carver = new VoronoiRiverCarver(carved, heightmap.levels(), settings, worldSeed);
         return new Rivermap(x, z, carver, handedOver ? graph : null);
     }

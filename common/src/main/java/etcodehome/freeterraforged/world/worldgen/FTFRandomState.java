@@ -47,6 +47,16 @@ public interface FTFRandomState extends AutoCloseable {
 	}
 
 	@Nullable
+	default SolidCellFastFillSpec solidCellFastFillSpec(net.minecraft.world.level.levelgen.NoiseRouter liveRouter) {
+		return this.solidCellFastFillSpec();
+	}
+
+	default int initialDensityMonotonicMinY(net.minecraft.world.level.levelgen.NoiseRouter liveRouter, int worldMinY) {
+		SolidCellFastFillSpec spec = this.solidCellFastFillSpec(liveRouter);
+		return (spec != null && spec.initialDensityMonotonicAboveSlide) ? spec.initialDensityMonotonicMinY : Integer.MIN_VALUE;
+	}
+
+	@Nullable
 	Preset preset();
 
 	@Nullable

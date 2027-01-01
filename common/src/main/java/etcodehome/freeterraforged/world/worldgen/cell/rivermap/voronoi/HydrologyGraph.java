@@ -716,10 +716,20 @@ public final class HydrologyGraph {
 
     /** The same domain with its lakes and only the rivers of that kind. */
     public HydrologyGraph keeping(java.util.function.Predicate<RiverReach> kept) {
+        return this.keeping(kept, false);
+    }
+
+    /** The same domain with its lakes, optional deltas/floodplains, and only the rivers of that kind. */
+    public HydrologyGraph keeping(java.util.function.Predicate<RiverReach> kept, boolean keepDeltasAndFloodplains) {
+        RiverReach[] filtered = java.util.Arrays.stream(this.reaches)
+                .filter(kept)
+                .toArray(RiverReach[]::new);
+        if (keepDeltasAndFloodplains) {
+            return new HydrologyGraph(this.domainMinX, this.domainMinZ, this.domainMaxX, this.domainMaxZ,
+                    filtered, this.lakes, this.deltas, this.floodplains, this.stats);
+        }
         return new HydrologyGraph(this.domainMinX, this.domainMinZ, this.domainMaxX, this.domainMaxZ,
-                java.util.Arrays.stream(this.reaches)
-                        .filter(kept)
-                        .toArray(RiverReach[]::new), this.lakes, this.stats);
+                filtered, this.lakes, this.stats);
     }
 
     public HydrologyGraph(
@@ -1565,6 +1575,63 @@ public final class HydrologyGraph {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns the lowest normalized riverbed elevation ({@code waterY - bedDepth}) among reaches whose
+     * channel bed ({@code bedRadius + 1.0}) covers column {@code (x, z)}, or {@link Float#NaN} if no
+     * river channel covers that column.
+     */
+    public float minRiverBedNormAtPoint(int x, int z) {
+        int bi = getBucketIndex(x, z);
+        if (bi < 0) {
+            return Float.NaN;
+        }
+        int[] rSlices = bucketReachSlices[bi];
+        if (rSlices == null) {
+            return Float.NaN;
+        }
+        float[] sliceBounds = bucketReachSliceBounds[bi];
+        float minBed = Float.NaN;
+        for (int p = 0, sb = 0; p < rSlices.length; p += 3, sb += 5) {
+            if (x < sliceBounds[sb] || x > sliceBounds[sb + 2]
+                    || z < sliceBounds[sb + 1] || z > sliceBounds[sb + 3]) {
+                continue;
+            }
+            RiverReach r = reaches[rSlices[p]];
+            int segStart = rSlices[p + 1];
+            int segEnd = rSlices[p + 2];
+            float[] xs = r.xs;
+            float[] zs = r.zs;
+            float[] sDx = r.segDx;
+            float[] sDz = r.segDz;
+            float[] sInvLenSq = r.segInvLenSq;
+            float[] bedR = r.bedRadius;
+            float[] waterY = r.waterY;
+            float[] bedD = r.bedDepth;
+            for (int i = segStart; i <= segEnd; i++) {
+                float ax = xs[i - 1];
+                float az = zs[i - 1];
+                float dx = sDx[i];
+                float dz = sDz[i];
+                float invL2 = sInvLenSq[i];
+                float t = invL2 == 0.0F ? 0.0F : ((x - ax) * dx + (z - az) * dz) * invL2;
+                if (t < 0.0F) t = 0.0F;
+                else if (t > 1.0F) t = 1.0F;
+                float ex = x - (ax + t * dx);
+                float ez = z - (az + t * dz);
+                float rad = bedR[i - 1] + (bedR[i] - bedR[i - 1]) * t + 1.0F;
+                if (ex * ex + ez * ez <= rad * rad) {
+                    float wy = waterY[i - 1] + (waterY[i] - waterY[i - 1]) * t;
+                    float depth = bedD != null ? (bedD[i - 1] + (bedD[i] - bedD[i - 1]) * t) : 0.0F;
+                    float bed = wy - depth;
+                    if (Float.isNaN(minBed) || bed < minBed) {
+                        minBed = bed;
+                    }
+                }
+            }
+        }
+        return minBed;
     }
 
     public TerrainMapGenerator.HydrologyOverlay toOverlay() {

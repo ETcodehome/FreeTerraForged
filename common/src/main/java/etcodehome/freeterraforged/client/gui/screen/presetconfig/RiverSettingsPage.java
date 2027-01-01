@@ -216,11 +216,9 @@ class RiverSettingsPage extends PresetEditorPage {
 		RiverSettings.Reflowing reflowing = river.reflowing;
 		this.toggleReflowingRivers = PresetWidgets.createToggle(reflowing.rivers, "freeterraforged.gui.button.river.reflowing.rivers", (button, value) -> {
 			reflowing.rivers = value;
-			this.regenerate();
 		});
 		this.toggleReflowingWaterfalls = PresetWidgets.createToggle(reflowing.waterfalls, "freeterraforged.gui.button.river.reflowing.waterfalls", (button, value) -> {
 			reflowing.waterfalls = value;
-			this.regenerate();
 		});
 
 		this.left.addWidget(this.seedOffset);

@@ -2,6 +2,7 @@ package etcodehome.freeterraforged.compat.reflowing;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
+import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 
 /** FTF's river reaches as Reflowing Core's {@link RiverCourses}. Load it only when that mod is installed. */
@@ -41,11 +43,31 @@ final class ReflowingRivers implements RiverCourses {
 	/** Binds the terrain of the world the core opened; true where the core carves its rivers. */
 	static boolean takes(@Nullable ChunkGenerator generator, GeneratorContext context) {
 		Rivers rivers = open;
-		if (rivers == null || rivers.generator != generator || !Reflowing.api().hooks().riverCoursesCarved()) {
+		if (rivers == null || rivers.generator != generator || rivers.declined || rivers.closed
+				|| !Reflowing.api().hooks().riverCoursesCarved()) {
 			return false;
 		}
 		rivers.context = context;
 		return true;
+	}
+
+	/** Marks the opened world as declined (e.g. preset turned off all Reflowing Core river shaping). */
+	static void decline(@Nullable ChunkGenerator generator) {
+		Rivers rivers = open;
+		if (rivers != null && rivers.generator == generator) {
+			rivers.markDeclined();
+		}
+	}
+
+	/** Releases the bound terrain when a world closes so {@link GeneratorContext} is not retained statically. */
+	static void release(GeneratorContext context) {
+		Rivers rivers = open;
+		if (rivers != null && rivers.context == context) {
+			rivers.markClosed();
+			if (open == rivers) {
+				open = null;
+			}
+		}
 	}
 
 	@Override
@@ -89,44 +111,82 @@ final class ReflowingRivers implements RiverCourses {
 		return out;
 	}
 
-	private static final class Rivers implements World {
+	static final class Rivers implements World {
 		private final ChunkGenerator generator;
 		/** By map and domain, not by graph: RiverCache may drop a map and solve the same one again. */
 		private final Map<Key, Basin> basins = new ConcurrentHashMap<>();
 		@Nullable
 		private volatile GeneratorContext context;
+		private volatile boolean declined;
+		private volatile boolean closed;
 
-		private Rivers(ChunkGenerator generator) {
+		Rivers(@Nullable ChunkGenerator generator) {
 			this.generator = generator;
+		}
+
+		void markDeclined() {
+			this.declined = true;
+			this.context = null;
+			this.basins.clear();
+		}
+
+		void markClosed() {
+			this.closed = true;
+			this.context = null;
+			this.basins.clear();
 		}
 
 		@Override
 		public List<Basin> basins(int minX, int minZ, int maxX, int maxZ) {
+			if (this.declined || this.closed) {
+				return List.of();
+			}
 			GeneratorContext ctx = this.context;
 			if (ctx == null) {
+				if (this.declined || this.closed) {
+					return List.of();
+				}
 				throw new IllegalStateException("FTF's terrain is not ready");
 			}
 			Continent continent = ctx.heightmap.continent();
 			Set<Basin> found = Collections.newSetFromMap(new IdentityHashMap<>());
+			Set<Long> seenContinents = new HashSet<>();
 			List<Basin> out = new ArrayList<>();
 			Cell cell = new Cell();
-			for (int z = minZ; z < maxZ + PROBE; z += PROBE) {
-				for (int x = minX; x < maxX + PROBE; x += PROBE) {
+			int startX = minX - PROBE;
+			int endX = maxX + PROBE;
+			int startZ = minZ - PROBE;
+			int endZ = maxZ + PROBE;
+			for (int z = startZ; ; z = nextProbe(z, endZ)) {
+				for (int x = startX; ; x = nextProbe(x, endX)) {
 					cell.reset();
 					continent.apply(cell, x, z);
-					Rivermap map = continent.getRivermap(cell);
-					HydrologyGraph graph = map.getHandedOverRivers();
-					if (graph == null) {
-						continue;
+					long continentKey = PosUtil.pack(cell.continentX, cell.continentZ);
+					if (seenContinents.add(continentKey)) {
+						Rivermap map = continent.getRivermap(cell);
+						HydrologyGraph graph = map != null ? map.getHandedOverRivers() : null;
+						if (graph != null) {
+							Key key = new Key(map.getX(), map.getZ(), graph.domainMinX, graph.domainMinZ);
+							Basin basin = this.basins.computeIfAbsent(key, k -> basin(graph, ctx.levels.terrainScaleFactor, ctx.preset.rivers().reflowing));
+							if (found.add(basin)) {
+								out.add(basin);
+							}
+						}
 					}
-					Key key = new Key(map.getX(), map.getZ(), graph.domainMinX, graph.domainMinZ);
-					Basin basin = this.basins.computeIfAbsent(key, k -> basin(graph, ctx.levels.terrainScaleFactor, ctx.preset.rivers().reflowing));
-					if (found.add(basin)) {
-						out.add(basin);
+					if (x >= endX) {
+						break;
 					}
+				}
+				if (z >= endZ) {
+					break;
 				}
 			}
 			return out;
+		}
+
+		private static int nextProbe(int current, int end) {
+			int next = current + PROBE;
+			return next > end ? end : next;
 		}
 
 		private record Key(int x, int z, int domainMinX, int domainMinZ) {

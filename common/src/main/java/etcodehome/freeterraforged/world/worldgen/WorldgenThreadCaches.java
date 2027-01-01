@@ -174,18 +174,39 @@ public final class WorldgenThreadCaches {
 	}
 
 	/**
-	 * Reuses the resolved coastal climate target across vertical queries for the same quart column.
+	 * Reuses resolved coastal climate targets across vertical and repeated scattered quart queries.
 	 * A remembered {@code null} target is meaningful (no dry land in this quart's Voronoi footprint).
 	 */
 	public static final class CoastalColumnMru {
+		private static final int TABLE_SIZE = 512;
+		private static final int TABLE_MASK = TABLE_SIZE - 1;
+
 		private long ownerId = INVALID_GENERATION;
 		private int quartX = Integer.MIN_VALUE;
 		private int quartZ = Integer.MIN_VALUE;
 		@Nullable
 		private Climate.TargetPoint target;
 
+		private final long[] keys = new long[TABLE_SIZE];
+		private final boolean[] valid = new boolean[TABLE_SIZE];
+		private final Climate.TargetPoint[] targets = new Climate.TargetPoint[TABLE_SIZE];
+
 		public boolean matches(long ownerId, int quartX, int quartZ) {
-			return this.ownerId == ownerId && this.quartX == quartX && this.quartZ == quartZ;
+			if (this.ownerId != ownerId) {
+				return false;
+			}
+			if (this.quartX == quartX && this.quartZ == quartZ) {
+				return true;
+			}
+			long key = ((long) quartX << 32) | (quartZ & 0xFFFFFFFFL);
+			int slot = (int) HashCommon.mix(key) & TABLE_MASK;
+			if (this.valid[slot] && this.keys[slot] == key) {
+				this.quartX = quartX;
+				this.quartZ = quartZ;
+				this.target = this.targets[slot];
+				return true;
+			}
+			return false;
 		}
 
 		@Nullable
@@ -194,10 +215,18 @@ public final class WorldgenThreadCaches {
 		}
 
 		public void remember(long ownerId, int quartX, int quartZ, @Nullable Climate.TargetPoint target) {
-			this.ownerId = ownerId;
+			if (this.ownerId != ownerId) {
+				this.ownerId = ownerId;
+				java.util.Arrays.fill(this.valid, false);
+			}
 			this.quartX = quartX;
 			this.quartZ = quartZ;
 			this.target = target;
+			long key = ((long) quartX << 32) | (quartZ & 0xFFFFFFFFL);
+			int slot = (int) HashCommon.mix(key) & TABLE_MASK;
+			this.keys[slot] = key;
+			this.targets[slot] = target;
+			this.valid[slot] = true;
 		}
 
 		public void clear() {
@@ -205,6 +234,7 @@ public final class WorldgenThreadCaches {
 			this.quartX = Integer.MIN_VALUE;
 			this.quartZ = Integer.MIN_VALUE;
 			this.target = null;
+			java.util.Arrays.fill(this.valid, false);
 		}
 	}
 
@@ -213,7 +243,7 @@ public final class WorldgenThreadCaches {
 	 * uncached coastal quarts sharing the same nearest shore block avoid redundant point filtering.
 	 */
 	public static final class CoastalCellCache {
-		private static final int TABLE_SIZE = 64;
+		private static final int TABLE_SIZE = 256;
 		private static final int TABLE_MASK = TABLE_SIZE - 1;
 
 		private long ownerId = INVALID_GENERATION;

@@ -55,7 +55,10 @@ class MixinRandomState {
 	@Unique private boolean freeterraforged$has2DClimateAndFtfDepth = false;
 	@Unique private int freeterraforged$climateDepthWorldDepth = 0;
 	@Unique private int freeterraforged$climateDepthWorldHeight = 0;
-	@Unique @Nullable private SolidCellFastFillSpec freeterraforged$solidCellFastFillSpec = null;
+	@Unique @Nullable private volatile NoiseRouter freeterraforged$analyzedRouter = null;
+	@Unique @Nullable private volatile SolidCellFastFillSpec freeterraforged$solidCellFastFillSpec = null;
+	@Unique private volatile int freeterraforged$initDensityMonotonicMinY = Integer.MIN_VALUE;
+	@Unique private volatile int freeterraforged$initDensityMonotonicWorldMinY = Integer.MIN_VALUE;
 	@Nullable private volatile GeneratorContext generatorContext;
 	@Nullable private volatile Preset preset;
 	@Nullable private volatile WorldgenEpoch worldgenEpoch;
@@ -128,7 +131,12 @@ class MixinRandomState {
 			this.freeterraforged$climateDepthWorldDepth = depthFn.worldDepth();
 			this.freeterraforged$climateDepthWorldHeight = depthFn.worldHeight();
 		}
+		this.freeterraforged$analyzedRouter = mapped;
 		this.freeterraforged$solidCellFastFillSpec = SolidCellFastFillSpec.analyze(mapped);
+		if (this.freeterraforged$solidCellFastFillSpec != null && this.freeterraforged$solidCellFastFillSpec.initialDensityMonotonicAboveSlide) {
+			this.freeterraforged$initDensityMonotonicMinY = this.freeterraforged$solidCellFastFillSpec.initialDensityMonotonicMinY;
+			this.freeterraforged$initDensityMonotonicWorldMinY = this.freeterraforged$solidCellFastFillSpec.yGradFromY;
+		}
 		return mapped;
 	}
 
@@ -147,6 +155,54 @@ class MixinRandomState {
 	@Nullable
 	public SolidCellFastFillSpec freeterraforged$FTFRandomState$solidCellFastFillSpec() {
 		return this.freeterraforged$solidCellFastFillSpec;
+	}
+
+	@Nullable
+	public SolidCellFastFillSpec freeterraforged$FTFRandomState$solidCellFastFillSpec(NoiseRouter liveRouter) {
+		if (liveRouter == null || liveRouter == this.freeterraforged$analyzedRouter) {
+			return this.freeterraforged$solidCellFastFillSpec;
+		}
+		return this.freeterraforged$reanalyzeRouter(liveRouter);
+	}
+
+	public int freeterraforged$FTFRandomState$initialDensityMonotonicMinY(NoiseRouter liveRouter, int worldMinY) {
+		if (liveRouter != null && liveRouter != this.freeterraforged$analyzedRouter) {
+			this.freeterraforged$reanalyzeRouter(liveRouter);
+		}
+		if (this.freeterraforged$initDensityMonotonicWorldMinY == worldMinY) {
+			return this.freeterraforged$initDensityMonotonicMinY;
+		}
+		synchronized (this) {
+			if (this.freeterraforged$initDensityMonotonicWorldMinY == worldMinY) {
+				return this.freeterraforged$initDensityMonotonicMinY;
+			}
+			NoiseRouter target = liveRouter != null ? liveRouter : this.freeterraforged$analyzedRouter;
+			int minY = target != null
+				? SolidCellFastFillSpec.analyzeInitialDensityMonotonicMinY(target, worldMinY)
+				: Integer.MIN_VALUE;
+			this.freeterraforged$initDensityMonotonicMinY = minY;
+			this.freeterraforged$initDensityMonotonicWorldMinY = worldMinY;
+			return minY;
+		}
+	}
+
+	@Unique
+	@Nullable
+	private synchronized SolidCellFastFillSpec freeterraforged$reanalyzeRouter(NoiseRouter liveRouter) {
+		if (liveRouter == this.freeterraforged$analyzedRouter) {
+			return this.freeterraforged$solidCellFastFillSpec;
+		}
+		SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(liveRouter);
+		this.freeterraforged$solidCellFastFillSpec = spec;
+		if (spec != null && spec.initialDensityMonotonicAboveSlide) {
+			this.freeterraforged$initDensityMonotonicMinY = spec.initialDensityMonotonicMinY;
+			this.freeterraforged$initDensityMonotonicWorldMinY = spec.yGradFromY;
+		} else {
+			this.freeterraforged$initDensityMonotonicMinY = Integer.MIN_VALUE;
+			this.freeterraforged$initDensityMonotonicWorldMinY = Integer.MIN_VALUE;
+		}
+		this.freeterraforged$analyzedRouter = liveRouter;
+		return spec;
 	}
 
 	public synchronized void freeterraforged$FTFRandomState$initialize(WorldgenEpoch epoch) {
@@ -195,6 +251,7 @@ class MixinRandomState {
 				failure.addSuppressed(samplerFailure);
 			}
 			if (initializedContext != null) {
+				RiverHandover.contextClosed(initializedContext);
 				try {
 					initializedContext.close();
 				} catch (RuntimeException | Error cleanupFailure) {
@@ -308,6 +365,7 @@ class MixinRandomState {
 		this.preset = null;
 		Throwable failure = this.freeterraforged$resetSamplerState(null);
 		if (closing != null) {
+			RiverHandover.contextClosed(closing);
 			try {
 				closing.close();
 			} catch (RuntimeException | Error closeFailure) {

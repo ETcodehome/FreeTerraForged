@@ -56,11 +56,20 @@ public class ReflowingRiversTest {
 				}
 			}
 
-			// whatever the settings, every river is carved by one side only
+			// whatever the settings, every river is carved by one side only, and deltas/floodplains stay when FTF keeps its rivers
 			for (int i = 0; i < 4; i++) {
 				RiverSettings.Reflowing settings = new RiverSettings.Reflowing((i & 1) != 0, (i & 2) != 0);
-				HydrologyGraph kept = graph.keeping(r -> RiverHandover.keeps(r, settings));
+				boolean keepDeltasAndFloodplains = !settings.rivers;
+				HydrologyGraph kept = graph.keeping(r -> RiverHandover.keeps(r, settings), keepDeltasAndFloodplains);
 				assertSame(graph.lakes, kept.lakes);
+				if (keepDeltasAndFloodplains) {
+					assertSame(graph.deltas, kept.deltas, "deltas must be kept when FTF carves its own rivers");
+					assertSame(graph.floodplains, kept.floodplains, "floodplains must be kept when FTF carves its own rivers");
+				} else {
+					assertEquals(0, kept.deltas.length, "deltas should be omitted when Reflowing Core carves rivers");
+					assertEquals(0, kept.floodplains.length, "floodplains should be omitted when Reflowing Core carves rivers");
+				}
+				assertEquals(i != 0, RiverHandover.anyEnabled(settings));
 				for (HydrologyGraph.RiverReach reach : graph.reaches) {
 					assertFalse(RiverHandover.gives(reach, settings) && RiverHandover.keeps(reach, settings));
 					if (i == 0) {
@@ -71,6 +80,28 @@ public class ReflowingRiversTest {
 					}
 				}
 			}
+
+			// without Reflowing Core handover, headroom is 0 and contextClosed is safe
+			assertEquals(0, RiverHandover.headroom());
+			assertEquals(0, RiverHandover.headroom(ctx.heightmap, null, 0, 0));
+			RiverHandover.contextClosed(ctx);
 		}
+	}
+
+	@Test
+	@DisplayName("Declined or closed ReflowingRivers worlds return no basins without throwing")
+	void declinedOrClosedWorldReturnsEmptyBasins() {
+		ReflowingRivers.Rivers declined = new ReflowingRivers.Rivers(null);
+		declined.markDeclined();
+		assertTrue(declined.basins(-256, -256, 256, 256).isEmpty());
+
+		ReflowingRivers.Rivers closed = new ReflowingRivers.Rivers(null);
+		closed.markClosed();
+		assertTrue(closed.basins(-256, -256, 256, 256).isEmpty());
+
+		assertFalse(RiverHandover.anyEnabled(null));
+		assertFalse(RiverHandover.anyEnabled(new RiverSettings.Reflowing(false, false)));
+		assertTrue(RiverHandover.anyEnabled(new RiverSettings.Reflowing(true, false)));
+		assertTrue(RiverHandover.anyEnabled(new RiverSettings.Reflowing(false, true)));
 	}
 }

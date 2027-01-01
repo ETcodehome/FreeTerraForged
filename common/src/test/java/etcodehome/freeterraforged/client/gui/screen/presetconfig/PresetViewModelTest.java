@@ -101,4 +101,33 @@ class PresetViewModelTest {
 			.orElseThrow();
 		assertEquals(expectedDisplay, typeSetting.value().getString());
 	}
+
+	@Test
+	@DisplayName("PresetViewModel places waterfalls and reflowing sections under rivers with expected paths and title keys")
+	void riverSectionsIncludeWaterfallsAndReflowing() {
+		Preset preset = Presets.makeFTFDefault();
+		JsonObject snapshot = EffectivePresetSnapshot.create(preset);
+		List<PresetViewModel.Category> categories = PresetViewModel.create(snapshot);
+
+		PresetViewModel.Category rivers = categories.stream()
+			.filter(c -> c.key().equals("rivers"))
+			.findFirst()
+			.orElseThrow();
+
+		List<String> sectionKeys = rivers.sections().stream()
+			.map(PresetViewModel.Section::key)
+			.toList();
+		assertEquals(
+			List.of("general", "channels", "lakes", "deltas", "floodplains", "waterfalls", "reflowing"),
+			sectionKeys
+		);
+
+		PresetViewModel.Section reflowing = rivers.sections().get(rivers.sections().size() - 1);
+		assertEquals("freeterraforged.gui.label.reflowing", ((net.minecraft.network.chat.contents.TranslatableContents) reflowing.title().getContents()).getKey());
+		List<String> reflowingPaths = reflowing.settings().stream().map(PresetViewModel.Setting::path).toList();
+		assertEquals(
+			List.of("rivers.reflowing.rivers", "rivers.reflowing.waterfalls"),
+			reflowingPaths
+		);
+	}
 }

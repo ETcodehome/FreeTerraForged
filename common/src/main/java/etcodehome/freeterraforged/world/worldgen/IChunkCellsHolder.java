@@ -113,6 +113,16 @@ public interface IChunkCellsHolder {
     }
 
     /**
+     * When terrain density's height offset is wrapped by a 2D mod function (e.g. river shaping),
+     * returns the 256 per-column height offset values ({@code row = localZ << 4 | localX}) evaluated
+     * once per chunk, or {@code null} when raw {@code chunkCells[i].height} should be used directly.
+     */
+    @Nullable
+    default double[] freeterraforged$getWarpedHeightOffsets() {
+        return null;
+    }
+
+    /**
      * Returns true iff {@code OreVeinifier} is guaranteed to return {@code null} for all blocks
      * in cell {@code (cellY, cellZ)} covering {@code [cellBaseY, cellBaseY + cellHeight - 1]}.
      * When true, none of the 9 {@code NoiseInterpolator}s are read during the inner block loop.
@@ -156,6 +166,24 @@ public interface IChunkCellsHolder {
         int cellHeight,
         int fullCellCountY
     ) {
+        return computeEffectiveCellCountY(cells, levels, seaLevel, minY, cellHeight, fullCellCountY, null, 0, 0);
+    }
+
+    /**
+     * Computes the exact vertical noise cell count needed to cover all solid terrain, sea level,
+     * structure beardifier headroom (+16 blocks), and optional chunk-scoped river handover headroom.
+     */
+    static int computeEffectiveCellCountY(
+        @Nullable Cell[] cells,
+        Levels levels,
+        int seaLevel,
+        int minY,
+        int cellHeight,
+        int fullCellCountY,
+        @Nullable etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap heightmap,
+        int chunkX,
+        int chunkZ
+    ) {
         if (cells == null || cells.length == 0 || cellHeight <= 0) {
             return fullCellCountY;
         }
@@ -167,7 +195,10 @@ public interface IChunkCellsHolder {
             }
         }
         int maxTerrainY = levels.scale(maxHeight);
-        int targetMaxY = Math.max(maxTerrainY, seaLevel) + 16 + etcodehome.freeterraforged.compat.reflowing.RiverHandover.headroom();
+        int extraHeadroom = heightmap != null
+            ? etcodehome.freeterraforged.compat.reflowing.RiverHandover.headroom(heightmap, cells, chunkX, chunkZ)
+            : 0;
+        int targetMaxY = Math.max(maxTerrainY, seaLevel) + 16 + extraHeadroom;
         int neededCells = Math.floorDiv(targetMaxY - minY + cellHeight - 1, cellHeight);
         return Math.min(fullCellCountY, Math.max(1, neededCells));
     }
