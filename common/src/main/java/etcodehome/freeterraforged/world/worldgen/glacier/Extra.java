@@ -21,6 +21,93 @@ public final class Extra {
    /** The bowl a tall waterfall of this stream has worn into its cliff, or null. */
    TallFalls.Bowl bowl;
 
+   /** Lazily precomputed waterfall drop segments for O(drops) per-pixel lookup instead of scanning ±30 segments. */
+   private volatile DropIndex dropIndex;
+
+   static final class DropIndex {
+      static final DropIndex EMPTY = new DropIndex(new int[0], new float[0], new float[0], new float[0], new float[0], new boolean[0], 0);
+      final int[] seg;
+      final float[] len;
+      final float[] midX;
+      final float[] midZ;
+      final float[] drop;
+      final boolean[] isCliff;
+      final int cliffCount;
+
+      DropIndex(int[] seg, float[] len, float[] midX, float[] midZ, float[] drop, boolean[] isCliff, int cliffCount) {
+         this.seg = seg;
+         this.len = len;
+         this.midX = midX;
+         this.midZ = midZ;
+         this.drop = drop;
+         this.isCliff = isCliff;
+         this.cliffCount = cliffCount;
+      }
+   }
+
+   DropIndex drops(HydrologyGraph.RiverReach reach, float unit) {
+      DropIndex cached = this.dropIndex;
+      if (cached != null) {
+         return cached;
+      }
+      int n = reach.xs.length;
+      float minDrop = 1.4F * unit;
+      float cliffDrop = 4.0F * unit;
+      int count = 0;
+      for (int i = 1; i < n; i++) {
+         float drop = reach.waterY[i - 1] - reach.waterY[i];
+         if (drop < minDrop) {
+            continue;
+         }
+         float dx = reach.segDx[i], dz = reach.segDz[i];
+         float len = (float) Math.sqrt(dx * dx + dz * dz);
+         if (len >= 0.05F && len <= 1.8F) {
+            count++;
+         }
+      }
+      if (count == 0) {
+         this.dropIndex = DropIndex.EMPTY;
+         return DropIndex.EMPTY;
+      }
+      int[] seg = new int[count];
+      float[] lenArr = new float[count];
+      float[] midX = new float[count];
+      float[] midZ = new float[count];
+      float[] dropArr = new float[count];
+      boolean[] isCliff = new boolean[count];
+      int k = 0, cliffCount = 0;
+      for (int i = 1; i < n; i++) {
+         float drop = reach.waterY[i - 1] - reach.waterY[i];
+         if (drop < minDrop) {
+            continue;
+         }
+         float dx = reach.segDx[i], dz = reach.segDz[i];
+         float len = (float) Math.sqrt(dx * dx + dz * dz);
+         if (len >= 0.05F && len <= 1.8F) {
+            seg[k] = i;
+            lenArr[k] = len;
+            midX[k] = 0.5F * (reach.xs[i - 1] + reach.xs[i]);
+            midZ[k] = 0.5F * (reach.zs[i - 1] + reach.zs[i]);
+            dropArr[k] = drop;
+            boolean cliff = drop >= cliffDrop;
+            isCliff[k] = cliff;
+            if (cliff) {
+               cliffCount++;
+            }
+            k++;
+         }
+      }
+      DropIndex built = new DropIndex(seg, lenArr, midX, midZ, dropArr, isCliff, cliffCount);
+      this.dropIndex = built;
+      return built;
+   }
+
+   /** Whether a river has a tall-waterfall bowl (requires full cell height interaction). */
+   public static boolean hasBowl(HydrologyGraph.RiverReach reach) {
+      Extra extra = reach.extra;
+      return extra != null && extra.bowl != null;
+   }
+
    /** To read from: never null. */
    static Extra of(HydrologyGraph.RiverReach reach) {
       return reach.extra == null ? NONE : reach.extra;

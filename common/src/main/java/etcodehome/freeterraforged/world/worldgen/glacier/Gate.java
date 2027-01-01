@@ -48,4 +48,15 @@ public final class Gate {
          return null;
       }
    }
+
+   /** With C2ME, chunks colliding on an in-flight 4x4 filter region or waterfall/glacier tile suspend before BIOMES without pinning a worker thread. */
+   public static CompletableFuture<Void> beforeBiomes(ChunkGenerator generator, ChunkPos pos) {
+      if (ON && generator instanceof TerraForgedChunkGenerator own) {
+         GeneratorContext ctx = own.generatorContext().orElse(null);
+         return ctx != null && ctx.filteredChunkCache != null
+            ? ctx.filteredChunkCache.awaitInFlightRegionAsync(pos.x, pos.z)
+            : null;
+      }
+      return null;
+   }
 }

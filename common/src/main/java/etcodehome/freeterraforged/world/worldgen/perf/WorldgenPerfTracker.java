@@ -64,6 +64,7 @@ public final class WorldgenPerfTracker {
 		public long filterCliff1Nanos;
 		public long filterErosionNanos; // cell.sediment, cell.heightErosion, eroded cell.height
 		public long filterCliff2Nanos;
+		public long filterTilesNanos;
 		public long filterBeachNanos;
 		public long filterSteepnessNanos; // cell.gradient
 
@@ -161,6 +162,7 @@ public final class WorldgenPerfTracker {
 			this.filterCliff1Nanos = 0L;
 			this.filterErosionNanos = 0L;
 			this.filterCliff2Nanos = 0L;
+			this.filterTilesNanos = 0L;
 			this.filterBeachNanos = 0L;
 			this.filterSteepnessNanos = 0L;
 			this.insideGridInit = false;
@@ -489,7 +491,7 @@ public final class WorldgenPerfTracker {
 		long[] totalStageNanos = new long[Stage.values().length];
 		long[] totalStageCounts = new long[Stage.values().length];
 		long gridGenerateCount = 0, gridGenerateNanos = 0, gridInitNanos = 0;
-		long filterCliff1Nanos = 0, filterErosionNanos = 0, filterCliff2Nanos = 0;
+		long filterCliff1Nanos = 0, filterErosionNanos = 0, filterCliff2Nanos = 0, filterTilesNanos = 0;
 		long filterBeachNanos = 0, filterSteepnessNanos = 0;
 		long heightmapApplyCount = 0, heightmapApplyNanos = 0;
 		long cellTerrainNanos = 0, cellRiverNanos = 0, cellClimateNanos = 0;
@@ -537,6 +539,7 @@ public final class WorldgenPerfTracker {
 			filterCliff1Nanos += s.filterCliff1Nanos;
 			filterErosionNanos += s.filterErosionNanos;
 			filterCliff2Nanos += s.filterCliff2Nanos;
+			filterTilesNanos += s.filterTilesNanos;
 			filterBeachNanos += s.filterBeachNanos;
 			filterSteepnessNanos += s.filterSteepnessNanos;
 			heightmapApplyCount += s.heightmapApplyCount;
@@ -799,6 +802,10 @@ public final class WorldgenPerfTracker {
 				"     - Filter 3: CliffRelaxation(Post): %8.1f ms (%5.1f%%) | %6.2f ms/grid",
 				filterCliff2Nanos / 1_000_000.0, pct(filterCliff2Nanos, gridGenerateNanos),
 				(filterCliff2Nanos / 1_000_000.0) / gridGenerateCount));
+			lines.add(String.format(Locale.ROOT,
+				"     - Filter 3b: Glaciers & Falls    : %8.1f ms (%5.1f%%) | %6.2f ms/grid",
+				filterTilesNanos / 1_000_000.0, pct(filterTilesNanos, gridGenerateNanos),
+				(filterTilesNanos / 1_000_000.0) / gridGenerateCount));
 			lines.add(String.format(Locale.ROOT,
 				"     - Filter 4: BeachDetect          : %8.1f ms (%5.1f%%) | %6.2f ms/grid",
 				filterBeachNanos / 1_000_000.0, pct(filterBeachNanos, gridGenerateNanos),
