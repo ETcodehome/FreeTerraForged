@@ -19,7 +19,6 @@ import etcodehome.freeterraforged.world.worldgen.cell.terrain.TerrainType;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionInstance;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.MetaRegionLayer;
 import etcodehome.freeterraforged.world.worldgen.cell.terrain.meta.StratovolcanoFeature;
-import etcodehome.freeterraforged.world.worldgen.glacier.Ground;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
@@ -1936,21 +1935,34 @@ final class HydrologyGrounding {
         }
 
         // Each reach is lowered from the land and the lakes alone, so they do not depend on each other.
+        int nOverlap = overlapping.size();
+        if (nOverlap == 0) {
+            return false;
+        }
         AtomicBoolean changed = new AtomicBoolean();
-        Ground.each(overlapping.size(), i -> {
-            HydrologyGraph.RiverReach r = overlapping.get(i);
+        AtomicInteger nextReach = new AtomicInteger();
+        boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
+        int workers = nOverlap < 8 || onHydroPool ? 1 : Math.min(ThreadPools.availableProcessors(), nOverlap);
+        ThreadPools.runParallel(ThreadPools.HYDROLOGY, workers, wIdx -> {
             Cell probe = new Cell();
-            int n = r.xs.length;
-            for (int k = 0; k < n; k++) {
-                if (r.waterY[k] <= seaEps) break;
-                if (containingElevatedLakeY(r.xs[k], r.zs[k], retiredArr, seaEps) > 0.0F
-                        && containingElevatedLakeY(r.xs[k], r.zs[k], survivingLakes, seaEps) < 0.0F) {
-                    float c = sampleVertexBankCeil(heightmap, probe, r.xs, r.zs, r.terrainY, r.bedRadius,
-                            k, n, r.waterY[k], waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin,
-                            survivingLakes, minElevY);
-                    if (c < r.waterY[k] - 1.0e-5F) {
-                        r.waterY[k] = c;
-                        changed.set(true);
+            while (true) {
+                int i = nextReach.getAndIncrement();
+                if (i >= nOverlap) {
+                    break;
+                }
+                HydrologyGraph.RiverReach r = overlapping.get(i);
+                int n = r.xs.length;
+                for (int k = 0; k < n; k++) {
+                    if (r.waterY[k] <= seaEps) break;
+                    if (containingElevatedLakeY(r.xs[k], r.zs[k], retiredArr, seaEps) > 0.0F
+                            && containingElevatedLakeY(r.xs[k], r.zs[k], survivingLakes, seaEps) < 0.0F) {
+                        float c = sampleVertexBankCeil(heightmap, probe, r.xs, r.zs, r.terrainY, r.bedRadius,
+                                k, n, r.waterY[k], waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin,
+                                survivingLakes, minElevY);
+                        if (c < r.waterY[k] - 1.0e-5F) {
+                            r.waterY[k] = c;
+                            changed.set(true);
+                        }
                     }
                 }
             }

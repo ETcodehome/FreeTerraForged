@@ -3,14 +3,15 @@ package etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.uplift.UpliftContinentGenerator;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
-import etcodehome.freeterraforged.world.worldgen.glacier.Ground;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 /**
@@ -1009,73 +1010,82 @@ final class DeltaSynthesizer {
         float maxCoastSearch = Math.max(approxDeltaRadius * 1.45F, 480.0F);
 
         // Each sector only looks along its own ray.
-        Ground.each(SECTOR_COUNT, i -> {
+        AtomicInteger nextSector = new AtomicInteger();
+        boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
+        int workers = onHydroPool ? 1 : Math.min(ThreadPools.availableProcessors(), SECTOR_COUNT);
+        ThreadPools.runParallel(ThreadPools.HYDROLOGY, workers, wIdx -> {
             Cell probe = new Cell();
-            float rel = -sectorHalfAngle + (2.0F * sectorHalfAngle * i) / (SECTOR_COUNT - 1);
-            float ang = baseAng + rel;
-            float cx = (float) Math.cos(ang);
-            float cz = (float) Math.sin(ang);
-
-            float limit = Math.min(maxCoastSearch, Math.max(64.0F, ownerSafeRadii[i] - 80.0F));
-            float foundShore = -1.0F;
-            boolean reachedSustainedOpenSea = false;
-
-            int consecutiveSea = 0;
-            float candidateShore = -1.0F;
-            float firstWaterCrossing = -1.0F;
-            for (float d = 8.0F; d <= limit + 128.0F; d += 8.0F) {
-                probe.reset();
-                heightmap.sampleHydrologyTerrain(probe, apexX + cx * d, apexZ + cz * d, shallowOceanCP);
-                boolean wet = probe.height <= waterLevel;
-                if (wet) {
-                    if (consecutiveSea == 0) {
-                        candidateShore = d;
-                    }
-                    consecutiveSea++;
-                    if (firstWaterCrossing < 0.0F) {
-                        firstWaterCrossing = candidateShore;
-                    }
-                    // Require at least 80 blocks of continuous open ocean to confirm true open sea
-                    if (consecutiveSea >= 10) {
-                        foundShore = candidateShore;
-                        reachedSustainedOpenSea = (candidateShore <= limit);
-                        break;
-                    }
-                } else {
-                    consecutiveSea = 0;
-                    candidateShore = -1.0F;
-                    // If we hit a tall coastal cliff/mountain well inside the search range, this sector is headland
-                    if (d <= limit && probe.height > waterLevel + unit * 26.0F) {
-                        break;
-                    }
+            while (true) {
+                int i = nextSector.getAndIncrement();
+                if (i >= SECTOR_COUNT) {
+                    break;
                 }
-            }
+                float rel = -sectorHalfAngle + (2.0F * sectorHalfAngle * i) / (SECTOR_COUNT - 1);
+                float ang = baseAng + rel;
+                float cx = (float) Math.cos(ang);
+                float cz = (float) Math.sin(ang);
 
-            if (foundShore > 0.0F) {
-                // Binary refine exact shoreline crossing inside [foundShore - 8, foundShore]
-                float lo = Math.max(0.0F, foundShore - 8.0F);
-                float hi = foundShore;
-                for (int it = 0; it < 3; it++) {
-                    float mid = 0.5F * (lo + hi);
+                float limit = Math.min(maxCoastSearch, Math.max(64.0F, ownerSafeRadii[i] - 80.0F));
+                float foundShore = -1.0F;
+                boolean reachedSustainedOpenSea = false;
+
+                int consecutiveSea = 0;
+                float candidateShore = -1.0F;
+                float firstWaterCrossing = -1.0F;
+                for (float d = 8.0F; d <= limit + 128.0F; d += 8.0F) {
                     probe.reset();
-                    heightmap.sampleHydrologyTerrain(probe, apexX + cx * mid, apexZ + cz * mid, shallowOceanCP);
-                    if (probe.height > waterLevel) {
-                        lo = mid;
+                    heightmap.sampleHydrologyTerrain(probe, apexX + cx * d, apexZ + cz * d, shallowOceanCP);
+                    boolean wet = probe.height <= waterLevel;
+                    if (wet) {
+                        if (consecutiveSea == 0) {
+                            candidateShore = d;
+                        }
+                        consecutiveSea++;
+                        if (firstWaterCrossing < 0.0F) {
+                            firstWaterCrossing = candidateShore;
+                        }
+                        // Require at least 80 blocks of continuous open ocean to confirm true open sea
+                        if (consecutiveSea >= 10) {
+                            foundShore = candidateShore;
+                            reachedSustainedOpenSea = (candidateShore <= limit);
+                            break;
+                        }
                     } else {
-                        hi = mid;
+                        consecutiveSea = 0;
+                        candidateShore = -1.0F;
+                        // If we hit a tall coastal cliff/mountain well inside the search range, this sector is headland
+                        if (d <= limit && probe.height > waterLevel + unit * 26.0F) {
+                            break;
+                        }
                     }
                 }
-                // Never jump far past an earlier coastal cove/bay crossing to over-fill deep inlets
-                if (firstWaterCrossing > 0.0F && hi > firstWaterCrossing + 16.0F) {
-                    hi = firstWaterCrossing + 8.0F;
+
+                if (foundShore > 0.0F) {
+                    // Binary refine exact shoreline crossing inside [foundShore - 8, foundShore]
+                    float lo = Math.max(0.0F, foundShore - 8.0F);
+                    float hi = foundShore;
+                    for (int it = 0; it < 3; it++) {
+                        float mid = 0.5F * (lo + hi);
+                        probe.reset();
+                        heightmap.sampleHydrologyTerrain(probe, apexX + cx * mid, apexZ + cz * mid, shallowOceanCP);
+                        if (probe.height > waterLevel) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    // Never jump far past an earlier coastal cove/bay crossing to over-fill deep inlets
+                    if (firstWaterCrossing > 0.0F && hi > firstWaterCrossing + 16.0F) {
+                        hi = firstWaterCrossing + 8.0F;
+                    }
+                    rawShore[i] = hi;
+                    openSea[i] = reachedSustainedOpenSea;
+                } else {
+                    rawShore[i] = firstWaterCrossing > 0.0F
+                            ? firstWaterCrossing
+                            : Math.min(approxDeltaRadius * 0.65F, limit);
+                    openSea[i] = false;
                 }
-                rawShore[i] = hi;
-                openSea[i] = reachedSustainedOpenSea;
-            } else {
-                rawShore[i] = firstWaterCrossing > 0.0F
-                        ? firstWaterCrossing
-                        : Math.min(approxDeltaRadius * 0.65F, limit);
-                openSea[i] = false;
             }
         });
 
@@ -1951,34 +1961,43 @@ final class DeltaSynthesizer {
         final float warpMargin = 72.0F;
         final float coarseStep = 32.0F;
 
-        Ground.each(SECTOR_COUNT, i -> {
+        AtomicInteger nextSector = new AtomicInteger();
+        boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
+        int workers = onHydroPool ? 1 : Math.min(ThreadPools.availableProcessors(), SECTOR_COUNT);
+        ThreadPools.runParallel(ThreadPools.HYDROLOGY, workers, wIdx -> {
             Cell probe = new Cell();
-            float rel = -sectorHalfAngle + (2.0F * sectorHalfAngle * i) / (SECTOR_COUNT - 1);
-            float ang = baseAng + rel;
-            float cx = (float) Math.cos(ang);
-            float cz = (float) Math.sin(ang);
-
-            float safeDist = maxProbeDist;
-            float lastOwned = 0.0F;
-            for (float d = coarseStep; d <= maxProbeDist; d += coarseStep) {
-                if (isOwnedPoint(continent, uplift, probe, apexX + cx * d, apexZ + cz * d, ownerClusterKey)) {
-                    lastOwned = d;
-                } else {
-                    float lo = lastOwned;
-                    float hi = d;
-                    for (int it = 0; it < 4; it++) {
-                        float mid = 0.5F * (lo + hi);
-                        if (isOwnedPoint(continent, uplift, probe, apexX + cx * mid, apexZ + cz * mid, ownerClusterKey)) {
-                            lo = mid;
-                        } else {
-                            hi = mid;
-                        }
-                    }
-                    safeDist = lo;
+            while (true) {
+                int i = nextSector.getAndIncrement();
+                if (i >= SECTOR_COUNT) {
                     break;
                 }
+                float rel = -sectorHalfAngle + (2.0F * sectorHalfAngle * i) / (SECTOR_COUNT - 1);
+                float ang = baseAng + rel;
+                float cx = (float) Math.cos(ang);
+                float cz = (float) Math.sin(ang);
+
+                float safeDist = maxProbeDist;
+                float lastOwned = 0.0F;
+                for (float d = coarseStep; d <= maxProbeDist; d += coarseStep) {
+                    if (isOwnedPoint(continent, uplift, probe, apexX + cx * d, apexZ + cz * d, ownerClusterKey)) {
+                        lastOwned = d;
+                    } else {
+                        float lo = lastOwned;
+                        float hi = d;
+                        for (int it = 0; it < 4; it++) {
+                            float mid = 0.5F * (lo + hi);
+                            if (isOwnedPoint(continent, uplift, probe, apexX + cx * mid, apexZ + cz * mid, ownerClusterKey)) {
+                                lo = mid;
+                            } else {
+                                hi = mid;
+                            }
+                        }
+                        safeDist = lo;
+                        break;
+                    }
+                }
+                radii[i] = Math.max(0.0F, safeDist - warpMargin);
             }
-            radii[i] = Math.max(0.0F, safeDist - warpMargin);
         });
 
         // Two-pass forward+backward Lipschitz tightening so adjacent sectors never jump steeply
