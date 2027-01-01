@@ -256,12 +256,8 @@ public interface IPreviewHandler {
                     cx = localOffsetX;
                     cz = localOffsetZ;
                 } else if (properties.spawnType == SpawnType.CONTINENT_CENTER) {
-                    long nearestContinentCenter = generatorContext.lookup.getHeightmap().continent().getNearestCenter(
-                            0,
-                            0
-                    );
-                    cx = PosUtil.unpackLeft(nearestContinentCenter);
-                    cz = PosUtil.unpackRight(nearestContinentCenter);
+                    cx = properties.spawnX;
+                    cz = properties.spawnZ;
                 } else {
                     cx = properties.spawnType == SpawnType.USER_SELECTED ? properties.spawnX : 0;
                     cz = properties.spawnType == SpawnType.USER_SELECTED ? properties.spawnZ : 0;
