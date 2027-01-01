@@ -107,6 +107,25 @@ public final class FallCarver {
             float rimLakeY,
             float rimWeight
     ) {
+        carveReach(sink, cell, preReachHeight, reach, segStart, segEnd, segStart, segEnd, sliceMaxInfSq, rawX, rawZ, wx, wz, rimLakeY, rimWeight, false);
+    }
+
+    void carveReach(
+            ReachSink sink,
+            WCell cell,
+            float preReachHeight,
+            HydrologyGraph.RiverReach reach,
+            int segStart,
+            int segEnd,
+            int softSegStart,
+            int softSegEnd,
+            float sliceMaxInfSq,
+            float rawX, float rawZ,
+            float wx, float wz,
+            float rimLakeY,
+            float rimWeight,
+            boolean marksOnly
+    ) {
         if (wx < reach.minX || wx > reach.maxX || wz < reach.minZ || wz > reach.maxZ) {
             return;
         }
@@ -200,54 +219,70 @@ public final class FallCarver {
         // how many blocks lower the water lies on the steps before the edge, and how many higher on those at the fall's foot
         int tips = 0, lifts = 0;
         Cliff cliff = null;
-        if (Extra.of(reach).open != null) {
-            cliff = this.cliff(reach, bestRawSeg, rawX, rawZ);
-            if (cliff != null && cliff.below && Extra.of(reach).bowl != null && Math.hypot(rawX - Extra.of(reach).bowl.x(), rawZ - Extra.of(reach).bowl.z()) < CLIFF) {
-                // (in the bowl of a tall fall no rubble lies by the river: heaped up by the height of the fall it stood in front of it)
-                cliff = null;
+        Extra extra = Extra.of(reach);
+        if (extra.open != null) {
+            Extra.DropIndex drops = extra.drops(reach, levels.unit);
+            if (drops.cliffCount > 0) {
+                cliff = this.cliff(reach, extra, drops, bestRawSeg, rawX, rawZ);
+                if (cliff != null && cliff.below && extra.bowl != null) {
+                    float bdx = rawX - extra.bowl.x(), bdz = rawZ - extra.bowl.z();
+                    if (bdx * bdx + bdz * bdz < CLIFF * CLIFF) {
+                        // (in the bowl of a tall fall no rubble lies by the river: heaped up by the height of the fall it stood in front of it)
+                        cliff = null;
+                    }
+                }
             }
             int fall = -1;
             float down = 99.0F, across = 0.0F;
             boolean tailed = false;
-            float here = lerp(reach.bedRadius[bestRawSeg], reach.bedRadius[bestRawSeg + 1], bestRawT);
-            for (int i = Math.max(1, bestRawSeg - (Extra.of(reach).rockTail == null ? 7 : 30)); i <= Math.min(n - 1, bestRawSeg + (Extra.of(reach).shoe == null ? 9 : 15)); i++) {
-                float length = (float) Math.sqrt(sDx[i] * sDx[i] + sDz[i] * sDz[i]);
-                if (length < 0.05F || length > 1.8F || reach.waterY[i - 1] - reach.waterY[i] < 1.4F * levels.unit) {
-                    continue;
-                }
-                float ox = rawX - 0.5F * (xs[i - 1] + xs[i]), oz = rawZ - 0.5F * (zs[i - 1] + zs[i]);
-                float d = (ox * sDx[i] + oz * sDz[i]) / length;
-                if (Extra.of(reach).rock != null && Extra.of(reach).rock[i] > 0.0F && d < 0.0F && -d < Extra.of(reach).rockLong[i] + Falls.STRAYS && bestRawSeg < i) {
-                    // the rock that divides a fall reaches further up the river than the fall's edge strays (looked for no further than that, it was cut
-                    // off straight across); up there the river may wind, and its middle is the river's own
-                    float near = NoiseUtil.clamp((-d - 3.0F) / 6.0F, 0.0F, 1.0F), line = (ox * sDz[i] - oz * sDx[i]) / length;
-                    float segX = sDx[bestRawSeg + 1], segZ = sDz[bestRawSeg + 1], side = (rawX - xs[bestRawSeg]) * segZ - (rawZ - zs[bestRawSeg]) * segX;
-                    float out = lerp(line, Math.copySign((float) Math.sqrt(bestRawDistSq), side), near), bed = reach.bedRadius[i - 1];
-                    if (Math.abs(out) < bed) {
-                        // (where its streams do not go over side by side the rock is whole as far up as the first of them does)
-                        float half = Extra.of(reach).rock[i], before = -d + Falls.edge(rawX, rawZ, line, Math.max(1.0F, bed), xs[i], zs[i], 0.0F, half) * (1.0F - near);
-                        onRock = Falls.onRock(rawX, rawZ, out, Math.max(Math.min(before, 0.0F), before - Falls.after(line, half, Math.max(1.0F, bed), xs[i], zs[i], false) * (1.0F - near)), half, Extra.of(reach).rockLong[i], bed, lerp(bed, here, near), xs[i], zs[i]);
+            int dropCount = drops.seg.length;
+            if (dropCount > 0) {
+                int scanMin = Math.max(1, bestRawSeg - (extra.rockTail == null ? 7 : 30));
+                int scanMax = Math.min(n - 1, bestRawSeg + (extra.shoe == null ? 9 : 15));
+                float here = lerp(reach.bedRadius[bestRawSeg], reach.bedRadius[bestRawSeg + 1], bestRawT);
+                for (int di = 0; di < dropCount; di++) {
+                    int i = drops.seg[di];
+                    if (i < scanMin) {
+                        continue;
                     }
-                }
-                if (Extra.of(reach).rockTail != null && Extra.of(reach).rockTail[i] > 0.0F && d > -Falls.STRAYS && d < Extra.of(reach).rockTail[i] + Falls.STRAYS && bestRawSeg >= i - 1) {
-                    // the same down the river, where the streams run on apart
-                    float near = NoiseUtil.clamp((d - 3.0F) / 6.0F, 0.0F, 1.0F), line = (ox * sDz[i] - oz * sDx[i]) / length;
-                    float segX = sDx[bestRawSeg + 1], segZ = sDz[bestRawSeg + 1], side = (rawX - xs[bestRawSeg]) * segZ - (rawZ - zs[bestRawSeg]) * segX;
-                    float out = lerp(line, Math.copySign((float) Math.sqrt(bestRawDistSq), side), near), bed = Math.max(1.0F, reach.bedRadius[i - 1]);
-                    if (Math.abs(out) < bed) {
-                        prow = Falls.prow(rawX, rawZ, out, d - Falls.edge(rawX, rawZ, line, bed, xs[i], zs[i], 0.0F, Extra.of(reach).rock[i]) * (1.0F - near), Extra.of(reach).rock[i], bed, Math.min(bed, lerp(bed, here, near)), xs[i], zs[i],
-                            (reach.waterY[i - 1] - reach.waterY[i]) / levels.unit, Extra.of(reach).rockTail[i]);
-                        tailed = true;
+                    if (i > scanMax) {
+                        break;
                     }
-                }
-                if (Math.abs(d) < Math.abs(down) && Math.abs(d) < Falls.STRAYS + 1.0F + (Extra.of(reach).shoe == null || d > 0.0F ? 0.0F : Extra.of(reach).shoe[i])) {
-                    fall = i;
-                    down = d;
-                    across = (ox * sDz[i] - oz * sDx[i]) / length;
+                    float length = drops.len[di];
+                    float ox = rawX - drops.midX[di], oz = rawZ - drops.midZ[di];
+                    float d = (ox * sDx[i] + oz * sDz[i]) / length;
+                    if (extra.rock != null && extra.rock[i] > 0.0F && d < 0.0F && -d < extra.rockLong[i] + Falls.STRAYS && bestRawSeg < i) {
+                        // the rock that divides a fall reaches further up the river than the fall's edge strays (looked for no further than that, it was cut
+                        // off straight across); up there the river may wind, and its middle is the river's own
+                        float near = NoiseUtil.clamp((-d - 3.0F) / 6.0F, 0.0F, 1.0F), line = (ox * sDz[i] - oz * sDx[i]) / length;
+                        float segX = sDx[bestRawSeg + 1], segZ = sDz[bestRawSeg + 1], side = (rawX - xs[bestRawSeg]) * segZ - (rawZ - zs[bestRawSeg]) * segX;
+                        float out = lerp(line, Math.copySign((float) Math.sqrt(bestRawDistSq), side), near), bed = reach.bedRadius[i - 1];
+                        if (Math.abs(out) < bed) {
+                            // (where its streams do not go over side by side the rock is whole as far up as the first of them does)
+                            float half = extra.rock[i], before = -d + Falls.edge(rawX, rawZ, line, Math.max(1.0F, bed), xs[i], zs[i], 0.0F, half) * (1.0F - near);
+                            onRock = Falls.onRock(rawX, rawZ, out, Math.max(Math.min(before, 0.0F), before - Falls.after(line, half, Math.max(1.0F, bed), xs[i], zs[i], false) * (1.0F - near)), half, extra.rockLong[i], bed, lerp(bed, here, near), xs[i], zs[i]);
+                        }
+                    }
+                    if (extra.rockTail != null && extra.rockTail[i] > 0.0F && d > -Falls.STRAYS && d < extra.rockTail[i] + Falls.STRAYS && bestRawSeg >= i - 1) {
+                        // the same down the river, where the streams run on apart
+                        float near = NoiseUtil.clamp((d - 3.0F) / 6.0F, 0.0F, 1.0F), line = (ox * sDz[i] - oz * sDx[i]) / length;
+                        float segX = sDx[bestRawSeg + 1], segZ = sDz[bestRawSeg + 1], side = (rawX - xs[bestRawSeg]) * segZ - (rawZ - zs[bestRawSeg]) * segX;
+                        float out = lerp(line, Math.copySign((float) Math.sqrt(bestRawDistSq), side), near), bed = Math.max(1.0F, reach.bedRadius[i - 1]);
+                        if (Math.abs(out) < bed) {
+                            prow = Falls.prow(rawX, rawZ, out, d - Falls.edge(rawX, rawZ, line, bed, xs[i], zs[i], 0.0F, extra.rock[i]) * (1.0F - near), extra.rock[i], bed, Math.min(bed, lerp(bed, here, near)), xs[i], zs[i],
+                                drops.drop[di] / levels.unit, extra.rockTail[i]);
+                            tailed = true;
+                        }
+                    }
+                    if (Math.abs(d) < Math.abs(down) && Math.abs(d) < Falls.STRAYS + 1.0F + (extra.shoe == null || d > 0.0F ? 0.0F : extra.shoe[i])) {
+                        fall = i;
+                        down = d;
+                        across = (ox * sDz[i] - oz * sDx[i]) / length;
+                    }
                 }
             }
             if (fall > 0 && Math.abs(across) < reach.bedRadius[fall] + 30.0F) {
-                float edge = Falls.edge(rawX, rawZ, across, Math.max(1.0F, reach.bedRadius[fall - 1]), xs[fall], zs[fall], Extra.of(reach).shoe == null ? 0.0F : Extra.of(reach).shoe[fall], Extra.of(reach).rock == null ? 0.0F : Extra.of(reach).rock[fall]);
+                float edge = Falls.edge(rawX, rawZ, across, Math.max(1.0F, reach.bedRadius[fall - 1]), xs[fall], zs[fall], extra.shoe == null ? 0.0F : extra.shoe[fall], extra.rock == null ? 0.0F : extra.rock[fall]);
                 boolean below = down > edge;
                 if (!below) {
                     prow = -99.0F;
@@ -258,17 +293,17 @@ public final class FallCarver {
                 if (below) {
                     // (highest in the middle of the fall: at its sides the pool reaches up to the rock)
                     lifts = Falls.steps(rawX, rawZ, down - edge + 0.9F * Math.max(0.0F, Math.abs(across) - 0.45F * bed), xs[fall], zs[fall], high, true);
-                    if (Math.abs(across) < bed && (Extra.of(reach).rock == null || Extra.of(reach).rock[fall] <= 0.0F) && (Extra.of(reach).shoe == null || Extra.of(reach).shoe[fall] <= 0.0F)) {
+                    if (Math.abs(across) < bed && (extra.rock == null || extra.rock[fall] <= 0.0F) && (extra.shoe == null || extra.shoe[fall] <= 0.0F)) {
                         lifts = Math.max(lifts, Falls.ledge(rawX, rawZ, across, down - edge, xs[fall], zs[fall], high));
                     }
                 } else {
                     tips = Falls.steps(rawX, rawZ, toEdge, xs[fall], zs[fall], high, false);
                 }
-                if (below && !tailed && Extra.of(reach).rock != null && Extra.of(reach).rock[fall] > 0.0F) {
+                if (below && !tailed && extra.rock != null && extra.rock[fall] > 0.0F) {
                     float tall = (reach.waterY[fall - 1] - reach.waterY[fall]) / levels.unit;
-                    prow = Falls.prow(rawX, rawZ, across, down - edge, Extra.of(reach).rock[fall], bed, bed, xs[fall], zs[fall], tall, 0.0F);
+                    prow = Falls.prow(rawX, rawZ, across, down - edge, extra.rock[fall], bed, bed, xs[fall], zs[fall], tall, 0.0F);
                 }
-                if (Extra.of(reach).shoe != null && Extra.of(reach).shoe[fall] > 0.0F && Math.abs(across) < reach.bedRadius[fall - 1]) {
+                if (extra.shoe != null && extra.shoe[fall] > 0.0F && Math.abs(across) < reach.bedRadius[fall - 1]) {
                     stone = Falls.stone(rawX, rawZ, across, edge - down, reach.bedRadius[fall - 1], xs[fall], zs[fall], (reach.waterY[fall - 1] - reach.waterY[fall]) / levels.unit);
                 }
                 if (below) {
@@ -380,10 +415,10 @@ public final class FallCarver {
         // d - bestDist, vanishing smoothly at dist == zone1Radius). This keeps riverbeds & banks locked
         // to exact targetWaterY (zero bank undercutting) while melting concave-bend Voronoi medial-axis
         // creases out on the hillsides into C-infinity smooth slopes.
-        if (dist > zone1Radius && segEnd > segStart
-                && ((reach.waterY[segStart - 1] - reach.waterY[segEnd]) > levels.unit * 2.0F
-                || Math.abs(reach.bankWidth[segEnd] - reach.bankWidth[segStart - 1]) > 2.5F
-                || (segEnd - segStart) >= 3)) {
+        if (dist > zone1Radius && softSegEnd > softSegStart
+                && ((reach.waterY[softSegStart - 1] - reach.waterY[softSegEnd]) > levels.unit * 2.0F
+                || Math.abs(reach.bankWidth[softSegEnd] - reach.bankWidth[softSegStart - 1]) > 2.5F
+                || (softSegEnd - softSegStart) >= 3)) {
             float scale = (dist - zone1Radius) * 0.24F;
             if (scale > 0.35F) {
                 float invScale = 1.0F / scale;
@@ -395,7 +430,7 @@ public final class FallCarver {
                 boolean hasVInf = reach.vertexInfluence != null;
                 // (Wild Filters looks at those up to 12 times the scale further off; from 7 on they count for less than a thousandth)
                 float farSq = Math.min(maxInfSq, (dist + 7.0F * scale) * (dist + 7.0F * scale));
-                for (int i = segStart; i <= segEnd; i++) {
+                for (int i = softSegStart; i <= softSegEnd; i++) {
                     float ax = xs[i - 1], az = zs[i - 1];
                     float dx = sDx[i], dz = sDz[i];
                     float invL2 = sInvLenSq[i];
@@ -461,8 +496,10 @@ public final class FallCarver {
             }
         }
 
-        TallFalls.Bowl bowl = Extra.of(reach).bowl;
-        if (bowl != null && Math.hypot(rawX - bowl.x(), rawZ - bowl.z()) < 2.0F * bowl.reach()) {
+        TallFalls.Bowl bowl = extra.bowl;
+        if (bowl != null) {
+            float bdx = rawX - bowl.x(), bdz = rawZ - bowl.z(), br = 2.0F * bowl.reach();
+            if (bdx * bdx + bdz * bdz < br * br) {
             float most = bowl.most(rawX, rawZ) * levels.unit, own = lerp(reach.waterY[ri0], reach.waterY[ri1], bestRawT);
             boolean above = own > (bowl.floor() + 0.5F * bowl.tall()) * levels.unit, front = most < 1.0E6F * levels.unit && bowl.past(rawX, rawZ) > 0.0F;
             own -= tipped;
@@ -509,6 +546,7 @@ public final class FallCarver {
                 }
                 return;
             }
+            }
         }
 
         if (dist >= localMaxInf) {
@@ -523,14 +561,31 @@ public final class FallCarver {
         float maskVal = valleyFrac * valleyFrac * (3.0F - 2.0F * valleyFrac);
         // the sides of a gorge below a fall are the land's, not the river's: the filters of their climate shape them from a few blocks
         // off the water on, as they do the land above
-        if (Extra.of(reach).open != null && dist > zone1Radius && dist < zone4Radius) {
-            float deep = (lerp(Extra.of(reach).valleyY[ri0], Extra.of(reach).valleyY[ri1], bestRawT) - lerp(reach.waterY[ri0], reach.waterY[ri1], bestRawT)) / levels.unit;
+        if (extra.open != null && dist > zone1Radius && dist < zone4Radius) {
+            float deep = (lerp(extra.valleyY[ri0], extra.valleyY[ri1], bestRawT) - lerp(reach.waterY[ri0], reach.waterY[ri1], bestRawT)) / levels.unit;
             float off = NoiseUtil.clamp((dist - zone1Radius - 2.0F) / 12.0F, 0.0F, 1.0F);
             // (coming in with the gorge's own opening and out again at its edge: else it ended on a line straight across the slopes)
             float wide = GORGE_SIDES * deep + 10.0F, edge = NoiseUtil.clamp((wide - dist + zone1Radius) / (0.5F * wide), 0.0F, 1.0F);
-            float much = NoiseUtil.clamp((deep - 3.0F) / 9.0F, 0.0F, 1.0F) * lerp(Extra.of(reach).open[ri0], Extra.of(reach).open[ri1], bestRawT) * edge * edge * (3.0F - 2.0F * edge);
+            float much = NoiseUtil.clamp((deep - 3.0F) / 9.0F, 0.0F, 1.0F) * lerp(extra.open[ri0], extra.open[ri1], bestRawT) * edge * edge * (3.0F - 2.0F * edge);
             maskVal = lerp(maskVal, Math.max(maskVal, 0.9F * off * off * (3.0F - 2.0F * off)), much);
             cell.gorge = Math.max(cell.gorge, much);
+        }
+        if (marksOnly) {
+            if (dist < zone1Radius) {
+                if (stone > 0.0F || (prow > 1.0F && preReachHeight > targetWaterY + 1.2F * levels.unit)) {
+                    cell.rock = true;
+                    cell.gorge = STONE;
+                    return;
+                }
+                if (lifts > 0 && zone1Radius - dist > 1.2F && preReachHeight >= targetWaterY + lifts * levels.unit) {
+                    targetWaterY += lifts * levels.unit;
+                }
+                if (onRock >= 0.2F && preReachHeight > targetWaterY - 9.0F * levels.unit) {
+                    cell.rock = true;
+                    cell.gorge = STONE;
+                }
+            }
+            return;
         }
         if (sink == null) {
             cell.riverMask = Math.min(cell.riverMask, maskVal);
@@ -642,8 +697,8 @@ public final class FallCarver {
             }
         }
 
-        if (Extra.of(reach).valleyY != null && dist >= zone1Radius && carvedHeight < cell.height) {
-            carvedHeight = Math.max(carvedHeight, Math.min(cell.height, shoulder(reach, segStart, segEnd, wx, wz, widthMult, targetWaterY) - tipped));
+        if (extra.valleyY != null && dist >= zone1Radius && carvedHeight < cell.height) {
+            carvedHeight = Math.max(carvedHeight, Math.min(cell.height, shoulder(reach, softSegStart, softSegEnd, wx, wz, widthMult, targetWaterY) - tipped));
         }
 
         if (sink != null) {
@@ -733,22 +788,34 @@ public final class FallCarver {
     }
 
     /** The cliff of the nearest fall, or null where none is near. */
-    private Cliff cliff(HydrologyGraph.RiverReach reach, int seg, float x, float z) {
+    private Cliff cliff(HydrologyGraph.RiverReach reach, Extra extra, Extra.DropIndex drops, int seg, float x, float z) {
         int n = reach.xs.length;
-        float best = CLIFF;
+        int scanMin = Math.max(1, seg - 24);
+        int scanMax = Math.min(n - 1, seg + 26);
+        float bestSq = CLIFF * CLIFF;
         Cliff found = null;
-        for (int i = Math.max(1, seg - 24); i <= Math.min(n - 1, seg + 26); i++) {
-            float dx = reach.segDx[i], dz = reach.segDz[i], length = (float) Math.sqrt(dx * dx + dz * dz), drop = reach.waterY[i - 1] - reach.waterY[i];
-            if (length < 0.05F || length > 1.8F || drop < 4.0F * levels.unit) {
+        int count = drops.seg.length;
+        for (int di = 0; di < count; di++) {
+            int i = drops.seg[di];
+            if (i < scanMin) {
                 continue;
             }
-            float ox = x - 0.5F * (reach.xs[i - 1] + reach.xs[i]), oz = z - 0.5F * (reach.zs[i - 1] + reach.zs[i]), far = (float) Math.sqrt(ox * ox + oz * oz);
-            if (far >= best) {
+            if (i > scanMax) {
+                break;
+            }
+            if (!drops.isCliff[di]) {
                 continue;
             }
-            best = far;
+            float ox = x - drops.midX[di], oz = z - drops.midZ[di];
+            float farSq = ox * ox + oz * oz;
+            if (farSq >= bestSq) {
+                continue;
+            }
+            bestSq = farSq;
+            float far = (float) Math.sqrt(farSq);
+            float dx = reach.segDx[i], dz = reach.segDz[i], length = drops.len[di];
             float down = (ox * dx + oz * dz) / length, across = (ox * dz - oz * dx) / length;
-            float bed = Math.max(1.0F, reach.bedRadius[i - 1]), beside = Math.abs(across) - bed, edge = Falls.edge(x, z, across, bed, reach.xs[i], reach.zs[i], Extra.of(reach).shoe == null ? 0.0F : Extra.of(reach).shoe[i], Extra.of(reach).rock == null ? 0.0F : Extra.of(reach).rock[i]);
+            float bed = Math.max(1.0F, reach.bedRadius[i - 1]), beside = Math.abs(across) - bed, edge = Falls.edge(x, z, across, bed, reach.xs[i], reach.zs[i], extra.shoe == null ? 0.0F : extra.shoe[i], extra.rock == null ? 0.0F : extra.rock[i]);
             // (beside the water the cliff comes forward, the water has worn itself in: where it fell back a pocket lay behind the lip's corner)
             float past = down - (beside > 0.0F ? Math.max(edge, -1.0F) + Math.min(3.0F, 0.8F * beside) : edge);
             float t = NoiseUtil.clamp((far - CLIFF_WHOLE) / (CLIFF - CLIFF_WHOLE), 0.0F, 1.0F);
@@ -781,18 +848,37 @@ public final class FallCarver {
      */
     private float shoulder(HydrologyGraph.RiverReach reach, int from, int to, float x, float z, float widthMult, float poolY) {
         float height = 0.0F;
+        float unit = levels.unit;
+        float minAbove = poolY + unit;
+        float inv30Unit = 1.0F / (30.0F * unit);
+        float[] wy = reach.waterY;
+        float[] rxs = reach.xs;
+        float[] rzs = reach.zs;
+        float[] sDx = reach.segDx;
+        float[] sDz = reach.segDz;
+        float[] sInv = reach.segInvLenSq;
+        float[] bedR = reach.bedRadius;
         for (int i = from; i <= to; i++) {
-            float above = Math.max(reach.waterY[i - 1], reach.waterY[i]);
-            if (above < poolY + levels.unit) {
+            float w0 = wy[i - 1], w1 = wy[i];
+            float above = Math.max(w0, w1);
+            if (above < minAbove) {
                 continue;
             }
-            float dx = reach.segDx[i], dz = reach.segDz[i], ax = reach.xs[i - 1], az = reach.zs[i - 1];
-            float t = reach.segInvLenSq[i] == 0.0F ? 0.0F : NoiseUtil.clamp(((x - ax) * dx + (z - az) * dz) * reach.segInvLenSq[i], 0.0F, 1.0F);
-            float water = lerp(reach.waterY[i - 1], reach.waterY[i], t);
-            float bed = Math.max(0.85F, lerp(reach.bedRadius[i - 1], reach.bedRadius[i], t) * widthMult);
-            float away = (float) Math.hypot(x - ax - t * dx, z - az - t * dz) - bed;
+            float dx = sDx[i], dz = sDz[i], ax = rxs[i - 1], az = rzs[i - 1];
+            float invL2 = sInv[i];
+            float t = invL2 == 0.0F ? 0.0F : NoiseUtil.clamp(((x - ax) * dx + (z - az) * dz) * invL2, 0.0F, 1.0F);
+            float ex = x - ax - t * dx, ez = z - az - t * dz;
+            float d2 = ex * ex + ez * ez;
+            float water = lerp(w0, w1, t);
+            float bed = Math.max(0.85F, lerp(bedR[i - 1], bedR[i], t) * widthMult);
+            // Fast reject when distance guarantees candidate <= height (avoids sqrt for distant segments)
+            float maxDist = bed + 1.2F + Math.max(0.0F, (water - height) * inv30Unit) + 0.05F;
+            if (d2 >= maxDist * maxDist) {
+                continue;
+            }
+            float away = (float) Math.sqrt(d2) - bed;
             // level with the water right at its edge only (any further, and the land stood as a wall along the pool below)
-            height = Math.max(height, water + levels.unit * (0.5F - 30.0F * Math.max(0.0F, away - 1.2F)));
+            height = Math.max(height, water + unit * (0.5F - 30.0F * Math.max(0.0F, away - 1.2F)));
         }
         return height;
     }
@@ -865,14 +951,23 @@ public final class FallCarver {
 
     /** Evaluates one waterfall reach into {@link VoronoiRiverCarver}'s shared commit scratch so cross-reach bank protection applies uniformly. */
     public void eval(ReachSink sink, Cell cell, float before, HydrologyGraph.RiverReach reach, int from, int to, float most, float x, float z, float wx, float wz, float rimLakeY, float rimWeight) {
+        eval(sink, cell, before, reach, from, to, from, to, most, x, z, wx, wz, rimLakeY, rimWeight);
+    }
+
+    public void eval(ReachSink sink, Cell cell, float before, HydrologyGraph.RiverReach reach, int from, int to, int softFrom, int softTo, float most, float x, float z, float wx, float wz, float rimLakeY, float rimWeight) {
         if (cell instanceof WCell w) {
-            this.carveReach(sink, w, before, reach, from, to, most, x, z, wx, wz, rimLakeY, rimWeight);
+            this.carveReach(sink, w, before, reach, from, to, softFrom, softTo, most, x, z, wx, wz, rimLakeY, rimWeight, false);
         } else {
             WCell work = WORK.get();
             work.copyFrom(cell);
-            this.carveReach(sink, work, before, reach, from, to, most, x, z, wx, wz, rimLakeY, rimWeight);
+            this.carveReach(sink, work, before, reach, from, to, softFrom, softTo, most, x, z, wx, wz, rimLakeY, rimWeight, false);
             cell.copyFrom(work);
         }
+    }
+
+    /** Fast gorge/rock mark evaluation used by {@link Tiles} when post-river heights are already cached in raw chunks. */
+    public void evalMarksOnly(WCell cell, float before, HydrologyGraph.RiverReach reach, int from, int to, int softFrom, int softTo, float most, float x, float z, float wx, float wz) {
+        this.carveReach(null, cell, before, reach, from, to, softFrom, softTo, most, x, z, wx, wz, -1.0F, 0.0F, true);
     }
 
     private volatile float[][] spots;

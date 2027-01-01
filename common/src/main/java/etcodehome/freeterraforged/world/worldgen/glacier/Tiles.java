@@ -598,6 +598,9 @@ public final class Tiles {
 
       WCell[][] changed = new WCell[1][];
       WCell[] cells = this.erode(x0, z0, near, spots, changed, rawChunks), wet = changed[0];
+      if (cells == null) {
+         return NONE;
+      }
       if (!near.isEmpty()) {
          float[] was = new float[cells.length];
          for (int i = 0; i < cells.length; i++) {
@@ -691,28 +694,57 @@ public final class Tiles {
 
       boolean hasGlaciers = !near.isEmpty();
       boolean hasSpots = !spots.isEmpty();
+
+      // Fast path for waterfall-only tiles (no glaciers):
+      // TerrainFilters (CliffRelaxation + Erosion) skip all erosionMask=true wet river/lake cells,
+      // so byFalls(cells) is invariant before vs after filtering. Computing it upfront lets us:
+      //  1. Return null (NONE) immediately when no interior tile cell has fall > 0.
+      //  2. Restrict flushFallBatch to only fall > 0 (+1-block halo) cells instead of full ~52-block spot circles.
+      //  3. Restrict TerrainFilters to a 20-block-padded square SubGrid around fall > 0 instead of all 25,600 cells.
+      float[] precomputedFalls = null;
+      int fallMinX = 0, fallMaxX = TOTAL - 1, fallMinZ = 0, fallMaxZ = TOTAL - 1;
+      if (!hasGlaciers && hasSpots) {
+         precomputedFalls = this.byFalls(cells);
+         if (precomputedFalls == null) {
+            return null;
+         }
+         boolean anyInterior = false;
+         for (int z = BORDER; z < BORDER + SIZE && !anyInterior; z++) {
+            int row = z * TOTAL;
+            for (int x = BORDER; x < BORDER + SIZE; x++) {
+               if (precomputedFalls[row + x] > 0.0F) {
+                  anyInterior = true;
+                  break;
+               }
+            }
+         }
+         if (!anyInterior) {
+            return null;
+         }
+         fallMinX = TOTAL;
+         fallMaxX = -1;
+         fallMinZ = TOTAL;
+         fallMaxZ = -1;
+         for (int z = 0; z < TOTAL; z++) {
+            int row = z * TOTAL;
+            for (int x = 0; x < TOTAL; x++) {
+               if (precomputedFalls[row + x] > 0.0F) {
+                  if (x < fallMinX) fallMinX = x;
+                  if (x > fallMaxX) fallMaxX = x;
+                  if (z < fallMinZ) fallMinZ = z;
+                  if (z > fallMaxZ) fallMaxZ = z;
+               }
+            }
+         }
+      }
+
       if (hasSpots || hasGlaciers) {
          int zMin = 0, zMax = TOTAL - 1, xMin = 0, xMax = TOTAL - 1;
          if (!hasGlaciers) {
-            zMin = TOTAL;
-            zMax = -1;
-            xMin = TOTAL;
-            xMax = -1;
-            for (int s = 0; s < spots.size(); s++) {
-               float[] spot = spots.get(s);
-               int sx0 = (int) Math.floor(spot[0] - spot[2]) - x0;
-               int sx1 = (int) Math.ceil(spot[0] + spot[2]) - x0;
-               int sz0 = (int) Math.floor(spot[1] - spot[2]) - z0;
-               int sz1 = (int) Math.ceil(spot[1] + spot[2]) - z0;
-               if (sx0 < xMin) xMin = sx0;
-               if (sx1 > xMax) xMax = sx1;
-               if (sz0 < zMin) zMin = sz0;
-               if (sz1 > zMax) zMax = sz1;
-            }
-            xMin = Math.max(0, xMin);
-            xMax = Math.min(TOTAL - 1, xMax);
-            zMin = Math.max(0, zMin);
-            zMax = Math.min(TOTAL - 1, zMax);
+            xMin = Math.max(0, fallMinX - 1);
+            xMax = Math.min(TOTAL - 1, fallMaxX + 1);
+            zMin = Math.max(0, fallMinZ - 1);
+            zMax = Math.min(TOTAL - 1, fallMaxZ + 1);
          }
 
          final int BATCH_CAP = 64;
@@ -744,13 +776,15 @@ public final class Tiles {
                WCell cellx = cells[idx];
                int wx = x0 + x;
                boolean fall = false;
-               for (int s = 0; s < spots.size(); s++) {
-                  float[] spot = spots.get(s);
-                  float dx = wx - spot[0];
-                  float dz = wz - spot[1];
-                  if (dx * dx + dz * dz < spot[2] * spot[2]) {
-                     fall = true;
-                     break;
+               if (precomputedFalls == null || hasFallHalo(precomputedFalls, x, z)) {
+                  for (int s = 0; s < spots.size(); s++) {
+                     float[] spot = spots.get(s);
+                     float dx = wx - spot[0];
+                     float dz = wz - spot[1];
+                     if (dx * dx + dz * dz < spot[2] * spot[2]) {
+                        fall = true;
+                        break;
+                     }
                   }
                }
                if (fall) {
@@ -795,8 +829,29 @@ public final class Tiles {
       }
 
       wet[0] = near.isEmpty() ? null : this.glaciers.drain(near, cells, x0, z0, 160);
-      this.context.filters.apply(new Tiles.Grid(x0, z0, cells));
-      float[] falls = spots.isEmpty() ? null : this.byFalls(cells);
+      if (precomputedFalls != null) {
+         // 8 blocks for noRims (2 * BROAD) + 12 blocks for CliffRelaxation1 + Erosion + CliffRelaxation2
+         int pad = 20;
+         int needMinX = Math.max(0, fallMinX - pad);
+         int needMaxX = Math.min(TOTAL - 1, fallMaxX + pad);
+         int needMinZ = Math.max(0, fallMinZ - pad);
+         int needMaxZ = Math.min(TOTAL - 1, fallMaxZ + pad);
+         int subSize = Math.max(needMaxX - needMinX + 1, needMaxZ - needMinZ + 1);
+         if (subSize >= TOTAL - 8) {
+            this.context.filters.apply(new Tiles.Grid(x0, z0, cells));
+         } else {
+            int subX0 = Math.clamp(needMinX, 0, TOTAL - subSize);
+            int subZ0 = Math.clamp(needMinZ, 0, TOTAL - subSize);
+            WCell[] subBacking = new WCell[subSize * subSize];
+            for (int rz = 0; rz < subSize; rz++) {
+               System.arraycopy(cells, (subZ0 + rz) * TOTAL + subX0, subBacking, rz * subSize, subSize);
+            }
+            this.context.filters.apply(new Tiles.Grid(x0 + subX0, z0 + subZ0, subBacking, subSize));
+         }
+      } else {
+         this.context.filters.apply(new Tiles.Grid(x0, z0, cells));
+      }
+      float[] falls = precomputedFalls != null ? precomputedFalls : (spots.isEmpty() ? null : this.byFalls(cells));
       if (falls != null) {
          this.noRims(cells, falls);
 
@@ -812,6 +867,20 @@ public final class Tiles {
       return cells;
    }
 
+   private static boolean hasFallHalo(float[] falls, int x, int z) {
+      int z0 = Math.max(0, z - 1), z1 = Math.min(TOTAL - 1, z + 1);
+      int x0 = Math.max(0, x - 1), x1 = Math.min(TOTAL - 1, x + 1);
+      for (int oz = z0; oz <= z1; oz++) {
+         int row = oz * TOTAL;
+         for (int ox = x0; ox <= x1; ox++) {
+            if (falls[row + ox] > 0.0F) {
+               return true;
+            }
+         }
+      }
+      return false;
+   }
+
    private static void flushFallBatch(Heightmap hm, WCell[] dest, WCell[] batch, float[] xs, float[] zs, int[] targets, int count) {
       hm.applyTerrainBatch(batch, xs, zs, count);
       for (int i = 0; i < count; i++) {
@@ -819,7 +888,7 @@ public final class Tiles {
          c.uncarved = c.height;
          c.uncarvedErosion = c.erosion;
       }
-      hm.applyRiversBatch(batch, xs, zs, count);
+      hm.applyFallMarksBatch(batch, xs, zs, count);
       for (int i = 0; i < count; i++) {
          WCell src = batch[i];
          WCell dst = dest[targets[i]];
@@ -863,13 +932,18 @@ public final class Tiles {
    /** One square, as FTF's filters see it. */
    public static final class Grid implements FilterGrid {
       private static final Cell NOTHING = new Cell();
-      private final int x0, z0;
+      private final int x0, z0, totalSize;
       private final WCell[] cells;
 
       Grid(int x0, int z0, WCell[] cells) {
+         this(x0, z0, cells, TOTAL);
+      }
+
+      Grid(int x0, int z0, WCell[] cells, int totalSize) {
          this.x0 = x0;
          this.z0 = z0;
          this.cells = cells;
+         this.totalSize = totalSize;
       }
 
       @Override
@@ -894,7 +968,7 @@ public final class Tiles {
 
       @Override
       public int getTotalSize() {
-         return TOTAL;
+         return this.totalSize;
       }
 
       @Override
@@ -904,7 +978,7 @@ public final class Tiles {
 
       @Override
       public Cell getCellRaw(int x, int z) {
-         return x < 0 || x >= TOTAL || z < 0 || z >= TOTAL ? NOTHING : this.cells[z * TOTAL + x];
+         return x < 0 || x >= this.totalSize || z < 0 || z >= this.totalSize ? NOTHING : this.cells[z * this.totalSize + x];
       }
    }
 

@@ -291,6 +291,34 @@ public record Heightmap(
 			}
 		}
 	}
+
+	/**
+	 * Fast waterfall gorge/rock mark evaluation over contiguous {@code WCell} arrays after
+	 * {@link #applyTerrainBatch}, skipping non-waterfall reaches and {@code commitReaches}.
+	 */
+	public void applyFallMarksBatch(etcodehome.freeterraforged.world.worldgen.glacier.WCell[] cells, float[] xs, float[] zs, int count) {
+		int i = 0;
+		while (i < count) {
+			Cell first = cells[i];
+			int contX = first.continentX;
+			int contZ = first.continentZ;
+			int runStart = i;
+			i++;
+			while (i < count) {
+				Cell c = cells[i];
+				if (c.continentX != contX || c.continentZ != contZ) {
+					break;
+				}
+				i++;
+			}
+			int runLen = i - runStart;
+			for (int k = runStart; k < i; k++) {
+				cells[k].terrainErosion = cells[k].erosion;
+			}
+			Rivermap rivermap = this.continent.getRivermap(contX, contZ);
+			rivermap.applyFallMarksBatch(cells, xs, zs, runStart, runLen);
+		}
+	}
 	
 	public void applyClimate(Cell cell, float x, float z, boolean applyClimate) {
         this.climate.apply(cell, x, z, applyClimate);

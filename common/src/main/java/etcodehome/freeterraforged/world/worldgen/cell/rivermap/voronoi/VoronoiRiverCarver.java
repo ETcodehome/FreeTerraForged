@@ -494,7 +494,7 @@ public final class VoronoiRiverCarver {
                     float maxInfSq = sliceBounds[sb + 4];
                     boolean isFalls = etcodehome.freeterraforged.world.worldgen.glacier.Extra.falls(reach);
 
-                    if (!isFalls && !hasLake) {
+                    if (!hasLake) {
                         float segPad = NoiseUtil.sqrt(maxInfSq) + reach.warpSpan + 2.0F;
                         float qMinX = stripMinX - segPad;
                         float qMaxX = stripMaxX + segPad;
@@ -678,7 +678,7 @@ public final class VoronoiRiverCarver {
                         float rwx = x + warpUnitX * warpSpan;
                         float rwz = z + warpUnitZ * warpSpan;
                         if (batch.hasFalls[rIdx]) {
-                            falls.eval(scratch, cell, preReachHeight, reach, batch.segStart[rIdx], batch.segEnd[rIdx], batch.maxInfSq[rIdx], x, z, rwx, rwz, rimLakeY, rimWeight);
+                            falls.eval(scratch, cell, preReachHeight, reach, batch.segStart[rIdx], batch.segEnd[rIdx], batch.softSegStart[rIdx], batch.softSegEnd[rIdx], batch.maxInfSq[rIdx], x, z, rwx, rwz, rimLakeY, rimWeight);
                         } else {
                             evalReach(scratch, preReachHeight, reach, batch.segStart[rIdx], batch.segEnd[rIdx], batch.softSegStart[rIdx], batch.softSegEnd[rIdx], batch.maxInfSq[rIdx], x, z, rwx, rwz, rimLakeY, rimWeight);
                         }
@@ -729,6 +729,209 @@ public final class VoronoiRiverCarver {
                 hm.carverCalls += runLen;
                 hm.carverTotalNanos += System.nanoTime() - t0;
             }
+            pos = runEnd;
+        }
+    }
+
+    /**
+     * Fast strip-batched gorge/rock mark computation for {@link etcodehome.freeterraforged.world.worldgen.glacier.Tiles}:
+     * skips non-waterfall reaches and {@link #commitReaches} when buckets contain no lakes, deltas,
+     * floodplains, or tall-waterfall bowls, while remaining bit-identical on {@code WCell.gorge} and {@code WCell.rock}.
+     */
+    public void applyFallMarksBatch(
+            etcodehome.freeterraforged.world.worldgen.glacier.WCell[] cells,
+            float[] xs,
+            float[] zs,
+            int start,
+            int count
+    ) {
+        if (count <= 0) {
+            return;
+        }
+        int end = start + count;
+        int pos = start;
+
+        while (pos < end) {
+            float x0 = xs[pos];
+            float z0 = zs[pos];
+            int bi = graph.getBucketIndex(x0, z0);
+            float stripMinX = x0;
+            float stripMaxX = x0;
+            float stripMinZ = z0;
+            float stripMaxZ = z0;
+
+            int runEnd = pos + 1;
+            while (runEnd < end) {
+                float cx = xs[runEnd];
+                float cz = zs[runEnd];
+                if (graph.getBucketIndex(cx, cz) != bi) {
+                    break;
+                }
+                if (cx < stripMinX) stripMinX = cx;
+                if (cx > stripMaxX) stripMaxX = cx;
+                if (cz < stripMinZ) stripMinZ = cz;
+                if (cz > stripMaxZ) stripMaxZ = cz;
+                runEnd++;
+            }
+            int runLen = runEnd - pos;
+
+            if (bi < 0 || !graph.overlapsBucketActiveBounds(bi, stripMinX, stripMinZ, stripMaxX, stripMaxZ)) {
+                pos = runEnd;
+                continue;
+            }
+
+            int[] reachSlices = graph.getBucketReachSlicesByIndex(bi);
+            if (reachSlices == null) {
+                pos = runEnd;
+                continue;
+            }
+
+            // If deltas, floodplains, or lakes could alter preReachHeight before waterfall reaches run,
+            // fall back to full applyBatch for guaranteed bit-exact parity.
+            if (graph.getBucketDeltasByIndex(bi) != null
+                    || graph.getBucketFloodplainsByIndex(bi) != null
+                    || graph.getBucketLakeCellsByIndex(bi) != null) {
+                applyBatch(cells, xs, zs, pos, runLen);
+                pos = runEnd;
+                continue;
+            }
+
+            StripBatchScratch batch = BATCH_SCRATCH.get();
+            int activeFallReaches = 0;
+            boolean anyBowl = false;
+            float[] sliceBounds = graph.getBucketReachSliceBoundsByIndex(bi);
+            for (int p = 0, sb = 0; p < reachSlices.length; p += 3, sb += 5) {
+                float sMinX = sliceBounds[sb];
+                float sMinZ = sliceBounds[sb + 1];
+                float sMaxX = sliceBounds[sb + 2];
+                float sMaxZ = sliceBounds[sb + 3];
+                if (stripMaxX < sMinX || stripMinX > sMaxX || stripMaxZ < sMinZ || stripMinZ > sMaxZ) {
+                    continue;
+                }
+                HydrologyGraph.RiverReach reach = graph.reaches[reachSlices[p]];
+                if (!etcodehome.freeterraforged.world.worldgen.glacier.Extra.falls(reach)) {
+                    continue;
+                }
+                if (etcodehome.freeterraforged.world.worldgen.glacier.Extra.hasBowl(reach)) {
+                    anyBowl = true;
+                    break;
+                }
+                int origSegStart = reachSlices[p + 1];
+                int origSegEnd = reachSlices[p + 2];
+                float maxInfSq = sliceBounds[sb + 4];
+                float segPad = NoiseUtil.sqrt(maxInfSq) + reach.warpSpan + 2.0F;
+                float qMinX = stripMinX - segPad;
+                float qMaxX = stripMaxX + segPad;
+                float qMinZ = stripMinZ - segPad;
+                float qMaxZ = stripMaxZ + segPad;
+                float[] rxs = reach.xs;
+                float[] rzs = reach.zs;
+                int tightStart = -1;
+                int tightEnd = -1;
+                float tMinX = Float.MAX_VALUE;
+                float tMinZ = Float.MAX_VALUE;
+                float tMaxX = -Float.MAX_VALUE;
+                float tMaxZ = -Float.MAX_VALUE;
+                for (int s = origSegStart; s <= origSegEnd; s++) {
+                    float ax = rxs[s - 1];
+                    float bx = rxs[s];
+                    float loX = Math.min(ax, bx);
+                    float hiX = Math.max(ax, bx);
+                    if (hiX < qMinX || loX > qMaxX) {
+                        continue;
+                    }
+                    float az = rzs[s - 1];
+                    float bz = rzs[s];
+                    float loZ = Math.min(az, bz);
+                    float hiZ = Math.max(az, bz);
+                    if (hiZ < qMinZ || loZ > qMaxZ) {
+                        continue;
+                    }
+                    if (tightStart < 0) {
+                        tightStart = s;
+                    }
+                    tightEnd = s;
+                    if (loX < tMinX) tMinX = loX;
+                    if (hiX > tMaxX) tMaxX = hiX;
+                    if (loZ < tMinZ) tMinZ = loZ;
+                    if (hiZ > tMaxZ) tMaxZ = hiZ;
+                }
+                if (tightStart < 0) {
+                    continue;
+                }
+                sMinX = Math.max(sMinX, tMinX - segPad);
+                sMinZ = Math.max(sMinZ, tMinZ - segPad);
+                sMaxX = Math.min(sMaxX, tMaxX + segPad);
+                sMaxZ = Math.min(sMaxZ, tMaxZ + segPad);
+
+                batch.ensureCapacity(activeFallReaches + 1);
+                batch.reach[activeFallReaches] = reach;
+                batch.segStart[activeFallReaches] = tightStart;
+                batch.segEnd[activeFallReaches] = tightEnd;
+                batch.softSegStart[activeFallReaches] = origSegStart;
+                batch.softSegEnd[activeFallReaches] = origSegEnd;
+                batch.minX[activeFallReaches] = sMinX;
+                batch.minZ[activeFallReaches] = sMinZ;
+                batch.maxX[activeFallReaches] = sMaxX;
+                batch.maxZ[activeFallReaches] = sMaxZ;
+                batch.maxInfSq[activeFallReaches] = maxInfSq;
+                activeFallReaches++;
+            }
+
+            if (anyBowl) {
+                applyBatch(cells, xs, zs, pos, runLen);
+                pos = runEnd;
+                continue;
+            }
+            if (activeFallReaches == 0) {
+                pos = runEnd;
+                continue;
+            }
+
+            NoiseBatchScratch noiseScratch = NoiseBatchScratch.get();
+            int mark = noiseScratch.mark();
+            float[] warpX = noiseScratch.alloc(runLen);
+            float[] warpZ = noiseScratch.alloc(runLen);
+            if (pos == 0) {
+                microWarpX.computeBatch(xs, zs, warpX, runLen, 0);
+                microWarpZ.computeBatch(xs, zs, warpZ, runLen, 0);
+            } else {
+                float[] subX = noiseScratch.alloc(runLen);
+                float[] subZ = noiseScratch.alloc(runLen);
+                System.arraycopy(xs, pos, subX, 0, runLen);
+                System.arraycopy(zs, pos, subZ, 0, runLen);
+                microWarpX.computeBatch(subX, subZ, warpX, runLen, 0);
+                microWarpZ.computeBatch(subX, subZ, warpZ, runLen, 0);
+            }
+
+            for (int k = 0; k < runLen; k++) {
+                int idx = pos + k;
+                float x = xs[idx];
+                float z = zs[idx];
+                if (!graph.isInsideBucketActiveBounds(bi, x, z)) {
+                    continue;
+                }
+                etcodehome.freeterraforged.world.worldgen.glacier.WCell cell = cells[idx];
+                float preReachHeight = cell.height;
+                float warpUnitX = warpX[k] - 0.5F;
+                float warpUnitZ = warpZ[k] - 0.5F;
+                for (int rIdx = 0; rIdx < activeFallReaches; rIdx++) {
+                    if (x < batch.minX[rIdx] || x > batch.maxX[rIdx]
+                            || z < batch.minZ[rIdx] || z > batch.maxZ[rIdx]) {
+                        continue;
+                    }
+                    HydrologyGraph.RiverReach reach = batch.reach[rIdx];
+                    float warpSpan = reach.warpSpan;
+                    float rwx = x + warpUnitX * warpSpan;
+                    float rwz = z + warpUnitZ * warpSpan;
+                    falls.evalMarksOnly(cell, preReachHeight, reach,
+                            batch.segStart[rIdx], batch.segEnd[rIdx],
+                            batch.softSegStart[rIdx], batch.softSegEnd[rIdx],
+                            batch.maxInfSq[rIdx], x, z, rwx, rwz);
+                }
+            }
+
+            noiseScratch.reset(mark);
             pos = runEnd;
         }
     }

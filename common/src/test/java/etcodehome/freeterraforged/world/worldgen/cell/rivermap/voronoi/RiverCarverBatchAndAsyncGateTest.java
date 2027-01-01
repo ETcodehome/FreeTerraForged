@@ -181,6 +181,71 @@ class RiverCarverBatchAndAsyncGateTest {
 		);
 	}
 
+	@Test
+	@DisplayName("Heightmap.applyFallMarksBatch produces bit-identical WCell.gorge and WCell.rock to full scalar river carving")
+	void testApplyFallMarksBatchParity() {
+		Preset preset = Presets.makeFTFDefault();
+		HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+		// Test right over a confirmed 18.5-block waterfall gorge on seed 1337 at (14910, 939)
+		try (GeneratorContext ctx = GeneratorContext.makeUncached(preset, noiseLookup, 1337L, 4, 0, 4)) {
+			Heightmap hm = ctx.heightmap;
+			int startX = 14910 - 32;
+			int startZ = 939 - 32;
+			etcodehome.freeterraforged.world.worldgen.glacier.WCell[] batch = new etcodehome.freeterraforged.world.worldgen.glacier.WCell[64];
+			float[] xs = new float[64];
+			float[] zs = new float[64];
+			etcodehome.freeterraforged.world.worldgen.glacier.WCell scalar = new etcodehome.freeterraforged.world.worldgen.glacier.WCell();
+			int nonZeroGorge = 0;
+
+			for (int rowBlock = 0; rowBlock < 64; rowBlock += 4) {
+				for (int colBlock = 0; colBlock < 64; colBlock += 16) {
+					int n = 0;
+					for (int dz = 0; dz < 4; dz++) {
+						for (int dx = 0; dx < 16; dx++) {
+							if (batch[n] == null) {
+								batch[n] = new etcodehome.freeterraforged.world.worldgen.glacier.WCell();
+							}
+							batch[n].reset();
+							batch[n].gorge = 0.0F;
+							batch[n].rock = false;
+							xs[n] = startX + colBlock + dx;
+							zs[n] = startZ + rowBlock + dz;
+							n++;
+						}
+					}
+					hm.applyTerrainBatch(batch, xs, zs, n);
+					hm.applyFallMarksBatch(batch, xs, zs, n);
+
+					for (int i = 0; i < n; i++) {
+						scalar.reset();
+						scalar.gorge = 0.0F;
+						scalar.rock = false;
+						hm.applyTerrain(scalar, xs[i], zs[i]);
+						hm.applyRivers(scalar, xs[i], zs[i], hm.continent().getRivermap(scalar));
+						final int x = (int) xs[i];
+						final int z = (int) zs[i];
+						final float actualGorge = batch[i].gorge;
+						assertEquals(
+							Float.floatToIntBits(scalar.gorge),
+							Float.floatToIntBits(actualGorge),
+							() -> "WCell.gorge mismatch at (" + x + ", " + z + "): expected=" + scalar.gorge + " actual=" + actualGorge
+						);
+						assertEquals(
+							scalar.rock,
+							batch[i].rock,
+							() -> "WCell.rock mismatch at (" + x + ", " + z + ")"
+						);
+						if (scalar.gorge != 0.0F) {
+							nonZeroGorge++;
+						}
+					}
+				}
+			}
+			assertTrue(nonZeroGorge > 0, "Expected non-zero gorge cells around waterfall at (14910, 939)");
+		}
+	}
+
 	private static void verifyRegionParity(
 		Preset preset,
 		HolderGetter<Noise> noiseLookup,
