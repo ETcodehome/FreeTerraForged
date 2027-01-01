@@ -66,6 +66,8 @@ public class LakeShoreWallContinuityTest {
     void testReportedTallMountainsLakeShoreNotSheerWall() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeTallMountains();
+        // Historical Voronoi lake-shore regression test authored prior to glaciers (which can cover/drain high alpine lakes)
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, REPORTED_SEED)) {
@@ -333,6 +335,8 @@ public class LakeShoreWallContinuityTest {
     void testLakeRimFloorProtectsWaterlineWhileRelaxingTallCliffs() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeTallMountains();
+        // Historical Voronoi lake-shore regression test authored prior to glaciers (which can cover/drain high alpine lakes)
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, REPORTED_SEED)) {
@@ -575,6 +579,8 @@ public class LakeShoreWallContinuityTest {
     void testFiltersNeverLiftBelowLakeRimFloor() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
         Preset preset = Presets.makeTallMountains();
+        // Historical Voronoi lake-shore regression test authored prior to glaciers (which can cover/drain high alpine lakes)
+        preset.glaciers().enabled = false;
         HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
 
         try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, REPORTED_SEED)) {
