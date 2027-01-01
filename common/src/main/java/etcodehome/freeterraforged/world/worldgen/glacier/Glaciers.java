@@ -927,9 +927,9 @@ public final class Glaciers {
                }
                this.climate.real(c, rowXs[k], wz);
                float lies = Math.max(c.height, GlacierForm.watery(c) ? c.riverWaterLevel : 0.0F) / this.unit;
-               float before = c.uncarved / this.unit - 9.0F;
                cut[rowBase + i] = lies;
-               raw[rowBase + i] = Math.max(lies, before);
+               // the land as it stands, river valleys and all: they are where the ice belongs
+               raw[rowBase + i] = lies;
                water[rowBase + i] = raw[rowBase + i] <= this.sea ? this.sea : -1000000.0F;
             }
          });
@@ -1587,7 +1587,8 @@ public final class Glaciers {
          }
       }
 
-      if (!(covered * 16 * 16 < smallest) && !over) {
+      // ice that does not reach up to the snow has nothing to live on (a steep step in the valley has cut it off)
+      if (!(covered * 16 * 16 < smallest) && !over && high >= snow) {
          float[] gone = new float[w * h];
 
          for (int ixxxxxxx = 0; ixxxxxxx < gone.length; ixxxxxxx++) {
@@ -2691,8 +2692,6 @@ public final class Glaciers {
 
    /** How far (cells) the meltwater runs before it may join a river: past its lake. */
    static final int JOIN = 13;
-   /** So deep (blocks) a river's valley counts when the ice is planned. */
-   static final float SHALLOW = 9.0F;
 
    /** The rivers of an area, and lazily computed per-cell drainage down them to the sea (from the sea up). */
    static final class Ways {
@@ -3361,6 +3360,14 @@ public final class Glaciers {
       return (long)Float.floatToIntBits(r.xs[i]) << 32 ^ Float.floatToIntBits(r.zs[i]) & 0xFFFFFFFFL;
    }
 
+   /** The ground where the ice takes a river away: only the water goes, its valley stays. What was under water is filled up to where that stood. */
+   private static float valley(WCell c, WCell land, boolean was, boolean is) {
+      if (is) {
+         return land.height;
+      }
+      return Math.min(land.height, was ? Math.max(c.height, c.riverWaterLevel) : c.height);
+   }
+
    /** Carves a tile's land again without the rivers and lakes the glaciers have taken the place of: no dry beds, no bar through a lake. */
    public WCell[] drain(List<Glacier> near, WCell[] cells, int x0, int z0, int n) {
       Map<Long, Integer> dry = new HashMap<>();
@@ -3402,7 +3409,7 @@ public final class Glaciers {
          }
          FallCarver.apply(this.context.heightmap.continent().getRivermap(land), land, x0 + i % n, z0 + i / n, gone);
          boolean is = watery(land);
-         c.height = land.height;
+         c.height = valley(c, land, was, is);
          c.riverMask = land.riverMask;
          if (was || is) {
             c.terrain = land.terrain;
