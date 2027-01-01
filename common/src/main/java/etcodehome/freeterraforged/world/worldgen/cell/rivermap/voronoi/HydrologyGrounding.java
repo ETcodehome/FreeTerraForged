@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import etcodehome.freeterraforged.concurrent.ThreadPools;
@@ -1914,11 +1915,10 @@ final class HydrologyGrounding {
             return false;
         }
         HydrologyGraph.LakeBasin[] retiredArr = prevElev.toArray(new HydrologyGraph.LakeBasin[0]);
-        Cell probe = new Cell();
         float recess = BANK_RECESS_BLOCKS * unit;
         float nearMargin = 10.0F * unit;
         float steepMargin = 7.0F * unit;
-        boolean changed = false;
+        List<HydrologyGraph.RiverReach> overlapping = new ArrayList<>();
 
         for (HydrologyGraph.RiverReach r : reaches) {
             if (r.distributary || r.xs.length < 2 || r.waterY[0] <= seaEps) continue;
@@ -1929,24 +1929,45 @@ final class HydrologyGrounding {
                     break;
                 }
             }
-            if (!overlapsRetired) continue;
+            if (overlapsRetired) {
+                overlapping.add(r);
+            }
+        }
 
-            int n = r.xs.length;
-            for (int k = 0; k < n; k++) {
-                if (r.waterY[k] <= seaEps) break;
-                if (containingElevatedLakeY(r.xs[k], r.zs[k], retiredArr, seaEps) > 0.0F
-                        && containingElevatedLakeY(r.xs[k], r.zs[k], survivingLakes, seaEps) < 0.0F) {
-                    float c = sampleVertexBankCeil(heightmap, probe, r.xs, r.zs, r.terrainY, r.bedRadius,
-                            k, n, r.waterY[k], waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin,
-                            survivingLakes, minElevY);
-                    if (c < r.waterY[k] - 1.0e-5F) {
-                        r.waterY[k] = c;
-                        changed = true;
+        // Each reach is lowered from the land and the lakes alone, so they do not depend on each other.
+        int nOverlap = overlapping.size();
+        if (nOverlap == 0) {
+            return false;
+        }
+        AtomicBoolean changed = new AtomicBoolean();
+        AtomicInteger nextReach = new AtomicInteger();
+        boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
+        int workers = nOverlap < 8 || onHydroPool ? 1 : Math.min(ThreadPools.availableProcessors(), nOverlap);
+        ThreadPools.runParallel(ThreadPools.HYDROLOGY, workers, wIdx -> {
+            Cell probe = new Cell();
+            while (true) {
+                int i = nextReach.getAndIncrement();
+                if (i >= nOverlap) {
+                    break;
+                }
+                HydrologyGraph.RiverReach r = overlapping.get(i);
+                int n = r.xs.length;
+                for (int k = 0; k < n; k++) {
+                    if (r.waterY[k] <= seaEps) break;
+                    if (containingElevatedLakeY(r.xs[k], r.zs[k], retiredArr, seaEps) > 0.0F
+                            && containingElevatedLakeY(r.xs[k], r.zs[k], survivingLakes, seaEps) < 0.0F) {
+                        float c = sampleVertexBankCeil(heightmap, probe, r.xs, r.zs, r.terrainY, r.bedRadius,
+                                k, n, r.waterY[k], waterLevel, unit, shallowOceanCP, recess, nearMargin, steepMargin,
+                                survivingLakes, minElevY);
+                        if (c < r.waterY[k] - 1.0e-5F) {
+                            r.waterY[k] = c;
+                            changed.set(true);
+                        }
                     }
                 }
             }
-        }
-        return changed;
+        });
+        return changed.get();
     }
 
     private static boolean clampReachesToLoweredLakes(
