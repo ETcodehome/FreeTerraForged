@@ -16,7 +16,8 @@ public class RiverSettings {
         Lake.CODEC.fieldOf("lakes").orElseGet(Lake::makeDefault).forGetter(o -> o.lakes),
         Delta.CODEC.fieldOf("deltas").orElseGet(Delta::makeDefault).forGetter(o -> o.deltas),
         Floodplain.CODEC.fieldOf("floodplains").orElseGet(Floodplain::makeDefault).forGetter(o -> o.floodplains),
-        Waterfall.CODEC.fieldOf("waterfalls").orElseGet(Waterfall::makeDefault).forGetter(o -> o.waterfalls)
+        Waterfall.CODEC.fieldOf("waterfalls").orElseGet(Waterfall::makeDefault).forGetter(o -> o.waterfalls),
+        Reflowing.CODEC.fieldOf("reflowing").orElseGet(Reflowing::makeDefault).forGetter(o -> o.reflowing)
     ).apply(instance, RiverSettings::new));
 
     public int seedOffset;
@@ -27,6 +28,7 @@ public class RiverSettings {
     public Delta deltas;
     public Floodplain floodplains;
     public Waterfall waterfalls;
+    public Reflowing reflowing;
 
     public RiverSettings(
             int seedOffset,
@@ -71,6 +73,20 @@ public class RiverSettings {
             Floodplain floodplains,
             Waterfall waterfalls
     ) {
+        this(seedOffset, drainageDensity, maxBreachDistance, channels, lakes, deltas, floodplains, waterfalls, Reflowing.makeDefault());
+    }
+
+    public RiverSettings(
+            int seedOffset,
+            float drainageDensity,
+            int maxBreachDistance,
+            Channel channels,
+            Lake lakes,
+            Delta deltas,
+            Floodplain floodplains,
+            Waterfall waterfalls,
+            Reflowing reflowing
+    ) {
         this.seedOffset = seedOffset;
         this.drainageDensity = drainageDensity;
         this.maxBreachDistance = maxBreachDistance;
@@ -79,6 +95,7 @@ public class RiverSettings {
         this.deltas = deltas != null ? deltas.copy() : Delta.makeDefault();
         this.floodplains = floodplains != null ? floodplains.copy() : Floodplain.makeDefault();
         this.waterfalls = waterfalls != null ? waterfalls.copy() : Waterfall.makeDefault();
+        this.reflowing = reflowing != null ? reflowing.copy() : Reflowing.makeDefault();
     }
 
     public RiverSettings copy() {
@@ -90,7 +107,8 @@ public class RiverSettings {
                 this.lakes.copy(),
                 this.deltas.copy(),
                 this.floodplains.copy(),
-                this.waterfalls.copy()
+                this.waterfalls.copy(),
+                this.reflowing.copy()
         );
     }
 
@@ -322,6 +340,35 @@ public class RiverSettings {
 
         public static Waterfall makeDefault() {
             return new Waterfall(DEFAULT_ENABLED, DEFAULT_TALL_FALLS);
+        }
+    }
+
+    /**
+     * Which rivers Reflowing Core shapes, where that optional mod is installed. Without it neither does anything.
+     */
+    public static class Reflowing {
+        public static final boolean DEFAULT_RIVERS = true;
+        public static final boolean DEFAULT_WATERFALLS = true;
+
+        public static final Codec<Reflowing> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.BOOL.fieldOf("rivers").orElse(DEFAULT_RIVERS).forGetter(o -> o.rivers),
+            Codec.BOOL.fieldOf("waterfalls").orElse(DEFAULT_WATERFALLS).forGetter(o -> o.waterfalls)
+        ).apply(instance, Reflowing::new));
+
+        public boolean rivers;
+        public boolean waterfalls;
+
+        public Reflowing(boolean rivers, boolean waterfalls) {
+            this.rivers = rivers;
+            this.waterfalls = waterfalls;
+        }
+
+        public Reflowing copy() {
+            return new Reflowing(this.rivers, this.waterfalls);
+        }
+
+        public static Reflowing makeDefault() {
+            return new Reflowing(DEFAULT_RIVERS, DEFAULT_WATERFALLS);
         }
     }
 

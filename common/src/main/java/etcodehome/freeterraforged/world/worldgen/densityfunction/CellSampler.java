@@ -224,7 +224,7 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 	}
 
 	public static class Cache2d {
-		private static final int TABLE_SIZE = 2048;
+		private static final int TABLE_SIZE = 4096;
 		private static final int TABLE_MASK = TABLE_SIZE - 1;
 
 		private long lastPos = Long.MAX_VALUE;

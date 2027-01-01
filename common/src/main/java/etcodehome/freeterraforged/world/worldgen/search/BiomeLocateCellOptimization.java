@@ -480,9 +480,10 @@ final class BiomeLocateCellOptimization {
 			for (int[] c : corners) {
 				this.context.heightmap.continent().apply(probe.reset(), minX + c[0], minZ + c[1]);
 				var rm = this.context.heightmap.continent().getRivermap(probe);
-				if (rm != null && rm.getHydrologyGraph() != null) {
+				var graph = rm != null ? (rm.getCarver() != null ? rm.getCarver().getGraph() : rm.getHydrologyGraph()) : null;
+				if (graph != null) {
 					checkedVoronoi = true;
-					if (rm.getHydrologyGraph().hasHydrologyInBounds(minX, minZ, maxX, maxZ)) {
+					if (graph.hasHydrologyInBounds(minX, minZ, maxX, maxZ)) {
 						return false;
 					}
 				}

@@ -107,7 +107,8 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 						int cellHeight = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().noiseSettings().getCellHeight();
 						int minY = minCellY * cellHeight;
 						effectiveCellCountY = IChunkCellsHolder.computeEffectiveCellCountY(
-							cells, genCtx.levels, seaLevel, minY, cellHeight, cellCountY
+							cells, genCtx.levels, seaLevel, minY, cellHeight, cellCountY,
+							genCtx.heightmap, chunk.getPos().x, chunk.getPos().z
 						);
 						int noiseChunkClamped = cellsHolder.freeterraforged$getClampedCellCountY();
 						if (noiseChunkClamped > 0 && effectiveCellCountY > noiseChunkClamped) {
@@ -180,7 +181,7 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 		int maxGlobalLavaLevel = ((IChunkCellsHolder) (Object) noiseChunk).freeterraforged$maxGlobalLavaLevel();
 		int seaLevel = ((NoiseBasedChunkGenerator) (Object) this).getSeaLevel();
 		SolidCellFastFillSpec solidSpec = ((Object) randomState instanceof FTFRandomState ftfRs)
-			? ftfRs.solidCellFastFillSpec()
+			? ftfRs.solidCellFastFillSpec(randomState.router())
 			: null;
 		WorldgenPerfTracker.ThreadStats perfStats = perfActive ? WorldgenPerfTracker.stats() : null;
 		long sliceT0 = perfStats != null ? System.nanoTime() : 0L;
@@ -209,6 +210,10 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 		if (singleCellDensities != null && singleCellDensities.length != 128) {
 			singleCellDensities = null;
 		}
+		double[] warpedHOff = useSolidFastFill ? ncAccess.freeterraforged$getWarpedHeightOffsets() : null;
+		if (warpedHOff != null && warpedHOff.length < 256) {
+			warpedHOff = null;
+		}
 		float[] cellMinH = null;
 		float[] cellMaxH = null;
 		double[] directDensities = null;
@@ -229,9 +234,18 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 					for (int dz = 0; dz < 4; dz++) {
 						int row = (baseZ + dz) << 4;
 						for (int dx = 0; dx < 4; dx++) {
-							float h = chunkCells[row + baseX + dx].height;
-							if (h < minH) minH = h;
-							if (h > maxH) maxH = h;
+							int colIdx = row + baseX + dx;
+							if (warpedHOff != null) {
+								double hApprox = (warpedHOff[colIdx] + 1.0D) * 0.5D;
+								float hLo = Math.nextDown((float) hApprox);
+								float hHi = Math.nextUp((float) hApprox);
+								if (hLo < minH) minH = hLo;
+								if (hHi > maxH) maxH = hHi;
+							} else {
+								float h = chunkCells[colIdx].height;
+								if (h < minH) minH = h;
+								if (h > maxH) maxH = h;
+							}
 						}
 					}
 					int idx = (cz << 2) | cx;
@@ -264,7 +278,10 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 						int row = (baseZ + dz) << 4;
 						int outRow = dz << 2;
 						for (int dx = 0; dx < 4; dx++) {
-							curHOff16[outRow | dx] = -1.0D + 2.0D * (double) chunkCells[row + baseX + dx].height;
+							int colIdx = row + baseX + dx;
+							curHOff16[outRow | dx] = warpedHOff != null
+								? warpedHOff[colIdx]
+								: -1.0D + 2.0D * (double) chunkCells[colIdx].height;
 						}
 					}
 				}

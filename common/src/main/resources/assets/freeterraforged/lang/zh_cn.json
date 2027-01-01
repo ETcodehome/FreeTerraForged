@@ -808,5 +808,10 @@
   "freeterraforged.gui.button.river.waterfalls": "启用瀑布",
   "freeterraforged.gui.button.river.waterfalls.tooltip": "将陡峭河段转化为带跌水潭、巨石和苔石的阶梯瀑布。",
   "freeterraforged.gui.button.river.waterfalls.tall": "高崖瀑布",
-  "freeterraforged.gui.button.river.waterfalls.tall.tooltip": "在高耸山崖上添加一落千丈的悬崖瀑布溪流。"
+  "freeterraforged.gui.button.river.waterfalls.tall.tooltip": "在高耸山崖上添加一落千丈的悬崖瀑布溪流。",
+  "freeterraforged.gui.label.reflowing": "Reflowing Core",
+  "freeterraforged.gui.button.river.reflowing.rivers": "塑造河流",
+  "freeterraforged.gui.button.river.reflowing.rivers.tooltip": "由 Reflowing Core 沿河道雕刻河流，包括河岸、沙洲与峡谷。关闭则保留 FTF 自己的河流。",
+  "freeterraforged.gui.button.river.reflowing.waterfalls": "塑造瀑布河流",
+  "freeterraforged.gui.button.river.reflowing.waterfalls.tooltip": "带有瀑布的河流也由 Reflowing Core 雕刻。关闭则保留 FTF 自己的瀑布。"
 }

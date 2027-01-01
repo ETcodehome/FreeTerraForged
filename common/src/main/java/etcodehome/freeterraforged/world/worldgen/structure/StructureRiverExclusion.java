@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
 
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
 import etcodehome.freeterraforged.mixin.StructurePiecesBuilderAccessor;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
@@ -91,7 +92,13 @@ public final class StructureRiverExclusion {
 		}
 		try {
 			Cell cell = CellSampler.getCachedOrLookup(ctx.lookup, x, z, false);
-			return isRiverColumn(cell);
+			if (isRiverColumn(cell)) {
+				return true;
+			}
+			if (RiverHandover.isHandedOver(ctx.heightmap) && !Float.isNaN(handedOverBedNormAt(ctx, null, x, z))) {
+				return true;
+			}
+			return false;
 		} finally {
 			if (ts != null) {
 				ts.currentCaller = prevCaller;
@@ -399,7 +406,37 @@ public final class StructureRiverExclusion {
 		if (singleGraph != null && !singleGraph.hasRiverReachNearPoint(x, z)) {
 			return false;
 		}
-		return isRiverBlockingAt(ctx, x, z, boxMaxY);
+		if (isRiverBlockingAt(ctx, x, z, boxMaxY)) {
+			return true;
+		}
+		if (RiverHandover.isHandedOver(ctx.heightmap)) {
+			float bedNorm = handedOverBedNormAt(ctx, singleGraph, x, z);
+			if (!Float.isNaN(bedNorm)) {
+				int bedY = ctx.levels.scale(bedNorm);
+				return boxMaxY >= bedY - UNDERGROUND_CLEARANCE;
+			}
+		}
+		return false;
+	}
+
+	private static float handedOverBedNormAt(
+		GeneratorContext ctx,
+		@Nullable HydrologyGraph singleGraph,
+		int x,
+		int z
+	) {
+		if (singleGraph != null) {
+			return singleGraph.minRiverBedNormAtPoint(x, z);
+		}
+		if (ctx.heightmap == null) {
+			return Float.NaN;
+		}
+		Cell scratch = SCRATCH_CELL.get();
+		scratch.reset();
+		ctx.heightmap.continent().apply(scratch, x, z);
+		Rivermap rm = ctx.heightmap.continent().getRivermap(scratch);
+		HydrologyGraph graph = rm != null ? rm.getHandedOverRivers() : null;
+		return graph != null ? graph.minRiverBedNormAtPoint(x, z) : Float.NaN;
 	}
 
 	private static boolean isRiverBlockingAt(GeneratorContext ctx, int x, int z, int boxMaxY) {

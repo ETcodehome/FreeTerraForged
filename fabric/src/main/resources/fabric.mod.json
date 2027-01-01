@@ -33,6 +33,9 @@
     "fabric": ">=0.86.1",
     "minecraft": ">=1.21.1"
   },
+  "suggests": {
+    "reflowing": "*"
+  },
   "breaks": {
     "reterraforged": "*"
   },

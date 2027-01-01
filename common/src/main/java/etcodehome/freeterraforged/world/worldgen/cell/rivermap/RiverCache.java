@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import etcodehome.freeterraforged.compat.reflowing.LoadingReport;
 import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.concurrent.cache.Cache;
 import etcodehome.freeterraforged.concurrent.cache.map.StampedLongMap;
@@ -15,6 +16,8 @@ import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
 public class RiverCache implements AutoCloseable {
     private static final int MAX_ENTRIES = 64;
+    /** About how long one river map takes: the pace of the progress shown while it is planned, nothing else. */
+    private static final double RIVERS_USUAL_SECONDS = 8.0;
 
     private final WorldgenThreadCaches.Generation generation = WorldgenThreadCaches.newGeneration();
     private final RiverGenerator generator;
@@ -209,7 +212,7 @@ public class RiverCache implements AutoCloseable {
     }
 
     private Rivermap generateRivers(int x, int z) {
-        return this.generator.generateRivers(x, z);
+        return LoadingReport.during("planning the rivers", RIVERS_USUAL_SECONDS, () -> this.generator.generateRivers(x, z));
     }
 
 	@Override

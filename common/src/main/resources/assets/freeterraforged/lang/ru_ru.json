@@ -808,5 +808,10 @@
   "freeterraforged.gui.button.river.waterfalls": "Включить водопады",
   "freeterraforged.gui.button.river.waterfalls.tooltip": "Превращать крутые участки рек в ступенчатые водопады с водобойными котлами, валунами и замшелым камнем.",
   "freeterraforged.gui.button.river.waterfalls.tall": "Высокие обрывные водопады",
-  "freeterraforged.gui.button.river.waterfalls.tall.tooltip": "Добавлять впечатляющие обрывные потоки, падающие с высоких горных уступов."
+  "freeterraforged.gui.button.river.waterfalls.tall.tooltip": "Добавлять впечатляющие обрывные потоки, падающие с высоких горных уступов.",
+  "freeterraforged.gui.label.reflowing": "Reflowing Core",
+  "freeterraforged.gui.button.river.reflowing.rivers": "Формировать реки",
+  "freeterraforged.gui.button.river.reflowing.rivers.tooltip": "Reflowing Core прорезает реки по их руслам: свои берега, отмели и каньоны. Выключено: реки остаются от FTF.",
+  "freeterraforged.gui.button.river.reflowing.waterfalls": "Формировать реки с водопадами",
+  "freeterraforged.gui.button.river.reflowing.waterfalls.tooltip": "Reflowing Core прорезает и реки с водопадами. Выключено: водопады остаются от FTF."
 }

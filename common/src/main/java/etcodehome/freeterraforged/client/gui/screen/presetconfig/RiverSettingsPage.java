@@ -16,6 +16,7 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.De
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Floodplain;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Lake;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings.Waterfall;
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
 
 class RiverSettingsPage extends PresetEditorPage {
 	private ValueButton<Integer> seedOffset;
@@ -50,6 +51,8 @@ class RiverSettingsPage extends PresetEditorPage {
 	private CycleButton<Boolean> toggleNavigableWaterfalls;
 	private CycleButton<Boolean> toggleWaterfalls;
 	private CycleButton<Boolean> toggleTallWaterfalls;
+	private CycleButton<Boolean> toggleReflowingRivers;
+	private CycleButton<Boolean> toggleReflowingWaterfalls;
 	
 	public RiverSettingsPage(PresetConfigScreen screen) {
 		super(screen);
@@ -210,6 +213,14 @@ class RiverSettingsPage extends PresetEditorPage {
 			this.regenerate();
 		});
 
+		RiverSettings.Reflowing reflowing = river.reflowing;
+		this.toggleReflowingRivers = PresetWidgets.createToggle(reflowing.rivers, "freeterraforged.gui.button.river.reflowing.rivers", (button, value) -> {
+			reflowing.rivers = value;
+		});
+		this.toggleReflowingWaterfalls = PresetWidgets.createToggle(reflowing.waterfalls, "freeterraforged.gui.button.river.reflowing.waterfalls", (button, value) -> {
+			reflowing.waterfalls = value;
+		});
+
 		this.left.addWidget(this.seedOffset);
 		this.left.addWidget(this.drainageDensity);
 		this.left.addWidget(this.maxBreachDistance);
@@ -249,6 +260,12 @@ class RiverSettingsPage extends PresetEditorPage {
 		this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.waterfalls"));
 		this.left.addWidget(this.toggleWaterfalls);
 		this.left.addWidget(this.toggleTallWaterfalls);
+
+		if (RiverHandover.isAvailable()) {
+			this.left.addWidget(PresetWidgets.createLabel("freeterraforged.gui.label.reflowing"));
+			this.left.addWidget(this.toggleReflowingRivers);
+			this.left.addWidget(this.toggleReflowingWaterfalls);
+		}
 	}
 
 	@Override

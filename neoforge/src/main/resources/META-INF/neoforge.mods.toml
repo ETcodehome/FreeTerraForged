@@ -34,6 +34,13 @@ license="MIT"
 	side = "BOTH"
 
 [[dependencies.freeterraforged]]
+    modId = "reflowing"
+    type = "optional"
+    versionRange = "*"
+    ordering = "AFTER"
+    side = "BOTH"
+
+[[dependencies.freeterraforged]]
     modId = "reterraforged"
     type = "incompatible"
     reason = "ReTerraForged and FreeTerraForged cannot run together."

@@ -46,7 +46,7 @@ final class PresetViewModel {
 		Map.entry("terrain", List.of(
 			"general", "mountains", "steppe", "plains", "hills", "dales", "plateau", "badlands", "torridonian", "volcano", "stratovolcano"
 		)),
-		Map.entry("rivers", List.of("general", "channels", "lakes", "deltas", "floodplains")),
+		Map.entry("rivers", List.of("general", "channels", "lakes", "deltas", "floodplains", "waterfalls", "reflowing")),
 		Map.entry("flow", List.of("riverFlowDynamics")),
 		Map.entry("island", List.of("island", "islandChances", "islandScales", "islandTransitions")),
 		Map.entry("erosionFilters", List.of("erosion")),
@@ -93,6 +93,8 @@ final class PresetViewModel {
 		Map.entry("lakes", "freeterraforged.gui.label.lakes"),
 		Map.entry("deltas", "freeterraforged.gui.label.deltas"),
 		Map.entry("floodplains", "freeterraforged.gui.label.floodplains"),
+		Map.entry("waterfalls", "freeterraforged.gui.label.waterfalls"),
+		Map.entry("reflowing", "freeterraforged.gui.label.reflowing"),
 		Map.entry("riverFlowDynamics", "freeterraforged.gui.label.river.flow.dynamics"),
 		Map.entry("island", "freeterraforged.gui.label.island"),
 		Map.entry("islandChances", "freeterraforged.gui.label.islandChances"),
@@ -280,6 +282,8 @@ final class PresetViewModel {
 				candidates.add(GUI + "slider.delta." + key);
 			} else if (section.equals("floodplains")) {
 				candidates.add(GUI + "slider.floodplain." + key);
+			} else if (section.equals("reflowing")) {
+				candidates.add(GUI + "button.river.reflowing." + key);
 			}
 		}
 		if (category.equals("island")) {

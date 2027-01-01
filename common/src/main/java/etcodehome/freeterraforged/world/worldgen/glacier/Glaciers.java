@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen.glacier;
 
 import etcodehome.freeterraforged.FTFCommon;
+import etcodehome.freeterraforged.compat.reflowing.LoadingReport;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.GlacierSettings;
 import etcodehome.freeterraforged.world.worldgen.ChunkFlowField;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
@@ -202,7 +203,10 @@ public final class Glaciers {
             synchronized (this) {
                if (!this.done) {
                   if (this.rest != null) {
-                     this.rest.run();
+                     LoadingReport.during("shaping the glaciers", 2.0, () -> {
+                        this.rest.run();
+                        return null;
+                     });
                      this.rest = null;
                   }
                   this.done = true;
@@ -484,7 +488,7 @@ public final class Glaciers {
          made = this.squares.putIfAbsent(key, mine);
          if (made == null) {
                         try {
-               Glaciers.Glacier[] built = this.make(sx, sz, mine);
+               Glaciers.Glacier[] built = LoadingReport.during("finding the glaciers", 2.0, () -> this.make(sx, sz, mine));
                if (built.length == 0) {
                   this.prepared.add(key);
                }
