@@ -42,6 +42,46 @@ public class FloatingHydrologyTest {
     }
 
     @Test
+    @DisplayName("Seed 1337 tight parallel interfluve (16059, 775) and waterfall cliff lip (14910, 939) stay continuous without gasket walls or pit holes")
+    void testSeed1337TightInterfluveAndWaterfallCliffContinuity() {
+        RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+        Preset preset = Presets.makeFTFDefault();
+        HolderGetter<Noise> noiseLookup = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+        try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 1337L)) {
+            Levels levels = ctx.heightmap.levels();
+            Cell c = new Cell();
+
+            // 1. Narrow interfluve at (16054, 775) between higher river (16055, 775 wY=84) and lower tributary (16053, 774 wY=81)
+            ctx.lookup.applyCell(c.reset(), 16055, 775, true, false);
+            int upperWaterY = levels.scale(c.riverWaterLevel);
+            ctx.lookup.applyCell(c.reset(), 16054, 775, true, false);
+            int interfluveY = levels.scale(c.height);
+            assertTrue(
+                interfluveY >= upperWaterY - MAX_ALLOWED_GASKET_WALL,
+                "Narrow interfluve (16054, 775) undercut below upper river waterY=" + upperWaterY + ": actual=" + interfluveY
+            );
+
+            // 2. Waterfall cliff lip beside (14910, 939) & (14910, 937): no 10+ block discontinuity holes at out <= 1 or past == 0
+            ctx.lookup.applyCell(c.reset(), 14910, 937, true, false);
+            int fallUpperY = levels.scale(c.riverWaterLevel);
+            ctx.lookup.applyCell(c.reset(), 14913, 937, true, false);
+            int lipBankY = levels.scale(c.height);
+            assertTrue(
+                lipBankY >= fallUpperY,
+                "Waterfall lip bank (14913, 937) must stay at or above upper river waterY=" + fallUpperY + ": actual=" + lipBankY
+            );
+
+            ctx.lookup.applyCell(c.reset(), 14908, 942, true, false);
+            int sideCliffY = levels.scale(c.height);
+            assertTrue(
+                sideCliffY >= 79,
+                "Waterfall side cliff (14908, 942) must not drop into a discontinuity pit: actual=" + sideCliffY
+            );
+        }
+    }
+
+    @Test
     @DisplayName("No inland rivers or lakes float above surrounding dry terrain")
     void testNoFloatingRiversOrLakes() {
         RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();

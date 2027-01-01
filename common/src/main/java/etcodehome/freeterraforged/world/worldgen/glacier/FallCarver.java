@@ -717,9 +717,6 @@ public final class FallCarver {
     private record Cliff(boolean below, float near, float upper, float lower, float past, float unit) {
         /** What the land goes by (as if it were the water's height) so far out from the river's edge. */
         float at(float y, float out) {
-            if (out <= 1.0F) {
-                return y;
-            }
             if (!this.below) {
                 // no river below the fall digs here
                 return Math.max(y, y + (this.upper - y) * this.near);
@@ -728,7 +725,9 @@ public final class FallCarver {
             // (nothing by the water stands higher than what lies behind it: that was a blade of rock along the fall)
             float tall = (this.upper - this.lower) / this.unit, t = NoiseUtil.clamp((out - 1.0F) / (2.0F + 0.25F * tall), 0.0F, 1.0F);
             float left = Math.max(0.0F, 1.0F - this.past / (NoiseUtil.clamp(0.5F * tall, 4.0F, 8.0F) + 0.4F * Math.min(out, 12.0F)));
-            float heap = this.lower + (this.upper - this.lower) * left * left * t;
+            float belowFade = NoiseUtil.clamp(this.past / 3.0F, 0.0F, 1.0F);
+            float outT = lerp(1.0F, t, belowFade * belowFade * (3.0F - 2.0F * belowFade));
+            float heap = this.lower + (this.upper - this.lower) * left * left * outT;
             return Math.max(y, y + (heap - y) * this.near);
         }
     }

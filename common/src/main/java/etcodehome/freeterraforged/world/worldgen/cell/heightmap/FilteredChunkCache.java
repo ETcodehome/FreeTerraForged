@@ -1,9 +1,11 @@
 package etcodehome.freeterraforged.world.worldgen.cell.heightmap;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.jetbrains.annotations.Nullable;
 import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.WorldgenThreadCaches;
@@ -11,6 +13,7 @@ import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.filter.RegionFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
+import etcodehome.freeterraforged.world.worldgen.glacier.Tiles;
 import etcodehome.freeterraforged.world.worldgen.perf.WorldgenPerfTracker;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 
@@ -43,6 +46,7 @@ public class FilteredChunkCache {
         final Cell[][] rawChunks = new Cell[RAW_CHUNK_COUNT][];
         final CountDownLatch rawDone = new CountDownLatch(RAW_CHUNK_COUNT);
         final CountDownLatch regionDone = new CountDownLatch(1);
+        final CompletableFuture<Void> regionFuture = new CompletableFuture<>();
         volatile Throwable rawFailure;
 
         InFlightRegion(int regionChunkX, int regionChunkZ) {
@@ -140,6 +144,7 @@ public class FilteredChunkCache {
                 } finally {
                     this.inFlightRegions.remove(regionKey, region);
                     region.regionDone.countDown();
+                    region.regionFuture.complete(null);
                 }
                 if (WorldgenPerfTracker.ACTIVE) {
                     WorldgenPerfTracker.stats().filteredChunkCacheMisses++;
@@ -240,6 +245,42 @@ public class FilteredChunkCache {
             ts.gridGenerateCount++;
             ts.gridGenerateNanos += (System.nanoTime() - t0);
         }
+    }
+
+    /**
+     * Non-blocking check for async chunk schedulers (such as C2ME):
+     * <ul>
+     *   <li>Returns {@code null} immediately when the chunk is already cached or when this caller is
+     *       the first chunk in a cold 4x4 region (ensuring guaranteed forward progress).</li>
+     *   <li>If another worker is already generating this 4x4 region (or an overlapping glacier/waterfall
+     *       tile), helps extract any remaining raw chunks cooperatively and returns the in-flight
+     *       completion future so the scheduler can run independent chunks instead of parking a worker thread.</li>
+     * </ul>
+     */
+    @Nullable
+    public CompletableFuture<Void> awaitInFlightRegionAsync(int chunkX, int chunkZ) {
+        long chunkKey = PosUtil.pack(chunkX, chunkZ);
+        long gen = this.generation.id();
+        WorldgenThreadCaches.ChunkMru mru = WorldgenThreadCaches.current().filteredChunkMru;
+        if (mru.matchesPresent(gen, chunkKey) || this.cache.containsKey(chunkKey)) {
+            return null;
+        }
+
+        int regionChunkX = chunkX & ~REGION_MASK;
+        int regionChunkZ = chunkZ & ~REGION_MASK;
+        long regionKey = PosUtil.pack(regionChunkX, regionChunkZ);
+
+        InFlightRegion inFlight = this.inFlightRegions.get(regionKey);
+        if (inFlight != null && !inFlight.regionFuture.isDone()) {
+            inFlight.helpExtractRawChunks(this.context != null ? this.context.rawChunkCache : null);
+            return inFlight.regionFuture.isDone() ? null : inFlight.regionFuture;
+        }
+
+        Tiles tiles = Tiles.of(this.context);
+        if (tiles != null) {
+            return tiles.awaitInFlightTileForRegion(regionChunkX, regionChunkZ);
+        }
+        return null;
     }
 
     public Cell[] getIfPresent(int chunkX, int chunkZ) {

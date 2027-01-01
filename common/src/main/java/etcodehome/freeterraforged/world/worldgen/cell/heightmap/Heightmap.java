@@ -122,18 +122,7 @@ public record Heightmap(
 		if (!WorldgenPerfTracker.ACTIVE) {
 			this.applyTerrainBatch(cells, xs, zs, count);
 			if (includeRivers) {
-				int lastContX = Integer.MIN_VALUE;
-				int lastContZ = Integer.MIN_VALUE;
-				Rivermap lastRivermap = null;
-				for (int i = 0; i < count; i++) {
-					Cell cell = cells[i];
-					if (lastRivermap == null || cell.continentX != lastContX || cell.continentZ != lastContZ) {
-						lastContX = cell.continentX;
-						lastContZ = cell.continentZ;
-						lastRivermap = this.continent.getRivermap(cell);
-					}
-					this.applyRivers(cell, xs[i], zs[i], lastRivermap);
-				}
+				this.applyRiversBatch(cells, xs, zs, count);
 			}
 			this.applyClimateBatch(cells, xs, zs, count, applyClimate);
 			return;
@@ -143,18 +132,7 @@ public record Heightmap(
 		this.applyTerrainBatch(cells, xs, zs, count);
 		long t1 = System.nanoTime();
 		if (includeRivers) {
-			int lastContX = Integer.MIN_VALUE;
-			int lastContZ = Integer.MIN_VALUE;
-			Rivermap lastRivermap = null;
-			for (int i = 0; i < count; i++) {
-				Cell cell = cells[i];
-				if (lastRivermap == null || cell.continentX != lastContX || cell.continentZ != lastContZ) {
-					lastContX = cell.continentX;
-					lastContZ = cell.continentZ;
-					lastRivermap = this.continent.getRivermap(cell);
-				}
-				this.applyRivers(cell, xs[i], zs[i], lastRivermap);
-			}
+			this.applyRiversBatch(cells, xs, zs, count);
 		}
 		long t2 = System.nanoTime();
 		this.applyClimateBatch(cells, xs, zs, count, applyClimate);
@@ -280,6 +258,38 @@ public record Heightmap(
 		cell.terrainErosion = cell.erosion;
         rivermap.apply(cell, x, z);
         VolcanoPopulator.modifyVolcanoType(cell, this.levels);
+	}
+
+	/**
+	 * Strip-batched equivalent of {@link #applyRivers(Cell, float, float, Rivermap)} over contiguous
+	 * cell arrays, preserving bit-identical carving output while amortizing bucket lookup, reach
+	 * culling, and micro-warp noise across each same-continent run.
+	 */
+	public void applyRiversBatch(Cell[] cells, float[] xs, float[] zs, int count) {
+		int i = 0;
+		while (i < count) {
+			Cell first = cells[i];
+			int contX = first.continentX;
+			int contZ = first.continentZ;
+			int runStart = i;
+			i++;
+			while (i < count) {
+				Cell c = cells[i];
+				if (c.continentX != contX || c.continentZ != contZ) {
+					break;
+				}
+				i++;
+			}
+			int runLen = i - runStart;
+			for (int k = runStart; k < i; k++) {
+				cells[k].terrainErosion = cells[k].erosion;
+			}
+			Rivermap rivermap = this.continent.getRivermap(contX, contZ);
+			rivermap.applyBatch(cells, xs, zs, runStart, runLen);
+			for (int k = runStart; k < i; k++) {
+				VolcanoPopulator.modifyVolcanoType(cells[k], this.levels);
+			}
+		}
 	}
 	
 	public void applyClimate(Cell cell, float x, float z, boolean applyClimate) {

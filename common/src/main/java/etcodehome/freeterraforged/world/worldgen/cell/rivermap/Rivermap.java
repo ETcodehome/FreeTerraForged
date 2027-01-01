@@ -52,6 +52,12 @@ public class Rivermap implements ExpiringEntry {
         }
     }
 
+    public void applyBatch(Cell[] cells, float[] xs, float[] zs, int start, int count) {
+        if (this.voronoiCarver != null && count > 0) {
+            this.voronoiCarver.applyBatch(cells, xs, zs, start, count);
+        }
+    }
+
     @Override
     public long getTimestamp() {
         return this.timestamp;

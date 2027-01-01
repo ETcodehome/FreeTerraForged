@@ -11,11 +11,11 @@ import etcodehome.freeterraforged.world.worldgen.noise.NoiseUtil;
  * Immutable per-continent hydrological network produced by {@link VoronoiHydrologySolver}.
  *
  * <p>Stores directed, strictly monotonic river reaches, exorheic/endorheic lake basins, and a
- * 256-block uniform spatial hash grid for O(1) allocation-free chunk carving queries.
+ * 64-block uniform spatial hash grid for O(1) allocation-free chunk carving queries.
  */
 public final class HydrologyGraph {
 
-    public static final int BUCKET_SHIFT = 7; // 128 blocks per spatial bucket
+    public static final int BUCKET_SHIFT = 6; // 64 blocks per spatial bucket
     public static final int BUCKET_SIZE = 1 << BUCKET_SHIFT;
 
     /**
@@ -1319,6 +1319,12 @@ public final class HydrologyGraph {
         int bo = bucketIdx << 2;
         return wx >= bucketBounds[bo] && wx <= bucketBounds[bo + 2]
                 && wz >= bucketBounds[bo + 1] && wz <= bucketBounds[bo + 3];
+    }
+
+    public boolean overlapsBucketActiveBounds(int bucketIdx, float minX, float minZ, float maxX, float maxZ) {
+        int bo = bucketIdx << 2;
+        return maxX >= bucketBounds[bo] && minX <= bucketBounds[bo + 2]
+                && maxZ >= bucketBounds[bo + 1] && minZ <= bucketBounds[bo + 3];
     }
 
     public int[] getBucketLakeCellsByIndex(int bucketIdx) {
