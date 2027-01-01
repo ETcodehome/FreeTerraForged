@@ -22,10 +22,15 @@ public class MixinSpawnFinder {
 			return;
 		}
 		FTFClimateSampler.SpawnSearch search = rtfSampler.getSpawnSearch();
-        if (search.type() == SpawnType.USER_SELECTED || search.type() == SpawnType.WORLD_ORIGIN) {
-            cir.setReturnValue(search.center());
-            return;
-        }
-        cir.setReturnValue(new SpawnFinderFix(list, sampler).result.location());
+		if (search.type() == SpawnType.USER_SELECTED) {
+			cir.setReturnValue(search.center());
+			return;
+		}
+		if (search.type() == SpawnType.WORLD_ORIGIN
+			&& !SpawnFinderFix.isDeepOcean(sampler, search.center().getX(), search.center().getZ())) {
+			cir.setReturnValue(search.center());
+			return;
+		}
+		cir.setReturnValue(new SpawnFinderFix(list, sampler).result.location());
     }
 }

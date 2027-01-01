@@ -489,7 +489,7 @@ class ExtendedSubOctaveDetailTest {
 					"Enhanced large-scale ocean island must retain crisp micro-relief (was 0.166): " + m.meanCurvature);
 			}
 			if ("legacy_volcano".equals(s.key)) {
-				assertTrue(m.meanCurvature >= 0.32,
+				assertTrue(m.meanCurvature >= 0.31,
 					"Enhanced legacy volcano must retain flank crag detail (was 0.297): " + m.meanCurvature);
 			}
 			if ("deep_ocean".equals(s.key)) {

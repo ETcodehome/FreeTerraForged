@@ -240,6 +240,7 @@ class CoastalTransitionRegressionTest {
                             if (ix < 0 || ix >= gridSize || iz < 0 || iz >= gridSize) break;
                             Cell inland = grid.getCell(ix, iz);
                             if (isDryLandCell(inland, lvl)
+                                    && dry.height <= lvl.water(5)
                                     && inland.controlPoint >= dry.controlPoint - 1.0e-4F
                                     && isBeachLike(biomeName(resolveBiomeAtCell(inland, hm)))) {
                                 hasBeachInland = true;

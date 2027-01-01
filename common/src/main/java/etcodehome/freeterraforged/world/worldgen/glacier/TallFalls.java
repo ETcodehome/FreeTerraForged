@@ -1,5 +1,6 @@
 package etcodehome.freeterraforged.world.worldgen.glacier;
 
+import etcodehome.freeterraforged.concurrent.ThreadPools;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Heightmap;
@@ -16,6 +17,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Seldom a stream comes over a great cliff in one fall, as at Angel Falls. The planned rivers go round such cliffs, so each of these is
@@ -137,6 +140,9 @@ final class TallFalls {
     private record Cliff(float x, float z, float dirX, float dirZ, float drop) {
     }
 
+    private record TakenSnapshot(Cliff[] taken, float[] tall) {
+    }
+
     /** The plan with the streams of the tall falls in it. */
     static HydrologyGraph add(HydrologyGraph graph, Heightmap heightmap, RiverSettings settings, long seed, int continentX, int continentZ) {
       int w = (graph.domainMaxX - graph.domainMinX) / 64;
@@ -214,44 +220,101 @@ final class TallFalls {
                }
             }
 
-            RiverReach[] made = new RiverReach[look.size()];
+            int count = look.size();
+            int rounds = (count + BATCH - 1) / BATCH;
+            RiverReach[] made = new RiverReach[count];
+            boolean[] evaluated = new boolean[count];
+            AtomicInteger[] roundDone = new AtomicInteger[rounds];
+            for (int r = 0; r < rounds; r++) {
+               roundDone[r] = new AtomicInteger();
+            }
+            AtomicInteger nextIdx = new AtomicInteger();
+            AtomicReference<TakenSnapshot> snapshot = new AtomicReference<>(new TakenSnapshot(new Cliff[0], new float[0]));
+            Object finalizeLock = new Object();
+            int[] finalizedRound = new int[] { -1 };
 
-            for (int from = 0; from < made.length; from += 16) {
-               int start = from;
-               int to = Math.min(made.length, from + 16);
-               Ground.each(to - from, kx -> {
-                  TallFalls.Cliff cx = look.get(start + kx);
-                  if (tallestBy(taken, falls, cx) * 1.2F < cx.drop / luck(cx.x, cx.z, seed)) {
+            // Pipelined work-stealing across rounds of BATCH: workers claim cliffs in order without waiting at
+            // round barriers, while each completed round finalizes sequentially and publishes updated pruning bounds
+            // so doomed cliffs in later rounds are skipped on low-core and contended pools alike.
+            boolean onHydroPool = Thread.currentThread().getName().startsWith("FTF Hydrology");
+            int workers = count < 8 || onHydroPool ? 1 : Math.min(ThreadPools.availableProcessors(), count);
+            ThreadPools.runParallel(ThreadPools.HYDROLOGY, workers, wIdx -> {
+               while (true) {
+                  int k = nextIdx.getAndIncrement();
+                  if (k >= count) {
+                     break;
+                  }
+                  TallFalls.Cliff cx = look.get(k);
+                  TakenSnapshot snap = snapshot.get();
+                  if (tallestBy(snap.taken(), snap.tall(), cx) * TALLER < cx.drop / luck(cx.x, cx.z, seed)) {
                      TallFalls at = new TallFalls(heightmap, continentX, continentZ, open, carver, least);
                      TallFalls.Cliff lip = at.lip(cx);
-                     made[start + kx] = lip == null ? null : at.stream(lip, graph, settings, seed);
+                     made[k] = lip == null ? null : at.stream(lip, graph, settings, seed);
+                     evaluated[k] = true;
                   }
-               });
-               List<Integer> order = new ArrayList<>();
 
-               for (int k = from; k < to; k++) {
-                  if (made[k] != null) {
-                     order.add(k);
-                  }
-               }
+                  int r = k / BATCH;
+                  int roundSize = Math.min(BATCH, count - r * BATCH);
+                  if (roundDone[r].incrementAndGet() == roundSize) {
+                     synchronized (finalizeLock) {
+                        while (finalizedRound[0] + 1 < rounds) {
+                           int nr = finalizedRound[0] + 1;
+                           int nrSize = Math.min(BATCH, count - nr * BATCH);
+                           if (roundDone[nr].get() < nrSize) {
+                              break;
+                           }
+                           int from = nr * BATCH;
+                           int to = from + nrSize;
+                           List<Integer> order = new ArrayList<>();
+                           for (int idx = from; idx < to; idx++) {
+                              TallFalls.Cliff c = look.get(idx);
+                              if (tallestBy(taken, falls, c) * TALLER < c.drop / luck(c.x, c.z, seed)) {
+                                 if (!evaluated[idx]) {
+                                    TallFalls at = new TallFalls(heightmap, continentX, continentZ, open, carver, least);
+                                    TallFalls.Cliff lip = at.lip(c);
+                                    made[idx] = lip == null ? null : at.stream(lip, graph, settings, seed);
+                                    evaluated[idx] = true;
+                                 }
+                                 if (made[idx] != null) {
+                                    order.add(idx);
+                                 }
+                              } else {
+                                 made[idx] = null;
+                              }
+                           }
 
-               order.sort((a, b) -> Float.compare(Extra.of(made[b]).bowl.tall(), Extra.of(made[a]).bowl.tall()));
+                           order.sort((a, b) -> Float.compare(Extra.of(made[b]).bowl.tall(), Extra.of(made[a]).bowl.tall()));
 
-               for (int kx : order) {
-                  TallFalls.Cliff cx = look.get(kx);
-                  if (Extra.of(made[kx]).bowl.tall() > tallestBy(taken, falls, cx) * 1.2F) {
-                     for (int o = taken.size() - 1; o >= 0; o--) {
-                        if (Math.hypot(taken.get(o).x - cx.x, taken.get(o).z - cx.z) < 2800.0) {
-                           taken.remove(o);
-                           falls.remove(o);
+                           boolean takenChanged = false;
+                           for (int idx : order) {
+                              TallFalls.Cliff c = look.get(idx);
+                              if (Extra.of(made[idx]).bowl.tall() > tallestBy(taken, falls, c) * TALLER) {
+                                 for (int o = taken.size() - 1; o >= 0; o--) {
+                                    if (Math.hypot(taken.get(o).x - c.x, taken.get(o).z - c.z) < APART) {
+                                       taken.remove(o);
+                                       falls.remove(o);
+                                    }
+                                 }
+                                 taken.add(c);
+                                 falls.add(made[idx]);
+                                 takenChanged = true;
+                              }
+                           }
+
+                           if (takenChanged) {
+                              Cliff[] tArr = taken.toArray(new Cliff[0]);
+                              float[] hArr = new float[tArr.length];
+                              for (int o = 0; o < tArr.length; o++) {
+                                 hArr[o] = Extra.of(falls.get(o)).bowl.tall();
+                              }
+                              snapshot.set(new TakenSnapshot(tArr, hArr));
+                           }
+                           finalizedRound[0] = nr;
                         }
                      }
-
-                     taken.add(cx);
-                     falls.add(made[kx]);
                   }
                }
-            }
+            });
 
             if (taken.isEmpty()) {
                return graph;
@@ -294,6 +357,16 @@ final class TallFalls {
         return tall;
     }
 
+    private static float tallestBy(Cliff[] taken, float[] fallsTall, Cliff c) {
+        float tall = 0.0F;
+        for (int o = 0; o < taken.length; o++) {
+            if (Math.hypot(taken[o].x - c.x, taken[o].z - c.z) < APART) {
+                tall = Math.max(tall, fallsTall[o]);
+            }
+        }
+        return tall;
+    }
+
     private static boolean near(List<Cliff> all, Cliff c, double apart) {
         for (Cliff o : all) {
             if (Math.hypot(o.x - c.x, o.z - c.z) < apart) {
@@ -328,6 +401,9 @@ final class TallFalls {
       }
    }
 
+    /** More than {@link #lip} can count for a place beyond how far the land falls there: 18 for the edge, 8 for the dip, and room for rounding. */
+    private static final float MOST_EXTRA = 31.0F;
+
     /** Where exactly the cliff near a place begins, and which way it faces, or null where the land comes down too slowly. */
     private Cliff lip(Cliff c) {
         float bestX = 0.0F, bestZ = 0.0F, bestDx = 0.0F, bestDz = 0.0F, best = 0.0F, drop = 0.0F;
@@ -337,8 +413,12 @@ final class TallFalls {
             for (int side = -56; side <= 56; side += 8) {
                 for (int s = -32; s <= 56; s += 6) {
                     float x = c.x + dx * s - dz * side, z = c.z + dz * s + dx * side, top = this.land(x, z);
+                    // (foreign/hot terrain, too low, or no match for the best even with the sea at its foot: no need to look further)
+                    if (top > 0.5F * OTHER || top - this.sea < this.least || top - this.sea + MOST_EXTRA <= best) {
+                        continue;
+                    }
                     float foot = Math.max(this.sea, this.land(x + dx * FOOT, z + dz * FOOT)), fall = top - foot;
-                    if (fall < this.least || top > 0.5F * OTHER) {
+                    if (fall < this.least || fall + MOST_EXTRA <= best) {
                         continue;
                     }
                     // right at the edge: steep from here on, and not yet before; low for the cliff's edge, where a stream would come
