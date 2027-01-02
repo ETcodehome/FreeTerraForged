@@ -421,6 +421,26 @@ final class DeltaSynthesizer {
                 }
                 deltaRadius = centerShore + maxProtrusion;
 
+                // Re-verify separation against previously placed deltas using finalized deltaRadius
+                // and recentered seaward axis so adjacent emergent delta arcs never collide.
+                float finalMouthX = apexX + dirX * deltaRadius * 0.85F;
+                float finalMouthZ = apexZ + dirZ * deltaRadius * 0.85F;
+                boolean collidesFinal = false;
+                for (HydrologyGraph.DeltaFan existing : deltaList) {
+                    float exMouthX = existing.apexX + existing.dirX * existing.deltaRadius * 0.85F;
+                    float exMouthZ = existing.apexZ + existing.dirZ * existing.deltaRadius * 0.85F;
+                    float mdx = finalMouthX - exMouthX;
+                    float mdz = finalMouthZ - exMouthZ;
+                    float minFinalSep = Math.max(220.0F, (deltaRadius + existing.deltaRadius) * 1.15F);
+                    if (mdx * mdx + mdz * mdz < minFinalSep * minFinalSep) {
+                        collidesFinal = true;
+                        break;
+                    }
+                }
+                if (collidesFinal) {
+                    continue;
+                }
+
                 // Build organic arcuate delta front: pushes shoreline out smoothly at the center
                 // and tapers tangentially back to zero protrusion at the lateral flanks (+/-halfAngle).
                 float[] rawFrontArr = new float[SECTOR_COUNT];
@@ -1325,8 +1345,8 @@ final class DeltaSynthesizer {
             }
         }
 
-        if (primaries.size() < 2) {
-            return primaries.size();
+        if (primaries.size() < 2 || (!Float.isNaN(viaConfX) && !routedViaConf)) {
+            return 0;
         }
 
         // Tier 2: Mid-delta secondary bifurcations branching off primary distributaries (starting inside the inland wedge)

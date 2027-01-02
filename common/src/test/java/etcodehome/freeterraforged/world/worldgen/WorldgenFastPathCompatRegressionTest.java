@@ -485,5 +485,81 @@ class WorldgenFastPathCompatRegressionTest {
 		);
 		assertEquals(SolidCellFastFillSpec.DIRECT_ALL_NEGATIVE, noodleRes);
 		assertEquals(-0.08D + 1.5D * 0.02D, out[0], 1.0E-12D);
+
+		// C2ME opts-dfc regression guard: wrapping router density functions in opaque compiled nodes
+		// that honor IBlendingAwareVisitor must unwrap back to the exact uncompiled AST so
+		// SolidCellFastFillSpec.analyze(...) and initialDensity monotonicity stay active.
+		net.minecraft.world.level.levelgen.NoiseRouter compiledRouter = new net.minecraft.world.level.levelgen.NoiseRouter(
+			zero, zero, zero, zero, zero, zero, zero, zero, zero, zero,
+			new MockCompiledDensityFunction(slopedCheese),
+			new MockCompiledDensityFunction(finalDensity),
+			new MockCompiledDensityFunction(oreVeininess),
+			new MockCompiledDensityFunction(oreVein),
+			zero
+		);
+		assertNull(
+			SolidCellFastFillSpec.analyze(compiledRouter),
+			"Without unwrapping, opaque compiled finalDensity must not match"
+		);
+		net.minecraft.world.level.levelgen.NoiseRouter unwrapped = SolidCellFastFillSpec.unwrapCompiledRouter(
+			compiledRouter,
+			MockCompiledDensityFunction.class.getName(),
+			MockBlendingAwareVisitor.class.getName(),
+			"com.nonexistent.NoiseRouterExtension"
+		);
+		assertNotNull(unwrapped);
+		assertEquals(finalDensity, unwrapped.finalDensity(), "Unwrapped finalDensity must match original AST");
+		assertEquals(slopedCheese, unwrapped.initialDensityWithoutJaggedness(), "Unwrapped initialDensity must match original AST");
+		assertNotNull(
+			SolidCellFastFillSpec.analyze(unwrapped),
+			"Unwrapped C2ME-compiled FTF NoiseRouter must retain SolidCellFastFillSpec"
+		);
+	}
+
+	/** Mirrors C2ME opts-dfc's IBlendingAwareVisitor contract for unit testing router unwrapping. */
+	public interface MockBlendingAwareVisitor {
+		boolean c2me$isBlendingEnabled();
+	}
+
+	/** Mirrors C2ME opts-dfc's CompiledDensityFunction mapAll/fallback behavior. */
+	static final class MockCompiledDensityFunction implements DensityFunction {
+		private final DensityFunction fallback;
+
+		MockCompiledDensityFunction(DensityFunction fallback) {
+			this.fallback = fallback;
+		}
+
+		@Override
+		public double compute(FunctionContext context) {
+			return this.fallback.compute(context);
+		}
+
+		@Override
+		public void fillArray(double[] array, ContextProvider provider) {
+			this.fallback.fillArray(array, provider);
+		}
+
+		@Override
+		public DensityFunction mapAll(Visitor visitor) {
+			if (visitor instanceof MockBlendingAwareVisitor bv && bv.c2me$isBlendingEnabled()) {
+				return this.fallback.mapAll(visitor);
+			}
+			return new MockCompiledDensityFunction(this.fallback.mapAll(visitor));
+		}
+
+		@Override
+		public double minValue() {
+			return Double.MIN_VALUE;
+		}
+
+		@Override
+		public double maxValue() {
+			return Double.MAX_VALUE;
+		}
+
+		@Override
+		public net.minecraft.util.KeyDispatchDataCodec<? extends DensityFunction> codec() {
+			throw new UnsupportedOperationException();
+		}
 	}
 }

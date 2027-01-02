@@ -127,7 +127,9 @@ public class HydrologyTopologyRealismTest {
         HydrologyGraph graph = rm.getHydrologyGraph();
         assertNotNull(graph, "Expected hydrology graph for seed " + seed);
 
-        // Maximum allowed 1-block water-surface drop where a LAKE cell directly borders a RIVER cell.
+        // Maximum allowed 1-block water-surface drop where a LAKE cell directly borders an OUTFLOWING RIVER cell.
+        // An INFLOWING river cell (flow pointing into the lake) or any reach vertex inside a flooded lake basin
+        // must NEVER sit below the lake surface (drop > 0 is an uphill monotonicity violation, Issue #518).
         final int maxAllowedLakeRiverDrop = 1;
         final int[] dx4 = { 1, -1, 0, 0 };
         final int[] dz4 = { 0, 0, 1, -1 };
@@ -135,12 +137,15 @@ public class HydrologyTopologyRealismTest {
         int lakesWithOverlap = 0;
         int transitionCellsChecked = 0;
         int sheerLakeAboveRiverDrops = 0;
+        int uphillRiverIntoLakeSteps = 0;
         int maxDrop = 0;
         String worstDropDesc = "none";
+        String worstUphillDesc = "none";
 
         int insideLakeLowerRiverVerts = 0;
         int maxGraphDrop = 0;
         String worstGraphDesc = "none";
+        Cell rawProbe = new Cell();
 
         for (HydrologyGraph.LakeBasin lake : graph.lakes) {
             int lakeGraphY = levels.scale(lake.waterY);
@@ -156,19 +161,22 @@ public class HydrologyTopologyRealismTest {
                     continue;
                 }
 
-                // 1. Graph-level check: reach vertices inside the flooded lake basin must not sit below lake.waterY
+                // 1. Graph-level check: reach vertices inside the flooded lake basin must never sit below lake.waterY
                 for (int k = 0; k < reach.xs.length; k++) {
                     float vx = reach.xs[k];
                     float vz = reach.zs[k];
                     if (vx < lake.minX || vx > lake.maxX || vz < lake.minZ || vz > lake.maxZ) continue;
                     boolean inLake = lake.basinMask != null
-                            ? lake.sampleMask(vx, vz) >= 0.48F
-                            : false;
+                            && lake.sampleMask(vx, vz) >= 0.48F;
                     if (inLake) {
+                        ctx.heightmap.applyTerrain(rawProbe.reset(), vx, vz);
+                        if (rawProbe.height >= lake.waterY) {
+                            continue;
+                        }
                         lakeHadReach = true;
                         int reachY = levels.scale(Math.max(levels.water, reach.waterY[k]));
                         int drop = lakeGraphY - reachY;
-                        if (drop > maxAllowedLakeRiverDrop) {
+                        if (drop > 0) {
                             insideLakeLowerRiverVerts++;
                             if (drop > maxGraphDrop) {
                                 maxGraphDrop = drop;
@@ -238,6 +246,25 @@ public class HydrologyTopologyRealismTest {
                                                 lake.id, lx, lz, lakeY, reach.id, reach.strahlerOrder, rx, rz, riverY, drop);
                                     }
                                 }
+                                if (drop > 0) {
+                                    Cell riverCell = aRiver ? cellA : cellB;
+                                    if (riverCell.hasFlow) {
+                                        int lx = aLake ? px : qx;
+                                        int lz = aLake ? pz : qz;
+                                        int rx = aRiver ? px : qx;
+                                        int rz = aRiver ? pz : qz;
+                                        double theta = ((riverCell.flowAngle & 31) / 32.0) * (Math.PI * 2.0);
+                                        float dotIntoLake = (float) (Math.cos(theta) * (lx - rx) + Math.sin(theta) * (lz - rz));
+                                        if (dotIntoLake > 0.35F) {
+                                            uphillRiverIntoLakeSteps++;
+                                            if ("none".equals(worstUphillDesc)) {
+                                                worstUphillDesc = String.format(Locale.ROOT,
+                                                        "river#%d (%d,%d riverY=%d) flowing into lake#%d (%d,%d lakeY=%d) uphill=%d blk (dot=%.2f)",
+                                                        reach.id, rx, rz, riverY, lake.id, lx, lz, lakeY, drop, dotIntoLake);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -251,16 +278,20 @@ public class HydrologyTopologyRealismTest {
         String summary = String.format(Locale.ROOT,
                 "Seed %d | lakes=%d (withOverlappingReaches=%d) | transitionPairs=%d | "
                         + "sheerLakeAboveRiverDrops=%d (maxDrop=%d blk, worst=%s) | "
+                        + "uphillRiverIntoLakeSteps=%d (worstUphill=%s) | "
                         + "graphLowerRiverInsideLake=%d (maxGraphDrop=%d blk, worstGraph=%s)",
                 seed, graph.lakes.length, lakesWithOverlap, transitionCellsChecked,
                 sheerLakeAboveRiverDrops, maxDrop, worstDropDesc,
+                uphillRiverIntoLakeSteps, worstUphillDesc,
                 insideLakeLowerRiverVerts, maxGraphDrop, worstGraphDesc);
         System.out.println("[LakeRiverTransitionAudit] " + summary);
 
         assertEquals(0, sheerLakeAboveRiverDrops,
                 "Sheer water-surface drop detected where lake water is higher than an adjoining river: " + summary);
+        assertEquals(0, uphillRiverIntoLakeSteps,
+                "River water flows uphill into a higher adjoining lake: " + summary);
         assertEquals(0, insideLakeLowerRiverVerts,
-                "River reach vertices inside a lake basin sit below the lake surface: " + summary);
+                "River reach vertices inside a flooded lake basin sit below the lake surface: " + summary);
     }
 
     private static void auditRiverEmbankmentWalls(GeneratorContext ctx, long seed) throws IOException {
