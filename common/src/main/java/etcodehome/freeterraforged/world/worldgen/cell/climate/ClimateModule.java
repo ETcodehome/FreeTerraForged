@@ -171,7 +171,13 @@ public class ClimateModule {
 		} else if (climateSettings.moisture.type == ClimateSettings.RangeValue.NoiseType.SIN) {
 			moistureSource = new LegacyTemperature(1.0F / moistScale, 1);
 		} else {
-			moistureSource = climateSettings.moisture.type.buildSource(moistureSeed.next(), moistScale, 1);
+			moistureSource = climateSettings.moisture.type.buildSource(
+				moistureSeed.next(),
+				moistScale,
+				climateSettings.moisture.scale,
+				1,
+				biomeFreq
+			);
 		}
 
 		Noise moisture = new LegacyMoisture(moistureSource, climateSettings.moisture.falloff);
@@ -187,7 +193,13 @@ public class ClimateModule {
 		if (climateSettings.temperature.type == ClimateSettings.RangeValue.NoiseType.SIN) {
 			temperature = new LegacyTemperature(1.0F / tempScale, climateSettings.temperature.falloff);
 		} else {
-			Noise tempSource = climateSettings.temperature.type.buildSource(tempSeed.next(), tempScale, 2);
+			Noise tempSource = climateSettings.temperature.type.buildSource(
+				tempSeed.next(),
+				tempScale,
+				climateSettings.temperature.scale,
+				2,
+				biomeFreq
+			);
 			temperature = new LegacyMoisture(tempSource, climateSettings.temperature.falloff);
 		}
 		temperature = climateSettings.temperature.apply(temperature);

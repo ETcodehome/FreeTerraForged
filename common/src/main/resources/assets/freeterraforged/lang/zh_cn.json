@@ -564,6 +564,8 @@
   "freeterraforged.gui.button.climateNoiseType.VARIED_EQUATOR": "单一赤道带（含区域变化）",
   "freeterraforged.gui.button.climateNoiseType.MODULO_EQUATOR": "重复赤道带",
   "freeterraforged.gui.button.climateNoiseType.MODULO_VARIED_EQUATOR": "重复赤道带（含区域变化）",
+  "freeterraforged.gui.button.climateNoiseType.SINGLE_NORTH_SOUTH": "南北渐变",
+  "freeterraforged.gui.button.climateNoiseType.VARIED_NORTH_SOUTH": "南北渐变（含区域变化）",
   "freeterraforged.gui.button.climateNoiseType.SINGLE_RADIAL": "径向渐变",
   "freeterraforged.gui.button.climateNoiseType.VARIED_RADIAL": "径向渐变（含区域变化）",
   "freeterraforged.gui.button.climateNoiseType.MODULO_RADIAL": "同心环带",
