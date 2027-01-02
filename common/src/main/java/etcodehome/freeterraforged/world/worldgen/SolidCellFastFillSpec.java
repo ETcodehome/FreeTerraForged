@@ -630,8 +630,11 @@ public final class SolidCellFastFillSpec {
 	 */
 	@Nullable
 	public int[] resolveAndVerifyIndices(List<? extends DensityFunction> interpolators, int sampleX, int sampleZ) {
-		if (interpolators == null || interpolators.size() != this.totalInterpolators) {
+		if (interpolators == null || interpolators.size() < this.totalInterpolators) {
 			return null;
+		}
+		if (interpolators.size() > this.totalInterpolators) {
+			return this.resolveCompiledIndices(interpolators, sampleX, sampleZ); // a compiler made copies: the order says nothing
 		}
 		DensityFunction und = interpolators.get(this.undergroundIdx);
 		DensityFunction nood = this.noodleSelectorIdx >= 0 ? interpolators.get(this.noodleSelectorIdx) : null;
@@ -657,7 +660,12 @@ public final class SolidCellFastFillSpec {
 				this.oreVeinAIdx, this.oreVeinBIdx
 			};
 		}
-		// Check if an external density-function compiler (e.g. C2ME opts-dfc) replaced static bounds
+		return this.resolveCompiledIndices(interpolators, sampleX, sampleZ);
+	}
+
+	/** Finds the interpolators of a router that an external density-function compiler (e.g. C2ME opts-dfc) rebuilt. */
+	@Nullable
+	private int[] resolveCompiledIndices(List<? extends DensityFunction> interpolators, int sampleX, int sampleZ) {
 		if (this.compiledVerificationFailed) {
 			return null;
 		}
@@ -694,15 +702,15 @@ public final class SolidCellFastFillSpec {
 					actual[i][p] = target.compute(probes[p]);
 				}
 			}
-			int resolvedEnt = this.entrancesUncompiled != null ? findUniqueMatch(this.entrancesUncompiled, probes, actual) : -1;
-			int resolvedUnd = findUniqueMatch(this.undergroundUncompiled, probes, actual);
-			int resolvedNood = this.noodleSelectorUncompiled != null ? findUniqueMatch(this.noodleSelectorUncompiled, probes, actual) : -1;
-			int resolvedOre = findUniqueMatch(this.oreVeininessUncompiled, probes, actual);
-			int resolvedNThick = this.noodleThicknessUncompiled != null ? findUniqueMatch(this.noodleThicknessUncompiled, probes, actual) : -1;
-			int resolvedNRidgeA = this.noodleRidgeAUncompiled != null ? findUniqueMatch(this.noodleRidgeAUncompiled, probes, actual) : -1;
-			int resolvedNRidgeB = this.noodleRidgeBUncompiled != null ? findUniqueMatch(this.noodleRidgeBUncompiled, probes, actual) : -1;
-			int resolvedOreA = this.oreVeinAUncompiled != null ? findUniqueMatch(this.oreVeinAUncompiled, probes, actual) : -1;
-			int resolvedOreB = this.oreVeinBUncompiled != null ? findUniqueMatch(this.oreVeinBUncompiled, probes, actual) : -1;
+			int resolvedEnt = this.entrancesUncompiled != null ? findMatch(this.entrancesUncompiled, probes, actual, interpolators) : -1;
+			int resolvedUnd = findMatch(this.undergroundUncompiled, probes, actual, interpolators);
+			int resolvedNood = this.noodleSelectorUncompiled != null ? findMatch(this.noodleSelectorUncompiled, probes, actual, interpolators) : -1;
+			int resolvedOre = findMatch(this.oreVeininessUncompiled, probes, actual, interpolators);
+			int resolvedNThick = this.noodleThicknessUncompiled != null ? findMatch(this.noodleThicknessUncompiled, probes, actual, interpolators) : -1;
+			int resolvedNRidgeA = this.noodleRidgeAUncompiled != null ? findMatch(this.noodleRidgeAUncompiled, probes, actual, interpolators) : -1;
+			int resolvedNRidgeB = this.noodleRidgeBUncompiled != null ? findMatch(this.noodleRidgeBUncompiled, probes, actual, interpolators) : -1;
+			int resolvedOreA = this.oreVeinAUncompiled != null ? findMatch(this.oreVeinAUncompiled, probes, actual, interpolators) : -1;
+			int resolvedOreB = this.oreVeinBUncompiled != null ? findMatch(this.oreVeinBUncompiled, probes, actual, interpolators) : -1;
 			if ((this.entrancesUncompiled != null && resolvedEnt < 0)
 				|| resolvedUnd < 0
 				|| (this.noodleSelectorUncompiled != null && resolvedNood < 0)
@@ -738,10 +746,12 @@ public final class SolidCellFastFillSpec {
 		}
 	}
 
-	private static int findUniqueMatch(
+	/** The interpolator that gives the expected values, or -1. Several may: then they have to be copies of one another. */
+	private static int findMatch(
 		DensityFunction expected,
 		DensityFunction.SinglePointContext[] probes,
-		double[][] actual
+		double[][] actual,
+		List<? extends DensityFunction> interpolators
 	) {
 		double[] expectedValues = new double[probes.length];
 		for (int p = 0; p < probes.length; p++) {
@@ -757,13 +767,29 @@ public final class SolidCellFastFillSpec {
 				}
 			}
 			if (allMatch) {
-				if (match >= 0) {
+				if (match >= 0 && !areCopies(interpolators.get(match), interpolators.get(i), probes[0])) {
 					return -1; // Ambiguous match
 				}
-				match = i;
+				if (match < 0) {
+					match = i;
+				}
 			}
 		}
 		return match;
+	}
+
+	/** Whether two functions agree exactly at points spread over the world's height and some hundred blocks around. */
+	private static boolean areCopies(DensityFunction a, DensityFunction b, DensityFunction.SinglePointContext near) {
+		DensityFunction left = a instanceof DensityFunctions.MarkerOrMarked mm ? mm.wrapped() : a;
+		DensityFunction right = b instanceof DensityFunctions.MarkerOrMarked mm ? mm.wrapped() : b;
+		for (int i = 0; i < 48; i++) {
+			DensityFunction.SinglePointContext at = new DensityFunction.SinglePointContext(
+				near.blockX() + (i % 7) * 52 - 156, -60 + i * 7, near.blockZ() + (i % 5) * 68 - 136);
+			if (left.compute(at) != right.compute(at)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public boolean matchesInterpolatorBounds(int index, double expectedMin, double expectedMax, DensityFunction actual) {

@@ -32,6 +32,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
 import etcodehome.freeterraforged.tags.FTFBlockTags;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.FTFRandomState;
@@ -106,6 +107,7 @@ public class DecorateSnowFeature extends Feature<Config> {
 		boolean doSmooth = config.smooth() && generatorContext != null;
 		boolean doCoverPlants = doSmooth && config.coverPlants();
 		boolean doSnowUnderLeaves = config.snowUnderLeaves();
+		boolean cutElsewhere = generatorContext != null && RiverHandover.isHandedOver(generatorContext.heightmap);
 
 		if (generatorContext != null || doSnowUnderLeaves) {
 			Levels levels = generatorContext != null ? generatorContext.heightmap.levels() : null;
@@ -203,7 +205,7 @@ public class DecorateSnowFeature extends Feature<Config> {
 									}
 									if (cachedBiome.coldEnoughToSnow(pos)) {
 										boolean smoothHere = doSmooth && onNaturalSurface;
-										int snowLevel = smoothHere ? getSnowLevel(cell, levels, surfaceY) : 1;
+										int snowLevel = smoothHere && !(cutElsewhere && isCut(cell, levels, surfaceY)) ? getSnowLevel(cell, levels, surfaceY) : 1;
 										placeGroundSnow(chunk, pos, topAtSurface, snowLevel, smoothHere);
 										placedUnderLeafSnow = true;
 									}
@@ -223,7 +225,7 @@ public class DecorateSnowFeature extends Feature<Config> {
 							}
 						}
 
-						int snowLevel = getSnowLevel(cell, levels, pos.getY() - 1);
+						int snowLevel = cutElsewhere && isCut(cell, levels, pos.getY() - 1) ? 0 : getSnowLevel(cell, levels, pos.getY() - 1);
 						if (state.is(Blocks.SNOW)) {
 							if (!underLeaves || doSnowUnderLeaves) {
 								smoothSnow(chunk, pos, snowLevel);
@@ -515,6 +517,14 @@ public class DecorateSnowFeature extends Feature<Config> {
         }
     }
     
+    /**
+     * Whether the ground lies whole blocks under the cell's height: a river valley Reflowing Core cut. The cell's fraction
+     * of a block says nothing there, and would fill the missing block with snow.
+     */
+    static boolean isCut(Cell cell, Levels levels, int groundY) {
+        return levels.scale(cell.height) > groundY;
+    }
+
     static int getSnowLevel(Cell cell, Levels levels, int groundY) {
         float continuousHeight = cell.height / levels.unit;
         float depth = continuousHeight - groundY;

@@ -7,6 +7,8 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Presets;
 import etcodehome.freeterraforged.registries.FTFRegistries;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
+import etcodehome.freeterraforged.world.worldgen.cell.Cell;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
@@ -28,6 +30,33 @@ public class ReflowingRiversTest {
 	static void setUpRegistries() {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
+	}
+
+	@Test
+	@DisplayName("The height given to the core is the land chunks are made of, in any order, and NaN without a world")
+	void surfaceIsTheFilteredLand() {
+		RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+		Preset preset = Presets.makeFTFDefault();
+		HolderGetter<Noise> noises = preset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+
+		try (GeneratorContext ctx = new GeneratorContext(preset, noises, 42L)) {
+			ReflowingRivers.Rivers rivers = new ReflowingRivers.Rivers(null);
+			RiverCourses.Surface surface = rivers.surface();
+			assertTrue(Double.isNaN(surface.at(0, 0, false)), "no terrain bound yet");
+			rivers.bind(ctx);
+			for (int i = 0; i < 64; i++) {
+				int x = i * 37 - 900;
+				int z = 700 - i * 53;
+				double planned = surface.at(x, z, true);
+				double made = surface.at(x, z, false);
+				Cell[] chunk = ctx.filteredChunkCache.getFilteredChunk(x >> 4, z >> 4);
+				double filtered = (double) ChunkFilterGrid.getPaddedCell(chunk, x & 15, z & 15).height * ctx.levels.terrainScaleFactor + 1.0;
+				assertEquals(filtered, made, 0.0);
+				assertTrue(Double.isFinite(planned) && planned > 0.0 && planned < ctx.levels.worldHeight);
+			}
+			rivers.markClosed();
+			assertTrue(Double.isNaN(surface.at(0, 0, false)), "nothing is read from a closed world");
+		}
 	}
 
 	@Test

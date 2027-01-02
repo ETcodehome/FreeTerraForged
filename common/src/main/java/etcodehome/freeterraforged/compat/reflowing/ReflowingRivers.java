@@ -19,8 +19,10 @@ import etcodehome.freeterraforged.data.worldgen.preset.settings.RiverSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.continent.Continent;
+import etcodehome.freeterraforged.world.worldgen.cell.filter.ChunkFilterGrid;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.Rivermap;
 import etcodehome.freeterraforged.world.worldgen.cell.rivermap.voronoi.HydrologyGraph;
+import etcodehome.freeterraforged.world.worldgen.densityfunction.CellSampler;
 import etcodehome.freeterraforged.world.worldgen.runtime.TerraForgedChunkGenerator;
 import etcodehome.freeterraforged.world.worldgen.util.PosUtil;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -47,7 +49,7 @@ final class ReflowingRivers implements RiverCourses {
 				|| !Reflowing.api().hooks().riverCoursesCarved()) {
 			return false;
 		}
-		rivers.context = context;
+		rivers.bind(context);
 		return true;
 	}
 
@@ -68,6 +70,12 @@ final class ReflowingRivers implements RiverCourses {
 				open = null;
 			}
 		}
+	}
+
+	/** {@code TerraForgedChunkGenerator.getBaseHeight} asks for it. */
+	@Override
+	public boolean addsLandRise() {
+		return true;
 	}
 
 	@Override
@@ -122,6 +130,10 @@ final class ReflowingRivers implements RiverCourses {
 
 		Rivers(@Nullable ChunkGenerator generator) {
 			this.generator = generator;
+		}
+
+		void bind(GeneratorContext context) {
+			this.context = context;
 		}
 
 		void markDeclined() {
@@ -182,6 +194,32 @@ final class ReflowingRivers implements RiverCourses {
 				}
 			}
 			return out;
+		}
+
+		/** Asked by cores of API revision 18 and later; older ones never call it. */
+		@Override
+		public Surface surface() {
+			return this::landHeight;
+		}
+
+		/**
+		 * The first air over FTF's land. A chunk is made of the filtered land, so that is the answer wherever chunks are
+		 * made: the quick lookup returns it only where the chunk happens to be cached already.
+		 */
+		private double landHeight(int x, int z, boolean plan) {
+			GeneratorContext ctx = this.context;
+			if (ctx == null) {
+				return Double.NaN;
+			}
+			Cell cell = null;
+			if (!plan && ctx.filteredChunkCache != null) {
+				Cell[] chunk = ctx.filteredChunkCache.getFilteredChunk(x >> 4, z >> 4);
+				cell = chunk != null ? ChunkFilterGrid.getPaddedCell(chunk, x & 15, z & 15) : null;
+			}
+			if (cell == null) {
+				cell = CellSampler.getCachedOrLookup(ctx.lookup, x, z, false);
+			}
+			return (double) cell.height * ctx.levels.terrainScaleFactor + 1.0;
 		}
 
 		private static int nextProbe(int current, int end) {

@@ -118,6 +118,18 @@ public class SnowCoverVegetationTest {
     }
 
     @Test
+    @DisplayName("Ground a whole block or more under the cell's height counts as cut, FTF's own ground never does")
+    void testCutGround() {
+        Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
+        Cell cell = new Cell();
+        cell.height = 80.6F * levels.unit;
+        assertFalse(DecorateSnowFeature.isCut(cell, levels, 80));
+        assertFalse(DecorateSnowFeature.isCut(cell, levels, 81));
+        assertTrue(DecorateSnowFeature.isCut(cell, levels, 79));
+        assertTrue(DecorateSnowFeature.isCut(cell, levels, 78));
+    }
+
+    @Test
     @DisplayName("Verify getSnowLevel depth mapping accurately scales snow layers relative to continuous terrain height")
     void testSnowLevelDepthDerivation() {
         Levels levels = new Levels(Presets.makeFTFDefault().world().properties);
