@@ -69,6 +69,8 @@ public class ClimateSettings {
 			VARIED_EQUATOR("VARIED_EQUATOR"),
 			MODULO_EQUATOR("MODULO_EQUATOR"),
 			MODULO_VARIED_EQUATOR("MODULO_VARIED_EQUATOR"),
+			SINGLE_NORTH_SOUTH("SINGLE_NORTH_SOUTH"),
+			VARIED_NORTH_SOUTH("VARIED_NORTH_SOUTH"),
 			SINGLE_RADIAL("SINGLE_RADIAL"),
 			VARIED_RADIAL("VARIED_RADIAL"),
 			MODULO_RADIAL("MODULO_RADIAL"),
@@ -79,6 +81,10 @@ public class ClimateSettings {
 			WHITE("RAND");
 
 			public static final float GLOBE_BAND_SCALE_MULTIPLIER = 8.0F;
+			public static final int MIN_SCALE = 1;
+			public static final int MAX_SCALE = 20;
+			public static final float NORTH_SOUTH_MIN_HALF_SPAN_BLOCKS = 2_000.0F;
+			public static final float NORTH_SOUTH_MAX_HALF_SPAN_BLOCKS = 30_000_000.0F;
 			public static final Codec<NoiseType> CODEC = StringRepresentable.fromEnum(NoiseType::values);
 
 			private final String name;
@@ -92,9 +98,20 @@ public class ClimateSettings {
 				return this.name;
 			}
 
+			public static float northSouthHalfSpanBlocks(int scale) {
+				int clampedScale = Math.max(MIN_SCALE, scale);
+				double t = (double) (clampedScale - MIN_SCALE) / (double) (MAX_SCALE - MIN_SCALE);
+				double ratio = (double) NORTH_SOUTH_MAX_HALF_SPAN_BLOCKS / (double) NORTH_SOUTH_MIN_HALF_SPAN_BLOCKS;
+				double halfSpan = NORTH_SOUTH_MIN_HALF_SPAN_BLOCKS * Math.pow(ratio, t);
+				if (!Double.isFinite(halfSpan) || halfSpan > 1.0E12) {
+					return 1.0E12F;
+				}
+				return (float) halfSpan;
+			}
+
 			public boolean isUnwarped() {
 				return switch (this) {
-					case SINGLE_EQUATOR, MODULO_EQUATOR, SINGLE_RADIAL, MODULO_RADIAL -> true;
+					case SINGLE_EQUATOR, MODULO_EQUATOR, SINGLE_NORTH_SOUTH, SINGLE_RADIAL, MODULO_RADIAL -> true;
 					default -> false;
 				};
 			}
@@ -102,13 +119,19 @@ public class ClimateSettings {
 			public boolean skipsExternalWarp() {
 				return switch (this) {
 					case SINGLE_EQUATOR, VARIED_EQUATOR, MODULO_EQUATOR, MODULO_VARIED_EQUATOR,
+						SINGLE_NORTH_SOUTH, VARIED_NORTH_SOUTH,
 						SINGLE_RADIAL, VARIED_RADIAL, MODULO_RADIAL, MODULO_VARIED_RADIAL -> true;
 					default -> false;
 				};
 			}
 
 			public Noise buildSource(int seed, int scale, int octaves) {
+				return this.buildSource(seed, scale, scale, octaves, 1.0F);
+			}
+
+			public Noise buildSource(int seed, int scale, int rawScale, int octaves, float biomeFreq) {
 				float bandScale = Math.max(1, scale) * GLOBE_BAND_SCALE_MULTIPLIER;
+				float northSouthScale = northSouthHalfSpanBlocks(rawScale) * Math.max(1.0E-6F, biomeFreq);
 				return switch (this) {
 					case BILLOW -> Noises.billow(seed, scale, octaves);
 					case VORONOI -> Noises.worley(seed, scale);
@@ -126,6 +149,8 @@ public class ClimateSettings {
 					case VARIED_EQUATOR -> Noises.variedEquator(seed, bandScale, octaves, false);
 					case MODULO_EQUATOR -> Noises.equator(bandScale, true);
 					case MODULO_VARIED_EQUATOR -> Noises.variedEquator(seed, bandScale, octaves, true);
+					case SINGLE_NORTH_SOUTH -> Noises.northSouth(northSouthScale);
+					case VARIED_NORTH_SOUTH -> Noises.variedNorthSouth(seed, northSouthScale, octaves);
 					case SINGLE_RADIAL -> Noises.radial(bandScale, false);
 					case VARIED_RADIAL -> Noises.variedRadial(seed, bandScale, octaves, false);
 					case MODULO_RADIAL -> Noises.radial(bandScale, true);

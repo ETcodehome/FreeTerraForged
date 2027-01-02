@@ -32,6 +32,7 @@ public class Noises {
 		register("constant", Constant.CODEC);
 		register("sin", Sin.CODEC); 
 		register("equator", Equator.CODEC);
+		register("north_south", NorthSouth.CODEC);
 		register("radial", Radial.CODEC);
 		register("white", White.CODEC);
 		register("perlin", Perlin.CODEC);
@@ -110,6 +111,19 @@ public class Noises {
 	public static Noise variedEquator(int seed, float scale, int octaves, boolean repeating) {
 		float bandScale = Math.max(1.0F, scale);
 		return applyRegionalVariance(equator(bandScale, repeating), seed, bandScale, octaves);
+	}
+
+	public static Noise northSouth(int scale) {
+		return northSouth((float) scale);
+	}
+
+	public static Noise northSouth(float scale) {
+		return new NorthSouth(1.0F / Math.max(1.0E-4F, scale));
+	}
+
+	public static Noise variedNorthSouth(int seed, float scale, int octaves) {
+		float bandScale = Math.max(1.0E-4F, scale);
+		return applyRegionalVariance(northSouth(bandScale), seed, bandScale, octaves);
 	}
 
 	public static Noise radial(int scale) {

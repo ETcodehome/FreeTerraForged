@@ -60,7 +60,7 @@ class ClimateSettingsPage extends PresetEditorPage {
 			temperature.seedOffset = value;
 			this.regenerate();
 		});
-		this.temperatureScale = PresetWidgets.createIntSlider(temperature.scale, 1, 20, "freeterraforged.gui.slider.temperatureScale", (slider, value) -> {
+		this.temperatureScale = PresetWidgets.createIntSlider(temperature.scale, ClimateSettings.RangeValue.NoiseType.MIN_SCALE, ClimateSettings.RangeValue.NoiseType.MAX_SCALE, "freeterraforged.gui.slider.temperatureScale", (slider, value) -> {
 			temperature.scale = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;
@@ -105,7 +105,7 @@ class ClimateSettingsPage extends PresetEditorPage {
 			moisture.seedOffset = value;
 			this.regenerate();
 		});
-		this.moistureScale = PresetWidgets.createIntSlider(moisture.scale, 1, 20, "freeterraforged.gui.slider.moistureScale", (slider, value) -> {
+		this.moistureScale = PresetWidgets.createIntSlider(moisture.scale, ClimateSettings.RangeValue.NoiseType.MIN_SCALE, ClimateSettings.RangeValue.NoiseType.MAX_SCALE, "freeterraforged.gui.slider.moistureScale", (slider, value) -> {
 			moisture.scale = (int) slider.scaleValue(value);
 			this.regenerate();
 			return value;

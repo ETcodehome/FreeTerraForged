@@ -168,11 +168,13 @@ public class ClimateNoiseTypeTest {
 	}
 
 	@Test
-	@DisplayName("Equator, Radial, VariedEquator, and VariedRadial common Noise modules round-trip through Noise.DIRECT_CODEC")
+	@DisplayName("Equator, NorthSouth, Radial, and Varied common Noise modules round-trip through Noise.DIRECT_CODEC")
 	public void testCommonEquatorAndRadialNoiseCodecs() {
 		Noise[] noises = {
 			Noises.equator(16.0F, false),
 			Noises.equator(16.0F, true),
+			Noises.northSouth(16.0F),
+			Noises.variedNorthSouth(2468, 16.0F, 2),
 			Noises.radial(16.0F, false),
 			Noises.radial(16.0F, true),
 			Noises.variedEquator(1234, 16.0F, 2, false),
@@ -180,6 +182,15 @@ public class ClimateNoiseTypeTest {
 			Noises.variedRadial(5678, 16.0F, 2, false),
 			Noises.variedRadial(5678, 16.0F, 2, true)
 		};
+
+		float[] batchXs = new float[7];
+		float[] batchZs = new float[7];
+		float[] batchOut = new float[7];
+		for (int i = 0; i < 7; i++) {
+			int k = i - 3;
+			batchXs[i] = k * 5.25F;
+			batchZs[i] = k * -4.75F;
+		}
 
 		for (Noise original : noises) {
 			JsonElement encoded = Noise.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, original)
@@ -191,11 +202,15 @@ public class ClimateNoiseTypeTest {
 
 			assertEquals(0.0F, decoded.minValue(), 1.0E-6F);
 			assertEquals(1.0F, decoded.maxValue(), 1.0E-6F);
-			for (int i = -3; i <= 3; i++) {
-				float x = i * 5.25F;
-				float z = i * -4.75F;
-				assertEquals(original.compute(x, z, 0), decoded.compute(x, z, 0), 1.0E-6F,
+			decoded.computeBatch(batchXs, batchZs, batchOut, batchXs.length, 0);
+			for (int i = 0; i < batchXs.length; i++) {
+				float x = batchXs[i];
+				float z = batchZs[i];
+				float expected = original.compute(x, z, 0);
+				assertEquals(expected, decoded.compute(x, z, 0), 1.0E-6F,
 					"Decoded noise must match original at (" + x + ", " + z + ")");
+				assertEquals(expected, batchOut[i], 1.0E-6F,
+					"computeBatch must match compute at (" + x + ", " + z + ")");
 			}
 		}
 	}
@@ -435,7 +450,198 @@ public class ClimateNoiseTypeTest {
 	}
 
 	@Test
-	@DisplayName("NoiseType cycle order places equator/radial variants after standard noises and before cellular/constant/white")
+	@DisplayName("SINGLE_NORTH_SOUTH produces an infinite hot-north to cold-south gradient with exponential world-block scaling up to 30M")
+	public void testSingleNorthSouthExponentialScaleAndBehavior() {
+		// Verify exponential scale curve properties from scale=1 (2,000) to scale=20 (30,000,000)
+		assertEquals(NoiseType.NORTH_SOUTH_MIN_HALF_SPAN_BLOCKS, NoiseType.northSouthHalfSpanBlocks(NoiseType.MIN_SCALE), 1.0E-3F);
+		assertEquals(NoiseType.NORTH_SOUTH_MAX_HALF_SPAN_BLOCKS, NoiseType.northSouthHalfSpanBlocks(NoiseType.MAX_SCALE), 1.0F);
+		double expectedStepRatio = Math.pow(
+			(double) NoiseType.NORTH_SOUTH_MAX_HALF_SPAN_BLOCKS / (double) NoiseType.NORTH_SOUTH_MIN_HALF_SPAN_BLOCKS,
+			1.0 / (NoiseType.MAX_SCALE - NoiseType.MIN_SCALE)
+		);
+		for (int s = NoiseType.MIN_SCALE; s < NoiseType.MAX_SCALE; s++) {
+			float cur = NoiseType.northSouthHalfSpanBlocks(s);
+			float next = NoiseType.northSouthHalfSpanBlocks(s + 1);
+			assertTrue(next > cur, "Exponential half-span must strictly increase at scale " + s);
+			assertEquals(expectedStepRatio, next / cur, 1.0E-4,
+				"Exponential scale must maintain constant geometric step ratio between " + s + " and " + (s + 1));
+		}
+
+		RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+		Preset smallPreset = Presets.makeFTFDefault();
+		smallPreset.climate().temperature.type = NoiseType.SINGLE_NORTH_SOUTH;
+		smallPreset.climate().temperature.scale = 1;
+		smallPreset.climate().temperature.falloff = 1;
+		smallPreset.climate().temperature.min = 0.0F;
+		smallPreset.climate().temperature.max = 1.0F;
+		smallPreset.climate().temperature.offsetBias = 0.0F;
+		smallPreset.climate().temperature.distributionBias = 0.0F;
+
+		int smallHalfSpan = Math.round(NoiseType.northSouthHalfSpanBlocks(1));
+		PresetManager.PM.ingestFromPreset(smallPreset);
+		HolderGetter<Noise> smallLookup = smallPreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		float quarterNorth;
+		float quarterSouth;
+		try (GeneratorContext ctx = new GeneratorContext(smallPreset, smallLookup, 42L)) {
+			assertEquals(1.0F, sampleTemperatureAt(ctx, 0, -smallHalfSpan), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must reach max (hot) at north boundary z=-D");
+			assertEquals(1.0F, sampleTemperatureAt(ctx, 0, -smallHalfSpan * 5), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must continue infinitely hot beyond north boundary");
+			assertEquals(1.0F, sampleTemperatureAt(ctx, 0, -30_000_000), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must stay hot at -30M");
+			assertEquals(0.0F, sampleTemperatureAt(ctx, 0, 0), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must be temperate midpoint at z=0");
+			assertEquals(-1.0F, sampleTemperatureAt(ctx, 0, smallHalfSpan), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must reach min (cold) at south boundary z=+D");
+			assertEquals(-1.0F, sampleTemperatureAt(ctx, 0, smallHalfSpan * 5), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must continue infinitely cold beyond south boundary");
+			assertEquals(-1.0F, sampleTemperatureAt(ctx, 0, 30_000_000), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must stay cold at +30M");
+
+			quarterNorth = sampleTemperatureAt(ctx, 0, -smallHalfSpan / 2);
+			quarterSouth = sampleTemperatureAt(ctx, 0, smallHalfSpan / 2);
+			assertTrue(quarterNorth > 0.5F && quarterNorth < 1.0F, "Halfway north should be warm, got " + quarterNorth);
+			assertEquals(-quarterNorth, quarterSouth, 1.0E-4F, "North-south gradient must be antisymmetric around z=0");
+
+			// Zero wavering along X
+			assertEquals(quarterNorth, sampleTemperatureAt(ctx, 9876, -smallHalfSpan / 2), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must not waver along +X");
+			assertEquals(quarterSouth, sampleTemperatureAt(ctx, -12345, smallHalfSpan / 2), 1.0E-4F,
+				"SINGLE_NORTH_SOUTH must not waver along -X");
+
+			// Monotonic decrease from North (-D) to South (+D)
+			float prev = 1.0F;
+			for (int step = 0; step <= 20; step++) {
+				int z = Math.round(-smallHalfSpan + (2.0F * smallHalfSpan * step) / 20.0F);
+				float cur = sampleTemperatureAt(ctx, 0, z);
+				assertTrue(cur <= prev + 1.0E-5F, "SINGLE_NORTH_SOUTH must decrease monotonically from north to south");
+				prev = cur;
+			}
+		}
+
+		// Fixed world-block range must remain independent of biomeSize
+		Preset altBiomeSize = smallPreset.copy();
+		altBiomeSize.climate().biomeShape.biomeSize = 1500;
+		PresetManager.PM.ingestFromPreset(altBiomeSize);
+		HolderGetter<Noise> altLookup = altBiomeSize.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = new GeneratorContext(altBiomeSize, altLookup, 42L)) {
+			assertEquals(1.0F, sampleTemperatureAt(ctx, 0, -smallHalfSpan), 1.0E-4F,
+				"North pole block distance must be independent of biomeSize");
+			assertEquals(quarterNorth, sampleTemperatureAt(ctx, 0, -smallHalfSpan / 2), 1.0E-4F,
+				"Intermediate temperature must be independent of biomeSize");
+			assertEquals(-1.0F, sampleTemperatureAt(ctx, 0, smallHalfSpan), 1.0E-4F,
+				"South pole block distance must be independent of biomeSize");
+		}
+
+		// Max scale (20) must place exact max/min at the +/-30,000,000 world generation border for both temperature and moisture
+		Preset maxScalePreset = smallPreset.copy();
+		maxScalePreset.climate().temperature.scale = NoiseType.MAX_SCALE;
+		maxScalePreset.climate().moisture.type = NoiseType.SINGLE_NORTH_SOUTH;
+		maxScalePreset.climate().moisture.scale = NoiseType.MAX_SCALE;
+		maxScalePreset.climate().moisture.falloff = 1;
+		maxScalePreset.climate().moisture.min = 0.0F;
+		maxScalePreset.climate().moisture.max = 1.0F;
+		maxScalePreset.climate().moisture.offsetBias = 0.0F;
+		maxScalePreset.climate().moisture.distributionBias = 0.0F;
+		maxScalePreset.climate().coastalMoistureBoost = 0.0F;
+		PresetManager.PM.ingestFromPreset(maxScalePreset);
+		HolderGetter<Noise> maxLookup = maxScalePreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = new GeneratorContext(maxScalePreset, maxLookup, 42L)) {
+			int border = 30_000_000;
+			assertEquals(1.0F, sampleTemperatureAt(ctx, 0, -border), 1.0E-4F,
+				"Max scale temperature must reach max at -30M north border");
+			assertEquals(1.0F, sampleTemperatureAt(ctx, 0, -35_000_000), 1.0E-4F,
+				"Max scale temperature must stay at max north of -30M border");
+			assertEquals(0.0F, sampleTemperatureAt(ctx, 0, 0), 1.0E-4F,
+				"Max scale temperature must be midpoint at z=0");
+			assertTrue(sampleTemperatureAt(ctx, 0, -border / 2) > 0.5F && sampleTemperatureAt(ctx, 0, -border / 2) < 0.95F,
+				"Max scale temperature must smoothly transition between 0 and -30M");
+			assertTrue(sampleTemperatureAt(ctx, 0, border / 2) < -0.5F && sampleTemperatureAt(ctx, 0, border / 2) > -0.95F,
+				"Max scale temperature must smoothly transition between 0 and +30M");
+			assertEquals(-1.0F, sampleTemperatureAt(ctx, 0, border), 1.0E-4F,
+				"Max scale temperature must reach min at +30M south border");
+			assertEquals(-1.0F, sampleTemperatureAt(ctx, 0, 35_000_000), 1.0E-4F,
+				"Max scale temperature must stay at min south of +30M border");
+
+			// Moisture uses raw slider scale (1..20), so max scale also places max/min at +/-30M
+			assertEquals(1.0F, sampleMoistureAt(ctx, 0, -border), 1.0E-4F,
+				"Max scale moisture must reach max at -30M north border");
+			assertEquals(0.0F, sampleMoistureAt(ctx, 0, 0), 1.0E-4F,
+				"Max scale moisture must be midpoint at z=0");
+			assertEquals(-1.0F, sampleMoistureAt(ctx, 0, border), 1.0E-4F,
+				"Max scale moisture must reach min at +30M south border");
+		}
+
+		// Standard min/max tuning controls output bounds
+		Preset tunedPreset = smallPreset.copy();
+		tunedPreset.climate().temperature.min = 0.25F;
+		tunedPreset.climate().temperature.max = 0.75F;
+		PresetManager.PM.ingestFromPreset(tunedPreset);
+		HolderGetter<Noise> tunedLookup = tunedPreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = new GeneratorContext(tunedPreset, tunedLookup, 42L)) {
+			assertEquals(0.5F, sampleTemperatureAt(ctx, 0, -smallHalfSpan), 1.0E-4F,
+				"max=0.75 should map north pole to +0.5");
+			assertEquals(0.0F, sampleTemperatureAt(ctx, 0, 0), 1.0E-4F,
+				"min=0.25/max=0.75 should keep origin at 0.0");
+			assertEquals(-0.5F, sampleTemperatureAt(ctx, 0, smallHalfSpan), 1.0E-4F,
+				"min=0.25 should map south pole to -0.5");
+		}
+	}
+
+	@Test
+	@DisplayName("VARIED_NORTH_SOUTH preserves hot-north to cold-south gradient while adding regional variance")
+	public void testVariedNorthSouthTrendAndVariance() {
+		RegistryAccess registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).freeze();
+		Preset variedPreset = Presets.makeFTFDefault();
+		variedPreset.climate().temperature.type = NoiseType.VARIED_NORTH_SOUTH;
+		variedPreset.climate().temperature.scale = 3;
+		variedPreset.climate().temperature.falloff = 1;
+		variedPreset.climate().temperature.min = 0.0F;
+		variedPreset.climate().temperature.max = 1.0F;
+		variedPreset.climate().temperature.offsetBias = 0.0F;
+		variedPreset.climate().temperature.distributionBias = 0.0F;
+
+		int halfSpan = Math.round(NoiseType.northSouthHalfSpanBlocks(3));
+		PresetManager.PM.ingestFromPreset(variedPreset);
+		HolderGetter<Noise> variedLookup = variedPreset.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = new GeneratorContext(variedPreset, variedLookup, 42L)) {
+			double northSum = 0.0, southSum = 0.0;
+			float minMid = Float.MAX_VALUE, maxMid = -Float.MAX_VALUE;
+			for (int i = -4; i <= 4; i++) {
+				int x = i * 2500;
+				northSum += sampleTemperatureAt(ctx, x, -(halfSpan + 2000));
+				southSum += sampleTemperatureAt(ctx, x, halfSpan + 2000);
+				float mid = sampleTemperatureAt(ctx, x, 0);
+				minMid = Math.min(minMid, mid);
+				maxMid = Math.max(maxMid, mid);
+			}
+			double northAvg = northSum / 9.0;
+			double southAvg = southSum / 9.0;
+			assertTrue(northAvg > 0.65, "VARIED_NORTH_SOUTH should average hot in the north, got " + northAvg);
+			assertTrue(southAvg < -0.65, "VARIED_NORTH_SOUTH should average cold in the south, got " + southAvg);
+			assertTrue(maxMid - minMid > 0.05F,
+				"VARIED_NORTH_SOUTH should exhibit regional variance along z=0, spread=" + (maxMid - minMid));
+		}
+
+		// Max scale (20) stays hot at -30M north border and cold at +30M south border
+		Preset maxVaried = variedPreset.copy();
+		maxVaried.climate().temperature.scale = NoiseType.MAX_SCALE;
+		PresetManager.PM.ingestFromPreset(maxVaried);
+		HolderGetter<Noise> maxVariedLookup = maxVaried.buildPreviewLookups(registries).lookupOrThrow(FTFRegistries.NOISE);
+		try (GeneratorContext ctx = new GeneratorContext(maxVaried, maxVariedLookup, 42L)) {
+			double northSum = 0.0, southSum = 0.0;
+			for (int i = -4; i <= 4; i++) {
+				int x = i * 5_000_000;
+				northSum += sampleTemperatureAt(ctx, x, -30_000_000);
+				southSum += sampleTemperatureAt(ctx, x, 30_000_000);
+			}
+			assertTrue(northSum / 9.0 > 0.65, "Max-scale VARIED_NORTH_SOUTH should average hot at -30M north border");
+			assertTrue(southSum / 9.0 < -0.65, "Max-scale VARIED_NORTH_SOUTH should average cold at +30M south border");
+		}
+	}
+
+	@Test
+	@DisplayName("NoiseType cycle order places equator/north-south/radial variants after standard noises and before cellular/constant/white")
 	public void testNoiseTypeCycleOrdering() {
 		NoiseType[] values = NoiseType.values();
 		assertArrayEquals(new NoiseType[] {
@@ -451,6 +657,8 @@ public class ClimateNoiseTypeTest {
 			NoiseType.VARIED_EQUATOR,
 			NoiseType.MODULO_EQUATOR,
 			NoiseType.MODULO_VARIED_EQUATOR,
+			NoiseType.SINGLE_NORTH_SOUTH,
+			NoiseType.VARIED_NORTH_SOUTH,
 			NoiseType.SINGLE_RADIAL,
 			NoiseType.VARIED_RADIAL,
 			NoiseType.MODULO_RADIAL,
@@ -467,5 +675,12 @@ public class ClimateNoiseTypeTest {
 		cell.height = ctx.levels.ground;
 		ctx.heightmap.applyClimate(cell, x, z, true);
 		return cell.temperature;
+	}
+
+	private static float sampleMoistureAt(GeneratorContext ctx, int x, int z) {
+		Cell cell = new Cell();
+		cell.height = ctx.levels.ground;
+		ctx.heightmap.applyClimate(cell, x, z, true);
+		return cell.moisture;
 	}
 }
