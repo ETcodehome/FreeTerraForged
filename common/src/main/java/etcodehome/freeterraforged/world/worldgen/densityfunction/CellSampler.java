@@ -779,21 +779,44 @@ public record CellSampler(Supplier<WorldLookup> deferredLookup, Field field, Den
 				&& cell.terrain.getCategory() != TerrainCategory.ISLAND
 				&& cell.terrain != TerrainType.MUSHROOM_FIELDS;
 		if (cell.height <= levels.water && !isHydrology && (cell.controlPoint <= beach || isSubmergedOceanInland)) {
-			float floorHeight = levels.water(-levels.oceanDepth);
+			float floorHeight = Math.max(levels.water(-levels.oceanDepth), levels.min);
 			float waterHeight = levels.water;
 			float hNorm = (waterHeight > floorHeight)
 				? NoiseUtil.clamp((cell.height - floorHeight) / (waterHeight - floorHeight), 0.0F, 1.0F)
 				: 1.0F;
 
 			// Shallow ocean spans the upper portion of the water column (~20-22 blocks near surface).
-			// Ratio balance hSplit derived from oceanDepth setting:
-			float shallowBlocks = Math.min(22.0F, levels.oceanDepth * 0.40F);
-			float hSplit = 1.0F - (shallowBlocks / levels.oceanDepth);
+			// Clamp effective depth to the reachable floor above levels.min so deep presets never
+			// truncate the bottom of DEEP_OCEAN.
+			float totalDepthBlocks = Math.max(1.0F, (waterHeight - floorHeight) / Math.max(1.0e-6F, levels.unit));
+			float shallowBlocks = Math.min(22.0F, totalDepthBlocks * 0.40F);
+			float hSplit = 1.0F - (shallowBlocks / totalDepthBlocks);
 
 			if (hNorm <= hSplit) {
 				// C2: Deep Ocean [-1.045F, -0.455F]
-				float t = hSplit > 0.0F ? hNorm / hSplit : 1.0F;
-				return NoiseUtil.lerp(-1.045F, Continentalness.DEEP_OCEAN.max(), t);
+				// Populators.makeDeepOcean caps open deep-ocean relief at minDeepBlocks = max(8, depth / 3)
+				// below water (~2/3 of totalDepthBlocks), whereas hSplit rises toward 1.0 for deep presets
+				// (e.g. 0.914 at oceanDepth=256). Normalize relief against hDeepCeiling = min(hSplit, 1 - minDeep/depth)
+				// with a gentle concave ease-out (1 - (1 - u)^1.5) so:
+				//  1. Every sub-band across [-1.045F, -0.455F] (including [-1.045, -1.00] and [-0.60, -0.455])
+				//     remains genuinely populated across all oceanDepth settings without truncating either tail.
+				//  2. The extreme negative tail [-1.045F, -0.90F] stays a rare abyssal fraction (~1-4% of deep
+				//     ocean, matching vanilla 1.18+ NormalNoise continents' ~4.3% share).
+				//  3. Exact boundary continuity is preserved at floorHeight (-1.045F) and splitHeight (-0.455F).
+				float minDeepBlocks = Math.max(8.0F, totalDepthBlocks / 3.0F);
+				float hDeepCeiling = Math.min(hSplit, Math.max(1.0e-4F, 1.0F - (minDeepBlocks / totalDepthBlocks)));
+				float slopeFrac = hSplit > 0.0F ? (hSplit - hDeepCeiling) / hSplit : 0.0F;
+				float deepShare = 1.0F - 0.15F * slopeFrac;
+				float shaped;
+				if (hNorm <= hDeepCeiling || hSplit <= hDeepCeiling) {
+					float u = hDeepCeiling > 0.0F ? NoiseUtil.clamp(hNorm / hDeepCeiling, 0.0F, 1.0F) : 1.0F;
+					float inv = 1.0F - u;
+					shaped = deepShare * (1.0F - inv * (float) Math.sqrt(inv));
+				} else {
+					float s = (hNorm - hDeepCeiling) / (hSplit - hDeepCeiling);
+					shaped = deepShare + (1.0F - deepShare) * s;
+				}
+				return NoiseUtil.lerp(-1.045F, Continentalness.DEEP_OCEAN.max(), shaped);
 			} else {
 				// C3: Shallow Ocean [-0.455F, -0.191F]
 				float t = (hSplit < 1.0F) ? (hNorm - hSplit) / (1.0F - hSplit) : 0.0F;

@@ -1266,4 +1266,98 @@ public class ContinentalnessRangeMappingTest {
         assertEquals("freeterraforged.gui.preview.detail.continentalness", label.getKey());
         assertTrue(detail.value().contains("-0.1850"), "Detail value must format continentalness, got " + detail.value());
     }
+
+    @Test
+    @DisplayName("Verify deep-ocean continentalness curve preserves vanilla-like tail distribution and full range across oceanDepth presets")
+    void testDeepOceanContinentalnessDistribution() {
+        // 1. Verify exact concave ease-out curve points on a synthetic deep-ocean cell (oceanDepth=63, hDeepCeiling==hSplit)
+        float synthFloor = Math.max(this.levels.water(-this.levels.oceanDepth), this.levels.min);
+        float synthShallow = Math.min(22.0F, this.levels.oceanDepth * 0.40F);
+        float synthHSplit = 1.0F - (synthShallow / this.levels.oceanDepth);
+        float synthSplitHeight = synthFloor + synthHSplit * (this.levels.water - synthFloor);
+
+        Cell synth = new Cell();
+        synth.terrain = TerrainType.DEEP_OCEAN;
+        synth.controlPoint = 0.05F;
+        synth.height = synthFloor;
+        assertEquals(-1.045F, CellSampler.computeContinentalness(synth, this.levels, this.defaultControlPoints), 1e-4F);
+        synth.height = synthFloor + 0.5F * (synthSplitHeight - synthFloor);
+        float expectedMidShaped = 1.0F - 0.5F * (float) Math.sqrt(0.5F);
+        assertEquals(-1.045F + (-0.455F - (-1.045F)) * expectedMidShaped,
+            CellSampler.computeContinentalness(synth, this.levels, this.defaultControlPoints), 1e-4F,
+            "Mid-depth deep ocean (u=0.5) must evaluate to ease-out 1 - 0.5^1.5");
+        synth.height = synthSplitHeight;
+        assertEquals(-0.455F, CellSampler.computeContinentalness(synth, this.levels, this.defaultControlPoints), 1e-4F);
+
+        // 2. Verify oceanDepth exceeding worldDepth+seaLevel clamps floorHeight to levels.min instead of truncating -1.045F
+        Levels clampedLevels = new Levels(new Properties(SpawnType.CONTINENT_CENTER, 384, 64, 63, -54, 180, 0, 0));
+        Cell clampedFloor = new Cell();
+        clampedFloor.terrain = TerrainType.DEEP_OCEAN;
+        clampedFloor.controlPoint = 0.05F;
+        clampedFloor.height = clampedLevels.min;
+        assertEquals(-1.045F, CellSampler.computeContinentalness(clampedFloor, clampedLevels, this.defaultControlPoints), 1e-4F,
+            "Deep ocean clamped at levels.min must still reach the full -1.045F DEEP_OCEAN floor");
+
+        // 3. Verify live heightmap deep-ocean distribution covers the full [-1.045, -0.455] range across oceanDepth=30, 63, 117, 256
+        Preset default256 = Presets.makeFTFDefault();
+        Preset tall117 = Presets.makeTallMountains();
+        Preset classic63 = Presets.makeFTFDefault();
+        classic63.world().properties.oceanDepth = 63;
+        Preset shallow30 = Presets.makeFTFDefault();
+        shallow30.world().properties.oceanDepth = 30;
+
+        Preset[] presets = { shallow30, classic63, tall117, default256 };
+        String[] names = { "oceanDepth=30", "oceanDepth=63", "TallMountains(117)", "FTFDefault(256)" };
+
+        net.minecraft.core.RegistryAccess registries = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(
+            net.minecraft.core.registries.BuiltInRegistries.REGISTRY
+        ).freeze();
+
+        for (int p = 0; p < presets.length; p++) {
+            Preset preset = presets[p];
+            net.minecraft.core.HolderGetter<etcodehome.freeterraforged.world.worldgen.noise.module.Noise> noiseLookup =
+                preset.buildPreviewLookups(registries).lookupOrThrow(etcodehome.freeterraforged.registries.FTFRegistries.NOISE);
+            try (GeneratorContext ctx = new GeneratorContext(preset, noiseLookup, 42L)) {
+                Heightmap hm = ctx.getHeightmap();
+                Levels lvl = ctx.levels;
+                float waterHeight = lvl.water;
+
+                int totalDeep = 0;
+                int extremeAbyss = 0; // [-1.045, -1.00]
+                int abyssalTail = 0;  // [-1.045, -0.90]
+                int upperDeep = 0;    // (-0.60, -0.455]
+                Cell cell = new Cell();
+                for (int z = -20000; z <= 20000; z += 250) {
+                    for (int x = -20000; x <= 20000; x += 250) {
+                        hm.apply(cell.reset(), x, z, false);
+                        if (cell.height <= waterHeight && cell.terrain.isDeepOcean()) {
+                            float c = CellSampler.computeContinentalness(cell, lvl, hm.controlPoints());
+                            if (c <= Continentalness.DEEP_OCEAN.max() + 1e-5F) {
+                                totalDeep++;
+                                assertTrue(c >= -1.045F - 1e-5F,
+                                    names[p] + " deep ocean continentalness dropped below -1.045F: " + c);
+                                if (c <= -1.00F) {
+                                    extremeAbyss++;
+                                }
+                                if (c <= -0.90F) {
+                                    abyssalTail++;
+                                } else if (c > -0.60F) {
+                                    upperDeep++;
+                                }
+                            }
+                        }
+                    }
+                }
+                assertTrue(totalDeep > 1000, names[p] + " must sample sufficient deep ocean cells, got " + totalDeep);
+                double abyssalPct = abyssalTail * 100.0 / totalDeep;
+                double upperPct = upperDeep * 100.0 / totalDeep;
+                assertTrue(extremeAbyss > 0,
+                    names[p] + " must reach the deepest [-1.045, -1.00] slice without truncating the lower tail");
+                assertTrue(abyssalTail > 0 && abyssalPct < 6.0,
+                    String.format("%s abyssal tail [-1.045, -0.90] share was %.2f%% (expected in (0%%, 6%%))", names[p], abyssalPct));
+                assertTrue(upperPct > 4.0,
+                    String.format("%s upper deep ocean (-0.60, -0.455] share was %.2f%% (expected > 4%%)", names[p], upperPct));
+            }
+        }
+    }
 }

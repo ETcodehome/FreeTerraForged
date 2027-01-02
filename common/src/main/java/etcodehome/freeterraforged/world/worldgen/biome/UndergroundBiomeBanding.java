@@ -291,11 +291,14 @@ public final class UndergroundBiomeBanding {
 		if (depth.max() <= surface) {
 			return CandidateRole.SURFACE;
 		}
-		if (depth.min() > surface || (caveTagged && depth.min() == surface && depth.max() > surface)) {
+		if (depth.min() > surface || (caveTagged && depth.min() <= surface && depth.max() > surface)) {
 			return depth.min() >= Climate.quantizeCoord(VANILLA_UNDERGROUND_DEPTH_END)
 				? CandidateRole.DEEP_CAVE : CandidateRole.SHALLOW_CAVE;
 		}
-		return CandidateRole.UNKNOWN;
+		// Non-cave biomes whose depth span covers depth = 0 (e.g. Snowcapped/CliffTree [0, 0.05] or [0, 0.29],
+		// or full-range [-2, 2]) match at the surface in Minecraft multi-noise and must be classified as surface
+		// registrations so companion subsurface slices (e.g. [0.05, 0.2]) do not misclassify them as caves.
+		return CandidateRole.SURFACE;
 	}
 
 	/** Classifies a sampled runtime climate point using the same shallow/deep boundary as band selection. */
