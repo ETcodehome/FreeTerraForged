@@ -194,12 +194,17 @@ public class FastStrataSequenceRule implements SurfaceRules.SurfaceRule {
 	}
 
 	public static SurfaceRules.RuleSource optimize(SurfaceRules.RuleSource root) {
+		return optimize(root, SurfaceRuleSanitizer.DEFAULT_SEA_LEVEL);
+	}
+
+	public static SurfaceRules.RuleSource optimize(SurfaceRules.RuleSource root, int seaLevel) {
 		if (root == null || root instanceof Source) {
 			return root;
 		}
 		StrataRule strata = findStrataRule(root);
 		SurfaceRules.RuleSource base = strata != null ? removeStrataRule(root, strata) : root;
-		SurfaceRules.RuleSource effectiveBase = base != null ? base : SurfaceRules.sequence();
+		SurfaceRules.RuleSource sanitizedBase = SurfaceRuleSanitizer.stripSeaLevelAirCarvers(base, seaLevel);
+		SurfaceRules.RuleSource effectiveBase = sanitizedBase != null ? sanitizedBase : SurfaceRuleSanitizer.EMPTY_RULE;
 		return new Source(effectiveBase, strata, new BiomeSurfaceRulePruner(effectiveBase));
 	}
 

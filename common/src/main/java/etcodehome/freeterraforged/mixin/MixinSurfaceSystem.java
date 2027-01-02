@@ -131,7 +131,10 @@ abstract class MixinSurfaceSystem {
 			if (pair != null && pair[0] == ruleSource) {
 				return pair[1];
 			}
-			SurfaceRules.RuleSource optimized = etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(ruleSource);
+			int seaLevel = ftfRandomState.generatorContext().levels != null
+				? ftfRandomState.generatorContext().levels.waterLevel
+				: etcodehome.freeterraforged.world.worldgen.surface.rule.SurfaceRuleSanitizer.DEFAULT_SEA_LEVEL;
+			SurfaceRules.RuleSource optimized = etcodehome.freeterraforged.world.worldgen.surface.rule.FastStrataSequenceRule.optimize(ruleSource, seaLevel);
 			this.freeterraforged$ruleCachePair = new SurfaceRules.RuleSource[]{ruleSource, optimized};
 			return optimized;
 		}
