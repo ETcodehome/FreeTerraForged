@@ -583,7 +583,7 @@ public final class VoronoiHydrologySolver {
 
             if (outMoisture != null && climate != null) {
                 if (!oceanSeed) {
-                    float m = climate.biomeNoise().sampleHydrologyMoisture(wx, wz, h);
+                    float m = climate.biomeNoise().sampleHydrologyMoisture(wx, wz, h, cell.controlPoint - cell.controlPointLift);
                     outMoisture[i] = Float.isFinite(m) ? m : 0.5F;
                 } else {
                     outMoisture[i] = 1.0F;

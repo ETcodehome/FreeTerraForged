@@ -517,6 +517,7 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
             float landAlpha = smoothstep(0.0F, 18.0F * this.levels.unit, aboveWater);
             float targetCP = NoiseUtil.lerp(this.controlPoints.coast, Math.min(0.85F, this.controlPoints.inland + 0.22F), landAlpha);
             if (targetCP > cell.controlPoint) {
+                cell.controlPointLift += targetCP - cell.controlPoint;
                 cell.controlPoint = targetCP;
             }
         } else if (volcanoBlend > 0.05F) {
@@ -525,6 +526,7 @@ public final class StratovolcanoFeature implements MetaRegionFeature {
                 float shelfAlpha = 1.0F - depthBelowWater / (14.0F * this.levels.unit);
                 float shelfCP = NoiseUtil.lerp(this.controlPoints.shallowOcean, this.controlPoints.coast, shelfAlpha * volcanoBlend);
                 if (shelfCP > cell.controlPoint) {
+                    cell.controlPointLift += shelfCP - cell.controlPoint;
                     cell.controlPoint = shelfCP;
                 }
             }

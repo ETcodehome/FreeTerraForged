@@ -41,6 +41,9 @@ public class Cell {
     /// Control point preset band values alter what the empirical value conceptually maps to.
     /// Range | 0.0F to 1.0F (Normalized)
     public float controlPoint;
+    /// How much of controlPoint was added by a landform that counts as inland wherever it stands
+    /// (stratovolcanoes). controlPoint minus this is how far inland the cell really lies.
+    public float controlPointLift = 0.0F;
 
     public float waterTable;
     public float continentDistance;
@@ -113,6 +116,7 @@ public class Cell {
         this.gradient = other.gradient;
         this.continentId = other.continentId;
         this.controlPoint = other.controlPoint;
+        this.controlPointLift = other.controlPointLift;
         this.continentDistance = other.continentDistance;
         this.terrainRegionId = other.terrainRegionId;
         this.terrainRegionEdge = other.terrainRegionEdge;

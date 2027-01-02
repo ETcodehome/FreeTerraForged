@@ -413,7 +413,7 @@
   "freeterraforged.gui.slider.rainShadowStrength": "Rain Shadow Strength",
   "freeterraforged.gui.slider.rainShadowStrength.tooltip": "Make higher elevation areas drier.",
   "freeterraforged.gui.slider.coastalMoistureBoost": "Coastal Moisture Boost",
-  "freeterraforged.gui.slider.coastalMoistureBoost.tooltip": "Make coastal regions wetter.",
+  "freeterraforged.gui.slider.coastalMoistureBoost.tooltip": "Make coastal regions wetter. Fades out further inland.",
   "freeterraforged.gui.slider.mountainBiomeUsage": "Mountain Biome Usage",
   "freeterraforged.gui.slider.mountainBiomeUsage.tooltip": "The probability that mountainous terrain will be set to a mountain biome type.\nThis may help improve compatibility with mods that rely exclusively on mountain biomes",
   "freeterraforged.gui.slider.noodleCaveProbability": "Noodle Cave Chance",
