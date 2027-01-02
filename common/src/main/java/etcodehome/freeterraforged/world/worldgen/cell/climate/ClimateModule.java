@@ -265,7 +265,7 @@ public class ClimateModule {
 		float rawMoist = this.moistureUnwarped
 			? this.moisture.compute(unwarpedX, unwarpedZ, 0)
 			: this.moisture.compute(bx, bz, 0);
-		float moist = this.modifyMoisture(cell.height, rawMoist, altMoistDither * (1.0F - alluvialW));
+		float moist = this.modifyMoisture(cell.height, cell.controlPoint - cell.controlPointLift, rawMoist, altMoistDither * (1.0F - alluvialW));
 		float moistureVal = moist * 2.0F - 1.0F;
 		if (alluvialW > 0.0F) {
 			// Alluvial braided floodplains sit on a shallow saturated water table:
@@ -361,7 +361,7 @@ public class ClimateModule {
 			cell.temperature = temp * 2.0F - 1.0F;
 
 			float alluvialW = effectiveAlluvialWetlandWeight(cell);
-			float moist = this.modifyMoisture(cell.height, moistArr[i], (fx - fz) * altScale * (1.0F - alluvialW));
+			float moist = this.modifyMoisture(cell.height, cell.controlPoint - cell.controlPointLift, moistArr[i], (fx - fz) * altScale * (1.0F - alluvialW));
 			float moistureVal = moist * 2.0F - 1.0F;
 			if (alluvialW > 0.0F) {
 				float wetTarget = Math.max(moistureVal, ALLUVIAL_WETLAND_MOISTURE_TARGET);
@@ -495,7 +495,7 @@ public class ClimateModule {
 	 * Fast moisture-only sampler for Voronoi hydrology (Level 0), avoiding redundant continent,
 	 * temperature, weirdness-variant, and erosion evaluations.
 	 */
-	public float sampleHydrologyMoisture(float x, float z, float height) {
+	public float sampleHydrologyMoisture(float x, float z, float height, float controlPoint) {
 		float sampleX;
 		float sampleZ;
 		if (this.moistureUnwarped) {
@@ -508,23 +508,31 @@ public class ClimateModule {
 			sampleZ = warpedZ * this.biomeFreq;
 		}
 		float rawMoist = this.moisture.compute(sampleX, sampleZ, 0);
-		float moist = this.modifyMoisture(height, rawMoist, 0.0F);
+		float moist = this.modifyMoisture(height, controlPoint, rawMoist, 0.0F);
 		return NoiseUtil.clamp(moist * 2.0F - 1.0F, 0.0F, 1.0F);
 	}
 
-	public float modifyMoisture(float height, float rawMoisture) {
-		return this.modifyMoisture(height, rawMoisture, 0.0F);
+	public float modifyMoisture(float height, float controlPoint, float rawMoisture) {
+		return this.modifyMoisture(height, controlPoint, rawMoisture, 0.0F);
 	}
 
-	private float modifyMoisture(float height, float rawMoisture, float altDither) {
+	/**
+	 * How coastal a place is: 1.0 from the beach outwards (small islands included), fading to 0.0 at
+	 * the inland control point.
+	 */
+	private float coastalProximity(float controlPoint) {
+		return 1.0F - smoothstep(this.controlPoints.beach, this.controlPoints.inland, controlPoint);
+	}
+
+	private float modifyMoisture(float height, float controlPoint, float rawMoisture, float altDither) {
 		float moisture = NoiseUtil.clamp(rawMoisture, 0.0F, 1.0F);
 
 		// Calculate height relative to sea level (0.0 at ground, 1.0 at peak inland terrain)
 		float heightNorm = (height <= this.levels.ground) ? 0.0F :
 				NoiseUtil.clamp(this.levels.getNormalizedInlandElevation(height), 0.0F, 1.0F);
 
-		// Coastal boost fades as elevation rises inland
-		float coastalInfluence = 1.0F - heightNorm;
+		// Coastal boost fades with distance from the coast. Height is left to the rain shadow below
+		float coastalInfluence = this.coastalProximity(controlPoint);
 		if (coastalInfluence > 0.0F) {
 			moisture = moisture + (1.0F - moisture) * (PresetManager.PM.climateSettings.coastalMoistureBoost * coastalInfluence);
 		}
