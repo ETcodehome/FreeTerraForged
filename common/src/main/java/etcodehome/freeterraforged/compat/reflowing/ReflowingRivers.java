@@ -72,6 +72,12 @@ final class ReflowingRivers implements RiverCourses {
 		}
 	}
 
+	/** {@code TerraForgedChunkGenerator.getBaseHeight} asks for it. */
+	@Override
+	public boolean addsLandRise() {
+		return true;
+	}
+
 	@Override
 	public String id() {
 		return FTFCommon.MOD_ID + ":rivers";

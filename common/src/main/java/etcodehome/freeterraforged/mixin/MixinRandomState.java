@@ -192,7 +192,10 @@ class MixinRandomState {
 		if (liveRouter == this.freeterraforged$analyzedRouter) {
 			return this.freeterraforged$solidCellFastFillSpec;
 		}
-		SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(liveRouter);
+		// C2ME compiles the router into opaque nodes; analyze the one it compiled. The fast fill still checks the
+		// live interpolators against it before it is used.
+		NoiseRouter readable = etcodehome.freeterraforged.world.worldgen.CompiledRouters.source(liveRouter);
+		SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(readable);
 		this.freeterraforged$solidCellFastFillSpec = spec;
 		if (spec != null && spec.initialDensityMonotonicAboveSlide) {
 			this.freeterraforged$initDensityMonotonicMinY = spec.initialDensityMonotonicMinY;

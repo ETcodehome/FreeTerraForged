@@ -13,6 +13,8 @@ import java.util.stream.Collectors;
 import com.google.common.base.Suppliers;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
+import etcodehome.freeterraforged.compat.reflowing.ShapedLand;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
 import etcodehome.freeterraforged.world.worldgen.cell.Cell;
 import etcodehome.freeterraforged.world.worldgen.cell.heightmap.Levels;
@@ -424,7 +426,16 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		// Fast cache-aware sampling via CellSampler (hits 2D thread cache, FilteredChunkCache, or RawChunkCache)
 		Cell cell = CellSampler.getCachedOrLookup(ctx.lookup, x, z, false);
 
-		return resolveBaseHeight(cell, ctx.levels, type, this.generatorSettings().value());
+		int height = resolveBaseHeight(cell, ctx.levels, type, this.generatorSettings().value());
+		if (!RiverHandover.isHandedOver(ctx.heightmap)) {
+			return height;
+		}
+		// Reflowing Core's valleys are in the terrain and not in the cell
+		if (type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG) {
+			return height + ShapedLand.rise(x, z);
+		}
+		int seaLevel = this.getSeaLevel();
+		return height <= seaLevel ? height : Math.max(seaLevel, height + ShapedLand.rise(x, z));
 	}
 
 	static int resolveBaseHeight(

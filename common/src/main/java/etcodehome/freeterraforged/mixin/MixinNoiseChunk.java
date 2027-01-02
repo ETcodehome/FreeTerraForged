@@ -31,6 +31,8 @@ import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
+import etcodehome.freeterraforged.compat.reflowing.ShapedLand;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.Preset;
 import etcodehome.freeterraforged.data.worldgen.preset.settings.WorldSettings;
 import etcodehome.freeterraforged.world.worldgen.GeneratorContext;
@@ -113,6 +115,13 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 	@Unique
 	@Nullable
 	private double[] freeterraforged$warpedHeightOffsets;
+	/** The rivers Reflowing Core shapes in this chunk, where it does (see {@link ShapedLand}). */
+	@Unique
+	@Nullable
+	private ShapedLand freeterraforged$shapedLand;
+	/** They have to be made from the full density. */
+	@Unique
+	private boolean freeterraforged$shapedByDensity;
 	@Unique
 	private int freeterraforged$initMonotonicMinY = Integer.MIN_VALUE;
 	@Unique
@@ -250,6 +259,10 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 					} else {
 						this.freeterraforged$chunkCells = generatorContext.filteredChunkCache.getFilteredChunk(this.chunkX, this.chunkZ);
 					}
+					if (ShapedLand.available() && RiverHandover.isHandedOver(generatorContext.heightmap)) {
+						this.freeterraforged$shapedLand = ShapedLand.of(this.chunkX, this.chunkZ);
+						this.freeterraforged$shapedByDensity = this.freeterraforged$shapedLand == null;
+					}
 					if (this.freeterraforged$chunkCells != null && blender == Blender.empty()) {
 						int clamped = IChunkCellsHolder.computeEffectiveCellCountY(
 							this.freeterraforged$chunkCells,
@@ -258,10 +271,15 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 							noiseSettings.minY(),
 							this.cellHeight,
 							this.cellCountY,
-							generatorContext.heightmap,
+							this.freeterraforged$shapedLand != null ? null : generatorContext.heightmap,
 							this.chunkX,
 							this.chunkZ
 						);
+						if (this.freeterraforged$shapedLand != null) {
+							clamped = this.freeterraforged$shapedLand.cellCountY(
+								clamped, noiseSettings.minY(), this.cellHeight, this.cellCountY
+							);
+						}
 						this.cellCountY = clamped;
 						this.freeterraforged$clampedCellCountY = clamped;
 					}
@@ -291,7 +309,7 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		if (!WorldgenFastPathHooks.isFastTerrainEnabled()) {
 			return;
 		}
-		if (cellCountXZ <= 1 || blender != Blender.empty()) {
+		if (cellCountXZ <= 1 || blender != Blender.empty() || this.freeterraforged$shapedByDensity) {
 			return;
 		}
 		if (!((Object) randomState instanceof FTFRandomState ftfRs)) {
@@ -323,7 +341,7 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 		if (beardBoxes == null) {
 			return;
 		}
-		if (spec == null || this.interpolators == null || this.interpolators.size() != spec.totalInterpolators) {
+		if (spec == null || this.interpolators == null || this.interpolators.size() < spec.totalInterpolators) {
 			return;
 		}
 		int[] indices = spec.resolveAndVerifyIndices(this.interpolators, minBlockX, minBlockZ);
@@ -347,7 +365,21 @@ abstract class MixinNoiseChunk implements IChunkCellsHolder {
 			double gMid = spec.yGradient(yMid);
 			double gHi = spec.yGradient(yHi);
 			warpedOffsets = new double[256];
-			for (int lz = 0; lz < 16; lz++) {
+			ShapedLand shaped = this.freeterraforged$shapedLand;
+			if (shaped != null) {
+				// the core's shape is a height of each column: no need to look for it in the density
+				double perBlock = (spec.yGradToValue - spec.yGradFromValue) / (double) (spec.yGradToY - spec.yGradFromY);
+				for (int idx = 0; idx < 256; idx++) {
+					warpedOffsets[idx] = (-1.0D + 2.0D * (double) cells[idx].height) - perBlock * (double) shaped.rise()[idx];
+				}
+				int[] walls = shaped.boxes();
+				if (walls.length > 0) {
+					int structureBoxes = beardBoxes.length;
+					beardBoxes = java.util.Arrays.copyOf(beardBoxes, structureBoxes + walls.length);
+					System.arraycopy(walls, 0, beardBoxes, structureBoxes, walls.length);
+				}
+			}
+			for (int lz = 0; lz < 16 && shaped == null; lz++) {
 				hCoords[2] = chunkMinZ + lz;
 				int row = lz << 4;
 				for (int lx = 0; lx < 16; lx++) {
