@@ -1,0 +1,72 @@
+From 50acc06d3482fd930b6988f1ff531794b764f823 Mon Sep 17 00:00:00 2001
+From: SireRoxas <SireRoxas@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 00:42:15 -0500
+Subject: [PATCH] Cool the hottest climates with height too
+
+Altitude cooling raises the 0..1 temperature to a power, so 1.0 stayed 1.0 at any height and the
+hottest country had no alpine climate however tall its mountains. What lies above 0.85 is now drawn
+towards it with height first. Cooler country is unchanged and the order of temperatures is kept.
+---
+ .../worldgen/cell/climate/ClimateModule.java  | 39 ++++++++++++++++---
+ 1 file changed, 33 insertions(+), 6 deletions(-)
+
+diff --git a/common/src/main/java/etcodehome/freeterraforged/world/worldgen/cell/climate/ClimateModule.java b/common/src/main/java/etcodehome/freeterraforged/world/worldgen/cell/climate/ClimateModule.java
+index 0aac9135..3b2eb008 100644
+--- a/common/src/main/java/etcodehome/freeterraforged/world/worldgen/cell/climate/ClimateModule.java
++++ b/common/src/main/java/etcodehome/freeterraforged/world/worldgen/cell/climate/ClimateModule.java
+@@ -460,6 +460,38 @@ public class ClimateModule {
+ 		return t * t * (3.0F - 2.0F * t);
+ 	}
+ 
++	/** Temperatures (0..1) above this are the hottest country, which the power below hardly cools: 1 stays 1 whatever the height. */
++	private static final float HOTTEST_FROM = 0.85F;
++	/** Share of what the hottest country has above {@link #HOTTEST_FROM} that it has lost halfway up. */
++	private static final float HOTTEST_LOSS = 0.85F;
++
++	/**
++	 * Temperature (0..1) of a place at this normalized inland elevation (0 at the sea, 1 at maximum terrain height), from the
++	 * temperature it would have at the sea. What is hotter stays hotter at any height.
++	 */
++	public static float coolWithHeight(float seaTemperature, float heightNorm, float strength) {
++		float temp = NoiseUtil.clamp(seaTemperature, 0.0F, 1.0F);
++		if (temp > HOTTEST_FROM) {
++			temp = HOTTEST_FROM + (temp - HOTTEST_FROM) * keptHeat(heightNorm, strength);
++		}
++		// Calculate exponential warp factor (k ranges from 1.0 at sea level to 4.0 at peak height)
++		float exponent = (float) Math.pow(2.0, heightNorm * strength);
++		return (float) Math.pow(temp, exponent);
++	}
++
++	/** The reverse of {@link #coolWithHeight}: the temperature at the sea under a place with this temperature. */
++	public static float warmToSeaLevel(float temperature, float heightNorm, float strength) {
++		float temp = (float) Math.pow(NoiseUtil.clamp(temperature, 0.0F, 1.0F), Math.pow(2.0, -heightNorm * strength));
++		if (temp > HOTTEST_FROM) {
++			temp = Math.min(HOTTEST_FROM + (temp - HOTTEST_FROM) / keptHeat(heightNorm, strength), 1.0F);
++		}
++		return temp;
++	}
++
++	private static float keptHeat(float heightNorm, float strength) {
++		return 1.0F - HOTTEST_LOSS * NoiseUtil.clamp(strength * 0.5F, 0.0F, 1.0F) * smoothstep(0.0F, 0.5F, heightNorm);
++	}
++
+ 	private float modifyTemp(float height, float rawTemp, float altDither) {
+ 		// Only apply cooling above ground level
+ 		if (height <= this.levels.ground) {
+@@ -471,12 +503,7 @@ public class ClimateModule {
+ 		float ditherWeight = smoothstep(0.02F, 0.12F, heightNorm);
+ 		float effectiveHeightNorm = NoiseUtil.clamp(heightNorm + altDither * ditherWeight, 0.0F, 1.0F);
+ 
+-		// Calculate exponential warp factor (k ranges from 1.0 at sea level to 4.0 at peak height)
+-		float exponent = (float) Math.pow(2.0, effectiveHeightNorm * PresetManager.PM.climateSettings.altitudeCoolingStrength);
+-
+-		float tempNormalized = NoiseUtil.clamp(rawTemp, 0.0F, 1.0F);
+-
+-		return (float) Math.pow(tempNormalized, exponent);
++		return coolWithHeight(rawTemp, effectiveHeightNorm, PresetManager.PM.climateSettings.altitudeCoolingStrength);
+ 	}
+ 
+ 	/**
+-- 
+2.43.0
+
