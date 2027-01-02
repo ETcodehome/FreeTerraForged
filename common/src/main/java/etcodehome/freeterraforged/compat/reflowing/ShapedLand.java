@@ -32,7 +32,10 @@ public record ShapedLand(int[] rise, int[] boxes) {
 		try {
 			int[] rise = new int[256];
 			int[] boxes = Core.of(chunkX, chunkZ, rise);
-			return boxes == null ? null : new ShapedLand(rise, boxes);
+			if (boxes == null || (boxes.length % 6) != 0) {
+				return null;
+			}
+			return new ShapedLand(rise, boxes);
 		} catch (LinkageError failure) {
 			on = false;
 			FTFCommon.LOGGER.warn("Could not ask Reflowing Core for the shape of its rivers", failure);
@@ -64,7 +67,7 @@ public record ShapedLand(int[] rise, int[] boxes) {
 			up = Math.max(up, r);
 		}
 		int cells = own + Math.floorDiv(up + cellHeight - 1, cellHeight);
-		for (int i = 0; i < this.boxes.length; i += 6) {
+		for (int i = 0; i + 5 < this.boxes.length; i += 6) {
 			cells = Math.max(cells, Math.floorDiv(this.boxes[i + 4] - minY, cellHeight) + 1);
 		}
 		return Math.min(full, cells);

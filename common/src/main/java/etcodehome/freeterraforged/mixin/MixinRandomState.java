@@ -1,6 +1,7 @@
 package etcodehome.freeterraforged.mixin;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import etcodehome.freeterraforged.FTFCommon;
 import etcodehome.freeterraforged.compat.reflowing.RiverHandover;
@@ -56,6 +57,7 @@ class MixinRandomState {
 	@Unique private int freeterraforged$climateDepthWorldDepth = 0;
 	@Unique private int freeterraforged$climateDepthWorldHeight = 0;
 	@Unique @Nullable private volatile NoiseRouter freeterraforged$analyzedRouter = null;
+	@Unique @Nullable private volatile NoiseRouter freeterraforged$analyzedUncompiledRouter = null;
 	@Unique @Nullable private volatile SolidCellFastFillSpec freeterraforged$solidCellFastFillSpec = null;
 	@Unique private volatile int freeterraforged$initDensityMonotonicMinY = Integer.MIN_VALUE;
 	@Unique private volatile int freeterraforged$initDensityMonotonicWorldMinY = Integer.MIN_VALUE;
@@ -132,6 +134,7 @@ class MixinRandomState {
 			this.freeterraforged$climateDepthWorldHeight = depthFn.worldHeight();
 		}
 		this.freeterraforged$analyzedRouter = mapped;
+		this.freeterraforged$analyzedUncompiledRouter = mapped;
 		this.freeterraforged$solidCellFastFillSpec = SolidCellFastFillSpec.analyze(mapped);
 		if (this.freeterraforged$solidCellFastFillSpec != null && this.freeterraforged$solidCellFastFillSpec.initialDensityMonotonicAboveSlide) {
 			this.freeterraforged$initDensityMonotonicMinY = this.freeterraforged$solidCellFastFillSpec.initialDensityMonotonicMinY;
@@ -176,7 +179,9 @@ class MixinRandomState {
 			if (this.freeterraforged$initDensityMonotonicWorldMinY == worldMinY) {
 				return this.freeterraforged$initDensityMonotonicMinY;
 			}
-			NoiseRouter target = liveRouter != null ? liveRouter : this.freeterraforged$analyzedRouter;
+			NoiseRouter target = this.freeterraforged$analyzedUncompiledRouter != null
+				? this.freeterraforged$analyzedUncompiledRouter
+				: (liveRouter != null ? liveRouter : this.freeterraforged$analyzedRouter);
 			int minY = target != null
 				? SolidCellFastFillSpec.analyzeInitialDensityMonotonicMinY(target, worldMinY)
 				: Integer.MIN_VALUE;
@@ -192,10 +197,19 @@ class MixinRandomState {
 		if (liveRouter == this.freeterraforged$analyzedRouter) {
 			return this.freeterraforged$solidCellFastFillSpec;
 		}
-		// C2ME compiles the router into opaque nodes; analyze the one it compiled. The fast fill still checks the
-		// live interpolators against it before it is used.
-		NoiseRouter readable = etcodehome.freeterraforged.world.worldgen.CompiledRouters.source(liveRouter);
-		SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(readable);
+		NoiseRouter uncompiled = SolidCellFastFillSpec.unwrapCompiledRouter(liveRouter);
+		NoiseRouter prevUncompiled = this.freeterraforged$analyzedUncompiledRouter;
+		if (uncompiled != null && prevUncompiled != null
+			&& (uncompiled == prevUncompiled
+				|| (Objects.equals(uncompiled.finalDensity(), prevUncompiled.finalDensity())
+					&& Objects.equals(uncompiled.initialDensityWithoutJaggedness(), prevUncompiled.initialDensityWithoutJaggedness())
+					&& Objects.equals(uncompiled.veinToggle(), prevUncompiled.veinToggle())
+					&& Objects.equals(uncompiled.veinRidged(), prevUncompiled.veinRidged())))) {
+			// C2ME opts-dfc JIT-compiled the identical router AST; preserve the proven pre-DFC spec.
+			this.freeterraforged$analyzedRouter = liveRouter;
+			return this.freeterraforged$solidCellFastFillSpec;
+		}
+		SolidCellFastFillSpec spec = SolidCellFastFillSpec.analyze(uncompiled);
 		this.freeterraforged$solidCellFastFillSpec = spec;
 		if (spec != null && spec.initialDensityMonotonicAboveSlide) {
 			this.freeterraforged$initDensityMonotonicMinY = spec.initialDensityMonotonicMinY;
@@ -204,6 +218,7 @@ class MixinRandomState {
 			this.freeterraforged$initDensityMonotonicMinY = Integer.MIN_VALUE;
 			this.freeterraforged$initDensityMonotonicWorldMinY = Integer.MIN_VALUE;
 		}
+		this.freeterraforged$analyzedUncompiledRouter = uncompiled;
 		this.freeterraforged$analyzedRouter = liveRouter;
 		return spec;
 	}

@@ -208,4 +208,29 @@ class TerraForgedChunkGeneratorBaseHeightTest {
 			TerraForgedChunkGenerator.resolveBaseHeight(dryHummock, levels, Heightmap.Types.WORLD_SURFACE_WG, settings)
 		);
 	}
+
+	@Test
+	@DisplayName("ShapedLand rise adjusts coastal, lowland, highland, and ocean-floor base heights accurately")
+	void testApplyShapedLandRise() {
+		int seaLevel = 63;
+
+		// Zero rise returns height unchanged
+		assertEquals(63, TerraForgedChunkGenerator.applyShapedLandRise(63, 60, seaLevel, Heightmap.Types.WORLD_SURFACE_WG, 0));
+		assertEquals(95, TerraForgedChunkGenerator.applyShapedLandRise(95, 95, seaLevel, Heightmap.Types.WORLD_SURFACE_WG, 0));
+
+		// Coastal/lowland bank raised above sea level must lift WORLD_SURFACE_WG above seaLevel
+		assertEquals(66, TerraForgedChunkGenerator.applyShapedLandRise(63, 60, seaLevel, Heightmap.Types.WORLD_SURFACE_WG, 6));
+		assertEquals(66, TerraForgedChunkGenerator.applyShapedLandRise(63, 60, seaLevel, Heightmap.Types.MOTION_BLOCKING, 6));
+
+		// Submerged bed raised slightly but still under water remains at seaLevel
+		assertEquals(63, TerraForgedChunkGenerator.applyShapedLandRise(63, 50, seaLevel, Heightmap.Types.WORLD_SURFACE_WG, 5));
+
+		// Highland river cut drops land but clamps water-surface heightmaps at seaLevel
+		assertEquals(80, TerraForgedChunkGenerator.applyShapedLandRise(95, 95, seaLevel, Heightmap.Types.WORLD_SURFACE_WG, -15));
+		assertEquals(63, TerraForgedChunkGenerator.applyShapedLandRise(70, 70, seaLevel, Heightmap.Types.WORLD_SURFACE_WG, -15));
+
+		// Ocean-floor heightmaps apply rise directly without seaLevel clamping
+		assertEquals(55, TerraForgedChunkGenerator.applyShapedLandRise(70, 70, seaLevel, Heightmap.Types.OCEAN_FLOOR_WG, -15));
+		assertEquals(66, TerraForgedChunkGenerator.applyShapedLandRise(60, 60, seaLevel, Heightmap.Types.OCEAN_FLOOR, 6));
+	}
 }

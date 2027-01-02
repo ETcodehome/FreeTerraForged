@@ -1,5 +1,7 @@
 package etcodehome.freeterraforged.world.worldgen;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -26,6 +28,9 @@ public final class SolidCellFastFillSpec {
 	private static final double EPS = 1.0E-5D;
 	private static final double ORE_VEIN_THRESHOLD = 0.3999D;
 	private static final double ORE_VEIN_EXACT_THRESHOLD = 0.4000000059604645D;
+	private static final String C2ME_DFC_PKG = "com.ishland.c2me.opts.dfc.";
+	private static final String C2ME_BLENDING_VISITOR = "com.ishland.c2me.opts.dfc.common.ducks.IBlendingAwareVisitor";
+	private static final String C2ME_ROUTER_EXT = "com.ishland.c2me.opts.dfc.common.ducks.NoiseRouterExtension";
 
 	public static final int DIRECT_FALLBACK = Integer.MIN_VALUE;
 	public static final int DIRECT_ALL_NEGATIVE = -1;
@@ -226,17 +231,127 @@ public final class SolidCellFastFillSpec {
 	}
 
 	/**
-	 * Attempts to prove and extract a {@link SolidCellFastFillSpec} from the given uncompiled
-	 * {@link NoiseRouter}. Returns {@code null} if any node deviates from the expected FTF
-	 * overworld density graph.
+	 * Unwraps external JIT-compiled density-function wrappers (such as C2ME {@code opts-dfc}'s
+	 * {@code CompiledDensityFunction} / {@code SubCompiledDensityFunction}) back to their exact
+	 * uncompiled AST while preserving any post-compilation router modifications (e.g. Reflowing Core).
+	 */
+	@Nullable
+	public static NoiseRouter unwrapCompiledRouter(@Nullable NoiseRouter router) {
+		return unwrapCompiledRouter(router, C2ME_DFC_PKG, C2ME_BLENDING_VISITOR, C2ME_ROUTER_EXT);
+	}
+
+	@Nullable
+	static NoiseRouter unwrapCompiledRouter(
+		@Nullable NoiseRouter router,
+		String compiledPkgPrefix,
+		String blendingVisitorIface,
+		String routerExtIface
+	) {
+		if (router == null) {
+			return null;
+		}
+		boolean hasCompiledNode = isCompiledDensityFunction(router.finalDensity(), compiledPkgPrefix)
+			|| isCompiledDensityFunction(router.initialDensityWithoutJaggedness(), compiledPkgPrefix)
+			|| isCompiledDensityFunction(router.veinToggle(), compiledPkgPrefix)
+			|| isCompiledDensityFunction(router.veinRidged(), compiledPkgPrefix);
+		NoiseRouter originalFromExt = tryGetC2meOriginalRouter(router, routerExtIface);
+		if (!hasCompiledNode && originalFromExt == null) {
+			return router;
+		}
+		NoiseRouter viaBlending = tryUnwrapViaC2meBlendingVisitor(router, blendingVisitorIface);
+		if (viaBlending != null
+			&& !isCompiledDensityFunction(viaBlending.finalDensity(), compiledPkgPrefix)
+			&& !isCompiledDensityFunction(viaBlending.initialDensityWithoutJaggedness(), compiledPkgPrefix)) {
+			return viaBlending;
+		}
+		if (originalFromExt != null && isCompiledDensityFunction(router.finalDensity(), compiledPkgPrefix)) {
+			return originalFromExt;
+		}
+		return router;
+	}
+
+	private static boolean isCompiledDensityFunction(@Nullable DensityFunction fn, String compiledPkgPrefix) {
+		if (fn == null) {
+			return false;
+		}
+		String name = fn.getClass().getName();
+		return name.startsWith(compiledPkgPrefix);
+	}
+
+	@Nullable
+	private static NoiseRouter tryUnwrapViaC2meBlendingVisitor(NoiseRouter router, String blendingVisitorIface) {
+		try {
+			ClassLoader cl = router.finalDensity() != null
+				? router.finalDensity().getClass().getClassLoader()
+				: router.getClass().getClassLoader();
+			if (cl == null) {
+				cl = SolidCellFastFillSpec.class.getClassLoader();
+			}
+			Class<?> blendingAware = Class.forName(blendingVisitorIface, false, cl);
+			if (!blendingAware.isInterface()) {
+				return null;
+			}
+			DensityFunction.Visitor unwrapper = (DensityFunction.Visitor) Proxy.newProxyInstance(
+				cl,
+				new Class<?>[] { DensityFunction.Visitor.class, blendingAware },
+				(proxy, method, args) -> {
+					String name = method.getName();
+					if ("c2me$isBlendingEnabled".equals(name)) {
+						return Boolean.TRUE;
+					}
+					if ("equals".equals(name) && args != null && args.length == 1) {
+						return proxy == args[0];
+					}
+					if ("hashCode".equals(name)) {
+						return System.identityHashCode(proxy);
+					}
+					if ("toString".equals(name)) {
+						return "FTF-C2ME-UnwrapVisitor";
+					}
+					if (args != null && args.length == 1) {
+						return args[0];
+					}
+					return null;
+				}
+			);
+			return router.mapAll(unwrapper);
+		} catch (ClassNotFoundException | LinkageError | RuntimeException ignored) {
+			return null;
+		}
+	}
+
+	@Nullable
+	private static NoiseRouter tryGetC2meOriginalRouter(NoiseRouter router, String routerExtIface) {
+		try {
+			ClassLoader cl = router.getClass().getClassLoader();
+			if (cl == null) {
+				cl = SolidCellFastFillSpec.class.getClassLoader();
+			}
+			Class<?> ext = Class.forName(routerExtIface, false, cl);
+			if (!ext.isInstance(router)) {
+				return null;
+			}
+			Method getter = ext.getMethod("c2me$getOriginalNoiseRouter");
+			Object original = getter.invoke(router);
+			return original instanceof NoiseRouter nr ? nr : null;
+		} catch (ReflectiveOperationException | LinkageError | RuntimeException ignored) {
+			return null;
+		}
+	}
+
+	/**
+	 * Attempts to prove and extract a {@link SolidCellFastFillSpec} from the given
+	 * {@link NoiseRouter} (automatically unwrapping C2ME {@code opts-dfc} compiled wrappers if present).
+	 * Returns {@code null} if any node deviates from the expected FTF overworld density graph.
 	 */
 	@Nullable
 	public static SolidCellFastFillSpec analyze(NoiseRouter rawRouter) {
 		if (rawRouter == null) {
 			return null;
 		}
+		NoiseRouter uncompiled = unwrapCompiledRouter(rawRouter);
 		// Unwrap HolderHolders once so record .equals() matches identically during marker indexing
-		NoiseRouter router = rawRouter.mapAll(fn -> fn instanceof DensityFunctions.HolderHolder hh ? hh.function().value() : fn);
+		NoiseRouter router = uncompiled.mapAll(fn -> fn instanceof DensityFunctions.HolderHolder hh ? hh.function().value() : fn);
 		// 1. finalDensity = min(slopedCheeseRange, noodle) OR slopedCheeseRange directly when noodles are disabled
 		DensityFunction finalDf = unwrapHolderAndCacheOnce(router.finalDensity());
 		DensityFunction slopedCheeseRange;
@@ -1330,7 +1445,8 @@ public final class SolidCellFastFillSpec {
 		if (rawRouter == null) {
 			return Integer.MIN_VALUE;
 		}
-		NoiseRouter router = rawRouter.mapAll(fn -> fn instanceof DensityFunctions.HolderHolder hh ? hh.function().value() : fn);
+		NoiseRouter uncompiled = unwrapCompiledRouter(rawRouter);
+		NoiseRouter router = uncompiled.mapAll(fn -> fn instanceof DensityFunctions.HolderHolder hh ? hh.function().value() : fn);
 		return isMonotonicInitialDensity(router.initialDensityWithoutJaggedness(), worldMinY)
 			? worldMinY + 24
 			: Integer.MIN_VALUE;

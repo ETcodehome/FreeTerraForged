@@ -41,4 +41,11 @@ public class ShapedLandTest {
 		assertEquals(25, cells);
 		assertEquals(FULL, new ShapedLand(new int[256], new int[] {0, 0, 0, 1, 5000, 1}).cellCountY(10, MIN_Y, CELL, FULL));
 	}
+
+	@Test
+	@DisplayName("Malformed wall box arrays with trailing elements do not throw in cellCountY")
+	void malformedWallBoxArrayDoesNotThrow() {
+		int[] trailing = {0, 60, 0, 3, 119, 3, 99, 99};
+		assertEquals(23, new ShapedLand(new int[256], trailing).cellCountY(10, MIN_Y, CELL, FULL));
+	}
 }

@@ -430,12 +430,22 @@ public final class TerraForgedChunkGenerator extends NoiseBasedChunkGenerator
 		if (!RiverHandover.isHandedOver(ctx.heightmap)) {
 			return height;
 		}
-		// Reflowing Core's valleys are in the terrain and not in the cell
-		if (type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG) {
-			return height + ShapedLand.rise(x, z);
+		// Reflowing Core's valleys and raised banks are in the terrain and not in the cell
+		int rise = ShapedLand.rise(x, z);
+		return applyShapedLandRise(height, ctx.levels.scale(cell.height), this.getSeaLevel(), type, rise);
+	}
+
+	static int applyShapedLandRise(int height, int terrainY, int seaLevel, Heightmap.Types type, int rise) {
+		if (rise == 0) {
+			return height;
 		}
-		int seaLevel = this.getSeaLevel();
-		return height <= seaLevel ? height : Math.max(seaLevel, height + ShapedLand.rise(x, z));
+		if (type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG) {
+			return height + rise;
+		}
+		if (height <= seaLevel) {
+			return Math.max(seaLevel, terrainY + rise);
+		}
+		return Math.max(seaLevel, height + rise);
 	}
 
 	static int resolveBaseHeight(

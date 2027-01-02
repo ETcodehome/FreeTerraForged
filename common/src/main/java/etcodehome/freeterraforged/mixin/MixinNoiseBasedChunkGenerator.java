@@ -103,16 +103,20 @@ abstract class MixinNoiseBasedChunkGenerator extends ChunkGenerator {
 					Cell[] cells = cellsHolder.freeterraforged$getOrCreateChunkCells(genCtx);
 					if (cells != null && cells.length > 0) {
 						chunkCells = cells;
-						int seaLevel = ((NoiseBasedChunkGenerator) (Object) this).getSeaLevel();
 						int cellHeight = ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().noiseSettings().getCellHeight();
 						int minY = minCellY * cellHeight;
-						effectiveCellCountY = IChunkCellsHolder.computeEffectiveCellCountY(
-							cells, genCtx.levels, seaLevel, minY, cellHeight, cellCountY,
-							genCtx.heightmap, chunk.getPos().x, chunk.getPos().z
-						);
 						int noiseChunkClamped = cellsHolder.freeterraforged$getClampedCellCountY();
-						if (noiseChunkClamped > 0 && effectiveCellCountY > noiseChunkClamped) {
-							effectiveCellCountY = noiseChunkClamped;
+						if (noiseChunkClamped > 0 && minY == ((NoiseBasedChunkGenerator) (Object) this).generatorSettings().value().noiseSettings().minY()) {
+							effectiveCellCountY = Math.min(cellCountY, noiseChunkClamped);
+						} else {
+							int seaLevel = ((NoiseBasedChunkGenerator) (Object) this).getSeaLevel();
+							effectiveCellCountY = IChunkCellsHolder.computeEffectiveCellCountY(
+								cells, genCtx.levels, seaLevel, minY, cellHeight, cellCountY,
+								genCtx.heightmap, chunk.getPos().x, chunk.getPos().z
+							);
+							if (noiseChunkClamped > 0 && effectiveCellCountY > noiseChunkClamped) {
+								effectiveCellCountY = noiseChunkClamped;
+							}
 						}
 						if (perfActive) {
 							WorldgenPerfTracker.ThreadStats ts = WorldgenPerfTracker.stats();
